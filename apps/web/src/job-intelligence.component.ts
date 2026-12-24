@@ -1,5 +1,6 @@
 import { ChangeDetectionStrategy, Component, computed, signal } from '@angular/core';
 import { httpResource } from '@angular/common/http';
+import { isHttpsUrl } from './panel-ui';
 
 type JobWorkplaceType = 'on-site' | 'remote' | 'hybrid';
 
@@ -40,6 +41,8 @@ type AppliedFilters = {
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <section
+      id="ofertas"
+      tabindex="-1"
       class="jobs"
       aria-labelledby="job-intelligence-heading"
       [attr.aria-busy]="jobs.isLoading() ? 'true' : null"
@@ -152,6 +155,8 @@ type AppliedFilters = {
     :host * {
       box-sizing: border-box;
     }
+    section { scroll-margin-top: 16px; }
+    section:focus-visible { outline: 2px solid #f8fafc; outline-offset: 2px; }
     h2 {
       margin: 0 0 16px;
       font-size: 1.25rem;
@@ -289,6 +294,7 @@ type AppliedFilters = {
   `,
 })
 export class JobIntelligence {
+  readonly isHttpsUrl = isHttpsUrl;
   private readonly applied = signal<AppliedFilters>({});
 
   readonly jobs = httpResource<JobsResponse>(() => {
@@ -337,15 +343,6 @@ export class JobIntelligence {
 
   retry(): void {
     void this.jobs.reload();
-  }
-
-  isHttpsUrl(value: string): boolean {
-    try {
-      const url = new URL(value);
-      return url.protocol === 'https:' && !url.username && !url.password;
-    } catch {
-      return false;
-    }
   }
 
   salaryText(salary: JobSalary | undefined): string | null {

@@ -1,0 +1,185 @@
+import AxeBuilder from '@axe-core/playwright';
+import { expect, test, type Page } from '@playwright/test';
+import { CHECKED_AT, DEMO_SOURCE, installApiMocks, type RadarResponseFixture, type SkillsResponseFixture, type SkillFixture } from './support/api-mocks';
+
+const radar = (page: Page) => page.getByRole('region', { name: 'AI Radar' });
+const skills = (page: Page) => page.getByRole('region', { name: 'Skill Gap Analyzer' });
+const news = { title: 'Novedad de ejemplo', url: 'https://github.com/angular/angular/releases/tag/example', source: 'angular/angular', publishedAt: '2026-12-24T11:00:00Z', categories: ['Frontend'] };
+const radarResult = (overrides: Partial<RadarResponseFixture> = {}): RadarResponseFixture => ({ items: [news], status: 'ok', failedSources: [], checkedAt: CHECKED_AT, ...overrides });
+const docker: SkillFixture = { id: 'docker', label: 'Docker', inProfile: false, jobCount: 2, frequency: 2/3, recommendation: 'review', evidence: [{ id: 'demo-1', title: 'Oferta Docker de ejemplo', source: DEMO_SOURCE, url: 'https://jobs.eu.lever.co/demo-site/demo-1' }] };
+const ts: SkillFixture = { id: 'typescript', label: 'TypeScript', inProfile: true, jobCount: 1, frequency: 1/3, recommendation: 'maintain', evidence: [{ id: 'demo-2', title: 'Oferta TypeScript de ejemplo', source: DEMO_SOURCE, url: 'https://jobs.eu.lever.co/demo-site/demo-2' }] };
+type ConfiguredSkills = Exclude<SkillsResponseFixture, { status: 'not-configured' }>;
+const skillResult = (overrides: Partial<ConfiguredSkills> = {}): ConfiguredSkills => ({ status: 'ok', items: [docker, ts], totalJobs: 4, jobsWithRequirements: 3, jobsWithRecognizedSkills: 2, taxonomyVersion: 1, failedSources: [], checkedAt: CHECKED_AT, ...overrides });
+
+async function waitRequest(page: Page, path: string, action: () => Promise<void>): Promise<URL> {
+  const [response] = await Promise.all([page.waitForResponse(r => new URL(r.url()).pathname === path), action()]);
+  return new URL(response.url());
+}
+
+async function checkAxe(page: Page) {
+  const result = await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa']).analyze();
+  expect(result.violations, result.violations.map(v => `${v.id}: ${v.nodes.map(n => n.target.join(' ')).join(', ')}`).join('\n')).toEqual([]);
+}
+
+test('navegación por teclado mediante enlaces profundos entre los tres módulos', async ({ page }) => {
+  await installApiMocks(page, { radar: radarResult(), skills: skillResult() });
+  await page.goto('/');
+  const nav = page.getByRole('navigation', { name: 'Módulos del dashboard' });
+  await page.keyboard.press('Tab');
+  await expect(nav.getByRole('link', { name: 'Job Intelligence' })).toBeFocused();
+  await page.keyboard.press('Tab');
+  await expect(nav.getByRole('link', { name: 'AI Radar' })).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(page).toHaveURL(/#radar$/);
+  await expect(radar(page)).toBeFocused();
+  await nav.getByRole('link', { name: 'Skill Gap Analyzer' }).click();
+  await expect(page).toHaveURL(/#habilidades$/);
+  await expect(skills(page)).toBeFocused();
+  await page.goBack();
+  await expect(page).toHaveURL(/#radar$/);
+  await page.goto('/#ofertas');
+  await expect(page.getByRole('region', { name: 'Job Intelligence' })).toBeVisible();
+});
+
+test('radar aplica parámetros validados, limpia filtros y no navega a URL insegura', async ({ page }) => {
+  const unsafe = { ...news, title: 'Enlace no seguro', url: 'javascript:alert(1)' };
+  const mock = await installApiMocks(page, { radar: url => radarResult({ items: url.search ? [] : [news, unsafe] }) });
+  await page.goto('/');
+  const region = radar(page);
+  await expect(region.getByRole('link', { name: news.title })).toHaveAttribute('href', news.url);
+  await expect(region.getByText('Frontend', { exact: false }).first()).toBeVisible();
+  await expect(region.getByRole('link', { name: 'Enlace no seguro' })).toHaveCount(0);
+  await region.getByRole('combobox', { name: 'Fuente' }).selectOption('angular-releases');
+  await region.getByRole('searchbox', { name: 'Buscar novedades' }).fill('  Angular  ');
+  await region.getByRole('textbox', { name: 'Categoría exacta' }).fill('Frontend');
+  await region.getByRole('combobox', { name: 'Máximo de resultados' }).selectOption('5');
+  let url = await waitRequest(page, '/api/radar', () => region.getByRole('button', { name: 'Aplicar filtros' }).click());
+  expect(Object.fromEntries(url.searchParams)).toEqual({ source: 'angular-releases', q: 'Angular', category: 'Frontend', limit: '5' });
+  await expect(region.getByText('Ninguna novedad coincide con los filtros aplicados.')).toBeVisible();
+  url = await waitRequest(page, '/api/radar', () => region.getByRole('button', { name: 'Limpiar' }).click());
+  expect(url.search).toBe('');
+  await expect(region.getByRole('link', { name: news.title })).toBeVisible();
+  expect(mock.unexpectedApiRequests).toEqual([]);
+  expect(mock.externalRequests).toEqual([]);
+});
+
+test('radar muestra estado parcial, no disponible y fallo HTTP con reintento', async ({ page }) => {
+  const mock = await installApiMocks(page, { radar: (_url, n) => n === 1 ? radarResult({ status: 'partial', failedSources: ['blog.python.org'] }) : n === 2 ? radarResult({ status: 'unavailable', items: [], failedSources: ['blog.python.org'] }) : n === 3 ? { httpStatus: 503 } : radarResult() });
+  await page.goto('/');
+  const region = radar(page);
+  await expect(region.getByRole('status')).toHaveText('Algunas fuentes no disponibles');
+  await expect(region.getByText('Fuentes con error: blog.python.org')).toBeVisible();
+  await expect(region.getByRole('link', { name: news.title })).toBeVisible();
+  await waitRequest(page, '/api/radar', () => region.getByRole('button', { name: 'Reintentar' }).click());
+  await expect(region.getByRole('status')).toHaveText('Fuentes no disponibles');
+  await expect(region.getByRole('link', { name: news.title })).toHaveCount(0);
+  await waitRequest(page, '/api/radar', () => region.getByRole('button', { name: 'Reintentar' }).click());
+  await expect(region.getByRole('status')).toHaveText('Radar no disponible');
+  await waitRequest(page, '/api/radar', () => region.getByRole('button', { name: 'Reintentar' }).click());
+  await expect(region.getByRole('link', { name: news.title })).toBeVisible();
+  expect(mock.radarRequests).toHaveLength(4);
+});
+
+test('skill gap sin configurar no inventa recomendaciones ni presenta formulario de perfil', async ({ page }) => {
+  await installApiMocks(page);
+  await page.goto('/');
+  const region = skills(page);
+  await expect(region.getByRole('status')).toHaveText('Análisis sin configurar');
+  await expect(region.getByText(/SKILLS_PROFILE_PATH/)).toBeVisible();
+  await expect(region.getByRole('heading', { name: 'Docker' })).toHaveCount(0);
+  await expect(region.getByRole('button', { name: 'Reintentar' })).toHaveCount(0);
+  await expect(region.getByRole('textbox')).toHaveCount(0);
+});
+
+test('skill gap muestra cobertura, frecuencia, revisión, perfil y enlaces seguros; filtra sin nueva consulta', async ({ page }) => {
+  const unsafe = { ...docker, id: 'go', label: 'Go', evidence: [{ ...docker.evidence[0], title: 'No abrir', url: 'https://user:pass@example.com/' }] };
+  const mock = await installApiMocks(page, { skills: skillResult({ items: [docker, ts, unsafe] }) });
+  await page.goto('/');
+  const region = skills(page);
+  await expect(region.getByRole('status')).toHaveText('3 habilidades detectadas');
+  await expect(region.getByText('Ofertas analizadas')).toBeVisible();
+  await expect(region.getByRole('listitem').filter({ has: region.getByRole('heading', { name: 'Docker', exact: true }) }).getByText(/2 de 3 ofertas \(66,7\s?%\)/)).toBeVisible();
+  await expect(region.getByRole('link', { name: docker.evidence[0].title })).toHaveAttribute('href', docker.evidence[0].url);
+  await expect(region.getByRole('link', { name: 'No abrir' })).toHaveCount(0);
+  await expect(region.getByText('No abrir', { exact: true })).toBeVisible();
+  const view = region.getByRole('combobox', { name: 'Mostrar habilidades' });
+  await view.selectOption('review');
+  await expect(region.getByRole('heading', { name: 'Docker' })).toBeVisible();
+  await expect(region.getByRole('heading', { name: 'TypeScript' })).toHaveCount(0);
+  await view.selectOption('maintain');
+  await expect(region.getByRole('heading', { name: 'TypeScript' })).toBeVisible();
+  await expect(region.getByRole('heading', { name: 'Docker' })).toHaveCount(0);
+  expect(mock.skillsRequests).toHaveLength(1);
+  expect(mock.externalRequests).toEqual([]);
+});
+
+test('skill gap aplica filtros independientes y distingue ofertas vacías de requisitos ausentes', async ({ page }) => {
+  const mock = await installApiMocks(page, { skills: url => url.searchParams.has('country') ? skillResult({ totalJobs: 0, jobsWithRequirements: 0, jobsWithRecognizedSkills: 0, items: [] }) : url.searchParams.has('region') ? skillResult({ totalJobs: 2, jobsWithRequirements: 0, jobsWithRecognizedSkills: 0, items: [] }) : skillResult() });
+  await page.goto('/');
+  const region = skills(page);
+  await expect(region.getByRole('heading', { name: 'Docker' })).toBeVisible();
+  await region.getByRole('combobox', { name: 'Ubicación' }).selectOption('ES');
+  await region.getByRole('checkbox', { name: 'Solo remoto' }).check();
+  let url = await waitRequest(page, '/api/skills', () => region.getByRole('button', { name: 'Aplicar filtros' }).click());
+  expect(Object.fromEntries(url.searchParams)).toEqual({ country: 'ES', workplaceType: 'remote' });
+  await expect(region.getByText('No hay ofertas que coincidan con los filtros.')).toBeVisible();
+  await region.getByRole('combobox', { name: 'Ubicación' }).selectOption('EU');
+  url = await waitRequest(page, '/api/skills', () => region.getByRole('button', { name: 'Aplicar filtros' }).click());
+  expect(Object.fromEntries(url.searchParams)).toEqual({ region: 'EU', workplaceType: 'remote' });
+  await expect(region.getByText('Las ofertas no publican requisitos; no se pueden estimar brechas.')).toBeVisible();
+  url = await waitRequest(page, '/api/skills', () => region.getByRole('button', { name: 'Limpiar' }).click());
+  expect(url.search).toBe('');
+  await expect(region.getByRole('heading', { name: 'Docker' })).toBeVisible();
+  expect(mock.jobsRequests).toHaveLength(1);
+});
+
+test('skill gap muestra estado parcial, fallo HTTP, no disponible y recuperación sin recomendaciones falsas', async ({ page }) => {
+  await installApiMocks(page, { skills: (_url, n) => n === 1 ? skillResult({ status: 'partial', failedSources: [DEMO_SOURCE] }) : n === 2 ? { httpStatus: 503 } : n === 3 ? skillResult({ status: 'unavailable', totalJobs: 0, jobsWithRequirements: 0, jobsWithRecognizedSkills: 0, items: [], failedSources: [DEMO_SOURCE] }) : skillResult() });
+  await page.goto('/');
+  const region = skills(page);
+  await expect(region.getByRole('status')).toHaveText('Análisis parcial: algunas fuentes no respondieron');
+  await expect(region.getByRole('heading', { name: 'Docker' })).toBeVisible();
+  await waitRequest(page, '/api/skills', () => region.getByRole('button', { name: 'Reintentar' }).click());
+  await expect(region.getByRole('status')).toHaveText('No se pudieron analizar las habilidades');
+  await expect(region.getByRole('heading', { name: 'Docker' })).toHaveCount(0);
+  await waitRequest(page, '/api/skills', () => region.getByRole('button', { name: 'Reintentar' }).click());
+  await expect(region.getByRole('status')).toHaveText('Análisis no disponible');
+  await expect(region.getByRole('heading', { name: 'Docker' })).toHaveCount(0);
+  await waitRequest(page, '/api/skills', () => region.getByRole('button', { name: 'Reintentar' }).click());
+  await expect(region.getByRole('heading', { name: 'Docker' })).toBeVisible();
+});
+
+test('dashboard con los tres módulos a 320 px: sin overflow y sin hallazgos axe en estados con datos', async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 640 });
+  const mock = await installApiMocks(page, { radar: radarResult({ items: [{ ...news, title: 'Novedad' + 'x'.repeat(120) }] }), skills: skillResult({ items: [{ ...docker, evidence: [{ ...docker.evidence[0], title: 'Oferta' + 'x'.repeat(120) }] }, ts] }) });
+  await page.goto('/');
+  await expect(skills(page).getByRole('heading', { name: 'Docker' })).toBeVisible();
+  await expect(radar(page).getByRole('link')).toBeVisible();
+  await checkAxe(page);
+  const overflow = await page.evaluate(() => Array.from(document.querySelectorAll('body *')).filter(element => {
+    const rect = element.getBoundingClientRect();
+    return rect.width > 0 && (rect.left < -0.5 || rect.right > innerWidth + .5);
+  }).map(element => `${element.tagName}#${element.id}`));
+  expect(overflow).toEqual([]);
+  expect(mock.unexpectedApiRequests).toEqual([]);
+  expect(mock.externalRequests).toEqual([]);
+});
+
+
+test('radar y skill gap anuncian carga y distinguen requisitos sin habilidades reconocidas', async ({ page }) => {
+  let release!: () => void;
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  await installApiMocks(page, {
+    radar: async () => { await gate; return radarResult({ items: [] }); },
+    skills: async () => { await gate; return skillResult({ totalJobs: 2, jobsWithRequirements: 2, jobsWithRecognizedSkills: 0, items: [] }); },
+  });
+  await page.goto('/');
+  await expect(radar(page)).toHaveAttribute('aria-busy', 'true');
+  await expect(radar(page).getByRole('status')).toHaveText('Cargando novedades');
+  await expect(skills(page)).toHaveAttribute('aria-busy', 'true');
+  await expect(skills(page).getByRole('status')).toHaveText('Analizando habilidades');
+  release();
+  await expect(radar(page).getByRole('status')).toHaveText('Sin novedades');
+  await expect(skills(page).getByText('No se han reconocido habilidades de la taxonomía en los requisitos.')).toBeVisible();
+  await expect(skills(page)).not.toHaveAttribute('aria-busy', 'true');
+});
