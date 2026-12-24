@@ -14,3 +14,7 @@ secrets/
 config.local.*
 profile.local.*
 /data/
+
+/vault/
+/vault.local/
+.obsidian/
