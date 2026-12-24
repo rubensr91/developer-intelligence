@@ -14,7 +14,7 @@ La plantilla de `templates/vault` es genérica. Se exige raíz absoluta existent
 Radar → relevancia laboral → brecha de habilidades → ejercicio opcional → informe Markdown → métricas. Cada paso debe poder funcionar de forma independiente.
 
 ## Fuentes del radar
-El radar usa solo fuentes oficiales del catálogo del servidor: releases de GitHub del proyecto y RSS oficiales de Python y Cloudflare. No se admiten URLs de cliente ni credenciales. `RADAR_SOURCES` permite seleccionar IDs del catálogo o `none`. La disponibilidad pública de estos contenidos no implica licencia de redistribución ni se infiere licencia alguna; la licencia de distribución del proyecto sigue pendiente de elección.
+El radar usa solo fuentes oficiales del catálogo del servidor: releases de GitHub del proyecto y RSS oficiales de Python y Cloudflare. No se admiten URLs de cliente ni credenciales. `RADAR_SOURCES` permite seleccionar IDs del catálogo o `none`. La disponibilidad pública de estos contenidos no implica licencia de redistribución ni se infiere licencia alguna; la [licencia MIT del código y documentación originales](../LICENSE) no se extiende a los datos o materiales de terceros.
 
 ## Ofertas (Lever Postings API)
 Primer adaptador de ofertas permitidas, basado en [Lever Postings API](https://github.com/lever/postings-api) y en la decisión de la issue #5: solo `GET` sin credenciales a los hosts oficiales `api.lever.co` (`global`) o `api.eu.lever.co` (`eu`) para sitios configurados explícitamente. Por defecto está desactivado: sin `JOBS_LEVER_SOURCES` (o con `none`) `/api/jobs` responde `not-configured` sin red externa ni consultas a PostgreSQL. No se admiten URLs arbitrarias de cliente, scraping HTML, credenciales ni `POST`/candidaturas.
