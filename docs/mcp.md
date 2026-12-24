@@ -34,7 +34,7 @@ La preparación lee solo stdin (límite real 256 KiB, UTF-8 estricto), proyecta 
 
 ## Conectar desde cualquier cliente MCP stdio
 
-Usar el ejecutable `node` (Node.js 24) y la **ruta absoluta real** a `apps/api/dist/mcp-cli.js` después del build. No envolver con pnpm/npm porque sus logs en stdout pueden corromper el protocolo. Ejemplo genérico de configuración de servidor local; sustituir rutas ficticias por las propias, instalar/revisar localmente y no subir estos archivos a Git:
+Usar el ejecutable `node` (Node.js en el rango del manifiesto raíz: 22.22.3+, 24.15.0+ o 26.x correspondientes) y la **ruta absoluta real** a `apps/api/dist/mcp-cli.js` después del build. No envolver con pnpm/npm porque sus logs en stdout pueden corromper el protocolo. Ejemplo genérico de configuración de servidor local; sustituir rutas ficticias por las propias, instalar/revisar localmente y no subir estos archivos a Git:
 
 ```json
 {

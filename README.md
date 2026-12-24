@@ -4,7 +4,7 @@ Plataforma modular de inteligencia profesional para desarrolladores. MVP: radar 
 
 ## Requisitos
 
-Node.js 24 y pnpm 10.28 (la versión se fija en `packageManager` y en `pnpm-lock.yaml`). PostgreSQL 17 es opcional en esta fase y se levanta con Compose.
+Node.js **22.22.3+ de la rama 22, 24.15.0+ de la rama 24 o 26.x**, según [compatibilidad oficial de Angular 22](https://angular.dev/reference/versions) y `engines.node` del manifiesto raíz. Se usa la instalación de Node existente si cumple uno de estos rangos; no se exige cambiar a una versión exacta ni se instala Node automáticamente. En caso de versión no soportada, usa una versión mantenida de la lista con el gestor de versiones que prefieras. pnpm 10.28.0 se fija en `packageManager`; el CI valida Node 22.22.3, 24.24.0 y 26.15.1 con la instalación frozen y las pruebas completas. PostgreSQL 17 es opcional y se levanta con Compose.
 
 ## Arranque
 
@@ -52,7 +52,7 @@ Con fuentes configuradas, la respuesta devuelve `items`, `status` (`ok`/`partial
 
 ### Dashboard Angular (#8)
 
-La web Angular 21 consume `GET /api/jobs` mediante `httpResource` (cancela la petición anterior al cambiar de filtros y expone estados de carga/error). El módulo `Job Intelligence` conserva el panel oscuro y el acento de enlace existentes, sin animaciones ornamentales, fuentes externas ni assets nuevos, y comparte el dashboard con health, AI Radar y Skill Gap Analyzer.
+La web Angular 22 consume `GET /api/jobs` mediante `httpResource` (cancela la petición anterior al cambiar de filtros y expone estados de carga/error). El módulo `Job Intelligence` conserva el panel oscuro y el acento de enlace existentes, sin animaciones ornamentales, fuentes externas ni assets nuevos, y comparte el dashboard con health, AI Radar y Skill Gap Analyzer.
 
 - Filtros nativos con submit `Aplicar filtros`: `Ubicación` (`Todas`, `España`, `Unión Europea`) y `Solo remoto`. Los valores enviados a la API son exactamente los validados por el servidor: `España` envía `country=ES`, `Unión Europea` envía `region=EU` y `Solo remoto` añade `workplaceType=remote`. Nunca se envían `country` y `region` juntos. Al aplicar se solicita de nuevo `/api/jobs`; el formulario parte sin filtros.
 - Estados visibles con región live (`role="status"`): `Cargando ofertas`, `Sin fuentes configuradas` (`not-configured`), `Sin resultados` (colección vacía), `Resultados parciales: algunas fuentes no respondieron` (con `Fuentes con error: ...` si hay fuentes fallidas y resultados si existen), `Ofertas no disponibles` (`unavailable`) y `No se pudieron cargar las ofertas` (error HTTP/red). `Reintentar` repite la última consulta con los filtros aplicados en los estados de error, no disponible y parcial; no aparece en `not-configured` ni en resultados correctos.

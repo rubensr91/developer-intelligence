@@ -11,7 +11,12 @@ concurrency:
 jobs:
   verify:
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        node: ['22.22.3', '24.24.0', '26.15.1']
     env:
+      EXPECTED_NODE: ${{ matrix.node }}
       NG_CLI_ANALYTICS: 'false'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -24,7 +29,7 @@ jobs:
           cache: false
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: '24'
+          node-version: ${{ matrix.node }}
           cache: pnpm
           cache-dependency-path: pnpm-lock.yaml
       - name: Verify runtime versions
@@ -32,7 +37,7 @@ jobs:
         run: |
           set -euo pipefail
           node --version
-          test "$(node -p 'process.versions.node.split(".")[0]')" = '24'
+          test "$(node -p 'process.versions.node')" = "$EXPECTED_NODE"
           expected="$(node -p 'require("./package.json").packageManager.replace(/^pnpm@/, "").split("+")[0]')"
           actual="$(pnpm --version)"
           printf 'pnpm: %s (expected %s)\n' "$actual" "$expected"
