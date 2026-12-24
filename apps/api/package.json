@@ -1,6 +1,7 @@
 {
   "name": "@di/api",
   "private": true,
+  "license": "MIT",
   "scripts": {
     "dev": "tsx src/main.ts",
     "build": "tsc",
