@@ -135,6 +135,35 @@ En `AI Radar/` escribe una nota fechada con hash SHA-256 del contenido; misma en
 
 Revisar el contenido y los ajustes de sincronización/compartición del vault antes de exportar datos reales. El destino debe ser un directorio local existente y confiable, sin cambios concurrentes de sus rutas por otros programas; el filesystem debe admitir enlaces duros (probado en Linux). El exportador no reemplaza ficheros, valida ruta y enlaces simbólicos, pero no es un aislamiento contra procesos locales maliciosos que puedan renombrar o montar directorios durante la escritura.
 
+### Informes programados diarios y semanales (#10)
+
+El scheduler es un proceso local de **una ejecución por tick**, activado por el operador mediante cron/systemd; el backend web no lo inicia. No instala tareas del sistema, no usa modelos de pago, perfiles, ofertas, PostgreSQL, Obsidian ni envía informes. Sin habilitarlo, no consulta nada ni escribe. Genera Markdown determinista de metadatos AI Radar y un registro local JSON por día; la semana se obtiene de las observaciones diarias existentes, no de una nueva petición. Los informes IA de #7 y la exportación #9 siguen siendo acciones manuales independientes, con presupuesto y consentimiento propio.
+
+Preparación local (ejemplo genérico en Linux; crea un directorio dedicado privado, no dentro de este checkout ni en un vault sincronizado):
+
+```bash
+mkdir -p -m 700 "$HOME/.local/state/developer-intelligence-reports"
+export REPORT_STATE_DIR="$(realpath "$HOME/.local/state/developer-intelligence-reports")"
+export REPORT_SCHEDULER_ENABLED=true
+export REPORT_RADAR_SOURCES=angular-releases  # solo IDs autorizados de catálogo
+export REPORT_DAILY_UTC=07:00
+export REPORT_WEEKLY_UTC=1@08:00    # 1 lunes … 7 domingo, siempre UTC
+export REPORT_RETRY_MINUTES=15
+export REPORT_MAX_ATTEMPTS=3        # total de intentos, incluido el primero (1–5)
+pnpm reports:tick                  # preview, sin red/archivos
+pnpm --silent --filter @di/api reports:tick --execute
+```
+
+Después de verificar autorización para consultar esas fuentes periódicamente, el operador puede guardar las variables anteriores (sin credenciales) en un archivo de entorno privado y configurar un wrapper local que haga `cd` al checkout, cargue ese archivo y ejecute `pnpm --silent --filter @di/api reports:tick --execute`. Ejemplo de entrada de cron que el operador instalaría, sustituyendo la ruta por la suya y asegurando PATH de Node/pnpm:
+
+```cron
+*/5 * * * * /ruta/local/de/report-tick.sh >> /ruta/local/de/reports.log 2>&1
+```
+
+No es necesario duplicar tareas cron para diario y semanal. El tick usa hora UTC, no la zona del daemon: genera la consulta diaria solo a partir de la hora elegida, como máximo un resultado final por fecha; si el equipo estuvo apagado, no fabrica las consultas de días anteriores. Publica el último intervalo semanal vencido de siete fechas UTC **anteriores** al día configurado, con cobertura explícita (válidas/parciales/no disponibles/sin observación). El primer tick puede publicar una semana con huecos; no ofrece cobertura histórica anterior a los registros locales. Los elementos son metadatos observados, no necesariamente publicados en el intervalo. Deduplica por URL canónica y muestra hasta 50 artículos en el semanal.
+
+Estado durable bajo `REPORT_STATE_DIR/di-scheduler-v1/`: `daily-AAAA-MM-DD.md` y su snapshot JSON, `weekly-before-AAAA-MM-DD.md`, y reservas de intentos `attempt-AAAA-MM-DD-N.json`. Si todas las fuentes fallan, se reintenta solo en un tick posterior al plazo de 5–1440 minutos; una respuesta parcial se conserva y no se reintenta automáticamente. Se reserva cada intento antes de consultar, por lo que un fallo de proceso no reinicia el presupuesto de reintentos; nunca hay reintentos de modelos. El último fallo genera `unavailable` explícito, sin datos inventados; si acaba el día antes del próximo intento, queda un día sin informe. Cada ejecución emite una línea JSON con fecha, periodo, estado, número de intentos y próxima fecha de reintento, contadores y estado del informe cuando proceda; código 1 ante fallo local o agotamiento nuevo, sin detalles privados. `busy` indica una instancia en curso. El proceso requiere un filesystem local privado con enlaces duros; las publicaciones son inmutables y se rechazan conflictos y symlinks. No compartir el estado entre hosts ni permitir mutadores locales hostiles; un proceso matado puede dejar `.lock`: primero detener cron/verificar que ningún proceso esté activo, luego retirar **solo** ese directorio vacío y reanudar. Las reservas existentes se conservan. Si cambia el catálogo, las semanas no mezclan snapshots de configuraciones distintas; usar otro directorio para iniciar historial independiente. Revisar periódicamente el espacio y rotar registros locales/cron; no hay borrado automático ni subida a Git.
+
 ### PostgreSQL con Compose (opcional)
 
 Estado: implementado y verificado contra un PostgreSQL efímero local.
