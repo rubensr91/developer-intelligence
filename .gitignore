@@ -5,3 +5,12 @@ dist/
 .env.*
 !.env.example
 coverage/
+
+*.pem
+*.key
+*.p12
+*.pfx
+secrets/
+config.local.*
+profile.local.*
+/data/
