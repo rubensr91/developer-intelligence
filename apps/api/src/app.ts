@@ -6,6 +6,8 @@ import { parseJobsQuery, JobsQueryError, type JobsFilters } from './jobs-filters
 import { JobsService, type JobsServiceOptions } from './jobs-service';
 import { SkillsService } from './skills-service';
 import { AppDatabasePool, resolveAppDatabasePool } from './db/app-pool';
+import { APP_GUARD } from '@nestjs/core';
+import { ApiSecurityGuard, securityConfig } from './security';
 
 @Controller('api')
 export class IntelligenceController {
@@ -54,10 +56,12 @@ export class AppModule {
   static register(
     options: RadarServiceOptions & JobsServiceOptions = {},
   ): DynamicModule {
+    const config = securityConfig(options.env ?? process.env);
     return {
       module: AppModule,
       controllers: [IntelligenceController],
       providers: [
+        { provide: APP_GUARD, useValue: new ApiSecurityGuard(config) },
         {
           provide: AppDatabasePool,
           useFactory: () => resolveAppDatabasePool(options),

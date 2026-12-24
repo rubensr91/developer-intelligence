@@ -68,3 +68,7 @@ Angular 21 como base conservadora sin verificar la última versión; actualizar 
 
 ## Producto reutilizable
 El MVP será autohospedable, con configuración local y perfil profesional genérico. Separar configuración pública de secretos de servidor. Permitir tecnologías, idiomas, regiones, fuentes y proveedores configurables; no depender de una cuenta concreta de GitHub, Obsidian ni de un proveedor LLM. No enviar secretos al navegador ni a modelos. Datos de perfil y resultados fuera del repositorio. Antes de ofrecer una instancia multiusuario compartida, implementar autenticación, autorización y aislamiento de datos. Licencia de distribución pendiente de elección del propietario.
+
+## Límite de acceso (#11)
+
+API de loopback y guard global sobre todos los controladores, modo local de confianza o single-user autenticado. Configuración de acceso validada al crear el módulo; no existe modo shared, ni selector de tenant, ni acceso a perfil desde el cliente. Un propietario por instalación con recursos y credenciales separados. Las solicitudes fuera del límite de origen/host/socket y las credenciales inválidas se rechazan antes de lanzar consultas a las fuentes o servicios. Las respuestas API no se cachean; no se loguean errores de configuración/driver privados. Una instancia pública/multiusuario requiere aislamiento real, TLS/proxy, control de salida y evaluación de despliegue. Véase [seguridad](security.md).

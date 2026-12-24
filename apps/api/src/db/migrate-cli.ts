@@ -1,4 +1,4 @@
-import { redactSecrets, requireDatabaseUrl, parsePoolMax } from './config';
+import { requireDatabaseUrl, parsePoolMax } from './config';
 import { createPool } from './pool';
 import { runMigrations } from './migrations';
 
@@ -14,8 +14,7 @@ async function main(): Promise<void> {
   }
 }
 
-void main().catch((error: unknown) => {
-  const message = error instanceof Error ? error.message : 'Migration failed';
-  console.error(redactSecrets(message));
+void main().catch(() => {
+  console.error('Migration failed; verify database configuration and connectivity.');
   process.exitCode = 1;
 });

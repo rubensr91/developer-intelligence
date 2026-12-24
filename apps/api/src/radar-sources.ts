@@ -85,7 +85,7 @@ export function parseRadarSourceSelection(
   const unique = new Set(requested);
   for (const id of unique) {
     if (!RADAR_SOURCE_CATALOG.some((definition) => definition.id === id)) {
-      throw new Error(`Unknown RADAR_SOURCES id: ${id}`);
+      throw new Error('Unknown RADAR_SOURCES id');
     }
   }
   return RADAR_SOURCE_CATALOG.filter((definition) => unique.has(definition.id));

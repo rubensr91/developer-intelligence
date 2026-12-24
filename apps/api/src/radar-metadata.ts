@@ -10,7 +10,9 @@ export function sanitizePlainText(value: unknown, maxLength: number): string {
   let cleaned = '';
   for (const character of value) {
     const code = character.codePointAt(0) ?? 0;
-    if (code === 9 || code === 10 || code === 13 || (code >= 32 && code !== 127)) {
+    if (code === 9 || code === 10 || code === 13 ||
+        (code >= 32 && !(code >= 127 && code <= 159) &&
+          !(code >= 0x202a && code <= 0x202e) && !(code >= 0x2066 && code <= 0x2069))) {
       cleaned += character;
     }
   }
@@ -48,5 +50,6 @@ export function sanitizePublicUrl(
   const hostname = parsed.hostname.toLowerCase();
   if (!allowedHosts.some((host) => host.toLowerCase() === hostname)) return null;
   parsed.hash = '';
+  parsed.search = '';
   return parsed.toString();
 }

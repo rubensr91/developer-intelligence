@@ -99,7 +99,7 @@ async function fulfillJson(route: Route, status: number, body: unknown): Promise
 
 export async function installApiMocks(
   page: Page,
-  options: { jobs?: JobsMock; radarItems?: RadarItemFixture[]; radar?: ApiResponseMock<RadarResponseFixture>; skills?: ApiResponseMock<SkillsResponseFixture> } = {},
+  options: { health?: ApiResponseMock<{ status: string }>; jobs?: JobsMock; radarItems?: RadarItemFixture[]; radar?: ApiResponseMock<RadarResponseFixture>; skills?: ApiResponseMock<SkillsResponseFixture> } = {},
 ): Promise<ApiMock> {
   const state: ApiMock = {
     jobsRequests: [],
@@ -139,7 +139,7 @@ export async function installApiMocks(
 
     if (url.pathname === '/api/health') {
       state.healthRequests.push(url);
-      await fulfillJson(route, 200, { status: 'ok' });
+      await respond(route, options.health ?? { status: 'ok' }, url, state.healthRequests.length);
       return;
     }
 

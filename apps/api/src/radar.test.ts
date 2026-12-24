@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {
   collectRadar,
   collectRadarDetailed,
+  dedupeRadarItems,
   normalizeReleases,
   RADAR_MAX_RESPONSE_BYTES,
   type RadarResponse,
@@ -245,37 +246,28 @@ test('rejects oversized responses by actual bytes read', async () => {
   assert.equal(result.sources[0].error, 'response_too_large');
 });
 
-test('deduplicates identical URLs across sources deterministically for the response', async () => {
-  const definition = (id: string, source: string, path: string): RadarSourceDefinition => ({
-    id,
-    kind: 'rss',
-    source,
-    feedUrl: `https://feeds.example/${path}.xml`,
-    feedHosts: ['feeds.example'],
-    publicationHosts: ['shared.example'],
-    maxItems: 5,
-  });
-  const alpha = definition('alpha', 'alpha', 'alpha');
-  const beta = definition('beta', 'beta', 'beta');
-  const sharedFeed = (title: string) =>
-    rssFeed([
-      {
-        title,
-        link: 'https://shared.example/post',
-        pubDate: 'Thu, 01 Jan 2026 00:00:00 GMT',
-        categories: ['Shared'],
-      },
-    ]);
-  const fetcher: typeof fetch = async (input) =>
-    new Response(sharedFeed(String(input).includes('alpha') ? 'Alpha post' : 'Beta post'), {
-      status: 200,
-    });
-  const collection = await collectRadarDetailed(fetcher, [beta, alpha]);
-  assert.equal(collection.status, 'ok');
-  assert.equal(collection.items.length, 1);
-  assert.equal(collection.items[0].source, 'alpha');
-  assert.equal(collection.sources.length, 2);
-  assert.equal(collection.sources.every((outcome) => outcome.items.length === 1), true);
+test('deduplicates identical URLs across sources deterministically for the response', () => {
+  const item = { title: 'Post', url: 'https://shared.example/post', publishedAt: '2026-01-01T00:00:00.000Z', categories: ['Shared'] };
+  const deduped = dedupeRadarItems([{ ...item, source: 'beta' }, { ...item, source: 'alpha' }]);
+  assert.equal(deduped.length, 1);
+  assert.equal(deduped[0].source, 'alpha');
+});
+
+test('non-catalogue definitions cannot make network calls even with attacker-controlled allowlists', async () => {
+  let calls = 0;
+  const fetcher: typeof fetch = async () => { calls++; return new Response('synthetic'); };
+  const official = sourceDefinition('python-blog');
+  for (const bad of [
+    { ...official, feedUrl: 'https://127.0.0.1/private', feedHosts: ['127.0.0.1'] },
+    { ...official, feedUrl: 'https://blog.python.org/private' },
+    { ...official, publicationHosts: ['evil.example'] },
+    { ...official, id: 'foreign' },
+  ]) {
+    const result = await collectRadarDetailed(fetcher, [bad]);
+    assert.equal(result.status, 'unavailable');
+    assert.equal(result.sources[0].error, 'invalid_source');
+  }
+  assert.equal(calls, 0);
 });
 
 test('filters fresh metadata by source, term, category and limit with validation', () => {
