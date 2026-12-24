@@ -10,7 +10,8 @@
     "test": "pnpm -r test",
     "build": "pnpm -r build",
     "smoke": "node .github/scripts/smoke.mjs",
-    "ai:radar": "pnpm --filter @di/api ai:radar"
+    "ai:radar": "pnpm --filter @di/api ai:radar",
+    "obsidian:export": "pnpm --filter @di/api obsidian:export"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.0",
