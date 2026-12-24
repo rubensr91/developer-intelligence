@@ -14,15 +14,29 @@ jobs:
     env:
       NG_CLI_ANALYTICS: 'false'
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
           persist-credentials: false
-      - uses: pnpm/action-setup@v4
-      - uses: actions/setup-node@v4
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          run_install: false
+          cache: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '24'
           cache: pnpm
+          cache-dependency-path: pnpm-lock.yaml
+      - name: Verify runtime versions
+        shell: bash
+        run: |
+          set -euo pipefail
+          node --version
+          test "$(node -p 'process.versions.node.split(".")[0]')" = '24'
+          expected="$(node -p 'require("./package.json").packageManager.replace(/^pnpm@/, "").split("+")[0]')"
+          actual="$(pnpm --version)"
+          printf 'pnpm: %s (expected %s)\n' "$actual" "$expected"
+          test "$actual" = "$expected"
       - name: Install pinned secret detector
         shell: bash
         run: |
