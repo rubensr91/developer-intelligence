@@ -1,6 +1,6 @@
 # Onboarding portable (MVP)
 
-Developer Intelligence no requiere un IDE concreto, ni OpenCode/myopencode, ni una cuenta en proveedor de IA, ni base de datos u Obsidian. La UI está construida en Angular, pero no presupone que el operador sea desarrollador Angular. El motor de inteligencia y sus preferencias se configuran por instalación sin modificar el código. Los adaptadores de métricas de IDE/agentes se diseñan separadamente (#13 y #14): contrato versionado de tareas, duración, modelo, tokens y coste conocido/desconocido; OpenCode será el primer adaptador opcional, no el contrato del núcleo. No implica compatibilidad ya implementada con otros IDEs.
+Developer Intelligence no requiere un IDE concreto, ni OpenCode/myopencode, ni una cuenta en proveedor de IA, ni base de datos u Obsidian. La UI está construida en Angular, pero no presupone que el operador sea desarrollador Angular. El motor de inteligencia y sus preferencias se configuran por instalación sin modificar el código. Los adaptadores de métricas de IDE/agentes se diseñan separadamente (#13 y #14): contrato versionado de tareas, duración, modelo, tokens y coste conocido/desconocido; OpenCode es el primer adaptador opcional, no el contrato del núcleo. No implica compatibilidad ya implementada con otros IDEs.
 
 ## Instalación inicial segura (Linux/macOS)
 
@@ -18,7 +18,7 @@ pnpm setup:check
 pnpm dev:api
 ```
 
-En otra terminal, `pnpm dev:web`; abrir `http://127.0.0.1:4200`. La plantilla no activa fuentes ni modelos y no preselecciona regiones: es seguro comprobar arranque y navegación sin red externa de aplicación. No copia ni sobrescribe archivos automáticamente; los comandos de copia son para instalación inicial, no repetir sobre una configuración ya editada. Node y pnpm según manifiestos/lockfile. Sin `SKILLS_PROFILE_PATH` no se calcula brecha personal; un perfil vacío es explícito. Para acceso autenticado seguir [seguridad](security.md). El sistema es monousuario; no compartir instancias ni recursos de perfil.
+En otra terminal, `pnpm dev:web`; abrir `http://127.0.0.1:4200`. La plantilla no activa fuentes ni modelos y no preselecciona regiones: es seguro comprobar arranque y navegación sin red externa de aplicación. No copia ni sobrescribe archivos automáticamente; los comandos de copia son para instalación inicial, no repetir sobre una configuración ya editada. Usa Node 22.22.3+ de la rama 22, 24.15.0+ de la rama 24 o 26.x (rango en `package.json`) y pnpm 10.28.0 (`packageManager`). No hace falta sustituir tu Node del sistema si ya está dentro del rango; comprueba `node -v` y `pnpm -v`. Fuera del rango, elige una versión compatible con tu gestor de versiones y vuelve a instalar congelado. Sin `SKILLS_PROFILE_PATH` no se calcula brecha personal; un perfil vacío es explícito. Para acceso autenticado seguir [seguridad](security.md). El sistema es monousuario; no compartir instancias ni recursos de perfil.
 
 ## Archivo de configuración no secreto, versión 1
 
