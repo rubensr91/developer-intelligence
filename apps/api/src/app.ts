@@ -8,6 +8,8 @@ import { SkillsService } from './skills-service';
 import { AppDatabasePool, resolveAppDatabasePool } from './db/app-pool';
 import { APP_GUARD } from '@nestjs/core';
 import { ApiSecurityGuard, securityConfig } from './security';
+import { loadDeploymentConfig, type PublicConfig } from './deployment-config';
+const PUBLIC_CONFIG = Symbol('public-config');
 
 @Controller('api')
 export class IntelligenceController {
@@ -15,8 +17,10 @@ export class IntelligenceController {
     @Inject(RadarService) private readonly radarService: RadarService,
     @Inject(JobsService) private readonly jobsService: JobsService,
     @Inject(SkillsService) private readonly skillsService: SkillsService,
+    @Inject(PUBLIC_CONFIG) private readonly publicConfig: PublicConfig,
   ) {}
   @Get('health') health() { return { status: 'ok' }; }
+  @Get('config') config() { return this.publicConfig; }
   @Get('radar') radar(@Query() query: Record<string, unknown>) {
     let filters: RadarFilters;
     try {
@@ -56,15 +60,18 @@ export class AppModule {
   static register(
     options: RadarServiceOptions & JobsServiceOptions = {},
   ): DynamicModule {
-    const config = securityConfig(options.env ?? process.env);
+    const deployment = loadDeploymentConfig(options.env ?? process.env);
+    const env = deployment.env;
+    const config = securityConfig(env);
     return {
       module: AppModule,
       controllers: [IntelligenceController],
       providers: [
         { provide: APP_GUARD, useValue: new ApiSecurityGuard(config) },
+        { provide: PUBLIC_CONFIG, useValue: deployment.public },
         {
           provide: AppDatabasePool,
-          useFactory: () => resolveAppDatabasePool(options),
+          useFactory: () => resolveAppDatabasePool({ ...options, env }),
         },
         {
           provide: RadarService,
@@ -72,6 +79,7 @@ export class AppModule {
           useFactory: (databasePool: AppDatabasePool) =>
             new RadarService({
               ...options,
+              env,
               pool: databasePool.pool,
               ownsPool: false,
             }),
@@ -82,6 +90,7 @@ export class AppModule {
           useFactory: (databasePool: AppDatabasePool) =>
             new JobsService({
               ...options,
+              env,
               pool: databasePool.pool,
               ownsPool: false,
             }),
@@ -89,7 +98,7 @@ export class AppModule {
         {
           provide: SkillsService,
           inject: [JobsService],
-          useFactory: (jobsService: JobsService) => new SkillsService(jobsService, options.env),
+          useFactory: (jobsService: JobsService) => new SkillsService(jobsService, env),
         },
       ],
     };

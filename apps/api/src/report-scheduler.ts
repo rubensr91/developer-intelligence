@@ -5,6 +5,7 @@ import { isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { collectRadar, dedupeRadarItems, type RadarItem, type RadarResponse } from './radar';
 import { normalizePublishedAt, sanitizePlainText, sanitizePublicUrl } from './radar-metadata';
 import { RADAR_SOURCE_CATALOG, type RadarSourceDefinition } from './radar-sources';
+import { loadDeploymentConfig } from './deployment-config';
 
 const DAY = 86_400_000;
 const LIMIT_BYTES = 256 * 1024;
@@ -224,7 +225,7 @@ async function weekly(dir: string, weekEnd: string, days: string[], config: Sche
 
 export async function runReportTick(args: string[], env: NodeJS.ProcessEnv = process.env, options: { now?: number; fetcher?: typeof fetch } = {}): Promise<TickResult> {
   if (args.length > 1 || (args[0] !== undefined && args[0] !== '--execute')) throw error();
-  const config = schedulerConfig(env);
+  const config = schedulerConfig(loadDeploymentConfig(env).env);
   if (!config) return { status: 'disabled' };
   if (!args.length) return { status: 'preview' };
   const now = options.now ?? Date.now();

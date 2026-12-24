@@ -1,6 +1,7 @@
-import { ChangeDetectionStrategy, Component, computed, signal } from '@angular/core';
+import { ChangeDetectionStrategy, Component, computed, input, signal } from '@angular/core';
 import { httpResource } from '@angular/common/http';
 import { isHttpsUrl, panelStyles } from './panel-ui';
+import { DEFAULT_REGIONS, regionLabel } from './deployment-preferences';
 
 type Evidence = { id: string; title: string; url: string; source: string };
 type SkillItem = { id: string; label: string; inProfile: boolean; jobCount: number; frequency: number; recommendation: 'review' | 'maintain'; evidence: Evidence[] };
@@ -19,7 +20,7 @@ const percentFormatter = new Intl.NumberFormat('es-ES', { style: 'percent', maxi
       <form (submit)="applyFilters($event)" (reset)="resetFilters()">
         <div class="field">
           <label for="skills-location">Ubicación</label>
-          <select id="skills-location" name="location"><option value="">Todas</option><option value="ES">España</option><option value="EU">Unión Europea</option></select>
+          <select id="skills-location" name="location"><option value="">Todas</option>@for (code of regions(); track code) { <option [value]="code">{{ regionLabel(code) }}</option> }</select>
         </div>
         <label class="check" for="skills-remote"><input id="skills-remote" name="remote" type="checkbox" /> Solo remoto</label>
         <div class="actions"><button type="submit">Aplicar filtros</button><button type="reset" class="secondary">Limpiar</button></div>
@@ -98,6 +99,8 @@ const percentFormatter = new Intl.NumberFormat('es-ES', { style: 'percent', maxi
   `],
 })
 export class SkillGap {
+  readonly regions = input<readonly string[]>(DEFAULT_REGIONS);
+  readonly regionLabel = regionLabel;
   readonly isHttpsUrl = isHttpsUrl;
   readonly view = signal<'all' | 'review' | 'maintain'>('all');
   private readonly applied = signal<Record<string, string>>({});
@@ -124,8 +127,11 @@ export class SkillGap {
     if (!(event.currentTarget instanceof HTMLFormElement)) return;
     const data = new FormData(event.currentTarget);
     const next: Record<string, string> = {};
-    if (data.get('location') === 'ES') next['country'] = 'ES';
-    if (data.get('location') === 'EU') next['region'] = 'EU';
+    const location = data.get('location');
+    if (typeof location === 'string' && this.regions().includes(location)) {
+      if (location === 'EU') next['region'] = 'EU';
+      else next['country'] = location;
+    }
     if (data.get('remote') !== null) next['workplaceType'] = 'remote';
     this.applied.set(next);
   }

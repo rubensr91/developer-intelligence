@@ -1,4 +1,5 @@
 import type { Page, Route } from '@playwright/test';
+import { defaultPublicConfig, type PublicConfig } from '../../src/deployment-preferences';
 
 export const CHECKED_AT = '2026-12-24T12:00:00.000Z';
 export const DEMO_SOURCE = 'lever:demo-site@eu';
@@ -55,6 +56,7 @@ export type JobsMock =
 export type ApiMock = {
   jobsRequests: URL[];
   healthRequests: URL[];
+  configRequests: URL[];
   radarRequests: URL[];
   skillsRequests: URL[];
   unexpectedApiRequests: URL[];
@@ -99,11 +101,12 @@ async function fulfillJson(route: Route, status: number, body: unknown): Promise
 
 export async function installApiMocks(
   page: Page,
-  options: { health?: ApiResponseMock<{ status: string }>; jobs?: JobsMock; radarItems?: RadarItemFixture[]; radar?: ApiResponseMock<RadarResponseFixture>; skills?: ApiResponseMock<SkillsResponseFixture> } = {},
+  options: { configuration?: ApiResponseMock<PublicConfig>; health?: ApiResponseMock<{ status: string }>; jobs?: JobsMock; radarItems?: RadarItemFixture[]; radar?: ApiResponseMock<RadarResponseFixture>; skills?: ApiResponseMock<SkillsResponseFixture> } = {},
 ): Promise<ApiMock> {
   const state: ApiMock = {
     jobsRequests: [],
     healthRequests: [],
+    configRequests: [],
     radarRequests: [],
     skillsRequests: [],
     unexpectedApiRequests: [],
@@ -140,6 +143,12 @@ export async function installApiMocks(
     if (url.pathname === '/api/health') {
       state.healthRequests.push(url);
       await respond(route, options.health ?? { status: 'ok' }, url, state.healthRequests.length);
+      return;
+    }
+
+    if (url.pathname === '/api/config') {
+      state.configRequests.push(url);
+      await respond(route, options.configuration ?? defaultPublicConfig(), url, state.configRequests.length);
       return;
     }
 

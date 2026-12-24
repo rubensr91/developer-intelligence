@@ -72,3 +72,7 @@ El MVP será autohospedable, con configuración local y perfil profesional gené
 ## Límite de acceso (#11)
 
 API de loopback y guard global sobre todos los controladores, modo local de confianza o single-user autenticado. Configuración de acceso validada al crear el módulo; no existe modo shared, ni selector de tenant, ni acceso a perfil desde el cliente. Un propietario por instalación con recursos y credenciales separados. Las solicitudes fuera del límite de origen/host/socket y las credenciales inválidas se rechazan antes de lanzar consultas a las fuentes o servicios. Las respuestas API no se cachean; no se loguean errores de configuración/driver privados. Una instancia pública/multiusuario requiere aislamiento real, TLS/proxy, control de salida y evaluación de despliegue. Véase [seguridad](security.md).
+
+## Configuración portable (#12)
+
+La configuración de instalación versión 1 en `DI_CONFIG_PATH` se valida una vez; el adaptador de entorno traduce solo campos permitidos (señales de preferencias y selección no secreta de fuentes/proveedor), con precedencia del entorno explícito. API, runner IA y scheduler comparten esta resolución. Guard #11 protege `/api/config` de solo lectura, con proyección mínima para UI, no perfil ni secretos. El sistema no tiene dependencia de IDE; los adaptadores de métricas #13 tienen contrato versionado independiente, y MCP #14 será una extensión opcional. Véase [guía de onboarding](onboarding.md).
