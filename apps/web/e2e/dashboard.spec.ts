@@ -25,6 +25,8 @@ test('navegación por teclado mediante enlaces profundos entre los tres módulos
   await installApiMocks(page, { radar: radarResult(), skills: skillResult() });
   await page.goto('/');
   const nav = page.getByRole('navigation', { name: 'Módulos del dashboard' });
+  // Wait for the authenticated configuration request before testing keyboard order.
+  await expect(nav).toBeVisible();
   await page.keyboard.press('Tab');
   await expect(nav.getByRole('link', { name: 'Job Intelligence' })).toBeFocused();
   await page.keyboard.press('Tab');
