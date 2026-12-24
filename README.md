@@ -118,6 +118,23 @@ Antes de la generación se llama al endpoint de conteo con el mismo contexto/esq
 
 Estados: `ok`, `not-configured`, `preview`, `no-evidence`, `budget-exceeded`, `provider-error`, `usage-unknown`, `invalid-output`, `refused`, `incomplete`. Salvo `ok`, no se emite informe ni referencias. Sin datos frescos o sin fuentes aprobadas no se llama al modelo. Las pruebas/evaluaciones de contrato usan datos y respuestas sintéticos: `pnpm --filter @di/api exec tsx --test src/ai.test.ts`; verifican casos válidos, referencias inventadas/duplicadas, restricciones, presupuesto, fallos y privacidad sin llamadas reales ni medición de calidad semántica. Activación real pendiente del operador; no guardar respuestas o claves en Git. Véase [integraciones](docs/integrations.md).
 
+### Exportación local a Obsidian (#9)
+
+Opcional e independiente del proveedor. Copia `templates/vault` a una ubicación privada fuera de este repositorio (o selecciona un vault existente). Abre ese directorio en Obsidian. Configura su **ruta absoluta real**, sin enlaces simbólicos:
+
+```bash
+export OBSIDIAN_VAULT_PATH="$(realpath "$HOME/Documents/Developer Intelligence")"
+pnpm obsidian:export     # preview, sin leer informes ni escribir
+# Informe JSON generado previamente por la CLI #7 (no se llama al modelo al exportar):
+pnpm obsidian:export --execute < "$HOME/.config/developer-intelligence/radar-report.json"
+```
+
+Para generar ese JSON, después de configurar y autorizar explícitamente el proveedor y el presupuesto según #7, usa `pnpm --silent --filter @di/api ai:radar --execute` y guarda su salida en un archivo privado fuera de Git (permisos 600, por ejemplo con `umask 077`). No uses el comando de generación solo para repetir una exportación. La exportación acepta únicamente un informe de radar IA con estado `ok` y referencias válidas, de hasta 64 KiB; no procesa resultados fallidos, perfiles, currículos u ofertas. Presenta resumen, prioridad y siguiente paso orientativos, fecha UTC, fuente enlazada, tokens y coste estimado. Si el radar fue parcial, se indica; los enlaces salen del catálogo permitido, sin parámetros de consulta ni fragmentos.
+
+En `AI Radar/` escribe una nota fechada con hash SHA-256 del contenido; misma entrada → misma nota sin reescritura. Una versión diferente genera otra nota; un conflicto con una nota existente se rechaza, incluso si lleva el marcador de exportación. Nunca actualiza `Index.md`. El comando devuelve `created`, `unchanged`, `preview` o `not-configured`, con ruta relativa cuando procede; errores genéricos con código de salida 1, sin rutas privadas ni datos del informe. No hay red, MCP, scheduler, persistencia de perfil ni sincronización Git/Obsidian desde la exportación.
+
+Revisar el contenido y los ajustes de sincronización/compartición del vault antes de exportar datos reales. El destino debe ser un directorio local existente y confiable, sin cambios concurrentes de sus rutas por otros programas; el filesystem debe admitir enlaces duros (probado en Linux). El exportador no reemplaza ficheros, valida ruta y enlaces simbólicos, pero no es un aislamiento contra procesos locales maliciosos que puedan renombrar o montar directorios durante la escritura.
+
 ### PostgreSQL con Compose (opcional)
 
 Estado: implementado y verificado contra un PostgreSQL efímero local.

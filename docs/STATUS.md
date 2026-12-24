@@ -85,8 +85,12 @@ Fuente de tareas: GitHub Issues. PR #1 fusionado en `develop` (e50f66a) y issue 
 - El paso `smoke` se ejecuta después en el mismo job, ya sin base de datos.
 - #3 fusionada en PR #17 (0f89f00); #4/#15 cerradas con PR #18 fusionado en `develop` (cdfe494) y CI 51584274876 en verde. CI de `develop` posfusión de AI Radar: run 51584454249 en verde. #5 cerrada con PR #21 fusionada en `develop` (e2f7a00): CI del PR 51587408690 y CI postmerge de `develop` 51587592359 en verde.
 
+## #9 Exportación a Obsidian
+- CLI opt-in `pnpm obsidian:export --execute` lee un informe IA validado (JSON desde stdin, 64 KiB), no consume modelos/fuentes ni red. `OBSIDIAN_VAULT_PATH` selecciona raíz existente y canónica; sin ruta no hay lectura ni escritura. Archivo Markdown local en `AI Radar/` con fecha UTC y hash SHA-256, referencias originales permitidas, avisos de parcialidad, tokens y coste estimado. Textos no confiables escapados, sin perfil ni ofertas, campos crudos, rutas privadas, parámetros de URL o secretos de configuración.
+- Publicación inmutable mediante enlace duro atómico de temporal 0600, sin reemplazo. Misma nota intacta: unchanged; conflicto/symlink: error. No se modifica índice ni se publica/sincroniza el vault. 53 pruebas API (7 nuevas, incluido CLI real), lint, secret scan, typecheck web y build en verde localmente; documentación de confianza/limitaciones del filesystem local. Estado: implementación en rama feature/obsidian-export, CI y fusión pendientes.
+
 ## Pendiente
-- Piloto autorizado separado en [#20](https://github.com/rubensr91/developer-intelligence/issues/20); #7 piloto real opcional tras configurar proveedor y presupuesto; #9 exportación segura; #10 scheduler; #11 seguridad; #12 onboarding; #13 adaptador OpenCode; #14 MCP.
+- Piloto autorizado separado en [#20](https://github.com/rubensr91/developer-intelligence/issues/20); #7 piloto real opcional tras configurar proveedor y presupuesto; #9 validar CI y fusionar exportación segura; #10 scheduler; #11 seguridad; #12 onboarding; #13 adaptador OpenCode; #14 MCP.
 - Licencia por elegir (tampoco se infiere de la disponibilidad de las fuentes). No desplegar públicamente sin controles de acceso.
 
 ## Decisiones
