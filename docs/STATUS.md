@@ -35,6 +35,11 @@ Fuente de tareas: GitHub Issues. PR #1 fusionado en `develop` (e50f66a) y issue 
 - Tests E2E: 13 previos de ofertas y 9 nuevos de dashboard (22 en total) con fixtures de las cuatro APIs, sin egress, navegación, teclado, filtros, estados, evidencias, 320 px y axe. Validación local: instalación frozen pnpm 10.28, escáner, lint, typecheck web y E2E TypeScript, build API/web, 38 pruebas API con `node --import tsx --test src/*.test.ts`. El navegador local carece de binario Chromium y la descarga de Playwright devuelve 403; la ejecución real en GitHub CI pasó las 22/22 pruebas E2E, incluyendo axe y 320 px. No se cambia backend ni configuración de fuentes. Piloto #20 y seguridad #11 siguen pendientes.
 - Estado final: PR #34 fusionada en `develop` (4faba12), issue #8 cerrada. CI de PR [51604824846](https://github.com/rubensr91/developer-intelligence/actions/runs/51604824846) y posfusión [51605144882](https://github.com/rubensr91/developer-intelligence/actions/runs/51605144882) verdes (38 pruebas API, 6 PostgreSQL, 22 E2E, lint, build y smoke).
 
+## #7 Integración de modelos IA — CLI opt-in
+- Adaptadores OpenAI Responses y Anthropic Messages con JSON estructurado, conteo previo, endpoints fijos y límites de cuerpo/timeout; sin SDK nuevo, errores redactados y sin reintentos. `pnpm ai:radar` no consulta red; `--execute` requiere configuración local completa, tarifas y fuentes aprobadas explícitas. Solo un informe por ejecución, sin endpoint público ni scheduler.
+- Máximo cinco evidencias de radar, sin URL en el prompt, perfil, CV, ofertas ni datos de producción; salida JSON validada y referencias locales. Preflight de tokens/coste estimado con margen y reconciliación de uso sin doble conteos; telemetría desconocida = `null`. El coste no es factura ni tope acumulado; no se cobra nada en pruebas. Evaluación de contrato sintética, calidad semántica/piloto real pendientes de aprobación del operador.
+- Validación local: instalación frozen pnpm 10.28, escaneo, lint, build API/web y 46/46 pruebas API (8 nuevas) con `node --import tsx --test src/*.test.ts`; CLI deshabilitado y preview desde el comando de usuario, sin llamadas reales. CI de rama pendiente.
+
 ## Implementado
 - Monorepo pnpm 10.28 con `pnpm-lock.yaml` real, Angular 21, NestJS, dashboard y health endpoint.
 - #2 configuración raíz y verificación reproducible: scripts `check:secrets`, `lint`, `test`, `build` y `smoke`; ESLint flat config con dependencias raíz; CI sin versión duplicada de pnpm (lee `packageManager`); Compose con cleanup garantizado y comprobación `SELECT 1`; smoke con puerto web efímero, datos sintéticos y sin red externa.
@@ -80,7 +85,7 @@ Fuente de tareas: GitHub Issues. PR #1 fusionado en `develop` (e50f66a) y issue 
 - #3 fusionada en PR #17 (0f89f00); #4/#15 cerradas con PR #18 fusionado en `develop` (cdfe494) y CI 51584274876 en verde. CI de `develop` posfusión de AI Radar: run 51584454249 en verde. #5 cerrada con PR #21 fusionada en `develop` (e2f7a00): CI del PR 51587408690 y CI postmerge de `develop` 51587592359 en verde.
 
 ## Pendiente
-- Piloto autorizado separado en [#20](https://github.com/rubensr91/developer-intelligence/issues/20); #7 proveedores IA y costes; #9 exportación segura; #10 scheduler; #11 seguridad; #12 onboarding; #13 adaptador OpenCode; #14 MCP.
+- Piloto autorizado separado en [#20](https://github.com/rubensr91/developer-intelligence/issues/20); #7 piloto real opcional tras configurar proveedor y presupuesto; #9 exportación segura; #10 scheduler; #11 seguridad; #12 onboarding; #13 adaptador OpenCode; #14 MCP.
 - Licencia por elegir (tampoco se infiere de la disponibilidad de las fuentes). No desplegar públicamente sin controles de acceso.
 
 ## Decisiones

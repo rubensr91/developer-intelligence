@@ -6,7 +6,8 @@
     "build": "tsc",
     "test": "tsx --test src/*.test.ts",
     "db:migrate": "tsx src/db/migrate-cli.ts",
-    "test:postgres": "tsx --test src/db/postgres.test.ts"
+    "test:postgres": "tsx --test src/db/postgres.test.ts",
+    "ai:radar": "node --import tsx src/ai-cli.ts"
   },
   "dependencies": {
     "@nestjs/common": "^11.0.0",

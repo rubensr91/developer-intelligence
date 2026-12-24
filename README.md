@@ -95,6 +95,29 @@ Con perfil y fuentes autorizadas, `/api/skills` admite los mismos filtros valida
 
 El endpoint responde `Cache-Control: no-store`; solo para la instalación local monousuario. El resultado permite inferir habilidades del perfil, por lo que **no debe exponerse públicamente** antes de #11 (autenticación y aislamiento). La presentación en el dashboard se incluye en #8, manteniendo el perfil en el servidor.
 
+### Integración IA opcional (#7)
+
+El radar puede generar un informe de relevancia tecnológica estructurado mediante OpenAI Responses o Anthropic Messages. Es **opt-in, local y de una sola ejecución**: no hay endpoint HTTP de generación, llamada automática desde el dashboard ni scheduler. Por defecto `AI_PROVIDER=none` y no se consulta ninguna fuente ni proveedor. `pnpm ai:radar` muestra estado/preview sin red; solo `pnpm ai:radar --execute` solicita datos a las fuentes autorizadas y al proveedor, con un máximo de una generación por ejecución y sin reintentos. Las claves de ChatGPT/OpenCode no se reutilizan automáticamente; se requiere una clave API del proveedor elegido, bajo sus condiciones y facturación. No activar accesos compartidos hasta #11.
+
+Configurar en el entorno local del servidor, siguiendo los ejemplos de `.env.example` (no subir secretos y no incluir claves en el comando o historial):
+
+- `AI_PROVIDER=openai` o `anthropic`, `AI_MODEL` con ID de modelo que soporte las salidas estructuradas y el conteo de tokens, `OPENAI_API_KEY` o `ANTHROPIC_API_KEY` correspondiente, desde un gestor de secretos o entorno del proceso. Sin modelo por defecto.
+- `AI_RADAR_SOURCES`: IDs explícitamente autorizados del catálogo, separados por comas. No se hereda el catálogo completo ni se admiten URLs. Confirmar autorización para procesar esos metadatos con el proveedor antes de ejecutar.
+- `AI_MAX_INPUT_TOKENS` (256–100000), `AI_MAX_OUTPUT_TOKENS` (128–8192), `AI_MAX_COST_USD` (positivo, hasta 10 USD por ejecución) y `AI_INPUT_USD_PER_MILLION` / `AI_OUTPUT_USD_PER_MILLION`: tarifas estándar positivas vigentes del modelo proporcionadas por el operador en USD por millón de tokens. No hay precios codificados ni inferidos. Usar presupuestos del proveedor como límite adicional para todas las ejecuciones.
+
+```bash
+# Sin red: desconfigurado o preview de modelo.
+pnpm ai:radar
+# Solo después de validar modelo, fuentes, permisos, tarifas y presupuesto:
+pnpm ai:radar --execute
+```
+
+La llamada usa únicamente título, ID efímero, fuente y categorías de hasta cinco noticias frescas autorizadas, nunca CV, perfil, ofertas, URLs, secretos o histórico. El prompt fijo trata contenido externo como datos, no instrucciones; el modelo no recibe herramientas ni puede ejecutar acciones. Las referencias de resultado se resuelven localmente a títulos y enlaces originales, no URLs inventadas. La salida requiere JSON estructurado con IDs válidos, no repetidos y valores acotados, y se valida otra vez en el dominio. La prioridad/siguiente paso son sugerencias orientativas, no hechos verificados.
+
+Antes de la generación se llama al endpoint de conteo con el mismo contexto/esquema; se reserva el conteo más margen (10% o 128 tokens, el mayor) y el máximo de salida. Se rechaza si supera tokens o coste configurados. Se devuelve `inputCount`, `reservedInputTokens`, `maxOutputTokens`, `estimatedMaxCostUsd`, `usage` y `estimatedCostUsd` cuando se conocen. Los costes son estimaciones al precio configurado, redondeadas hacia arriba a microdólares, no cargos de factura: los tokens de caché leídos se valoran al precio completo, los de razonamiento ya incluidos en la salida no se suman otra vez y una escritura de caché inesperada o falta de uso deja el coste en `null`. El margen y la reserva no garantizan la factura (tarifas, conteo, tier u otros cargos pueden diferir), y la comprobación posterior no puede deshacer una petición ya cobrada. El límite es por ejecución, no diario ni compartido; el conteo no se valora como generación. Nunca se reintenta automáticamente.
+
+Estados: `ok`, `not-configured`, `preview`, `no-evidence`, `budget-exceeded`, `provider-error`, `usage-unknown`, `invalid-output`, `refused`, `incomplete`. Salvo `ok`, no se emite informe ni referencias. Sin datos frescos o sin fuentes aprobadas no se llama al modelo. Las pruebas/evaluaciones de contrato usan datos y respuestas sintéticos: `pnpm --filter @di/api exec tsx --test src/ai.test.ts`; verifican casos válidos, referencias inventadas/duplicadas, restricciones, presupuesto, fallos y privacidad sin llamadas reales ni medición de calidad semántica. Activación real pendiente del operador; no guardar respuestas o claves en Git. Véase [integraciones](docs/integrations.md).
+
 ### PostgreSQL con Compose (opcional)
 
 Estado: implementado y verificado contra un PostgreSQL efímero local.
@@ -153,7 +176,7 @@ pnpm --filter @di/api test:postgres
 
 ## Estado y limitaciones
 
-El radar consulta releases públicas de GitHub y dos blogs oficiales por RSS (Python y Cloudflare); la fuente MCP usa el repositorio vigente `modelcontextprotocol/modelcontextprotocol` (issue #15 corregida). Las ofertas Lever están deshabilitadas por defecto y solo se activan para sitios autorizados con `JOBS_LEVER_SOURCES`; todavía no se llama a modelos. El análisis de habilidades tiene backend opcional con perfil local y taxonomía determinista, y está integrado en el dashboard #8. El escáner de secretos es una comprobación heurística por expresiones regulares sobre el árbol de trabajo: no inspecciona historial de Git, binarios ni archivos grandes, y solo informa archivo, línea y regla sin imprimir el valor detectado.
+El radar consulta releases públicas de GitHub y dos blogs oficiales por RSS (Python y Cloudflare); la fuente MCP usa el repositorio vigente `modelcontextprotocol/modelcontextprotocol` (issue #15 corregida). Las ofertas Lever están deshabilitadas por defecto y solo se activan para sitios autorizados con `JOBS_LEVER_SOURCES`; los modelos son opcionales y solo se invocan mediante CLI explícita con presupuesto. El análisis de habilidades tiene backend opcional con perfil local y taxonomía determinista, y está integrado en el dashboard #8. El escáner de secretos es una comprobación heurística por expresiones regulares sobre el árbol de trabajo: no inspecciona historial de Git, binarios ni archivos grandes, y solo informa archivo, línea y regla sin imprimir el valor detectado.
 
 Con PostgreSQL opcional, la API persiste el radar (artículos, categorías y estado por fuente) y, con `JOBS_LEVER_SOURCES` configurado, las ofertas Lever autorizadas (estado por fuente, país/modalidad/salario/requisitos publicados) mediante la migración `003_job_metadata`; `/api/skills` analiza la colección fresca de ofertas con un perfil local opcional y no persiste el perfil ni el resultado. La migración `002_radar_metadata` añade `categories` a `radar_articles` y `003_job_metadata` añade metadatos a `jobs` sin modificar `001_initial`; las filas antiguas se conservan y no se presentan como recientes. No se ha verificado una licencia de redistribución de los contenidos de las fuentes: la disponibilidad pública no implica permiso de licencia; los sitios Lever solo se habilitan si la instalación confirma que su uso está autorizado.
 

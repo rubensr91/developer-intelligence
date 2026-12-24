@@ -9,7 +9,8 @@
     "lint": "eslint --config .github/eslint.config.mjs \".github/**/*.mjs\" \"apps/**/*.ts\"",
     "test": "pnpm -r test",
     "build": "pnpm -r build",
-    "smoke": "node .github/scripts/smoke.mjs"
+    "smoke": "node .github/scripts/smoke.mjs",
+    "ai:radar": "pnpm --filter @di/api ai:radar"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.0",
