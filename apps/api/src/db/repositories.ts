@@ -1,5 +1,5 @@
 import type { Pool } from 'pg';
-import { sourceFeedUrl, type RadarCollection, type RadarItem, type RadarSourceOutcome, type RadarSourceState } from '../radar';
+import type { RadarCollection, RadarItem, RadarSourceOutcome, RadarSourceState } from '../radar';
 
 export type Queryable = {
   query: Pool['query'];
@@ -19,6 +19,7 @@ type RadarArticleRow = {
   url: string;
   published_at: Date | string;
   source: string;
+  categories: string[] | null;
 };
 
 type SkillRow = {
@@ -75,9 +76,9 @@ export class RadarRepository {
          updated_at = EXCLUDED.updated_at
        RETURNING id`,
       [
-        'github',
+        outcome.kind,
         outcome.source,
-        sourceFeedUrl(outcome.source),
+        outcome.feedUrl,
         outcome.ok ? 'ok' : 'failed',
         checkedAt,
         outcome.ok ? checkedAt : null,
@@ -94,24 +95,29 @@ export class RadarRepository {
     checkedAt: string,
   ): Promise<void> {
     await client.query(
-      `INSERT INTO radar_articles (source_id, title, url, published_at, first_seen_at, updated_at)
-       VALUES ($1, $2, $3, $4, $5, $5)
+      `INSERT INTO radar_articles (source_id, title, url, published_at, categories, first_seen_at, updated_at)
+       VALUES ($1, $2, $3, $4, $5, $6, $6)
        ON CONFLICT (source_id, url) DO UPDATE SET
          title = EXCLUDED.title,
          published_at = EXCLUDED.published_at,
+         categories = EXCLUDED.categories,
          updated_at = EXCLUDED.updated_at`,
-      [sourceId, item.title, item.url, item.publishedAt, checkedAt],
+      [sourceId, item.title, item.url, item.publishedAt, item.categories, checkedAt],
     );
   }
 
-  private async listSourceStates(client: Queryable, names: string[]): Promise<RadarSourceState[]> {
-    if (names.length === 0) return [];
+  private async listSourceStates(
+    client: Queryable,
+    outcomes: readonly RadarSourceOutcome[],
+  ): Promise<RadarSourceState[]> {
+    if (outcomes.length === 0) return [];
     const result = await client.query<SourceStateRow>(
-      `SELECT name, state, last_checked_at, last_success_at
-       FROM sources
-       WHERE kind = $1 AND name = ANY($2::text[])
-       ORDER BY name`,
-      ['github', names],
+      `SELECT s.name, s.state, s.last_checked_at, s.last_success_at
+       FROM sources s
+       JOIN unnest($1::text[], $2::text[]) AS wanted(kind, name)
+         ON s.kind = wanted.kind AND s.name = wanted.name
+       ORDER BY s.name`,
+      [outcomes.map((outcome) => outcome.kind), outcomes.map((outcome) => outcome.source)],
     );
     return result.rows.map((row) => ({
       source: row.name,
@@ -133,7 +139,7 @@ export class RadarRepository {
           await this.upsertRadarArticle(client, sourceId, item, collection.checkedAt);
         }
       }
-      const states = await this.listSourceStates(client, collection.sources.map((outcome) => outcome.source));
+      const states = await this.listSourceStates(client, collection.sources);
       await client.query('COMMIT');
       return states;
     } catch (error) {
@@ -151,7 +157,7 @@ export class RadarRepository {
   async listArticles(sourceName?: string): Promise<RadarItem[]> {
     const result = sourceName
       ? await this.pool.query<RadarArticleRow>(
-          `SELECT a.title, a.url, a.published_at, s.name AS source
+          `SELECT a.title, a.url, a.published_at, a.categories, s.name AS source
            FROM radar_articles a
            JOIN sources s ON s.id = a.source_id
            WHERE s.name = $1
@@ -159,7 +165,7 @@ export class RadarRepository {
           [sourceName],
         )
       : await this.pool.query<RadarArticleRow>(
-          `SELECT a.title, a.url, a.published_at, s.name AS source
+          `SELECT a.title, a.url, a.published_at, a.categories, s.name AS source
            FROM radar_articles a
            JOIN sources s ON s.id = a.source_id
            ORDER BY a.published_at DESC, a.url ASC`,
@@ -169,6 +175,7 @@ export class RadarRepository {
       url: row.url,
       publishedAt: toIso(row.published_at) ?? row.published_at.toString(),
       source: row.source,
+      categories: Array.isArray(row.categories) ? row.categories : [],
     }));
   }
 }

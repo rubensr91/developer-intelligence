@@ -6,7 +6,7 @@ import { requireDatabaseUrl } from './config';
 import { migrations, runMigrations } from './migrations';
 import { JobRepository, RadarRepository, SkillRepository } from './repositories';
 import { RadarService } from '../radar-service';
-import { sources } from '../radar';
+import { RADAR_SOURCE_CATALOG } from '../radar-sources';
 
 const rawTestUrl = (process.env.TEST_DATABASE_URL ?? '').trim();
 
@@ -19,6 +19,12 @@ if (!rawTestUrl) {
 
   type SourceReply = { status: number; body?: unknown } | 'throw';
 
+  function sourceById(id: string): string {
+    const definition = RADAR_SOURCE_CATALOG.find((candidate) => candidate.id === id);
+    if (!definition) throw new Error('Missing source definition: ' + id);
+    return definition.source;
+  }
+
   function release(source: string, tag: string, publishedAt: string) {
     return {
       draft: false,
@@ -30,14 +36,40 @@ if (!rawTestUrl) {
     };
   }
 
+  function rssFeed(
+    items: Array<{
+      title: string;
+      link: string;
+      pubDate: string;
+      categories?: string[];
+    }>,
+  ): string {
+    const entries = items
+      .map((item) => {
+        const categories = (item.categories ?? [])
+          .map((category) => `<category>${category}</category>`)
+          .join('');
+        return `<item><title>${item.title}</title><link>${item.link}</link><pubDate>${item.pubDate}</pubDate>${categories}<description><![CDATA[<p>hidden</p>]]></description><author>hidden</author></item>`;
+      })
+      .join('');
+    return `<?xml version="1.0"?><rss version="2.0"><channel><title>Synthetic</title>${entries}</channel></rss>`;
+  }
+
   function fakeFetcher(replies: Record<string, SourceReply>): typeof fetch {
     return async (input: Parameters<typeof fetch>[0]) => {
       const url = String(input);
-      const source = sources.find((candidate) => url.startsWith(`https://api.github.com/repos/${candidate}/releases`));
-      const reply = source ? replies[source] : undefined;
+      const definition = RADAR_SOURCE_CATALOG.find((candidate) => candidate.feedUrl === url);
+      if (!definition) return new Response('unexpected source', { status: 500 });
+      const reply = replies[definition.source] ?? replies[definition.id];
       if (!reply) return new Response('unexpected source', { status: 500 });
       if (reply === 'throw') throw new Error('network disabled');
       if (reply.status !== 200) return new Response('error', { status: reply.status });
+      if (definition.kind === 'rss') {
+        return new Response(String(reply.body ?? ''), {
+          status: 200,
+          headers: { 'content-type': 'application/rss+xml' },
+        });
+      }
       return new Response(JSON.stringify(reply.body ?? []), {
         status: 200,
         headers: { 'content-type': 'application/json' },
@@ -99,10 +131,11 @@ if (!rawTestUrl) {
       assert.equal(afterRollback.rows[0].probe, null);
       assert.equal(afterRollback.rows[0].applied, null);
 
+      const expectedVersions = migrations.map((migration) => migration.version);
       const concurrent = await Promise.all([runMigrations(pool), runMigrations(pool), runMigrations(pool)]);
       assert.deepEqual(
         concurrent.flatMap((result) => result.applied),
-        [migrations[0].version],
+        expectedVersions,
       );
 
       const repeated = await runMigrations(pool);
@@ -112,7 +145,7 @@ if (!rawTestUrl) {
       );
       assert.deepEqual(
         versions.rows.map((row) => row.version),
-        [migrations[0].version],
+        expectedVersions,
       );
       const tables = await pool.query<{ tablename: string }>(
         'SELECT tablename FROM pg_tables WHERE schemaname = current_schema() ORDER BY tablename',
@@ -121,6 +154,40 @@ if (!rawTestUrl) {
         tables.rows.map((row) => row.tablename),
         ['job_skills', 'jobs', 'radar_articles', 'schema_migrations', 'skills', 'sources'],
       );
+      const columns = await pool.query<{ column_name: string }>(
+        `SELECT column_name FROM information_schema.columns
+         WHERE table_schema = current_schema() AND table_name = 'radar_articles'
+         ORDER BY column_name`,
+      );
+      assert.ok(columns.rows.some((row) => row.column_name === 'categories'));
+    });
+  });
+
+  test('migration 002 retains legacy rows and adds empty categories metadata', async () => {
+    await withTempSchema(async ({ makePool }) => {
+      const pool = makePool();
+      await runMigrations(pool, [migrations[0]]);
+      const legacySource = await pool.query<{ id: string }>(
+        `INSERT INTO sources (kind, name, url, state)
+         VALUES ('github', 'legacy/source', 'https://api.github.com/repos/legacy/source/releases?per_page=5', 'ok')
+         RETURNING id`,
+      );
+      await pool.query(
+        `INSERT INTO radar_articles (source_id, title, url, published_at)
+         VALUES ($1, 'Legacy release', 'https://github.com/legacy/source/releases/tag/v1', '2025-01-01T00:00:00Z')`,
+        [legacySource.rows[0].id],
+      );
+      const migrated = await runMigrations(pool);
+      assert.deepEqual(migrated.applied, ['002_radar_metadata']);
+      const rows = await pool.query<{ categories: string[] }>(
+        'SELECT categories FROM radar_articles WHERE url = $1',
+        ['https://github.com/legacy/source/releases/tag/v1'],
+      );
+      assert.deepEqual(rows.rows[0].categories, []);
+      const count = await pool.query<{ count: number }>(
+        'SELECT count(*)::int AS count FROM radar_articles',
+      );
+      assert.equal(count.rows[0].count, 1);
     });
   });
 
@@ -128,10 +195,11 @@ if (!rawTestUrl) {
     await withTempSchema(async ({ makePool }) => {
       const pool1 = makePool();
       await runMigrations(pool1);
-      const angular = sources[0];
-      const typescript = sources[1];
-      const mcp = sources[2];
-      const openai = sources[3];
+      const angular = sourceById('angular-releases');
+      const typescript = sourceById('typescript-releases');
+      const mcp = sourceById('mcp-releases');
+      const openai = sourceById('openai-releases');
+      const env = { RADAR_SOURCES: 'angular-releases,typescript-releases,mcp-releases,openai-releases' };
 
       const initialReleases = [
         release(angular, 'v1', '2026-01-01T00:00:00Z'),
@@ -142,6 +210,7 @@ if (!rawTestUrl) {
       ];
       const service1 = new RadarService({
         pool: pool1,
+        env,
         fetcher: fakeFetcher({
           [angular]: { status: 200, body: initialReleases },
           [typescript]: { status: 200, body: [release(typescript, 'ts1', '2026-02-01T00:00:00Z')] },
@@ -165,6 +234,7 @@ if (!rawTestUrl) {
       const pool2 = makePool();
       const service2 = new RadarService({
         pool: pool2,
+        env,
         fetcher: fakeFetcher({
           [angular]: {
             status: 200,
@@ -213,6 +283,7 @@ if (!rawTestUrl) {
 
       const allFailed = new RadarService({
         pool: pool3,
+        env,
         fetcher: fakeFetcher({
           [angular]: { status: 503 },
           [typescript]: { status: 503 },
@@ -227,6 +298,110 @@ if (!rawTestUrl) {
       assert.equal(third.storage, 'postgres');
       assert.deepEqual(third.items, []);
       assert.equal((await repository.listArticles()).length, 5);
+    });
+  });
+
+  test('radar persists RSS sources and categories while retaining legacy rows', async () => {
+    await withTempSchema(async ({ makePool }) => {
+      const pool = makePool();
+      await runMigrations(pool);
+      const legacySource = await pool.query<{ id: string }>(
+        `INSERT INTO sources (kind, name, url, state)
+         VALUES ('github', 'modelcontextprotocol/specification',
+           'https://api.github.com/repos/modelcontextprotocol/specification/releases?per_page=5', 'ok')
+         RETURNING id`,
+      );
+      await pool.query(
+        `INSERT INTO radar_articles (source_id, title, url, published_at)
+         VALUES ($1, 'Legacy release',
+           'https://github.com/modelcontextprotocol/specification/releases/tag/v1',
+           '2025-01-01T00:00:00Z')`,
+        [legacySource.rows[0].id],
+      );
+      const python = sourceById('python-blog');
+      const cloudflare = sourceById('cloudflare-blog');
+      const service = new RadarService({
+        pool,
+        env: { RADAR_SOURCES: 'python-blog,cloudflare-blog' },
+        fetcher: fakeFetcher({
+          [python]: {
+            status: 200,
+            body: rssFeed([
+              {
+                title: 'Python release',
+                link: 'https://blog.python.org/release',
+                pubDate: 'Thu, 01 Jan 2026 00:00:00 GMT',
+                categories: ['releases', 'docs'],
+              },
+              {
+                title: 'Python previous',
+                link: 'https://blog.python.org/previous',
+                pubDate: 'Mon, 01 Dec 2025 00:00:00 GMT',
+              },
+            ]),
+          },
+          [cloudflare]: {
+            status: 200,
+            body: rssFeed([
+              {
+                title: 'Cloudflare AI',
+                link: 'https://blog.cloudflare.com/ai',
+                pubDate: 'Fri, 02 Jan 2026 00:00:00 GMT',
+                categories: ['AI'],
+              },
+            ]),
+          },
+        }),
+      });
+      const result = await service.getRadar();
+      if (!('persisted' in result)) throw new Error('Expected stored radar response');
+      assert.equal(result.status, 'ok');
+      assert.equal(result.persisted, true);
+      assert.equal(result.storage, 'postgres');
+      assert.equal(result.items.length, 3);
+      assert.equal(result.items.some((item) => item.url.includes('specification')), false);
+      assert.equal(result.sources.length, 2);
+      assert.ok(
+        result.items.some(
+          (item) => item.source === python && item.categories.includes('docs'),
+        ),
+      );
+
+      const storedSources = await pool.query<{ kind: string; name: string; url: string }>(
+        'SELECT kind, name, url FROM sources ORDER BY kind, name',
+      );
+      assert.ok(
+        storedSources.rows.some(
+          (source) =>
+            source.kind === 'rss' &&
+            source.name === python &&
+            source.url === 'https://blog.python.org/rss.xml',
+        ),
+      );
+      assert.ok(
+        storedSources.rows.some(
+          (source) =>
+            source.kind === 'github' && source.name === 'modelcontextprotocol/specification',
+        ),
+      );
+      const storedCategories = await pool.query<{ categories: string[] }>(
+        `SELECT a.categories FROM radar_articles a
+         JOIN sources s ON s.id = a.source_id
+         WHERE s.name = $1 AND a.url = $2`,
+        [python, 'https://blog.python.org/release'],
+      );
+      assert.deepEqual(storedCategories.rows[0].categories, ['releases', 'docs']);
+      const legacyCount = await pool.query<{ count: number }>(
+        'SELECT count(*)::int AS count FROM radar_articles WHERE url = $1',
+        ['https://github.com/modelcontextprotocol/specification/releases/tag/v1'],
+      );
+      assert.equal(legacyCount.rows[0].count, 1);
+
+      const filtered = await service.getRadar({ source: cloudflare });
+      assert.equal(filtered.items.length, 1);
+      assert.equal(filtered.items[0].source, cloudflare);
+      assert.equal(filtered.items.some((item) => item.url.includes('specification')), false);
+      await service.close();
     });
   });
 
