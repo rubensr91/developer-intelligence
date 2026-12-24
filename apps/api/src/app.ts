@@ -1,9 +1,10 @@
 import 'reflect-metadata';
-import { BadRequestException, Controller, DynamicModule, Get, Inject, Module, Query } from '@nestjs/common';
+import { BadRequestException, Controller, DynamicModule, Get, Header, Inject, Module, Query } from '@nestjs/common';
 import { parseRadarQuery, RadarQueryError, type RadarFilters } from './radar-filters';
 import { RadarService, type RadarServiceOptions } from './radar-service';
 import { parseJobsQuery, JobsQueryError, type JobsFilters } from './jobs-filters';
 import { JobsService, type JobsServiceOptions } from './jobs-service';
+import { SkillsService } from './skills-service';
 import { AppDatabasePool, resolveAppDatabasePool } from './db/app-pool';
 
 @Controller('api')
@@ -11,6 +12,7 @@ export class IntelligenceController {
   constructor(
     @Inject(RadarService) private readonly radarService: RadarService,
     @Inject(JobsService) private readonly jobsService: JobsService,
+    @Inject(SkillsService) private readonly skillsService: SkillsService,
   ) {}
   @Get('health') health() { return { status: 'ok' }; }
   @Get('radar') radar(@Query() query: Record<string, unknown>) {
@@ -33,7 +35,18 @@ export class IntelligenceController {
     }
     return this.jobsService.getJobs(filters);
   }
-  @Get('skills') skills() { return { items: [], status: 'not-configured' }; }
+  @Get('skills')
+  @Header('Cache-Control', 'no-store')
+  skills(@Query() query: Record<string, unknown>) {
+    let filters: JobsFilters;
+    try {
+      filters = parseJobsQuery(query, this.jobsService.sourceDefinitions);
+    } catch (error) {
+      if (error instanceof JobsQueryError) throw new BadRequestException(error.message);
+      throw error;
+    }
+    return this.skillsService.getSkills(filters);
+  }
 }
 
 @Module({})
@@ -68,6 +81,11 @@ export class AppModule {
               pool: databasePool.pool,
               ownsPool: false,
             }),
+        },
+        {
+          provide: SkillsService,
+          inject: [JobsService],
+          useFactory: (jobsService: JobsService) => new SkillsService(jobsService, options.env),
         },
       ],
     };
