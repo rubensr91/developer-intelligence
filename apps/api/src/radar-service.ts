@@ -8,6 +8,8 @@ import {
   type RadarApiResponse,
   type RadarStatus,
 } from './radar';
+import { applyRadarFilters, hasRadarFilters, type RadarFilters } from './radar-filters';
+import { parseRadarSourceSelection, type RadarSourceDefinition } from './radar-sources';
 
 export type RadarServiceOptions = {
   env?: NodeJS.ProcessEnv;
@@ -19,22 +21,30 @@ export class RadarService {
   private readonly fetcher: typeof fetch;
   private readonly pool: Pool | null;
   private readonly repository: RadarRepository | null;
+  private readonly definitions: readonly RadarSourceDefinition[];
   private cache: { expires: number; value: RadarApiResponse } | undefined;
   private pending: Promise<RadarApiResponse> | undefined;
   private closed = false;
 
   constructor(options: RadarServiceOptions = {}) {
     this.fetcher = options.fetcher ?? fetch;
+    const env = options.env ?? process.env;
+    this.definitions = parseRadarSourceSelection(env.RADAR_SOURCES);
     if (Object.prototype.hasOwnProperty.call(options, 'pool')) {
       this.pool = options.pool ?? null;
     } else {
-      const config = getDatabaseConfig(options.env ?? process.env);
+      const config = getDatabaseConfig(env);
       this.pool = config ? createPool(config.url, config.poolMax) : null;
     }
     this.repository = this.pool ? new RadarRepository(this.pool) : null;
   }
 
-  async getRadar(): Promise<RadarApiResponse> {
+  async getRadar(filters: RadarFilters = {}): Promise<RadarApiResponse> {
+    const base = await this.getBaseRadar();
+    return hasRadarFilters(filters) ? applyRadarFilters(base, filters) : base;
+  }
+
+  private async getBaseRadar(): Promise<RadarApiResponse> {
     if (this.cache && this.cache.expires > Date.now()) return this.cache.value;
     if (!this.pending) {
       this.pending = this.load()
@@ -57,9 +67,9 @@ export class RadarService {
   }
 
   private async load(): Promise<RadarApiResponse> {
-    if (!this.repository) return collectRadar(this.fetcher);
+    if (!this.repository) return collectRadar(this.fetcher, this.definitions);
 
-    const detailed = await collectRadarDetailed(this.fetcher);
+    const detailed = await collectRadarDetailed(this.fetcher, this.definitions);
     const sourceStatus = Object.fromEntries(
       detailed.sources.map((source) => [source.source, source.ok ? 'ok' : 'failed']),
     ) as Record<string, 'ok' | 'failed'>;

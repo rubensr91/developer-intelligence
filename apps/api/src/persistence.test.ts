@@ -5,6 +5,8 @@ import { getDatabaseConfig, parsePoolMax, redactSecrets, requireDatabaseUrl } fr
 import { migrations } from './db/migrations';
 import { normalizeSkillName } from './db/repositories';
 import { RadarService } from './radar-service';
+import { parseRadarQuery } from './radar-filters';
+import { RADAR_SOURCE_CATALOG } from './radar-sources';
 
 const emptyFetcher: typeof fetch = async () => new Response('[]', { status: 200 });
 
@@ -35,16 +37,73 @@ test('migration list is versioned and unique', () => {
   const versions = migrations.map((migration) => migration.version);
   assert.ok(versions.length > 0);
   assert.equal(new Set(versions).size, versions.length);
-  assert.ok(versions.includes('001_initial'));
+  assert.deepEqual(versions, ['001_initial', '002_radar_metadata']);
+  const initial = migrations.find((migration) => migration.version === '001_initial');
+  const metadata = migrations.find((migration) => migration.version === '002_radar_metadata');
+  assert.ok(initial && metadata);
+  assert.equal(initial.sql.includes('categories'), false);
+  assert.equal(metadata.sql.includes('categories'), true);
   assert.equal(normalizeSkillName('  Angular  '), 'angular');
 });
 
 test('radar without database keeps the original response shape', async () => {
-  const service = new RadarService({ env: {}, fetcher: emptyFetcher });
+  const service = new RadarService({
+    env: { RADAR_SOURCES: 'angular-releases' },
+    fetcher: emptyFetcher,
+  });
   const result = await service.getRadar();
   assert.deepEqual(Object.keys(result).sort(), ['checkedAt', 'failedSources', 'items', 'status']);
   assert.equal(result.status, 'ok');
   assert.deepEqual(result.items, []);
+});
+
+test('radar query filters are derived from base results without caching per query', async () => {
+  const python = RADAR_SOURCE_CATALOG.find((definition) => definition.id === 'python-blog');
+  const angular = RADAR_SOURCE_CATALOG.find((definition) => definition.id === 'angular-releases');
+  assert.ok(python && angular);
+  let fetches = 0;
+  const fetcher: typeof fetch = async (input) => {
+    fetches += 1;
+    const url = String(input);
+    if (url === angular.feedUrl) {
+      return new Response(
+        JSON.stringify([
+          {
+            draft: false,
+            prerelease: false,
+            html_url: 'https://github.com/angular/angular/releases/tag/v1',
+            published_at: '2026-01-01T00:00:00Z',
+            tag_name: 'v1',
+            name: 'Angular v1',
+          },
+        ]),
+        { status: 200 },
+      );
+    }
+    if (url === python.feedUrl) {
+      return new Response(
+        '<?xml version="1.0"?><rss version="2.0"><channel><title>Synthetic</title><item><title>Python post</title><link>https://blog.python.org/post</link><pubDate>Thu, 01 Jan 2026 00:00:00 GMT</pubDate><category>Releases</category></item></channel></rss>',
+        { status: 200 },
+      );
+    }
+    return new Response('unexpected', { status: 404 });
+  };
+  const service = new RadarService({
+    env: { RADAR_SOURCES: 'angular-releases,python-blog' },
+    pool: null,
+    fetcher,
+  });
+  const filtered = await service.getRadar(parseRadarQuery({ source: 'python-blog' }));
+  assert.equal(filtered.status, 'ok');
+  assert.equal(filtered.items.length, 1);
+  assert.equal(filtered.items[0].source, 'blog.python.org');
+  const unfiltered = await service.getRadar();
+  assert.equal(unfiltered.items.length, 2);
+  assert.equal(fetches, 2);
+  const limited = await service.getRadar(parseRadarQuery({ limit: '1' }));
+  assert.equal(limited.items.length, 1);
+  assert.equal(fetches, 2);
+  await service.close();
 });
 
 test('radar reports storage failure instead of faking success', async () => {
@@ -54,7 +113,11 @@ test('radar reports storage failure instead of faking success', async () => {
     },
     end: async () => undefined,
   } as unknown as Pool;
-  const service = new RadarService({ pool: failingPool, fetcher: emptyFetcher });
+  const service = new RadarService({
+    env: { RADAR_SOURCES: 'angular-releases' },
+    pool: failingPool,
+    fetcher: emptyFetcher,
+  });
   const result = await service.getRadar();
   assert.equal(result.status, 'unavailable');
   assert.deepEqual(result.items, []);

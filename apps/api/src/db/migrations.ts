@@ -73,6 +73,13 @@ CREATE TABLE job_skills (
 CREATE INDEX job_skills_skill_id_idx ON job_skills (skill_id);
 `,
   },
+  {
+    version: '002_radar_metadata',
+    sql: `
+ALTER TABLE radar_articles
+  ADD COLUMN categories text[] NOT NULL DEFAULT '{}';
+`,
+  },
 ];
 
 export const MIGRATIONS = migrations;
