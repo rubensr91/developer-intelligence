@@ -244,4 +244,6 @@ Proyecto diseñado para cualquier desarrollador. Cada instalación tendrá su pr
 
 ## Integraciones IDE opcionales
 
+El contrato común de métricas por tarea (#13) es independiente del IDE. El adaptador de myopencode importa su almacén v1 local de solo lectura (tokens, costes, modelo, duración y resultado observados, sin mezclar streams ni inventar valores). Tras compilar, `node apps/api/dist/metrics-cli.js` muestra la sintaxis sin leer archivos. [Guía de importación](docs/metrics-import.md). Otros adaptadores pueden implementarse sin modificar el núcleo.
+
 El servidor MCP de consulta local (#14) funciona por stdio, con directorios de informes y planes concedidos explícitamente por el operador. No inicia ningún proceso al arrancar la API y no permite modificar archivos, ejecutar tareas ni hacer merges. [Guía MCP](docs/mcp.md).
