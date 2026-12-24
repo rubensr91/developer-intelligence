@@ -38,7 +38,8 @@ Fuente de tareas: GitHub Issues. PR #1 fusionado en `develop` (e50f66a) y issue 
 ## #7 Integración de modelos IA — CLI opt-in
 - Adaptadores OpenAI Responses y Anthropic Messages con JSON estructurado, conteo previo, endpoints fijos y límites de cuerpo/timeout; sin SDK nuevo, errores redactados y sin reintentos. `pnpm ai:radar` no consulta red; `--execute` requiere configuración local completa, tarifas y fuentes aprobadas explícitas. Solo un informe por ejecución, sin endpoint público ni scheduler.
 - Máximo cinco evidencias de radar, sin URL en el prompt, perfil, CV, ofertas ni datos de producción; salida JSON validada y referencias locales. Preflight de tokens/coste estimado con margen y reconciliación de uso sin doble conteos; telemetría desconocida = `null`. El coste no es factura ni tope acumulado; no se cobra nada en pruebas. Evaluación de contrato sintética, calidad semántica/piloto real pendientes de aprobación del operador.
-- Validación local: instalación frozen pnpm 10.28, escaneo, lint, build API/web y 46/46 pruebas API (8 nuevas) con `node --import tsx --test src/*.test.ts`; CLI deshabilitado y preview desde el comando de usuario, sin llamadas reales. CI de rama pendiente.
+- Validación local: instalación frozen pnpm 10.28, escaneo, lint, build API/web y 46/46 pruebas API (8 nuevas) con `node --import tsx --test src/*.test.ts`; CLI deshabilitado y preview desde el comando de usuario, sin llamadas reales.
+- Estado final: PR #36 fusionada en `develop` (f2c9405), issue #7 cerrada. CI de PR [51609481785](https://github.com/rubensr91/developer-intelligence/actions/runs/51609481785) y posfusión [51609825622](https://github.com/rubensr91/developer-intelligence/actions/runs/51609825622) verdes (46 API, 6 PostgreSQL, 22 E2E, lint, build y smoke). Sin llamadas reales ni costes.
 
 ## Implementado
 - Monorepo pnpm 10.28 con `pnpm-lock.yaml` real, Angular 21, NestJS, dashboard y health endpoint.
