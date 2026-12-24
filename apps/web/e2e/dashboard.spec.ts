@@ -240,6 +240,7 @@ test('configuración portable backend adapta regiones de ambos paneles, fuentes 
   const source = radar(page).getByRole('combobox', { name: 'Fuente' });
   await expect(source.locator('option[value="python-blog"]')).toHaveCount(1);
   await expect(source.locator('option[value="angular-releases"]')).toHaveCount(0);
+  await expect(radar(page).getByRole('combobox', { name: 'Buscar novedades' })).toHaveAttribute('list', 'radar-technologies');
   await expect(page.locator('#radar-technologies option[value="Go"]')).toHaveCount(1);
   expect(mock.configRequests).toHaveLength(1);
   expect(mock.externalRequests).toEqual([]);
