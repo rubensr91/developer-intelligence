@@ -1,6 +1,7 @@
 {
   "name": "@di/web",
   "private": true,
+  "license": "MIT",
   "scripts": {
     "start": "ng serve --host 127.0.0.1 --proxy-config proxy.json",
     "build": "ng build",
