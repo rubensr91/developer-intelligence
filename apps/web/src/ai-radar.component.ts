@@ -1,6 +1,7 @@
-import { ChangeDetectionStrategy, Component, computed, signal } from '@angular/core';
+import { ChangeDetectionStrategy, Component, computed, input, signal } from '@angular/core';
 import { httpResource } from '@angular/common/http';
 import { isHttpsUrl, panelStyles } from './panel-ui';
+import { DEFAULT_RADAR_SOURCES } from './deployment-preferences';
 
 type RadarItem = { title: string; url: string; source: string; publishedAt?: string; categories?: string[] };
 type RadarResponse = { items: RadarItem[]; status: 'ok' | 'partial' | 'unavailable'; failedSources: string[]; checkedAt: string };
@@ -22,12 +23,13 @@ const SOURCES = [
           <label for="radar-source">Fuente</label>
           <select id="radar-source" name="source">
             <option value="">Todas</option>
-            @for (source of sources; track source[0]) { <option [value]="source[0]">{{ source[1] }}</option> }
+            @for (source of sources(); track source[0]) { <option [value]="source[0]">{{ source[1] }}</option> }
           </select>
         </div>
         <div class="field">
           <label for="radar-query">Buscar novedades</label>
-          <input id="radar-query" name="q" type="search" maxlength="100" placeholder="Ej. Angular" />
+          <input id="radar-query" name="q" type="search" maxlength="100" placeholder="Ej. Docker" list="radar-technologies" />
+          <datalist id="radar-technologies">@for (tech of technologies(); track tech) { <option [value]="tech"></option> }</datalist>
         </div>
         <div class="field">
           <label for="radar-category">Categoría exacta</label>
@@ -75,7 +77,9 @@ const SOURCES = [
   styles: [panelStyles],
 })
 export class AiRadar {
-  readonly sources = SOURCES;
+  readonly sourceIds = input<readonly string[]>(DEFAULT_RADAR_SOURCES);
+  readonly technologies = input<readonly string[]>([]);
+  readonly sources = computed(() => this.sourceIds().map(id => [id, SOURCES.find(([known]) => known === id)?.[1] ?? id] as const));
   readonly isHttpsUrl = isHttpsUrl;
   private readonly applied = signal<Record<string, string>>({});
   readonly radar = httpResource<RadarResponse>(() => ({ url: '/api/radar', params: this.applied() }));

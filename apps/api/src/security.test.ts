@@ -90,7 +90,7 @@ test('local HTTP rejects DNS rebinding, forwarding, cross-site, mismatched origi
 
 test('single-user auth protects every API route before service execution and accepts only correct operator credential', async () => {
   await withApi(envAuth, async (base, count) => {
-    for (const path of ['health', 'radar', 'jobs', 'skills']) {
+    for (const path of ['health', 'radar', 'jobs', 'skills', 'config']) {
       const denied = await fetch(base + '/api/' + path);
       assert.equal(denied.status, 401);
       assert.match(denied.headers.get('www-authenticate') ?? '', /^Basic realm=/);
@@ -106,7 +106,7 @@ test('single-user auth protects every API route before service execution and acc
     assert.equal((await fetch(base + '/api/radar?credential=example')).status, 401);
     assert.equal((await fetch(base + '/api/radar?source=https://127.0.0.1/private', { headers: { Authorization: authorization } })).status, 400);
     assert.equal(count(), 0);
-    for (const path of ['health', 'radar', 'jobs', 'skills']) {
+    for (const path of ['health', 'radar', 'jobs', 'skills', 'config']) {
       const valid = await fetch(base + '/api/' + path, { headers: { Authorization: authorization } });
       assert.equal(valid.status, 200);
       assert.equal(valid.headers.get('cache-control'), 'no-store');

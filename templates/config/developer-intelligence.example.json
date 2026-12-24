@@ -1,0 +1,15 @@
+{
+  "version": 1,
+  "preferences": {
+    "role": "general",
+    "technologies": [],
+    "languages": [],
+    "regions": []
+  },
+  "radarSources": [],
+  "leverSources": [],
+  "reportSources": [],
+  "ai": {
+    "provider": "none"
+  }
+}

@@ -12,7 +12,8 @@
     "smoke": "node .github/scripts/smoke.mjs",
     "ai:radar": "pnpm --filter @di/api ai:radar",
     "obsidian:export": "pnpm --filter @di/api obsidian:export",
-    "reports:tick": "pnpm --filter @di/api reports:tick"
+    "reports:tick": "pnpm --filter @di/api reports:tick",
+    "setup:check": "pnpm --filter @di/api setup:check"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.0",

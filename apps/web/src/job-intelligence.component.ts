@@ -1,6 +1,7 @@
-import { ChangeDetectionStrategy, Component, computed, signal } from '@angular/core';
+import { ChangeDetectionStrategy, Component, computed, input, signal } from '@angular/core';
 import { httpResource } from '@angular/common/http';
 import { isHttpsUrl } from './panel-ui';
+import { DEFAULT_REGIONS, regionLabel } from './deployment-preferences';
 
 type JobWorkplaceType = 'on-site' | 'remote' | 'hybrid';
 
@@ -32,7 +33,7 @@ type JobsResponse = {
 };
 
 type AppliedFilters = {
-  location?: 'ES' | 'EU';
+  location?: string;
   remote?: boolean;
 };
 
@@ -53,8 +54,7 @@ type AppliedFilters = {
           <label for="jobs-location">Ubicación</label>
           <select id="jobs-location" name="location">
             <option value="">Todas</option>
-            <option value="ES">España</option>
-            <option value="EU">Unión Europea</option>
+            @for (code of regions(); track code) { <option [value]="code">{{ regionLabel(code) }}</option> }
           </select>
         </div>
         <label class="check" for="jobs-remote">
@@ -294,13 +294,15 @@ type AppliedFilters = {
   `,
 })
 export class JobIntelligence {
+  readonly regions = input<readonly string[]>(DEFAULT_REGIONS);
+  readonly regionLabel = regionLabel;
   readonly isHttpsUrl = isHttpsUrl;
   private readonly applied = signal<AppliedFilters>({});
 
   readonly jobs = httpResource<JobsResponse>(() => {
     const filters = this.applied();
     const params: Record<string, string> = {};
-    if (filters.location === 'ES') params['country'] = 'ES';
+    if (filters.location && filters.location !== 'EU') params['country'] = filters.location;
     if (filters.location === 'EU') params['region'] = 'EU';
     if (filters.remote) params['workplaceType'] = 'remote';
     return { url: '/api/jobs', params };
@@ -332,7 +334,7 @@ export class JobIntelligence {
     const data = new FormData(form);
     const location = data.get('location');
     const next: AppliedFilters = {};
-    if (location === 'ES' || location === 'EU') next.location = location;
+    if (typeof location === 'string' && this.regions().includes(location)) next.location = location;
     if (data.get('remote') !== null) next.remote = true;
     this.applied.set(next);
   }

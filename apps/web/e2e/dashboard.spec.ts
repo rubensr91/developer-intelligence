@@ -218,3 +218,36 @@ test('dashboard distingue solicitudes denegadas y no pide credenciales en 403 o 
   expect(mock.radarRequests).toHaveLength(0);
   expect(mock.skillsRequests).toHaveLength(0);
 });
+
+test('configuración portable backend adapta regiones de ambos paneles, fuentes e intereses sin filtrar idiomas', async ({ page }) => {
+  const mock = await installApiMocks(page, { configuration: { version: 1, preferences: { role: 'backend', technologies: ['Go','PostgreSQL'], languages: ['en','pt'], regions: ['DE','US','EU'] }, radarSourceIds: ['python-blog'] } });
+  await page.goto('/');
+  const prefs = page.getByRole('region', { name: 'Objetivos profesionales' });
+  await expect(prefs.getByText('Perfil objetivo: Backend')).toBeVisible();
+  await expect(prefs.getByText('Tecnologías de interés: Go, PostgreSQL')).toBeVisible();
+  await expect(prefs.getByText(/Idiomas de interés: inglés, portugués/)).toBeVisible();
+  const jobs = page.getByRole('region', { name: 'Job Intelligence' });
+  const jobLocation = jobs.getByRole('combobox', { name: 'Ubicación' });
+  await expect(jobLocation.getByRole('option', { name: 'Alemania' })).toHaveCount(1);
+  await expect(jobLocation.getByRole('option', { name: 'España' })).toHaveCount(0);
+  await jobLocation.selectOption('DE');
+  let url = await waitRequest(page, '/api/jobs', () => jobs.getByRole('button', { name: 'Aplicar filtros' }).click());
+  expect(Object.fromEntries(url.searchParams)).toEqual({ country: 'DE' });
+  const skill = skills(page);
+  await skill.getByRole('combobox', { name: 'Ubicación' }).selectOption('US');
+  url = await waitRequest(page, '/api/skills', () => skill.getByRole('button', { name: 'Aplicar filtros' }).click());
+  expect(Object.fromEntries(url.searchParams)).toEqual({ country: 'US' });
+  const source = radar(page).getByRole('combobox', { name: 'Fuente' });
+  await expect(source.locator('option[value="python-blog"]')).toHaveCount(1);
+  await expect(source.locator('option[value="angular-releases"]')).toHaveCount(0);
+  await expect(page.locator('#radar-technologies option[value="Go"]')).toHaveCount(1);
+  expect(mock.configRequests).toHaveLength(1);
+  expect(mock.externalRequests).toEqual([]);
+});
+
+test('fallo de configuración usa opciones locales y avisa sin romper el dashboard', async ({ page }) => {
+  await installApiMocks(page, { configuration: () => ({ httpStatus: 503 }) });
+  await page.goto('/');
+  await expect(page.getByText(/No se pudo cargar la configuración/)).toBeVisible();
+  await expect(page.getByRole('region', { name: 'Job Intelligence' }).getByRole('combobox', { name: 'Ubicación' }).locator('option[value="ES"]')).toHaveCount(1);
+});

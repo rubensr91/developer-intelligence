@@ -230,6 +230,10 @@ Validación local observada por el orquestador: `pnpm install --frozen-lockfile`
 
 Ver [estado del MVP](docs/STATUS.md), [arquitectura](docs/architecture.md) y [diseño de integraciones](docs/integrations.md).
 
+## Configuración portable y onboarding (#12)
+
+Copiar las plantillas genéricas de `templates/config/` a una ubicación privada fuera de Git (permisos 600). `DI_CONFIG_PATH` apunta al archivo JSON versionado con objetivos profesionales, tecnologías, regiones, idiomas, fuentes y opciones no secretas de proveedor. `SKILLS_PROFILE_PATH` mantiene las habilidades personales separadas. Con plantilla nueva, fuentes y modelos están desactivados; las variables de entorno existentes siguen funcionando y prevalecen. `pnpm setup:check` diagnostica configuración y componentes opcionales sin red ni escrituras. La UI adapta filtros y sugerencias, sin inventar idioma de ofertas. No requiere OpenCode ni IDE concreto; se integrará primero como adaptador opcional (#13). Ver [guía paso a paso](docs/onboarding.md).
+
 ## Seguridad y acceso local (#11)
 
 API y web de desarrollo solo en loopback. Sin configuración, modo local de confianza; para proteger los datos de instalación, `DI_AUTH_MODE=single-user` y contraseña aleatoria de 64 hex en `DI_AUTH_PASSWORD` (solo servidor). El dashboard comprueba el acceso antes de montar los módulos y ofrece el diálogo de autenticación del navegador cuando la API devuelve 401. No guarda la contraseña en Angular ni en el navegador mediante código de la SPA. API protegida globalmente, origen/Host de acceso controlados, sin caché de respuestas ni logs de credenciales, y fuentes salientes cerradas por catálogo. `DI_AUTH_MODE=shared` no está soportado; no exponer públicamente ni reutilizar bases o perfiles de otros propietarios. Véase [guía de seguridad y privacidad](docs/security.md) para autenticación, configuración, límites de TLS/proxy y pruebas.
