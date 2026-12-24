@@ -40,6 +40,12 @@ export type RadarItemFixture = {
   categories?: string[];
 };
 
+export type RadarResponseFixture = { items: RadarItemFixture[]; status: 'ok' | 'partial' | 'unavailable'; failedSources: string[]; checkedAt: string };
+export type SkillFixture = { id: string; label: string; inProfile: boolean; jobCount: number; frequency: number; recommendation: 'review' | 'maintain'; evidence: Array<{ id: string; title: string; source: string; url: string }> };
+export type SkillsResponseFixture = { status: 'not-configured'; items: [] } | { status: 'ok' | 'partial' | 'unavailable'; items: SkillFixture[]; failedSources: string[]; checkedAt: string; taxonomyVersion: number; totalJobs: number; jobsWithRequirements: number; jobsWithRecognizedSkills: number };
+export type ApiMockResult<T> = T | { httpStatus: number; body?: unknown };
+export type ApiResponseMock<T> = T | ((url: URL, requestNumber: number) => ApiMockResult<T> | Promise<ApiMockResult<T>>);
+
 export type JobsMockResult = JobsResponseFixture | { httpStatus: number; body?: unknown };
 
 export type JobsMock =
@@ -50,6 +56,7 @@ export type ApiMock = {
   jobsRequests: URL[];
   healthRequests: URL[];
   radarRequests: URL[];
+  skillsRequests: URL[];
   unexpectedApiRequests: URL[];
   externalRequests: string[];
 };
@@ -92,19 +99,28 @@ async function fulfillJson(route: Route, status: number, body: unknown): Promise
 
 export async function installApiMocks(
   page: Page,
-  options: { jobs?: JobsMock; radarItems?: RadarItemFixture[] } = {},
+  options: { jobs?: JobsMock; radarItems?: RadarItemFixture[]; radar?: ApiResponseMock<RadarResponseFixture>; skills?: ApiResponseMock<SkillsResponseFixture> } = {},
 ): Promise<ApiMock> {
   const state: ApiMock = {
     jobsRequests: [],
     healthRequests: [],
     radarRequests: [],
+    skillsRequests: [],
     unexpectedApiRequests: [],
     externalRequests: [],
   };
 
   const jobsMock: JobsMock =
     options.jobs ?? jobsResponse([]);
-  const radarItems = options.radarItems ?? [];
+  const radarMock = options.radar ?? { items: options.radarItems ?? [], status: 'ok', failedSources: [], checkedAt: CHECKED_AT };
+  const skillsMock = options.skills ?? { items: [], status: 'not-configured' };
+
+  async function respond<T extends object>(route: Route, mock: ApiResponseMock<T>, url: URL, requestNumber: number) {
+    const result = typeof mock === 'function' ? await (mock as (url: URL, requestNumber: number) => ApiMockResult<T> | Promise<ApiMockResult<T>>)(url, requestNumber) : mock;
+    if ('httpStatus' in result) {
+      await fulfillJson(route, result.httpStatus as number, result.body ?? { error: 'synthetic error' });
+    } else await fulfillJson(route, 200, result);
+  }
 
   await page.route('**/*', async (route) => {
     const request = route.request();
@@ -129,12 +145,13 @@ export async function installApiMocks(
 
     if (url.pathname === '/api/radar') {
       state.radarRequests.push(url);
-      await fulfillJson(route, 200, {
-        items: radarItems,
-        status: 'ok',
-        failedSources: [],
-        checkedAt: CHECKED_AT,
-      });
+      await respond(route, radarMock, url, state.radarRequests.length);
+      return;
+    }
+
+    if (url.pathname === '/api/skills') {
+      state.skillsRequests.push(url);
+      await respond(route, skillsMock, url, state.skillsRequests.length);
       return;
     }
 

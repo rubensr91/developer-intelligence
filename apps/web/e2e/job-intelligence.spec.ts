@@ -40,14 +40,14 @@ async function expectNoWcagAaViolations(page: Page): Promise<void> {
   expect(results.violations, summary).toEqual([]);
 }
 
-test('mockea /api/health, /api/radar y /api/jobs en el navegador sin backend ni egress', async ({
+test('mockea /api/health, /api/radar, /api/skills y /api/jobs en el navegador sin backend ni egress', async ({
   page,
 }) => {
   const mock = await installApiMocks(page, { jobs: jobsResponse([demoJob()]) });
   await page.goto('/');
 
   await expect(page.getByText('API: conectada', { exact: true })).toBeVisible();
-  await expect(page.getByText('Fuentes consultadas', { exact: true })).toBeVisible();
+  await expect(page.getByText('Sin novedades', { exact: true })).toBeVisible();
   await expect(
     jobsRegion(page).getByRole('heading', { name: JOB_HEADING, level: 2 }),
   ).toBeVisible();
@@ -57,6 +57,7 @@ test('mockea /api/health, /api/radar y /api/jobs en el navegador sin backend ni 
 
   expect(mock.healthRequests).toHaveLength(1);
   expect(mock.radarRequests).toHaveLength(1);
+  expect(mock.skillsRequests).toHaveLength(1);
   expect(mock.jobsRequests).toHaveLength(1);
   expect(mock.jobsRequests[0]?.search).toBe('');
   expect(mock.unexpectedApiRequests).toEqual([]);
@@ -346,6 +347,11 @@ test('permite operar filtros y enlaces originales con teclado', async ({ page })
   const apply = region.getByRole('button', { name: 'Aplicar filtros' });
   await expect(region.getByRole('link', { name: initialJob.title })).toBeVisible();
 
+  const nav = page.getByRole('navigation', { name: 'Módulos del dashboard' });
+  for (const name of ['Job Intelligence', 'AI Radar', 'Skill Gap Analyzer']) {
+    await page.keyboard.press('Tab');
+    await expect(nav.getByRole('link', { name })).toBeFocused();
+  }
   await page.keyboard.press('Tab');
   await expect(location).toBeFocused();
   await page.keyboard.press('ArrowDown');
