@@ -8,7 +8,8 @@
     "db:migrate": "tsx src/db/migrate-cli.ts",
     "test:postgres": "tsx --test src/db/postgres.test.ts",
     "ai:radar": "node --import tsx src/ai-cli.ts",
-    "obsidian:export": "node --import tsx src/obsidian-cli.ts"
+    "obsidian:export": "node --import tsx src/obsidian-cli.ts",
+    "reports:tick": "node --import tsx src/report-cli.ts"
   },
   "dependencies": {
     "@nestjs/common": "^11.0.0",
