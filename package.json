@@ -1,6 +1,7 @@
 {
   "name": "developer-intelligence",
   "private": true,
+  "license": "MIT",
   "packageManager": "pnpm@10.28.0",
   "scripts": {
     "dev:api": "pnpm --filter @di/api dev",
