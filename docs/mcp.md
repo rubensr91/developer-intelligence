@@ -22,9 +22,12 @@ umask 077
 mkdir -p "$HOME/.local/share/developer-intelligence/mcp-plan"
 chmod 700 "$HOME/.local/share/developer-intelligence/mcp-plan"
 # Entrada JSON privada ya obtenida por el operador; nunca versionarla.
-node apps/api/dist/mcp-cli.js --prepare-learning-plan < "$HOME/.local/share/developer-intelligence/skills-response.json" > "$HOME/.local/share/developer-intelligence/mcp-plan/learning-plan.next" &&
-  mv "$HOME/.local/share/developer-intelligence/mcp-plan/learning-plan.next" "$HOME/.local/share/developer-intelligence/mcp-plan/learning-plan.json"
-chmod 600 "$HOME/.local/share/developer-intelligence/mcp-plan/learning-plan.json"
+next=$(mktemp "$HOME/.local/share/developer-intelligence/mcp-plan/.learning-plan.XXXXXX")
+if node apps/api/dist/mcp-cli.js --prepare-learning-plan < "$HOME/.local/share/developer-intelligence/skills-response.json" > "$next"; then
+  mv "$next" "$HOME/.local/share/developer-intelligence/mcp-plan/learning-plan.json"
+else
+  rm -f "$next"
+fi
 ```
 
 La preparación lee solo stdin (límite real 256 KiB, UTF-8 estricto), proyecta IDs de taxonomía y recuentos/recomendaciones, valida versión, coherencia, fechas y límites. No necesita autorización MCP porque no sirve los resultados a un cliente y no escribe por sí misma. No conserva evidencias, títulos de ofertas, URLs, campos desconocidos, texto del perfil ni secretos. La salida representa el snapshot de la fecha de consulta original, no un plan vivo. La ausencia no simula un plan: `missing` si no existe archivo, `not-configured` si no se configuró el análisis, `unavailable` si no hubo datos, o `partial` si la consulta fue parcial. Los pasos de práctica son sugerencias deterministas; no son cursos verificados ni una ejecución automática. Volver a preparar manualmente cuando el operador quiera actualizarlo.
@@ -71,7 +74,7 @@ En OpenCode **v2**, la configuración local usa `mcp.servers` (`type`, `command`
 }
 ```
 
-Eliminar una variable si no se desea compartir ese dato. No se requieren tokens ni credenciales de Git, modelos, PostgreSQL o API; no añadirlas al proceso. El SDK negocia protocolo con el cliente. Se prueba el protocolo real con un cliente SDK por stdio; no se ha probado con una instalación real del IDE del operador.
+Eliminar una variable si no se desea compartir ese dato. No se requieren tokens ni credenciales de Git, modelos, PostgreSQL o API; no añadirlas al proceso. El SDK negocia protocolo con el cliente. Se ha probado el protocolo real (descubrimiento y consultas) con un cliente SDK por stdio, también con el CLI compilado. El binario oficial OpenCode v2.6.7 se ejecutó en una instalación temporal aislada con un plan sintético y `mcp list` confirmó `developer-intelligence connected` mediante el servidor local privado de OpenCode, sin modelos ni datos del operador. En un arranque frío puede aparecer primero sin servidores configurados o `pending`; volver a consultar unos segundos después en la misma sesión/servicio en vez de lanzar un proceso nuevo cada vez. Si sigue sin aparecer, revisar `opencode debug config` y permisos de las rutas. Falta el piloto en la instalación real del operador; no se han probado otros clientes.
 
 ## Consultas
 
