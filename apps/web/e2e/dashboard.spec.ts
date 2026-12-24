@@ -98,10 +98,12 @@ test('skill gap muestra cobertura, frecuencia, revisión, perfil y enlaces segur
   const region = skills(page);
   await expect(region.getByRole('status')).toHaveText('3 habilidades detectadas');
   await expect(region.getByText('Ofertas analizadas')).toBeVisible();
-  await expect(region.getByRole('listitem').filter({ has: region.getByRole('heading', { name: 'Docker', exact: true }) }).getByText(/2 de 3 ofertas \(66,7\s?%\)/)).toBeVisible();
+  const dockerCard = region.getByRole('listitem').filter({ has: page.getByRole('heading', { name: 'Docker', exact: true }) });
+  await expect(dockerCard.getByText(/2 de 3 ofertas \(66,7\s?%\)/)).toBeVisible();
   await expect(region.getByRole('link', { name: docker.evidence[0].title })).toHaveAttribute('href', docker.evidence[0].url);
   await expect(region.getByRole('link', { name: 'No abrir' })).toHaveCount(0);
-  await expect(region.getByText('No abrir', { exact: true })).toBeVisible();
+  const goCard = region.getByRole('listitem').filter({ has: page.getByRole('heading', { name: 'Go', exact: true }) });
+  await expect(goCard).toContainText('No abrir');
   const view = region.getByRole('combobox', { name: 'Mostrar habilidades' });
   await view.selectOption('review');
   await expect(region.getByRole('heading', { name: 'Docker' })).toBeVisible();
