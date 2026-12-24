@@ -1,0 +1,50 @@
+name: CI
+on:
+  pull_request:
+  push:
+    branches: [develop]
+permissions:
+  contents: read
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    env:
+      NG_CLI_ANALYTICS: 'false'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: pnpm
+      - name: Secret scan
+        run: pnpm check:secrets
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+      - name: Lint
+        run: pnpm lint
+      - name: Test
+        run: pnpm test
+      - name: Build
+        run: pnpm build
+      - name: Validate Compose PostgreSQL
+        env:
+          POSTGRES_PASSWORD: ci-placeholder-password
+        run: |
+          set -euo pipefail
+          cleanup() {
+            status=$?
+            docker compose down -v --remove-orphans || status=1
+            exit "$status"
+          }
+          trap cleanup EXIT
+          docker compose config -q
+          docker compose up -d --wait db
+          result="$(docker compose exec -T db psql -U di -d intelligence -tAc 'SELECT 1')"
+          test "$result" = "1"
+          echo "PostgreSQL SELECT 1 OK"
+      - name: Smoke API and web
+        run: pnpm smoke
