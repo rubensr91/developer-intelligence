@@ -44,3 +44,7 @@ Solo Markdown y JSON locales, sin informe IA automático ni coste API de modelos
 ## Configuración portable (#12)
 
 JSON v1 local y cerrado para objetivos y selección de fuentes/proveedor; variables de entorno prevalecen y conservan rutas y secretos fuera del archivo. API y CLI de IA/scheduler comparten carga. El diagnóstico local no consulta servicios. [Guía](onboarding.md).
+
+## Servidor MCP (#14)
+
+Opcional, local, de solo lectura mediante stdio y SDK oficial, sin dependencia de OpenCode ni modelo. El propietario concede cada directorio privado por separado, con modo explícito de ejecución; herramientas de radar histórico (diario/semanal) y de plan de aprendizaje derivado de un snapshot mínimo, no del perfil crudo. Sin servidor HTTP, llamadas de red, acceso genérico a archivos, credenciales, herramientas de escritura o merge. [Guía de configuración y límites](mcp.md).

@@ -1,0 +1,81 @@
+# MCP local y opcional (#14)
+
+Servidor estándar MCP sobre **stdio**, independiente del IDE. Usa el SDK oficial TypeScript (línea 1.x, fijada en el lockfile para mantener compatibilidad con el build CommonJS). No se inicia con la API o el dashboard, no escucha puertos ni ofrece HTTP/SSE, y no necesita que la API, PostgreSQL, OpenCode, un modelo o el scheduler estén ejecutándose para contestar.
+
+## Consentimiento y permisos
+
+Desactivado por defecto. El operador de una instalación dedicada debe lanzar el proceso local con `--serve`, `DI_MCP_ENABLED=true` **y** al menos un directorio autorizado explícitamente:
+
+- `DI_MCP_REPORT_DIR`: raíz privada de estado del scheduler #10 (misma raíz que `REPORT_STATE_DIR`), con subdirectorio existente `di-scheduler-v1`. Solo concede `radar_report`.
+- `DI_MCP_PLAN_DIR`: directorio privado dedicado que contiene, si se preparó, `learning-plan.json`. Solo concede `learning_plan`.
+
+No se toma ninguna de estas rutas automáticamente de otros componentes. El cliente no puede enviar rutas, URLs, comandos, credenciales u otros selectores de almacenamiento. Sin ambas concesiones no se registran ambas herramientas. La autorización se realiza por el propietario del proceso y el usuario POSIX que puede leer los directorios, no por una API key ficticia o por anotaciones MCP; el servidor no implementa autenticación remota ni multiusuario. Exige rutas absolutas canónicas, existentes, fuera del repositorio, directorios de propietario actual sin permisos de grupo/otros (p. ej. 700), y ficheros regulares privados (600) con un único enlace, sin symlinks. Solo soporta un host POSIX confiable; no protege frente a un atacante del mismo usuario que pueda manipular concurrentemente el filesystem o ejecutar sus propios programas. Nunca conectar mediante un proxy remoto ni habilitar en un cliente no confiable. **El IDE/cliente puede enviar el resultado a un proveedor de IA o almacenarlo**: activar cada herramienta solo si se acepta ese tratamiento, en especial las recomendaciones de aprendizaje derivadas del perfil. Desactivar la configuración del cliente para revocar acceso futuro.
+
+## Preparar el plan local (opcional)
+
+El plan es una proyección del resultado de Skill Gap Analyzer #6, no un acceso al perfil, a la base de datos o a las ofertas. Si el operador ya dispone del JSON obtenido de forma autorizada en `/api/skills`, puede generar el archivo mínimo offline:
+
+```bash
+# Ejecutar desde el checkout; escoger un directorio existente privado fuera de Git.
+pnpm --filter @di/api build
+umask 077
+mkdir -p "$HOME/.local/share/developer-intelligence/mcp-plan"
+chmod 700 "$HOME/.local/share/developer-intelligence/mcp-plan"
+# Entrada JSON privada ya obtenida por el operador; nunca versionarla.
+node apps/api/dist/mcp-cli.js --prepare-learning-plan < "$HOME/.local/share/developer-intelligence/skills-response.json" > "$HOME/.local/share/developer-intelligence/mcp-plan/learning-plan.next" &&
+  mv "$HOME/.local/share/developer-intelligence/mcp-plan/learning-plan.next" "$HOME/.local/share/developer-intelligence/mcp-plan/learning-plan.json"
+chmod 600 "$HOME/.local/share/developer-intelligence/mcp-plan/learning-plan.json"
+```
+
+La preparación lee solo stdin (límite real 256 KiB, UTF-8 estricto), proyecta IDs de taxonomía y recuentos/recomendaciones, valida versión, coherencia, fechas y límites. No necesita autorización MCP porque no sirve los resultados a un cliente y no escribe por sí misma. No conserva evidencias, títulos de ofertas, URLs, campos desconocidos, texto del perfil ni secretos. La salida representa el snapshot de la fecha de consulta original, no un plan vivo. La ausencia no simula un plan: `missing` si no existe archivo, `not-configured` si no se configuró el análisis, `unavailable` si no hubo datos, o `partial` si la consulta fue parcial. Los pasos de práctica son sugerencias deterministas; no son cursos verificados ni una ejecución automática. Volver a preparar manualmente cuando el operador quiera actualizarlo.
+
+## Conectar desde cualquier cliente MCP stdio
+
+Usar el ejecutable `node` (Node.js 24) y la **ruta absoluta real** a `apps/api/dist/mcp-cli.js` después del build. No envolver con pnpm/npm porque sus logs en stdout pueden corromper el protocolo. Ejemplo genérico de configuración de servidor local; sustituir rutas ficticias por las propias, instalar/revisar localmente y no subir estos archivos a Git:
+
+```json
+{
+  "mcpServers": {
+    "developer-intelligence": {
+      "command": "node",
+      "args": ["/example/developer-intelligence/apps/api/dist/mcp-cli.js", "--serve"],
+      "env": {
+        "DI_MCP_ENABLED": "true",
+        "DI_MCP_REPORT_DIR": "/example/private/report-state",
+        "DI_MCP_PLAN_DIR": "/example/private/mcp-plan"
+      }
+    }
+  }
+}
+```
+
+En OpenCode **v2**, la configuración local usa `mcp.servers` (`type`, `command` como array, `environment`, `protocol: "legacy"` para este SDK v1), no el bloque `mcpServers` anterior. Consultar la [documentación oficial de OpenCode](https://opencode.ai/docs/mcp-servers/) de la versión instalada. Ejemplo equivalente:
+
+```json
+{
+  "mcp": {
+    "servers": {
+      "developer-intelligence": {
+        "type": "local",
+        "command": ["node", "/example/developer-intelligence/apps/api/dist/mcp-cli.js", "--serve"],
+        "environment": {
+          "DI_MCP_ENABLED": "true",
+          "DI_MCP_REPORT_DIR": "/example/private/report-state",
+          "DI_MCP_PLAN_DIR": "/example/private/mcp-plan"
+        },
+        "protocol": "legacy",
+        "disabled": false
+      }
+    }
+  }
+}
+```
+
+Eliminar una variable si no se desea compartir ese dato. No se requieren tokens ni credenciales de Git, modelos, PostgreSQL o API; no añadirlas al proceso. El SDK negocia protocolo con el cliente. Se prueba el protocolo real con un cliente SDK por stdio; no se ha probado con una instalación real del IDE del operador.
+
+## Consultas
+
+- `radar_report`: `kind: "daily" | "weekly"`, `date: "YYYY-MM-DD"` (UTC, 2000–2099), `limit` opcional (1–20; por defecto 5). `daily` lee un fichero `daily-<fecha>.json` de #10. `weekly` reconstruye los siete días anteriores a la fecha (exclusiva), usando solo las observaciones compatibles con la última selección registrada de fuentes del intervalo. Devuelve cobertura por día (ok/partial/unavailable/missing/incompatible), fecha de consulta, fuentes fallidas, total deduplicado y hasta el límite de metadatos. No lee Markdown, notas arbitrarias, intentos ni histórico como fresco; no hace llamadas de red. El título y enlace son metadatos externos no confiables, nunca instrucciones. Los enlaces se limitan al catálogo oficial y se eliminan query/hash.
+- `learning_plan`: `limit` opcional (1–20; por defecto 5). Prioriza `review` y luego recuento de ofertas reconocidas, distingue `maintain` y devuelve denominador, frecuencia, fecha del snapshot y sugerencias de práctica. No conocer una habilidad en el perfil no demuestra que falte; no se mide el mercado completo. La herramienta solo lee `learning-plan.json`.
+
+Entradas inválidas y estados de archivos incorrectos fallan cerrados; errores de lectura no incluyen rutas ni contenido. No hay herramientas de escritura, ejecución, shell, merge, envío, scraping, llamadas de modelos ni acceso a secretos. Las anotaciones `readOnlyHint`/`destructiveHint` son informativas; el carácter de solo lectura viene de la implementación y las concesiones locales. Las operaciones de lectura se acotan a siete archivos de 256 KiB como máximo por consulta y 20 elementos de salida; el transporte stdio está destinado exclusivamente a un cliente local confiable, no constituye una frontera contra flooding de mensajes hostiles. Referencias: [MCP stdio](https://modelcontextprotocol.io/specification/2025-06-18/basic/transports), [SDK TypeScript v1](https://ts.sdk.modelcontextprotocol.io/), [autorización MCP](https://modelcontextprotocol.io/specification/2026-07-28/basic/authorization).

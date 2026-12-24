@@ -126,7 +126,7 @@ function normalizedItems(items: unknown, sourceIds: string[]): RadarItem[] {
   }
   return dedupeRadarItems(result);
 }
-function decodeSnapshot(content: string, day: string): Snapshot {
+export function decodeSnapshot(content: string, day: string): Snapshot {
   const value = JSON.parse(content);
   if (!value || value.version !== 1 || value.day !== day || !['ok', 'partial', 'unavailable'].includes(value.status) ||
       typeof value.checkedAt !== 'string' || normalizePublishedAt(value.checkedAt) !== value.checkedAt ||
