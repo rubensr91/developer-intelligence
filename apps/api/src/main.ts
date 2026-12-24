@@ -1,10 +1,11 @@
 import 'reflect-metadata';
+import { getRadar } from './radar';
 import { Controller, Get, Module } from '@nestjs/common';
 import { NestFactory } from '@nestjs/core';
 @Controller('api')
 class IntelligenceController {
  @Get('health') health() { return { status: 'ok' }; }
- @Get('radar') radar() { return { items: [], status: 'not-configured' }; }
+ @Get('radar') radar() { return getRadar(); }
  @Get('jobs') jobs() { return { items: [], status: 'not-configured' }; }
  @Get('skills') skills() { return { items: [], status: 'not-configured' }; }
 }
