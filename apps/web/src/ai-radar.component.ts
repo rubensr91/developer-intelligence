@@ -28,7 +28,7 @@ const SOURCES = [
         </div>
         <div class="field">
           <label for="radar-query">Buscar novedades</label>
-          <input id="radar-query" name="q" type="search" maxlength="100" placeholder="Ej. Docker" list="radar-technologies" />
+          <input id="radar-query" name="q" type="search" maxlength="100" placeholder="Ej. Docker" [attr.list]="technologies().length ? 'radar-technologies' : null" />
           <datalist id="radar-technologies">@for (tech of technologies(); track tech) { <option [value]="tech"></option> }</datalist>
         </div>
         <div class="field">
