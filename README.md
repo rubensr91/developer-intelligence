@@ -241,3 +241,7 @@ API y web de desarrollo solo en loopback. Sin configuración, modo local de conf
 ## Uso general y privacidad
 
 Proyecto diseñado para cualquier desarrollador. Cada instalación tendrá su propio perfil, fuentes, tecnologías y proveedores configurables. No incluir credenciales ni datos personales en Git. Secretos únicamente en variables de entorno del servidor o gestores de secretos; los ejemplos usan valores ficticios. La licencia de distribución está pendiente de elección.
+
+## Integraciones IDE opcionales
+
+El servidor MCP de consulta local (#14) funciona por stdio, con directorios de informes y planes concedidos explícitamente por el operador. No inicia ningún proceso al arrancar la API y no permite modificar archivos, ejecutar tareas ni hacer merges. [Guía MCP](docs/mcp.md).
