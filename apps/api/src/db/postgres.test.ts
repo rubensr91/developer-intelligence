@@ -6,6 +6,7 @@ import { requireDatabaseUrl } from './config';
 import { migrations, runMigrations } from './migrations';
 import { JobRepository, RadarRepository, SkillRepository } from './repositories';
 import { RadarService } from '../radar-service';
+import { JobsService } from '../jobs-service';
 import { RADAR_SOURCE_CATALOG } from '../radar-sources';
 
 const rawTestUrl = (process.env.TEST_DATABASE_URL ?? '').trim();
@@ -160,6 +161,16 @@ if (!rawTestUrl) {
          ORDER BY column_name`,
       );
       assert.ok(columns.rows.some((row) => row.column_name === 'categories'));
+      const jobColumns = await pool.query<{ column_name: string }>(
+        `SELECT column_name FROM information_schema.columns
+         WHERE table_schema = current_schema() AND table_name = 'jobs'
+         ORDER BY column_name`,
+      );
+      const employeeColumns = jobColumns.rows.map((row) => row.column_name);
+      assert.ok(employeeColumns.includes('country'));
+      assert.ok(employeeColumns.includes('workplace_type'));
+      assert.ok(employeeColumns.includes('salary'));
+      assert.ok(employeeColumns.includes('requirements'));
     });
   });
 
@@ -178,7 +189,7 @@ if (!rawTestUrl) {
         [legacySource.rows[0].id],
       );
       const migrated = await runMigrations(pool);
-      assert.deepEqual(migrated.applied, ['002_radar_metadata']);
+      assert.deepEqual(migrated.applied, ['002_radar_metadata', '003_job_metadata']);
       const rows = await pool.query<{ categories: string[] }>(
         'SELECT categories FROM radar_articles WHERE url = $1',
         ['https://github.com/legacy/source/releases/tag/v1'],
@@ -402,6 +413,121 @@ if (!rawTestUrl) {
       assert.equal(filtered.items[0].source, cloudflare);
       assert.equal(filtered.items.some((item) => item.url.includes('specification')), false);
       await service.close();
+    });
+  });
+
+  test('jobs persist fresh lever metadata, deduplicate and hide history when sources fail', async () => {
+    await withTempSchema(async ({ makePool }) => {
+      const pool = makePool();
+      await runMigrations(pool);
+      const env = { JOBS_LEVER_SOURCES: 'synthetic-one@global' };
+      const posting = (overrides: Record<string, unknown> = {}) => ({
+        id: 'post-1',
+        text: 'Synthetic Engineer',
+        hostedUrl: 'https://jobs.lever.co/synthetic-one/post-1',
+        country: 'ES',
+        workplaceType: 'remote',
+        salaryRange: {
+          currency: 'EUR',
+          interval: 'per-year-salary',
+          min: 30000,
+          max: 40000,
+        },
+        lists: [
+          {
+            text: 'Requirements',
+            content: '<ul><li>TypeScript</li><li>Node.js</li></ul>',
+          },
+        ],
+        ...overrides,
+      });
+      const service = new JobsService({
+        pool,
+        env,
+        fetcher: async (input) => {
+          assert.ok(
+            String(input).startsWith(
+              'https://api.lever.co/v0/postings/synthetic-one?',
+            ),
+          );
+          return new Response(
+            JSON.stringify([
+              posting(),
+              posting(),
+              posting({
+                id: 'post-2',
+                text: 'Synthetic Hybrid',
+                hostedUrl: 'https://jobs.lever.co/synthetic-one/post-2',
+                workplaceType: 'hybrid',
+                country: 'FR',
+              }),
+              {
+                id: 'bad',
+                text: 'Bad link',
+                hostedUrl: 'https://evil.example/synthetic-one/bad',
+              },
+            ]),
+            { status: 200, headers: { 'content-type': 'application/json' } },
+          );
+        },
+      });
+      const first = await service.getJobs();
+      if (!('persisted' in first)) throw new Error('Expected stored jobs response');
+      assert.equal(first.status, 'ok');
+      assert.equal(first.persisted, true);
+      assert.equal(first.storage, 'postgres');
+      assert.equal(first.items.length, 2);
+      assert.equal(first.sources.length, 1);
+      assert.equal(first.sources[0].source, 'lever:synthetic-one@global');
+      assert.equal(first.sources[0].state, 'ok');
+      assert.equal(first.sources[0].lastSuccessAt, first.checkedAt);
+
+      const repository = new JobRepository(pool);
+      const stored = await repository.listJobs();
+      assert.equal(stored.length, 2);
+      const storedRemote = stored.find((job) => job.externalId === 'post-1');
+      assert.ok(storedRemote);
+      assert.equal(storedRemote.source, 'lever:synthetic-one@global');
+      assert.equal(storedRemote.country, 'ES');
+      assert.equal(storedRemote.workplaceType, 'remote');
+      assert.deepEqual(storedRemote.salary, {
+        currency: 'EUR',
+        interval: 'per-year-salary',
+        min: 30000,
+        max: 40000,
+      });
+      assert.deepEqual(storedRemote.requirements, ['TypeScript', 'Node.js']);
+
+      const sourceRow = await pool.query<{
+        kind: string;
+        name: string;
+        url: string;
+        state: string;
+      }>('SELECT kind, name, url, state FROM sources WHERE name = $1', [
+        'lever:synthetic-one@global',
+      ]);
+      assert.deepEqual(sourceRow.rows[0], {
+        kind: 'lever',
+        name: 'lever:synthetic-one@global',
+        url: 'https://api.lever.co/v0/postings/synthetic-one',
+        state: 'ok',
+      });
+
+      const failedService = new JobsService({
+        pool,
+        env,
+        fetcher: async () => new Response('down', { status: 503 }),
+      });
+      const failed = await failedService.getJobs();
+      if (!('persisted' in failed)) throw new Error('Expected stored jobs response');
+      assert.equal(failed.status, 'unavailable');
+      assert.equal(failed.persisted, true);
+      assert.equal(failed.storage, 'postgres');
+      assert.deepEqual(failed.items, []);
+      assert.deepEqual(failed.failedSources, ['lever:synthetic-one@global']);
+      assert.equal(failed.sources[0].state, 'failed');
+      assert.equal(failed.sources[0].lastSuccessAt, first.checkedAt);
+      assert.equal((await repository.listJobs()).length, 2);
     });
   });
 

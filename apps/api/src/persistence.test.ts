@@ -37,12 +37,21 @@ test('migration list is versioned and unique', () => {
   const versions = migrations.map((migration) => migration.version);
   assert.ok(versions.length > 0);
   assert.equal(new Set(versions).size, versions.length);
-  assert.deepEqual(versions, ['001_initial', '002_radar_metadata']);
+  assert.deepEqual(versions, [
+    '001_initial',
+    '002_radar_metadata',
+    '003_job_metadata',
+  ]);
   const initial = migrations.find((migration) => migration.version === '001_initial');
   const metadata = migrations.find((migration) => migration.version === '002_radar_metadata');
-  assert.ok(initial && metadata);
+  const jobMetadata = migrations.find((migration) => migration.version === '003_job_metadata');
+  assert.ok(initial && metadata && jobMetadata);
   assert.equal(initial.sql.includes('categories'), false);
+  assert.equal(initial.sql.includes('country'), false);
   assert.equal(metadata.sql.includes('categories'), true);
+  assert.equal(metadata.sql.includes('country'), false);
+  assert.equal(jobMetadata.sql.includes('country'), true);
+  assert.equal(jobMetadata.sql.includes('salary'), true);
   assert.equal(normalizeSkillName('  Angular  '), 'angular');
 });
 

@@ -80,6 +80,16 @@ ALTER TABLE radar_articles
   ADD COLUMN categories text[] NOT NULL DEFAULT '{}';
 `,
   },
+  {
+    version: '003_job_metadata',
+    sql: `
+ALTER TABLE jobs
+  ADD COLUMN country text,
+  ADD COLUMN workplace_type text,
+  ADD COLUMN salary jsonb,
+  ADD COLUMN requirements text[] NOT NULL DEFAULT '{}';
+`,
+  },
 ];
 
 export const MIGRATIONS = migrations;
