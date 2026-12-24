@@ -52,3 +52,7 @@ jobs:
           pnpm --filter @di/api test:postgres
       - name: Smoke API and web
         run: pnpm smoke
+      - name: Install Playwright Chromium
+        run: pnpm --filter @di/web exec playwright install --with-deps chromium
+      - name: Web E2E tests
+        run: pnpm --filter @di/web test:e2e

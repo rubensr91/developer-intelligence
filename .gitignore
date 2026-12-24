@@ -6,6 +6,10 @@ dist/
 !.env.example
 coverage/
 
+playwright-report/
+test-results/
+blob-report/
+
 *.pem
 *.key
 *.p12

@@ -4,7 +4,8 @@
   "scripts": {
     "start": "ng serve --proxy-config proxy.json",
     "build": "ng build",
-    "test": "tsc --noEmit -p tsconfig.json"
+    "test": "tsc --noEmit -p tsconfig.json",
+    "test:e2e": "playwright test"
   },
   "dependencies": {
     "@angular/core": "^21.0.0",
@@ -17,6 +18,8 @@
     "@angular/cli": "^21.0.0",
     "@angular/build": "^21.0.0",
     "@angular/compiler-cli": "^21.0.0",
+    "@axe-core/playwright": "^4.14.1",
+    "@playwright/test": "^1.66.1",
     "typescript": "~5.9.3"
   }
 }
