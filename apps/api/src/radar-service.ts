@@ -15,11 +15,13 @@ export type RadarServiceOptions = {
   env?: NodeJS.ProcessEnv;
   fetcher?: typeof fetch;
   pool?: Pool | null;
+  ownsPool?: boolean;
 };
 
 export class RadarService {
   private readonly fetcher: typeof fetch;
   private readonly pool: Pool | null;
+  private readonly ownsPool: boolean;
   private readonly repository: RadarRepository | null;
   private readonly definitions: readonly RadarSourceDefinition[];
   private cache: { expires: number; value: RadarApiResponse } | undefined;
@@ -28,6 +30,7 @@ export class RadarService {
 
   constructor(options: RadarServiceOptions = {}) {
     this.fetcher = options.fetcher ?? fetch;
+    this.ownsPool = options.ownsPool ?? true;
     const env = options.env ?? process.env;
     this.definitions = parseRadarSourceSelection(env.RADAR_SOURCES);
     if (Object.prototype.hasOwnProperty.call(options, 'pool')) {
@@ -101,7 +104,7 @@ export class RadarService {
   }
 
   async close(): Promise<void> {
-    if (this.closed || !this.pool) return;
+    if (this.closed || !this.pool || !this.ownsPool) return;
     this.closed = true;
     await this.pool.end();
   }

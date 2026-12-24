@@ -1,5 +1,12 @@
 import type { Pool } from 'pg';
 import type { RadarCollection, RadarItem, RadarSourceOutcome, RadarSourceState } from '../radar';
+import type {
+  JobSalary,
+  JobsCollection,
+  JobsSourceOutcome,
+  JobsSourceState,
+  JobWorkplaceType,
+} from '../jobs';
 
 export type Queryable = {
   query: Pool['query'];
@@ -191,10 +198,36 @@ export type JobInput = {
   url: string;
   description?: string | null;
   publishedAt?: string | null;
+  country?: string | null;
+  workplaceType?: JobWorkplaceType | null;
+  salary?: JobSalary | null;
+  requirements?: readonly string[] | null;
+};
+
+type JobRow = {
+  external_id: string;
+  title: string;
+  url: string;
+  country: string | null;
+  workplace_type: string | null;
+  salary: unknown;
+  requirements: string[] | null;
+  source: string;
+};
+
+export type StoredJob = {
+  externalId: string;
+  title: string;
+  url: string;
+  country: string | null;
+  workplaceType: string | null;
+  salary: unknown;
+  requirements: string[];
+  source: string;
 };
 
 export class JobRepository {
-  constructor(private readonly db: Queryable) {}
+  constructor(private readonly db: Pool) {}
 
   async upsert(job: JobInput): Promise<string> {
     if (!job.externalId.trim() || !job.title.trim() || !job.url.trim()) {
@@ -206,8 +239,11 @@ export class JobRepository {
       url: job.sourceUrl,
     });
     const result = await this.db.query<{ id: string }>(
-      `INSERT INTO jobs (source_id, external_id, title, company, location, url, description, published_at)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+      `INSERT INTO jobs (
+         source_id, external_id, title, company, location, url, description, published_at,
+         country, workplace_type, salary, requirements
+       )
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11::jsonb, $12)
        ON CONFLICT (source_id, external_id) DO UPDATE SET
          title = EXCLUDED.title,
          company = EXCLUDED.company,
@@ -215,6 +251,10 @@ export class JobRepository {
          url = EXCLUDED.url,
          description = EXCLUDED.description,
          published_at = EXCLUDED.published_at,
+         country = EXCLUDED.country,
+         workplace_type = EXCLUDED.workplace_type,
+         salary = EXCLUDED.salary,
+         requirements = EXCLUDED.requirements,
          updated_at = now()
        RETURNING id`,
       [
@@ -226,9 +266,144 @@ export class JobRepository {
         job.url.trim(),
         job.description ?? null,
         job.publishedAt ?? null,
+        job.country ?? null,
+        job.workplaceType ?? null,
+        job.salary ? JSON.stringify(job.salary) : null,
+        job.requirements ?? [],
       ],
     );
     return result.rows[0].id;
+  }
+
+  private async upsertJobsSource(
+    client: Queryable,
+    outcome: JobsSourceOutcome,
+    checkedAt: string,
+  ): Promise<string> {
+    const result = await client.query<SourceIdRow>(
+      `INSERT INTO sources (kind, name, url, state, last_checked_at, last_success_at, last_error, updated_at)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $5)
+       ON CONFLICT (kind, name) DO UPDATE SET
+         url = EXCLUDED.url,
+         state = EXCLUDED.state,
+         last_checked_at = EXCLUDED.last_checked_at,
+         last_success_at = COALESCE(EXCLUDED.last_success_at, sources.last_success_at),
+         last_error = EXCLUDED.last_error,
+         updated_at = EXCLUDED.updated_at
+       RETURNING id`,
+      [
+        outcome.kind,
+        outcome.source,
+        outcome.apiUrl,
+        outcome.ok ? 'ok' : 'failed',
+        checkedAt,
+        outcome.ok ? checkedAt : null,
+        outcome.ok ? null : (outcome.error ?? 'source_unavailable'),
+      ],
+    );
+    return result.rows[0].id;
+  }
+
+  private async upsertJobItem(
+    client: Queryable,
+    sourceId: string,
+    item: JobsCollection['items'][number],
+    checkedAt: string,
+  ): Promise<void> {
+    await client.query(
+      `INSERT INTO jobs (
+         source_id, external_id, title, url, country, workplace_type, salary, requirements,
+         first_seen_at, updated_at
+       )
+       VALUES ($1, $2, $3, $4, $5, $6, $7::jsonb, $8, $9, $9)
+       ON CONFLICT (source_id, external_id) DO UPDATE SET
+         title = EXCLUDED.title,
+         url = EXCLUDED.url,
+         country = EXCLUDED.country,
+         workplace_type = EXCLUDED.workplace_type,
+         salary = EXCLUDED.salary,
+         requirements = EXCLUDED.requirements,
+         updated_at = EXCLUDED.updated_at`,
+      [
+        sourceId,
+        item.id,
+        item.title,
+        item.url,
+        item.country ?? null,
+        item.workplaceType ?? null,
+        item.salary ? JSON.stringify(item.salary) : null,
+        item.requirements ?? [],
+        checkedAt,
+      ],
+    );
+  }
+
+  private async listJobSourceStates(
+    client: Queryable,
+    outcomes: readonly JobsSourceOutcome[],
+  ): Promise<JobsSourceState[]> {
+    if (outcomes.length === 0) return [];
+    const result = await client.query<SourceStateRow>(
+      `SELECT s.name, s.state, s.last_checked_at, s.last_success_at
+       FROM sources s
+       JOIN unnest($1::text[], $2::text[]) AS wanted(kind, name)
+         ON s.kind = wanted.kind AND s.name = wanted.name
+       ORDER BY s.name`,
+      [outcomes.map((outcome) => outcome.kind), outcomes.map((outcome) => outcome.source)],
+    );
+    return result.rows.map((row) => ({
+      source: row.name,
+      state: row.state,
+      lastCheckedAt: toIso(row.last_checked_at),
+      lastSuccessAt: toIso(row.last_success_at),
+    }));
+  }
+
+  async persistCollection(collection: JobsCollection): Promise<JobsSourceState[]> {
+    const client = await this.db.connect();
+    try {
+      await client.query('BEGIN');
+      for (const outcome of collection.sources) {
+        const sourceId = await this.upsertJobsSource(client, outcome, collection.checkedAt);
+        if (!outcome.ok) continue;
+        for (const item of outcome.items) {
+          if (item.source !== outcome.source) continue;
+          await this.upsertJobItem(client, sourceId, item, collection.checkedAt);
+        }
+      }
+      const states = await this.listJobSourceStates(client, collection.sources);
+      await client.query('COMMIT');
+      return states;
+    } catch (error) {
+      try {
+        await client.query('ROLLBACK');
+      } catch {
+        // Ignore rollback errors; the original failure is more useful.
+      }
+      throw error;
+    } finally {
+      client.release();
+    }
+  }
+
+  async listJobs(): Promise<StoredJob[]> {
+    const result = await this.db.query<JobRow>(
+      `SELECT j.external_id, j.title, j.url, j.country, j.workplace_type, j.salary,
+              j.requirements, s.name AS source
+       FROM jobs j
+       JOIN sources s ON s.id = j.source_id
+       ORDER BY s.name, j.external_id`,
+    );
+    return result.rows.map((row) => ({
+      externalId: row.external_id,
+      title: row.title,
+      url: row.url,
+      country: row.country,
+      workplaceType: row.workplace_type,
+      salary: row.salary ?? null,
+      requirements: Array.isArray(row.requirements) ? row.requirements : [],
+      source: row.source,
+    }));
   }
 }
 
