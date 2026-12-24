@@ -30,7 +30,7 @@ jobs:
         run: pnpm test
       - name: Build
         run: pnpm build
-      - name: Validate Compose PostgreSQL
+      - name: Validate Compose PostgreSQL and run database tests
         env:
           POSTGRES_PASSWORD: ci-placeholder-password
         run: |
@@ -46,5 +46,9 @@ jobs:
           result="$(docker compose exec -T db psql -U di -d intelligence -tAc 'SELECT 1')"
           test "$result" = "1"
           echo "PostgreSQL SELECT 1 OK"
+          export DATABASE_URL="postgres://di:${POSTGRES_PASSWORD}@127.0.0.1:5432/intelligence"
+          export TEST_DATABASE_URL="$DATABASE_URL"
+          pnpm --filter @di/api db:migrate
+          pnpm --filter @di/api test:postgres
       - name: Smoke API and web
         run: pnpm smoke

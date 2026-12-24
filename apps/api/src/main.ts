@@ -1,15 +1,23 @@
 import 'reflect-metadata';
-import { getRadar } from './radar';
-import { Controller, Get, Module } from '@nestjs/common';
 import { NestFactory } from '@nestjs/core';
-@Controller('api')
-class IntelligenceController {
- @Get('health') health() { return { status: 'ok' }; }
- @Get('radar') radar() { return getRadar(); }
- @Get('jobs') jobs() { return { items: [], status: 'not-configured' }; }
- @Get('skills') skills() { return { items: [], status: 'not-configured' }; }
+import type { INestApplication } from '@nestjs/common';
+import { AppModule } from './app';
+import { redactSecrets } from './db/config';
+
+async function bootstrap() {
+  let app: INestApplication | undefined;
+  try {
+    app = await NestFactory.create(AppModule.register());
+    app.enableShutdownHooks();
+    await app.listen(3000, '127.0.0.1');
+  } catch (error) {
+    if (app) await app.close().catch(() => undefined);
+    throw error;
+  }
 }
-@Module({controllers: [IntelligenceController]})
-class AppModule {}
-async function bootstrap() { const app = await NestFactory.create(AppModule); await app.listen(3000, '127.0.0.1'); }
-void bootstrap();
+
+void bootstrap().catch((error: unknown) => {
+  const message = error instanceof Error ? error.message : 'API failed to start';
+  console.error(redactSecrets(message));
+  process.exitCode = 1;
+});
