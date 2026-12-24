@@ -1,0 +1,22 @@
+{
+  "name": "@di/web",
+  "private": true,
+  "scripts": {
+    "start": "ng serve --proxy-config proxy.json",
+    "build": "ng build",
+    "test": "tsc --noEmit -p tsconfig.json"
+  },
+  "dependencies": {
+    "@angular/core": "^21.0.0",
+    "@angular/common": "^21.0.0",
+    "@angular/compiler": "^21.0.0",
+    "@angular/platform-browser": "^21.0.0",
+    "rxjs": "^7.8.1"
+  },
+  "devDependencies": {
+    "@angular/cli": "^21.0.0",
+    "@angular/build": "^21.0.0",
+    "@angular/compiler-cli": "^21.0.0",
+    "typescript": "~5.9.3"
+  }
+}

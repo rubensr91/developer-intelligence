@@ -1,0 +1,11 @@
+{
+  "name": "developer-intelligence",
+  "private": true,
+  "packageManager": "pnpm@10.28.0",
+  "scripts": {
+    "dev:api": "pnpm --filter @di/api dev",
+    "dev:web": "pnpm --filter @di/web start",
+    "test": "pnpm -r test",
+    "build": "pnpm -r build"
+  }
+}

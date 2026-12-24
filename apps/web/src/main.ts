@@ -1,0 +1,5 @@
+import { Component, signal, provideZonelessChangeDetection } from '@angular/core';
+import { bootstrapApplication } from '@angular/platform-browser';
+@Component({selector:'app-root',template:`<main><h1>Developer Intelligence</h1><p>Inteligencia profesional</p><p role="status">API: {{status()}}</p><section>@for (module of modules; track module) {<article><h2>{{module}}</h2><p>Fuente pendiente de configurar</p></article>}</section></main>`,styles:[`main{max-width:1000px;margin:48px auto;padding:24px;font-family:system-ui;color:#e2e8f0;background:#111827;border-radius:16px}section{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:16px}article{padding:20px;border:1px solid #475569;border-radius:12px}`]})
+class App { readonly modules=['AI Radar','Job Intelligence','Skill Gap Analyzer']; readonly status=signal('comprobando'); constructor(){fetch('/api/health').then(r=>{if(!r.ok)throw Error();return r.json()}).then(()=>this.status.set('conectada')).catch(()=>this.status.set('no disponible'));} }
+bootstrapApplication(App,{providers:[provideZonelessChangeDetection()]}).catch(console.error);
