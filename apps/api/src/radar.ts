@@ -124,6 +124,13 @@ function safeErrorCode(error: unknown): string {
 }
 
 function assertSourceDefinition(definition: RadarSourceDefinition): void {
+  const catalog = RADAR_SOURCE_CATALOG.find(source => source.id === definition.id);
+  if (!catalog || catalog.kind !== definition.kind || catalog.source !== definition.source ||
+      catalog.feedUrl !== definition.feedUrl || catalog.maxItems !== definition.maxItems ||
+      catalog.feedHosts.join(',') !== definition.feedHosts.join(',') ||
+      catalog.publicationHosts.join(',') !== definition.publicationHosts.join(',')) {
+    throw new RadarSourceError('invalid_source');
+  }
   let feedUrl: URL;
   try {
     feedUrl = new URL(definition.feedUrl);

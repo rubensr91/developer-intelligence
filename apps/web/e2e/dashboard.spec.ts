@@ -185,3 +185,36 @@ test('radar y skill gap anuncian carga y distinguen requisitos sin habilidades r
   await expect(skills(page).getByText('No se han reconocido habilidades de la taxonomía en los requisitos.')).toBeVisible();
   await expect(skills(page)).not.toHaveAttribute('aria-busy', 'true');
 });
+
+test('dashboard protege módulos ante 401 y los carga solo tras comprobar acceso', async ({ page }) => {
+  const mock = await installApiMocks(page, { health: (_url, n) => n === 1 ? { httpStatus: 401 } : { status: 'ok' } });
+  await page.goto('/');
+  const access = page.getByRole('region', { name: 'Acceso restringido' });
+  await expect(access).toBeVisible();
+  await expect(access.getByRole('link', { name: /Iniciar sesión/ })).toHaveAttribute('href', '/api/health');
+  await expect(access.getByRole('link')).toHaveAttribute('rel', 'noopener noreferrer');
+  await expect(page.getByRole('navigation', { name: 'Módulos del dashboard' })).toHaveCount(0);
+  expect(mock.jobsRequests).toHaveLength(0);
+  expect(mock.radarRequests).toHaveLength(0);
+  expect(mock.skillsRequests).toHaveLength(0);
+  await access.getByRole('button', { name: 'Comprobar acceso' }).click();
+  await expect(page.getByText('API: conectada', { exact: true })).toBeVisible();
+  await expect(page.getByRole('navigation', { name: 'Módulos del dashboard' })).toBeVisible();
+  await expect(page.getByRole('region', { name: 'Job Intelligence' })).toBeVisible();
+  expect(mock.healthRequests).toHaveLength(2);
+  expect(mock.externalRequests).toEqual([]);
+});
+
+test('dashboard distingue solicitudes denegadas y no pide credenciales en 403 o 429', async ({ page }) => {
+  const mock = await installApiMocks(page, { health: (_url, n) => n === 1 ? { httpStatus: 403 } : { httpStatus: 429 } });
+  await page.goto('/');
+  const access = page.getByRole('region', { name: 'Acceso restringido' });
+  await expect(access).toBeVisible();
+  await expect(access.getByRole('link')).toHaveCount(0);
+  await access.getByRole('button', { name: 'Comprobar acceso' }).click();
+  await expect(access).toBeVisible();
+  await expect(access.getByRole('link')).toHaveCount(0);
+  expect(mock.jobsRequests).toHaveLength(0);
+  expect(mock.radarRequests).toHaveLength(0);
+  expect(mock.skillsRequests).toHaveLength(0);
+});

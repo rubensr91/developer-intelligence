@@ -1,4 +1,5 @@
-import { closeSync, constants, fstatSync, openSync, readSync } from 'node:fs';
+import { closeSync, constants, fstatSync, openSync, readSync, realpathSync } from 'node:fs';
+import { isAbsolute, relative, resolve, sep } from 'node:path';
 import { canonicalSkill, type SkillId } from './skill-taxonomy';
 
 const MAX_BYTES = 16 * 1024;
@@ -24,9 +25,16 @@ export function loadSkillsProfile(path: string | undefined): ReadonlySet<SkillId
   if (!path?.trim()) return null;
   let fd: number | undefined;
   try {
-    fd = openSync(path, constants.O_RDONLY | constants.O_NONBLOCK);
+    if (!isAbsolute(path) || path.split(/[\\/]/).includes('..')) throw new Error();
+    const canonical = resolve(path);
+    const repo = resolve(__dirname, '../../..');
+    const rel = relative(repo, canonical);
+    if (rel === '' || (!isAbsolute(rel) && rel !== '..' && !rel.startsWith(`..${sep}`))) throw new Error();
+    if (realpathSync(canonical) !== canonical) throw new Error();
+    fd = openSync(canonical, constants.O_RDONLY | constants.O_NONBLOCK | constants.O_NOFOLLOW);
     const stats = fstatSync(fd);
-    if (!stats.isFile() || stats.size > MAX_BYTES) throw new Error();
+    if (!stats.isFile() || stats.size > MAX_BYTES ||
+        (process.platform !== 'win32' && ((stats.mode & 0o077) !== 0 || stats.uid !== process.getuid?.()))) throw new Error();
     const buffer = Buffer.alloc(MAX_BYTES + 1);
     let size = 0;
     while (size < buffer.length) {
@@ -38,7 +46,7 @@ export function loadSkillsProfile(path: string | undefined): ReadonlySet<SkillId
     const content = new TextDecoder('utf-8', { fatal: true }).decode(buffer.subarray(0, size));
     return parseSkillsProfile(JSON.parse(content));
   } catch {
-    throw new Error('Invalid SKILLS_PROFILE_PATH: expected a readable local JSON profile with supported skills');
+    throw new Error('Invalid SKILLS_PROFILE_PATH: expected a private, canonical local JSON profile outside project with supported skills');
   } finally {
     if (fd !== undefined) closeSync(fd);
   }

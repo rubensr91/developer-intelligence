@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, writeFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, writeFileSync, rmSync, chmodSync, symlinkSync, realpathSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { INestApplication } from '@nestjs/common';
@@ -35,7 +35,7 @@ test('profile accepts only vocabulary skills, deduplicates aliases and permits e
 });
 
 test('local profile loader bounds reads and redacts private filenames and contents', () => {
-  const dir = mkdtempSync(join(tmpdir(), 'di-skills-'));
+  const dir = mkdtempSync(join(realpathSync(tmpdir()), 'di-skills-'));
   try {
     const path = join(dir, 'private-test-profile.json');
     assert.equal(loadSkillsProfile(undefined), null);
@@ -46,6 +46,16 @@ test('local profile loader bounds reads and redacts private filenames and conten
       assert.throws(() => loadSkillsProfile(path), (error: Error) =>
         error.message.includes('SKILLS_PROFILE_PATH') && !error.message.includes(path) && !error.message.includes('private-value'));
     }
+    writeFileSync(path, '{"skills":["Angular"]}');
+    if (process.platform !== 'win32') {
+      chmodSync(path, 0o644);
+      assert.throws(() => loadSkillsProfile(path), /SKILLS_PROFILE_PATH/);
+      chmodSync(path, 0o600);
+      const alias = join(dir, 'profile-link.json');
+      symlinkSync(path, alias);
+      assert.throws(() => loadSkillsProfile(alias), /SKILLS_PROFILE_PATH/);
+    }
+    assert.throws(() => loadSkillsProfile('profile.local.json'), /SKILLS_PROFILE_PATH/);
     assert.throws(() => loadSkillsProfile(dir), /SKILLS_PROFILE_PATH/);
     assert.throws(() => loadSkillsProfile(join(dir, 'missing')), /SKILLS_PROFILE_PATH/);
   } finally { rmSync(dir, { recursive: true, force: true }); }
@@ -82,10 +92,10 @@ test('service is opt-in and does not consult jobs without a profile; partial and
   } }, {});
   assert.deepEqual(await noProfile.getSkills(), { items: [], status: 'not-configured' });
   assert.equal(calls, 0);
-  const dir = mkdtempSync(join(tmpdir(), 'di-skills-'));
+  const dir = mkdtempSync(join(realpathSync(tmpdir()), 'di-skills-'));
   try {
     const path = join(dir, 'profile.local.json');
-    writeFileSync(path, '{"skills":[]}');
+    writeFileSync(path, '{"skills":[]}', { mode: 0o600 });
     let status: 'partial' | 'unavailable' = 'partial';
     const env = { SKILLS_PROFILE_PATH: path };
     const service = new SkillsService({ getJobs: async (filters: JobsFilters = {}) => {
@@ -106,9 +116,9 @@ test('service is opt-in and does not consult jobs without a profile; partial and
 });
 
 test('HTTP skill gap uses the validated jobs collection and keeps the profile local', async () => {
-  const dir = mkdtempSync(join(tmpdir(), 'di-skills-http-'));
+  const dir = mkdtempSync(join(realpathSync(tmpdir()), 'di-skills-http-'));
   const path = join(dir, 'profile.local.json');
-  writeFileSync(path, '{"skills":["TypeScript","Elixir"]}');
+  writeFileSync(path, '{"skills":["TypeScript","Elixir"]}', { mode: 0o600 });
   let calls = 0;
   const fetcher: typeof fetch = async (input, init) => {
     calls++;

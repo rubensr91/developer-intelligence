@@ -64,7 +64,7 @@ export function parseLeverSourceSelection(
     const region = match[2] as LeverRegion;
     const id = `${site}@${region}`;
     if (seen.has(id)) {
-      throw new Error(`Duplicate JOBS_LEVER_SOURCES entry: ${id}`);
+      throw new Error('Duplicate JOBS_LEVER_SOURCES entry');
     }
     seen.add(id);
     const hosts = LEVER_REGION_HOSTS[region];
