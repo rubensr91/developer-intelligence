@@ -240,7 +240,7 @@ API y web de desarrollo solo en loopback. Sin configuración, modo local de conf
 
 ## Uso general y privacidad
 
-Proyecto diseñado para cualquier desarrollador. Cada instalación tendrá su propio perfil, fuentes, tecnologías y proveedores configurables. No incluir credenciales ni datos personales en Git. Secretos únicamente en variables de entorno del servidor o gestores de secretos; los ejemplos usan valores ficticios. La licencia de distribución está pendiente de elección.
+Proyecto diseñado para cualquier desarrollador. Cada instalación tendrá su propio perfil, fuentes, tecnologías y proveedores configurables. No incluir credenciales ni datos personales en Git. Secretos únicamente en variables de entorno del servidor o gestores de secretos; los ejemplos usan valores ficticios. El código y la documentación originales del proyecto se distribuyen bajo la [licencia MIT](LICENSE), elegida por el titular. Las dependencias y demás materiales de terceros conservan sus propias licencias. MIT no concede derechos sobre ofertas, noticias, fuentes externas, marcas, credenciales, perfiles, datos personales ni contenidos generados o provistos por terceros. La autorización para consultar, conservar o redistribuir dichos datos se evalúa por separado. Los paquetes del workspace siguen siendo privados para evitar publicar accidentalmente en un registro; esto no modifica el permiso MIT sobre el código del proyecto.
 
 ## Integraciones IDE opcionales
 
