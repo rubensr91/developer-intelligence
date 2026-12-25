@@ -42,7 +42,7 @@ correcto puede contener claims falsos, alcance no autorizado, incógnitas
 bloqueantes o un candidato que no existe. No autoriza despacho, lectura de una
 referencia, aprobación, evaluación o merge; `pass` de un recibo es reportado,
 no gate verificado. El digest y los registros puros de aprobación se implementan en A1.2;
-catálogos y política efectiva #71; I/O y control de ficheros #72.
+catálogos y política efectiva A1.3; I/O y control de ficheros A1.4, descritos más abajo.
 
 Las pruebas usan fixtures únicamente sintéticos FE/BE (retry de filtro y rango
 de limit). Los hashes de fixtures son placeholders de forma, no commits o
@@ -133,4 +133,59 @@ A1.2 son únicamente internos, no un permiso en sí. Cambios del catálogo,
 roster, política o alcance exigen nuevo plan y aprobación; al revocar se
 mantiene el historial. #72 debe proveer el canal/store privado separado de
 oracles y candidato. Pruebas sintéticas: `node --import tsx --test src/delivery-catalog.test.ts`
+desde apps/api.
+
+## A1.4: almacén privado e intercambio manual
+
+`PrivateDeliveryStore` en `delivery/private-store.ts` usa dos directorios
+POSIX existentes, expresamente seleccionados, absolutos, canónicos, propiedad
+del operador y modo 0700. Deben ser dedicados, disjuntos y fuera del checkout
+de DI y del proyecto autorizado. El root de autoridad no se da al motor,
+candidato ni harness. El constructor no crea directorios: el operador
+prepara ambos (futura CLI #75). No hay PostgreSQL obligatorio, red ni nueva API.
+En A/B el operador es la única entidad que invoca la API y conserva control
+de escritura, no se confía en un proceso malicioso del mismo UID.
+
+- `encodeDraftPlanExchange`: serializa el bundle exacto (spec, policy y plan)
+  sin transportar aprobación; es borrador/entrada manual, no permiso.
+  `importPlan(bytes, catalogTrusted)` usa JSON estricto y valida catálogo,
+  digests y referencias; fija por ID/revisión spec y policy y por digest plan.
+  Solo importa datos. Una versión repetida con contenido distinto bloquea;
+  los sucesores de especificación requieren el anterior. Cambiar spec o
+  política vuelve obsoleta la aprobación anterior.
+- `decide(taskId, planDigest, trusted, local)`: llamada explícita del operador
+  mediante roster/catálogo confiables, encadena registros inmutables de
+  aprobación/rechazo/revocación **en root separado**. No acepta una aprobación
+  importada. `exportApprovedPlan` comprueba la última decisión actual, la
+  revisión de spec/policy, catálogo/roster, vigencia e historial; devuelve bytes
+  privados para manejo manual del operador, no envía datos ni credenciales.
+- `importReceipt` / `importEvidence`: sólo datos con correlación a plan,
+  spec, policy, run e intento, revisión exacta y gate/slot/recipe/oracle.
+  Referencias opacas no se resuelven; devuelven siempre `reported`. No
+  actualizan estados/autorización ni satisfacen gates independientes.
+  `readPlan`, `readReceipt`, `readEvidence` revalidan estructura y
+  correlaciones, sin ejecutar nada.
+
+Ficheros privados 0600, regulares y con un único hardlink al leer, límite
+efectivo máximo 256 KiB por documento y 4096 entradas por root; máximo 128
+decisiones por tarea. Nombre derivado de IDs validados, no de rutas de entrada.
+Creación sin reemplazo mediante temporal exclusivo+fsync+hardlink y sync del
+directorio. Un registro exacto reimportado es idempotente; un conflicto nunca
+sobrescribe. Lock exclusivo en autoridad para serializar estas operaciones,
+sin reintento automático. Si queda lock tras caída, detener y verificar que
+no hay proceso trabajando antes de cualquier intervención manual. Un fallo
+entre escritura de spec/policy/bundle puede dejar una entrada huérfana; el
+flujo se bloquea conservadoramente y se puede reimportar exactamente la
+misma entrada tras revisar el estado. No borrar registros históricos para
+hacer pasar una validación. Si queda temporal/hardlink tras caída o falla
+fsync, revisar manualmente el almacenamiento; no aceptar un fichero inseguro.
+
+El modelo de seguridad presupone que los dos roots y sus padres permanecen
+bajo control del operador, no son montajes hostiles ni directorios compartidos
+con quien implementa. Los hashes y cadena detectan discrepancias/gaps en
+registros observados, no demuestran que un administrador hostil no eliminó
+el sufijo del journal o sustituyó una copia completa. No se afirma
+resistencia a renombrado/montaje concurrente por el mismo UID o root; aislamiento
+/protección real llegan en fases posteriores. Pruebas con directorios
+descartables, no datos reales: `node --import tsx --test src/delivery-store.test.ts`
 desde apps/api.
