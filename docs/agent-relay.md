@@ -266,3 +266,7 @@ con datos ficticios. El lock de envío es local por configuración,
 no un CAS remoto distribuido; no usar la misma identidad en
 varios bridges concurrentes. Si un crash deja lock, verificar primero
 que no hay proceso propietario antes de retirarlo manualmente.
+
+### Diagnóstico de DI sin sesión LLM (#144)
+
+Existe además un contrato v2 independiente de conversación: solicitudes fijas `di-health`, resultado correlacionado y estado de salud significativo, con proyección cerrada del doctor y activación local explícita. El modo MCP ordinario no procesa v2 ni puede publicar diagnósticos; su worker independiente no lee preguntas de texto ni inicia motores. Historial privado acotado, reserva persistente previa al envío y parada ante envío incierto. Ver [diagnóstico local y worker](diagnostics.md); piloto real y verificación de autocorrección en PC todavía pendientes.

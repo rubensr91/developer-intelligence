@@ -76,6 +76,8 @@ jobs:
           node .github/scripts/check-secrets.mjs --range "$BASE_SHA" "$HEAD_SHA" --gitleaks "$GITLEAKS_BIN"
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
+      - name: DI diagnostic relay synthetic tests
+        run: pnpm --filter @di/api exec node --import tsx --test ../../.github/scripts/di-diagnostic-relay.test.mjs
       - name: DI dogfood evidence tests
         run: node --test .github/scripts/dogfood-evidence.test.mjs
       - name: DI self-check on exact materialized revision

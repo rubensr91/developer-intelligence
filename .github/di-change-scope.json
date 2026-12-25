@@ -1,91 +1,99 @@
 {
   "schemaVersion": 1,
-  "taskId": "TASK-DI-143",
+  "taskId": "TASK-DI-144",
   "base": {
     "algorithm": "sha1",
-    "hash": "6c32997f6a121fdfa1d0d565345124b8dc5911b6"
+    "hash": "996c6d24aff34aaffd8b8ffaeb573c64c4aa17c7"
   },
   "allowedPrefixes": [
     ".github/di-change-scope.json",
-    ".github/scripts/di-doctor.mjs",
-    ".github/scripts/di-doctor.test.mjs",
+    "apps/api/src/delivery/relay.ts",
+    "apps/api/src/delivery/relay-github.ts",
+    "apps/api/src/delivery/relay-diagnostics.ts",
+    "apps/api/src/delivery-relay-diagnostics.test.ts",
+    ".github/scripts/di-diagnostic-relay.mjs",
+    ".github/scripts/di-diagnostic-relay.test.mjs",
     ".github/workflows/ci.yml",
-    "package.json",
     "apps/api/package.json",
+    "package.json",
+    "docs/agent-relay.md",
     "docs/diagnostics.md",
-    "docs/STATUS.md",
-    "README.md"
+    "docs/STATUS.md"
   ],
   "sensitivePrefixes": [
     ".github",
-    ".github/scripts/di-doctor.test.mjs",
-    "package.json",
-    "apps/api/package.json"
+    ".github/scripts/di-diagnostic-relay.test.mjs",
+    "apps/api/src/delivery-relay-diagnostics.test.ts",
+    "apps/api/package.json",
+    "package.json"
   ],
   "trace": {
     "revision": 1,
-    "objective": "Dependency-free local doctor and opt-in bounded diagnostic supervisor for DI API and web; private fixed evidence, no remote access or model.",
+    "objective": "Opt-in standalone typed diagnostic requests and change-only status over authenticated private relay, independent of IDE/inference.",
     "requirements": [
       {
-        "id": "REQ-CHECK",
-        "statement": "Read only DI checkout/runtime, fixed dependency presence and loopback health; report structured evidence without private values.",
+        "id": "REQ-CONTRACT",
+        "statement": "Versioned strict types, minimal report projection, authenticated correlation and fail-closed invalid/replayed messages.",
         "criteria": [
           {
-            "id": "AC-CHECK",
-            "expected": "Synthetic missing dependency, runtime, stale lock, healthy/unavailable/unknown checks; no dependency or external connection required.",
+            "id": "AC-CONTRACT",
+            "expected": "Tests with valid fixed diagnostic request/result/status and rejection of free text/other identities/extra fields/expiry; preserve v1 transport.",
             "checks": [
               "scope",
               "test",
-              "lint",
-              "build"
+              "lint"
             ],
             "paths": [
               ".github/di-change-scope.json",
-              ".github/scripts/di-doctor.mjs",
-              ".github/scripts/di-doctor.test.mjs"
+              "apps/api/src/delivery/relay.ts",
+              "apps/api/src/delivery/relay-github.ts",
+              "apps/api/src/delivery/relay-diagnostics.ts",
+              "apps/api/src/delivery-relay-diagnostics.test.ts"
             ]
           }
         ]
       },
       {
-        "id": "REQ-LOG",
-        "statement": "Explicit local launch of only API or web with private bounded diagnostic category projection; no automatic execution from relay or raw log persistence.",
+        "id": "REQ-WORKER",
+        "statement": "Standalone explicitly activated worker reads only DI health and own structured evidence; persistent bounded dedup/rate, no uncertain retry or arbitrary commands.",
         "criteria": [
           {
-            "id": "AC-LOG",
-            "expected": "Log classification, privacy, bounded state, stop/failure and safe API startup tested; CI invokes standalone test suite, existing smoke unchanged.",
+            "id": "AC-WORKER",
+            "expected": "Offline journal/replay, transition status/rate/stale, fixed request selection, stop, no arbitrary execution and no model.",
             "checks": [
-              "test",
               "secrets",
+              "test",
+              "build",
               "smoke",
               "postgres"
             ],
             "paths": [
-              ".github/scripts/di-doctor.mjs",
-              ".github/scripts/di-doctor.test.mjs",
+              "apps/api/src/delivery/relay-diagnostics.ts",
+              "apps/api/src/delivery-relay-diagnostics.test.ts",
+              ".github/scripts/di-diagnostic-relay.mjs",
+              ".github/scripts/di-diagnostic-relay.test.mjs",
               ".github/workflows/ci.yml",
-              "package.json",
-              "apps/api/package.json"
+              "apps/api/package.json",
+              "package.json"
             ]
           }
         ]
       },
       {
         "id": "REQ-DOC",
-        "statement": "Explain one-time supervisor activation, limits and pending remote worker.",
+        "statement": "Document one-time activation and remote verification boundary; no claim real worker started or fault fixed.",
         "criteria": [
           {
             "id": "AC-DOC",
-            "expected": "Documentation and standard UI/CI regressions green; no claim local fault fixed or unapproved execution.",
+            "expected": "Usage and negative/corrective gates documented; regression CI browser success.",
             "checks": [
               "browser",
-              "test",
-              "build"
+              "test"
             ],
             "paths": [
+              "docs/agent-relay.md",
               "docs/diagnostics.md",
-              "docs/STATUS.md",
-              "README.md"
+              "docs/STATUS.md"
             ]
           }
         ]
