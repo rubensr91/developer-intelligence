@@ -327,3 +327,7 @@ MVP autohospedable, sin credenciales en Git, catálogo de fuentes cerrado y conf
 ### Notificación a sesión activa (#141, implementación offline)
 
 - Validador de bandeja compartido con MCP; hook V2 de contexto primario opt-in para ubicación, versión y sesión exactas, aviso fijo deduplicado, sin nueva inferencia ni texto del mensaje en instrucciones privilegiadas. Pruebas con contexto simulado; piloto activo local aún pendiente y sesión idle no se despierta.
+
+### AI Engineering y taxonomía v2 (#140)
+
+- Cuatro habilidades diferenciadas ES/EN y rol editable, ejercicios sin gasto, matching solo desde requisitos explícitos y desconocidos separados. Perfiles v1 preservados; snapshots MCP v1 legibles sin reetiquetar. Pruebas sintéticas, no se afirma demanda real hasta piloto de fuentes.

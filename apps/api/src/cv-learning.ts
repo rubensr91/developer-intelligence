@@ -6,7 +6,7 @@ const groups: readonly (readonly SkillId[])[] = [
   ['angular','angularjs','react','vue','typescript','javascript','rxjs','html','css','accessibility','playwright','jest'],
   ['nodejs','nestjs','java','spring','php','python','elixir','go','csharp','cpp','dotnet','rest','graphql','sql','postgresql','mysql','redis'],
   ['docker','kubernetes','aws','azure','gcp','cicd','terraform','git'],
-  ['llm','rag','mcp','python','typescript','nodejs'],
+  ['llm','rag','mcp','agent-orchestration','prompt-engineering','model-evaluation','ai-cost-optimization','python','typescript','nodejs'],
 ];
 const exercises: Record<SkillId,string> = {
  angular:'Construye un listado standalone con signals, filtros, loading/error y pruebas de navegación.',
@@ -49,6 +49,10 @@ const exercises: Record<SkillId,string> = {
  llm:'Evalúa salidas JSON simuladas con un conjunto de casos y mide aciertos sin llamadas de pago.',
  rag:'Construye un buscador sobre documentos ficticios y evalúa citas y respuestas sin evidencia.',
  mcp:'Crea una herramienta MCP de solo lectura y prueba schema, límites y denegación de escritura.',
+ 'agent-orchestration':'Diseña un coordinador offline con cola de tareas, roles y límites; prueba duplicados, fallos y verificación independiente.',
+ 'prompt-engineering':'Prepara tres prompts con salidas estructuradas y datos ficticios; prueba límites, entradas no confiables y comparación de respuestas simuladas.',
+ 'model-evaluation':'Crea un conjunto de casos con respuestas esperadas, mide aciertos y regresiones con salidas simuladas y documenta los fallos.',
+ 'ai-cost-optimization':'Simula tokens de entrada, salida y caché con tarifas ficticias; compara coste por tarea y calidad y prueba un límite de presupuesto sin gasto real.',
 };
 type Evidence = Pick<MatchableJob,'id'|'source'|'title'|'url'>;
 export type CvLearningItem = { id:SkillId; label:string; jobCount:number; frequency:number; state:'confirmed'|'gap'|'unknown'; nearby:boolean; goal:boolean; exercise:string; evidence:Evidence[] };

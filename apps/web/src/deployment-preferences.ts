@@ -9,7 +9,7 @@ const displayRegions = new Intl.DisplayNames(['es'], { type: 'region', fallback:
 const displayLanguages = new Intl.DisplayNames(['es'], { type: 'language', fallback: 'code' });
 const roleLabels: Record<string, string> = {
   general: 'General', frontend: 'Frontend', backend: 'Backend', 'full-stack': 'Full stack',
-  mobile: 'Móvil', data: 'Datos', platform: 'Plataforma', devops: 'DevOps', qa: 'QA', security: 'Seguridad', other: 'Otro',
+  mobile: 'Móvil', data: 'Datos', platform: 'Plataforma', devops: 'DevOps', qa: 'QA', security: 'Seguridad', 'ai-engineering': 'AI Engineering', other: 'Otro',
 };
 export const regionLabel = (code: string) => displayRegions.of(code) ?? code;
 export const languageLabel = (code: string) => displayLanguages.of(code) ?? code;

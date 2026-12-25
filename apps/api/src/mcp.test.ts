@@ -172,3 +172,8 @@ test('real MCP stdio handshake, discovery and tools read only scoped snapshots, 
     try { assert.deepEqual((await scoped.listTools()).tools.map(x => x.name), ['learning_plan']); } finally { await scoped.close(); }
   });
 });
+
+test('historical taxonomy v1 snapshots remain readable; new v2 IDs cannot be relabeled as v1',()=>{
+ const original=prepareLearningPlan(synthetic());assert.equal(original.taxonomyVersion,2);const old=decodeLearningPlan({...original,taxonomyVersion:1});assert.equal(old.taxonomyVersion,1);assert.deepEqual(old.items,original.items);
+ const next=prepareLearningPlan({...synthetic(),...analyzeSkills([{id:'ai',source:'fixture',title:'Fixture',url:'https://example.invalid/ai',requirements:['Prompt engineering']}],new Set())});assert.equal(next.taxonomyVersion,2);assert.equal(next.items[0].id,'prompt-engineering');assert.throws(()=>decodeLearningPlan({...next,taxonomyVersion:1}),/Invalid/);
+});

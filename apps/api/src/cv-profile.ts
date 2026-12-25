@@ -1,6 +1,6 @@
 import { SKILL_TAXONOMY, canonicalSkill, detectSkills, type SkillId } from './skill-taxonomy';
 
-export const CV_ROLES = ['frontend','backend','full-stack','software','mobile','data','platform','devops','qa','security'] as const;
+export const CV_ROLES = ['frontend','backend','full-stack','software','mobile','data','platform','devops','qa','security','ai-engineering'] as const;
 export const CV_EDUCATION = ['degree','master','vocational','certificate'] as const;
 export type CvRole = typeof CV_ROLES[number];
 export type CvEducation = typeof CV_EDUCATION[number];
@@ -37,6 +37,7 @@ const rolePatterns: [CvRole, RegExp][] = [
   ['devops', /\bdevops(?: engineer)?\b/i],
   ['qa', /\b(?:qa engineer|quality assurance engineer|tester)\b/i],
   ['security', /\b(?:security engineer|ingenier[oa] de seguridad)\b/i],
+  ['ai-engineering', /\b(?:ai engineer|ai engineering|artificial intelligence engineer|ingenier[oa] de (?:ia|inteligencia artificial)|ingenier[ií]a de (?:ia|inteligencia artificial))\b/i],
 ];
 const educationPatterns: [CvEducation, RegExp][] = [
   ['degree', /\b(?:bachelor(?:'s)? degree|grado universitario|licenciatura)\b/i],

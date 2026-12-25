@@ -32,6 +32,7 @@ async function withConfig(fn: (path: string, dir: string) => Promise<void>, valu
 test('versioned schema rejects unknown/secret fields, bad IDs, labels, provider and budget', () => {
   const parsed = parseDeploymentFile(fixture);
   assert.deepEqual(parsed.preferences, fixture.preferences);
+  assert.equal(parseDeploymentFile({...fixture,preferences:{...fixture.preferences,role:'ai-engineering'}}).preferences.role,'ai-engineering');
   assert.equal(parsed.env.RADAR_SOURCES, 'python-blog');
   assert.equal(parsed.env.JOBS_LEVER_SOURCES, 'none');
   assert.equal(parsed.env.AI_PROVIDER, 'openai');

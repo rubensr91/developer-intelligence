@@ -36,3 +36,11 @@ test('same deduplication and requirement denominators as coverage, never title-d
  assert.deepEqual(plan.items.map(x=>x.id),['nodejs']);
  assert.equal(cvLearningPlan(rows.slice(0,2),emptyCvProfile())!.withRequirements,0);
 });
+
+test('AI plan only recognizes explicit requirements, separates declared, unknown and gap, offers offline exercises',()=>{
+ const profile=parseCvProfile({...emptyCvProfile(),skills:['agent-orchestration'],notSkills:['model-evaluation']});
+ const sample=[job('one',['orquestación multiagente, evaluación de modelos, prompt engineering, optimización de tokens']),{...job('two'),title:'Prompt Engineering and model evaluation'},job('three',['No se requiere prompt engineering'])];
+ const plan=cvLearningPlan(sample,profile,'ai-cost-optimization')!;
+ assert.equal(plan.totalJobs,3);assert.equal(plan.withRequirements,2);assert.equal(plan.withRecognizedSkills,1);assert.equal(plan.items.length,4);
+ assert.equal(plan.items[0].id,'model-evaluation');assert.equal(plan.items[0].state,'gap');assert.equal(plan.items[1].id,'ai-cost-optimization');assert.equal(plan.items[1].state,'unknown');assert.match(plan.items[1].exercise,/sin gasto real/);assert.equal(plan.items.find(x=>x.id==='agent-orchestration')?.state,'confirmed');assert.equal(plan.goalObserved,true);
+});
