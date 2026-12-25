@@ -195,6 +195,8 @@ Estimaciones orientativas de ADR-0008: A 16–28 h, B 16–30 h, C 12–24 h, D 
 - [#91 CV.2](https://github.com/rubensr91/developer-intelligence/issues/91): matching explicable de ofertas autorizadas; datos desconocidos separados de los faltantes, no predicción de contratación.
 - [#92 CV.3](https://github.com/rubensr91/developer-intelligence/issues/92): brecha de tecnologías y aprendizaje basado en requisitos publicados, reutilizando #6/#14.
 - [#93 CV.4](https://github.com/rubensr91/developer-intelligence/issues/93): sección del dashboard para CV, revisión, filtros, personalización y borrado. Las cuatro están abiertas, planificadas tras A/B de multiagente. Sin modelo de pago, envío a portales ni datos reales en fixtures.
+- [#95 JOBS.1](https://github.com/rubensr91/developer-intelligence/issues/95): fuentes reales España/Europa/remoto. Investigar APIs/feeds y términos, adaptadores allowlist y piloto explícitamente autorizado. El tablero demo no es mercado real; P0 para fase funcional.
+- [#96 UX.1](https://github.com/rubensr91/developer-intelligence/issues/96): rediseño completo del dashboard, navegación, jerarquía, sistema de tokens/componentes y QA visual/accesible. Prioridad alta antes de completar la interfaz CV (#93).
 
 ## Pendiente
 - Piloto opcional de un tablero de producción por instalación (requiere una autorización distinta del piloto demo #20); #7 piloto real opcional tras configurar proveedor y presupuesto; #9 piloto local opcional con vault elegido; #10 piloto local opcional del scheduler; #11 revisión de despliegue privado y piloto de autenticación opcional; #12 piloto local opcional de onboarding; #13 piloto de importación con métricas propias; #14 piloto de configuración y uso del MCP desde un IDE de confianza.
