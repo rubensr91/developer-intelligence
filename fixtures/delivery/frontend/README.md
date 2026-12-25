@@ -12,3 +12,12 @@ locale and color scheme, stabilized focus/hover/font readiness and exact decoded
 from the independent reference before the candidates run. This demonstrates
 the approval mechanism, not a human visual approval. No real data, screenshot
 uploads, model calls, shared browser sessions or external URLs.
+
+The synthetic visual contract is version 2 (square, pixel-aligned borders)
+because browser compositing of rounded border corners proved nondeterministic
+in CI on otherwise equal layouts. Both the independently specified target
+design and fixture use square corners; no candidate screenshot replaces the
+reference and no pixels are masked or tolerated. The independent static
+reference must reproduce itself exactly in two fresh context captures
+before testing either candidate. This is only test instrumentation, not
+the design system or UX of the actual DI dashboard.

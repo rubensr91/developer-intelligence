@@ -231,11 +231,23 @@ test('independent frontend fixture detects retry defect then re-runs functional,
   expect(candidateTemplate.split('const retryPreservesFilter = true;').length).toBe(2);
   const environment=deliveryDigest('evidence',{browser:browser.version(),platform:process.platform,arch:process.arch,viewports,scale:1,locale:'en-US',timezone:'UTC',scheme:'light'});
   const referenceDigest=sha(reference);
-  const fixtureDigest=deliveryDigest('evidence',{data,referenceDigest,fixture:'frontend-v1'});
+  const fixtureDigest=deliveryDigest('evidence',{data,referenceDigest,fixture:'frontend-v2-crisp'});
   const recipeDigest=sha(readFileSync(__filename));
   // Capture independent, static reference BEFORE running candidate. This is
   // a synthetic reference approval inside a fixture, not a human approval.
   const baseline=await referenceBaseline(browser,reference,environment);
+  // Instrument self-check using the independent reference ONLY before
+  // looking at either candidate. V2 uses square, pixel-aligned border
+  // geometry rather than rounded anti-aliased corners. Exact pixel gate
+  // remains unchanged; do not generate/update a baseline from the candidate.
+  const baselineRepeat=await referenceBaseline(browser,reference,environment);
+  const referenceContext=await browserContext(browser);
+  try{
+    const diagnosticPage=await referenceContext.newPage();
+    for(const [i,image] of baseline.images.entries()){
+      expect((await pixelDifference(diagnosticPage,image,baselineRepeat.images[i])).changed).toBe(0);
+    }
+  }finally{await referenceContext.close();}
   const repo=mkdtempSync(join(tmpdir(),'di-fe-front-'));
   try{
     git(repo,'init','--object-format=sha1','-q');mkdirSync(join(repo,'src/app'),{recursive:true});

@@ -359,7 +359,7 @@ loaded/empty/error. No se afirma certificación WCAG.
 Captura referencia independiente antes del candidato en Chromium, desktop y
 móvil, mismo entorno/viewport/tipografía/localidad; aprobación de referencia
 **sintética de fixture** (no aprobación humana de diseño del producto).
-El test estabiliza foco/hover y fuentes, abre cada viewport en contexto nuevo de tamaño final (sin redimensionar referencia ni candidato durante captura), y compara exactamente los píxeles decodificados (sin tolerancias ni máscaras) del escenario esperado, referencia y entorno
+El instrumento sintético v2 usa bordes cuadrados alineados (rasterizado de esquinas redondeadas no reproducible en CI), autocontrol de dos referencias independientes antes de ejecutar candidatos; no es diseño de DI. El test estabiliza foco/hover y fuentes, abre cada viewport en contexto nuevo de tamaño final (sin redimensionar referencia ni candidato durante captura), y compara exactamente los píxeles decodificados (sin tolerancias ni máscaras) del escenario esperado, referencia y entorno
 pinned; no reemplaza baseline a partir de captura candidata. Sin aprobación,
 visual queda not-run. Imágenes solo en memoria de prueba, sin datos reales.
 Digests del artefacto, recipe/oracle/entorno/fixture e inventario, resultados
