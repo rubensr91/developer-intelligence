@@ -232,10 +232,18 @@ Estimaciones orientativas de ADR-0008: A 16–28 h, B 16–30 h, C 12–24 h, D 
 - [#92 CV.3](https://github.com/rubensr91/developer-intelligence/issues/92): brecha de tecnologías y aprendizaje basado en requisitos publicados, reutilizando #6/#14.
 - [#93 CV.4](https://github.com/rubensr91/developer-intelligence/issues/93): sección del dashboard para CV, revisión, filtros, personalización y borrado. Las cuatro están abiertas, planificadas tras A/B de multiagente. Sin modelo de pago, envío a portales ni datos reales en fixtures.
 - [#95 JOBS.1](https://github.com/rubensr91/developer-intelligence/issues/95): fuentes reales España/Europa/remoto. Investigar APIs/feeds y términos, adaptadores allowlist y piloto explícitamente autorizado. El tablero demo no es mercado real; P0 para fase funcional.
-- [#96 UX.1](https://github.com/rubensr91/developer-intelligence/issues/96): rediseño completo del dashboard, navegación, jerarquía, sistema de tokens/componentes y QA visual/accesible. Prioridad alta antes de completar la interfaz CV (#93). En desarrollo en PR #109.
+- [#96 UX.1](https://github.com/rubensr91/developer-intelligence/issues/96): rediseño completo del dashboard, navegación, jerarquía, sistema de tokens/componentes y QA visual/accesible. Prioridad alta antes de completar la interfaz CV (#93). Cerrada con PR #109.
 
 ## #96 UX.1 — Dashboard moderno
-- Shell responsive con navegación lateral, enlaces profundos/teclado, resumen de datos reales sin duplicar consultas, tokens CSS y paneles compartidos, fichas de ofertas escaneables, tema oscuro/claro persistente local, estados sin datos y cobertura parcial. [Sistema visual y pruebas](dashboard-design.md). Sin cambios API, permisos, dependencias, red externa ni datos reales. CI y capturas sintéticas antes/después en PR #109; pendiente validación antes de fusionar.
+- Shell responsive con navegación lateral, enlaces profundos/teclado, resumen de datos reales sin duplicar consultas, tokens CSS y paneles compartidos, fichas de ofertas escaneables, tema oscuro/claro persistente local, estados sin datos y cobertura parcial. [Sistema visual y pruebas](dashboard-design.md). Sin cambios API, permisos, dependencias, red externa ni datos reales. PR #109 fusionada (a13aef2), CI antes 51772541023 y [CI final 51772929902](https://github.com/rubensr91/developer-intelligence/actions/runs/51772929902) verdes Node22/24/26; 148 API y 33 E2E por Node. Capturas desktop/tablet/mobile y tema claro revisadas manualmente en artifact sintético, sin datos de operador. [CI posfusión 51773304701](https://github.com/rubensr91/developer-intelligence/actions/runs/51773304701) verde Node22/24/26. #96 cerrada.
+
+## Backlog adicional: Centro de control de agentes
+- [#110 AGENT.1](https://github.com/rubensr91/developer-intelligence/issues/110): registro, bridge y sesión local opt-in read-only, contrato agnóstico.
+- [#111 AGENT.2](https://github.com/rubensr91/developer-intelligence/issues/111): dashboard realtime con tareas, estados, timeline y costes/cobertura.
+- [#112 AGENT.3](https://github.com/rubensr91/developer-intelligence/issues/112): inbox de preguntas y respuestas humanas explícitas.
+- [#113 AGENT.4](https://github.com/rubensr91/developer-intelligence/issues/113): acciones pausa/continuar/cancelación supervisadas solo con capacidad demostrada.
+- [#114 AGENT.5](https://github.com/rubensr91/developer-intelligence/issues/114): piloto local OpenCode condicional con contrato portable.
+- [Arquitectura candidata y alcance](agent-console.md). Todas abiertas; empezar por read-only, luego interacción/control. No se habilita motor, gasto o acceso real por crear issues.
 
 ## Pendiente
 - Piloto opcional de un tablero de producción por instalación (requiere una autorización distinta del piloto demo #20); #7 piloto real opcional tras configurar proveedor y presupuesto; #9 piloto local opcional con vault elegido; #10 piloto local opcional del scheduler; #11 revisión de despliegue privado y piloto de autenticación opcional; #12 piloto local opcional de onboarding; #13 piloto de importación con métricas propias; #14 piloto de configuración y uso del MCP desde un IDE de confianza.

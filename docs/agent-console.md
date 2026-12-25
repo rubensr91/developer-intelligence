@@ -1,0 +1,97 @@
+# Centro de control de agentes locales
+Propuesta de producto de Rubén, 2026-12-25. No se implementa ni autoriza
+un motor mediante este documento. Extiende la arquitectura manual
+(#69–82), el trabajo de preparación condicional (#83–86) y el nuevo
+dashboard (#96).
+
+## Experiencia objetivo
+Una sección de DI permite saber, sin saltar de terminal:
+- Qué agentes/sesiones locales están conectados, qué tarea y rol tienen,
+  modelo si conocido, cuándo empezaron, estado y última señal.
+- Qué está haciendo cada agente (timeline de eventos mínimos), si necesita
+  una pregunta respondida, si produce salida, y consumo por stream con
+  cobertura explícita. Sin inventar atribución, costes ni actividad.
+- Qué decisiones requieren intervención humana: responder una pregunta
+  ordinaria a esa sesión, rechazar/autorizar una petición de permiso
+  separadamente, y solicitar parar o continuar solo cuando lo admite
+  realmente el adaptador y el operador está autorizado.
+- Historial de tareas, evidencias y resultados, incluso fallos, cancelaciones
+  y sesiones desconectadas. No se confunde solicitud de cancelación,
+  ACK, salida de proceso y parada verificada.
+
+No es otro IDE: se mantiene OpenCode (u otro cliente) para trabajar;
+DI reúne observabilidad, gestión de trabajo y control humano.
+
+## Arquitectura candidata
+
+```text
+OpenCode / otro cliente local autorizado
+  ↕ interfaz soportada y elegida explícitamente
+Adaptador/bridge local de DI (identidad, alcance, capacidades)
+  ↕ events snapshots; comandos tipados y supervisados [fase posterior]
+API local DI: registro + ledger + política + inbox + feed
+  ↕ API autenticada, feed SSE/WS local a decidir
+Dashboard Angular: actividad, detalle, preguntas, controles
+```
+
+OpenCode es el primer adaptador candidato, no dependencia del dominio.
+La selección de la interfaz exacta depende de documentación oficial
+vigente, versión instalada y prueba autorizada. ACP es candidato de
+negociación/lifecycle, no un sandbox. Una sesión preexistente que solo
+permita observación se queda read-only; no intentar control de terminal
+o proceso ajeno. La conexión es del backend/bridge local; el navegador
+no recibe shell, credenciales ni acceso directo al proceso.
+Autenticación y red local de MVP se conservan; sin exposición pública.
+
+### Contrato y estado
+Cada sesión registrada tiene identidad opaca de instancia/adaptador,
+capacidad/protocolo/version, runId y attempt cuando existe binding explícito,
+taskId/rol/provider/modelo solo cuando demostrados, revisión/heartbeat,
+eventos y referencias mínimas. No asignar una sesión a tarea o persona por
+carpeta, nombre, momento o logs heurísticos. Distinguir los estados
+active, idle, waiting-for-human, paused (cuando probado),
+stop-requested, stopped, failed, unknown y stale.
+Un snapshot no confirma supervivencia del proceso; pérdida de heartbeat
+produce stale/unknown, no stopped ni active. Reconciliar snapshots y
+eventos de forma monotónica, correlacionada e idempotente; límite de
+tamaño/retención y reconexión ante lag, sin polling agresivo. Mostrar
+observación y última señal. Reutilizar #80 para streams de uso, no sumar
+totales solapados o precios/allowance/cargos.
+
+### Interacción y autoridad
+Modo lectura primero. Para preguntas, cada elemento tiene id, sesión,
+run/attempt, revisión, tipo, opciones y expiración; el texto de un
+agente no es autoridad ni instrucción automática. El operador selecciona
+respuesta explícitamente y la envía al id vigente; idempotencia,
+confirmación de entrega y estado posterior. Una petición de acceso,
+gasto, publicación o ampliación de alcance requiere aprobación separada
+según política; no equiparar respuesta ordinary con permiso.
+
+Controles tipados por capacidad comprobada (no por nombre del motor).
+No ofrecer "pausa" si no existe pausa real; continuar solo estado
+compatible y autorización válida. Cancelación es solicitud seguida
+de observación y terminación confirmada por supervisor identificado;
+si no puede demostrarse, unknown conserva reserva según #74.
+Nunca comandos arbitrarios, señales sobre procesos ajenos, fallback
+automático, cambio de modelo/plan, gasto, publicación ni ejecución
+desde un navegador no autenticado. Cada acción ligada a versión y
+run exactos con CAS, idempotencia y auditoría minimizada. No importar
+logs completos, credenciales, prompts o código privado sin permiso.
+
+## Entregas y orden
+| Issue | Entrega | Dependencias |
+| --- | --- | --- |
+| [#110](https://github.com/rubensr91/developer-intelligence/issues/110) | Registro/bridge agnóstico, sesiones opt-in y contrato read-only | #69–80; #83 para adaptador real |
+| [#111](https://github.com/rubensr91/developer-intelligence/issues/111) | Dashboard realtime y métricas | #110, #96, #80, #82 |
+| [#112](https://github.com/rubensr91/developer-intelligence/issues/112) | Inbox de preguntas y decisiones explícitas | #110–111, #83 |
+| [#113](https://github.com/rubensr91/developer-intelligence/issues/113) | Acciones tipadas supervisadas y cancelación verificable | #110, #112, #83–84, #74, #81 |
+| [#114](https://github.com/rubensr91/developer-intelligence/issues/114) | Piloto OpenCode y validación de adaptador portable | #110–113, #83–86 cuando apliquen |
+
+La primera demo debe usar mocks offline y ninguna credencial. Las primeras
+dos issues dan valor observando sin controlar. Solo después, incorporar
+interacción y control a capacidades demostradas. Para pilotar un entorno
+local real, elegir versión, alcance y autorizar explícitamente; si
+requiere modelo/gasto, revisar C/D y presupuesto por separado. Sin
+autorización, no-run y mocks siguen operativos. La decisión de si se
+empieza antes o después de CV/fuentes de empleo reales se mantiene en
+backlog; no se ha iniciado implementación de #110–114.
