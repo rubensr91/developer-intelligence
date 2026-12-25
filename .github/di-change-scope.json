@@ -1,27 +1,60 @@
 {
   "schemaVersion": 1,
-  "taskId": "TASK-DI-126",
-  "base": {
-    "algorithm": "sha1",
-    "hash": "1eaf2c62da3cc921cb3d8be9fc1d663f10badbab"
-  },
+  "taskId": "TASK-DI-128",
+  "base": {"algorithm": "sha1", "hash": "e0e22b146ba4b00163c9b97cb1998ac6871f742a"},
   "allowedPrefixes": [
     ".github/di-change-scope.json",
     ".github/workflows/ci.yml",
     ".github/scripts/dogfood-evidence.mjs",
     ".github/scripts/dogfood-evidence.test.mjs",
-    "apps/api/src/delivery-cli.ts",
-    "apps/api/src/delivery/git-manifest.ts",
     "apps/api/src/delivery/dogfood.ts",
+    "apps/api/src/delivery/dogfood-trace.ts",
+    "apps/api/src/delivery/dogfood-review.ts",
+    "apps/api/src/delivery-cli.ts",
     "apps/api/src/delivery-dogfood.test.ts",
+    "apps/api/src/delivery-dogfood-trace.test.ts",
     "docs/dogfood.md",
     "docs/STATUS.md",
-    "apps/api/src/delivery/contracts.ts",
     "AGENTS.md"
   ],
   "sensitivePrefixes": [
     ".github",
     ".github/scripts/dogfood-evidence.test.mjs",
-    "apps/api/src/delivery-dogfood.test.ts"
-  ]
+    "apps/api/src/delivery-dogfood.test.ts",
+    "apps/api/src/delivery-dogfood-trace.test.ts"
+  ],
+  "trace": {
+    "revision": 1,
+    "objective": "Use real DI task requirements, exact candidate and CI outcomes to build a traceability report; independent review remains a separately authorized local act.",
+    "requirements": [
+      {
+        "id": "REQ-PLAN",
+        "statement": "A task declares measurable criteria and file scope before development.",
+        "criteria": [
+          {"id":"AC-PLAN","expected":"A deterministic specification and non-authorizing plan bind the exact base and named criteria; missing or duplicate mappings are rejected.","checks":["scope","test"],"paths":[".github/di-change-scope.json","apps/api/src/delivery/dogfood.ts","apps/api/src/delivery-dogfood.test.ts","AGENTS.md"]}
+        ]
+      },
+      {
+        "id": "REQ-EVIDENCE",
+        "statement": "Real CI observations are correlated to the exact candidate and gate inventory without inventing independent evidence.",
+        "criteria": [
+          {"id":"AC-EVIDENCE","expected":"All runner outcomes bind the same task, spec, plan, candidate, manifest and runtime; foreign, conflicting or missing evidence cannot count as passed.","checks":["test","lint","build","scope","secrets"],"paths":[".github/workflows/ci.yml",".github/scripts/dogfood-evidence.mjs",".github/scripts/dogfood-evidence.test.mjs","apps/api/src/delivery/dogfood-trace.ts","apps/api/src/delivery-dogfood-trace.test.ts"]}
+        ]
+      },
+      {
+        "id": "REQ-REVIEW",
+        "statement": "An explicit local reviewer may corroborate the observed CI step through B1 only against a protected approved task, not its own work.",
+        "criteria": [
+          {"id":"AC-REVIEW","expected":"Review requires bound private ledger, trusted distinct actor, exact confirmation and matching evidence; no serialized CI approval or automatic state mutation.","checks":["test","lint","secrets"],"paths":["apps/api/src/delivery/dogfood-review.ts","apps/api/src/delivery-cli.ts","apps/api/src/delivery-dogfood-trace.test.ts"]}
+        ]
+      },
+      {
+        "id":"REQ-REPORT",
+        "statement":"Produce a report for this real issue, preserve incomplete coverage and distinguish rework and cost from unknown values.",
+        "criteria":[
+          {"id":"AC-REPORT","expected":"Report links each changed path to declared criteria and shows observed gates and runtimes; previous failed revisions count only when supplied; cost and acceptance are not inferred.","checks":["scope","test","build","postgres","smoke","browser"],"paths":["apps/api/src/delivery/dogfood-trace.ts","apps/api/src/delivery-cli.ts","docs/dogfood.md","docs/STATUS.md","apps/api/src/delivery-dogfood-trace.test.ts"]}
+        ]
+      }
+    ]
+  }
 }

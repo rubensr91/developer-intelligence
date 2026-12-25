@@ -160,6 +160,12 @@ jobs:
           umask 077
           mkdir -p "$RUNNER_TEMP/di-dogfood-observed"
           node .github/scripts/dogfood-evidence.mjs > "$RUNNER_TEMP/di-dogfood-observed/result.json"
+      - name: Build DI criterion trace report
+        if: always() && steps.scope.outcome == 'success'
+        shell: bash
+        run: |
+          set -euo pipefail
+          node -e 'const fs=require("node:fs"), p=process.env.RUNNER_TEMP+"/di-dogfood-observed/"; process.stdout.write(JSON.stringify({manifest:JSON.parse(fs.readFileSync(p+"manifest.json")),observations:[JSON.parse(fs.readFileSync(p+"result.json"))]}))' | pnpm --silent delivery trace-report > "$RUNNER_TEMP/di-dogfood-observed/trace.json"
       - name: Save DI dogfood observations
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

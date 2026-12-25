@@ -21,6 +21,8 @@ export function dogfoodEvidence(env,report){
   if(checks.scope==='pass'&&!matched)checks.scope='unknown';
   const overall=Object.values(checks).every(v=>v==='pass')?'pass':Object.values(checks).includes('fail')?'fail':'incomplete';
   return {schemaVersion:1,source:'github-actions-step-outcomes',revision,taskId:matched?report.manifest.taskId:null,manifestDigest:matched?report.manifest.manifestDigest:null,
+    specDigest:matched&&typeof report.manifest.specDigest==='string'&&digest.test(report.manifest.specDigest)?report.manifest.specDigest:null,
+    planDigest:matched&&typeof report.manifest.planDigest==='string'&&digest.test(report.manifest.planDigest)?report.manifest.planDigest:null,
     scopeAuthority:'candidate-declared-not-approved',checks,overall,runtime:process.versions.node,
     usage:{tokens:null,costUsd:null,coverage:'none'},independentQA:false,executionAuthorized:false,acceptance:'not-recorded'};
 }

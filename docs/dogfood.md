@@ -60,3 +60,95 @@ contrato ahora admite espacios ASCII internos literales; sigue rechazando
 prefijos absolutos, componentes con espacios iniciales/finales, traversal,
 globs, caracteres de shell y rutas Git internas. Se añadió una regresión
 que comprueba cambios de archivos reales con esas rutas.
+
+## Requisitos y trazabilidad real (#128)
+
+Cada entrega declara también `trace` en la misma declaración **antes de
+editar**: requisitos, criterios, resultados esperados, checks CI (del
+catálogo fijo) y prefijos literales de cambio. El ejemplo real es
+`TASK-DI-128`. Los criterios deben cubrir todo el alcance y las rutas
+materializadas; los checks se anclan a gates, inventario de tres runtimes y
+oracles de resultado CI (no a una prueba funcional independiente).
+La especificación y el plan se sellan con los contratos existentes.
+
+Antes de implementar:
+
+```bash
+pnpm --silent delivery trace-plan < .github/di-change-scope.json
+```
+
+El plan de observación tiene autoridad ninguna y presupuesto expirado.
+No es importable como plan autorizado de ejecución. Si se desea un plan
+real, el operador local crea un catálogo/roster confiables y una política
+explícita, con gate recipes, oracles e inventarios iguales a los del
+borrador más los gates obligatorios de su perfil. Mantener roles distintos.
+El operador prepara un JSON privado
+`{ "scope": {...}, "policy": {...}, "profileId": "PROFILE-...", "roleIds": [...] }`
+y ejecuta, con roots de autoridad configurados:
+
+```bash
+pnpm --silent delivery trace-prepare < private-policy-input.json > private-draft.json
+```
+
+Se valida el catálogo, roster y política antes de emitir un borrador
+importable. No se importa ni aprueba automáticamente. El flujo normal
+[CLI de entregas](delivery-cli.md) permite revisión y aprobación explícita,
+registro manual de hechos y candidato. No registrar intentos ficticios
+como si hubieran sucedido; si no existe un verificador distinto, conservar
+la revisión como no realizada. No hay motor ni gasto autorizados.
+
+### Informe de entrega
+
+`trace-report` recibe un JSON con `manifest` (salida íntegra de self-check),
+`observations` (result.json de los tres runtimes de la **misma** revisión)
+y opcionalmente `prior` (pares manifest/observations de candidatos previos del
+mismo plan y base). Rechaza identidades, plan/manifest digests o observaciones
+conflictivas. Las filas de checks pasan solamente con los tres runtimes;
+los checks fallidos, no ejecutados y desconocidos se conservan. Se registra
+el ID de cada cambio con sus criterios declarados. Los criterios tienen
+resultado observado de gates, **no aceptación funcional independiente**.
+Cada CI publica `trace.json` parcial por runtime; combinar los tres artifacts
+en local para coverage completo:
+
+```bash
+pnpm --silent delivery trace-report < trace-input.json > trace-report.json
+```
+
+Rework es solo candidatos observados y fallos previos realmente aportados;
+sin historial, queda desconocido. Tokens/coste son null. No equivale a
+tiempo ahorrado ni a coste de un modelo.
+
+### Corroboración local (B1)
+
+Un verificador identificado puede revisar los archivos de CI obtenidos por
+un canal de confianza, conservar una referencia privada de esa revisión y
+usar el plan realmente aprobado y el ledger protegido. DI recaptura la
+revisión Git exacta de ese plan, exige el mismo spec, árboles, cambios y
+oracles de CI. No se compara un plan ficticio por un digest parecido.
+La operación examina la evidencia de **un resultado de paso CI** por slot,
+no certifica todas las aserciones de un test ni el cumplimiento funcional.
+
+Entrada privada de revisión: `{"trace": {...trace-input}, "authority":
+{"actorId":"ACTOR-...","roleId":"ROLE-...","proofRef":"REF-...","at":"ISO UTC"},
+"selected":[{"check":"test","runtime":"24.24.0"}],"confirmLinks":true}`.
+La hora corresponde a la revisión efectivamente realizada, no a la ejecución
+del runner. El digest de artefacto corresponde al registro de la observación;
+el revisor debe haber comprobado origen e integridad antes de confirmar.
+El proofRef referencia la prueba local, no es una credencial. Seleccionar
+solo los checks revisados; secretos requieren auditor, no QA. confirmLinks
+registra revisión de vínculos declarados y requiere rol QA.
+
+```bash
+pnpm --silent delivery trace-review --task TASK-DI-128 --checkout /abs/clean-candidate < review-input.json
+# Examinar y confirmar exactamente reviewDigest de la vista anterior.
+pnpm --silent delivery trace-review --task TASK-DI-128 --checkout /abs/clean-candidate --confirm DIGEST < review-input.json
+```
+
+Se usa el mismo almacén y control de autoridad local que A/B; el implementador
+y quien aprobó el plan no pueden corroborar su propio trabajo. B1 verifica
+la correlación y produce una matriz en memoria, no un permiso, un registro
+de aceptación ni un token de confianza serializable. No modifica ledger,
+ni crea un actor, ni sustituye la revisión independiente de requisitos.
+La frontera confiable es el operador/UID local, no una autenticación por
+persona dentro del mismo UID. No se proporciona una identidad ficticia para
+el trabajo real de #128.

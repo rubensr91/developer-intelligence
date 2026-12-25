@@ -1,4 +1,6 @@
-import { dogfoodCheck } from './delivery/dogfood';
+import { dogfoodReview, prepareDogfoodTrustedDraft } from './delivery/dogfood-review';
+import { dogfoodTraceReport } from './delivery/dogfood-trace';
+import { buildDogfoodDraft, dogfoodCheck } from './delivery/dogfood';
 import { relayFixture } from './delivery/relay';
 import { randomUUID } from 'node:crypto';
 import { readSync } from 'node:fs';
@@ -36,6 +38,10 @@ const help = {
     report: 'report --task TASK-ID [--observations stdin < observations.json] (read-only)',
     'benchmark-fixture': 'benchmark-fixture (offline synthetic 2 × 2, no model)',
     'pilot-preparation': 'pilot-preparation (read-only no-go checklist, no model)',
+    'trace-plan': 'trace-plan < scope.json (read-only unapproved specification and plan)',
+    'trace-prepare': 'trace-prepare < private-policy-input.json (protected catalogue; importable draft only)',
+    'trace-report': 'trace-report < report-input.json (observed only)',
+    'trace-review': 'trace-review --task TASK --checkout ABS [--confirm DIGEST] < review-input.json (protected local authority; preview without confirm)',
     'self-check': 'self-check --checkout ABS --base SHA --candidate SHA --head SHA (read-only real DI materialized Git)',
     'relay-fixture': 'relay-fixture (synthetic private-mailbox conversation, no connection or process)',
   },
@@ -69,6 +75,10 @@ const commands: Record<string, { required: string[]; optional?: string[]; write?
   'benchmark-fixture': { required: [] },
   'pilot-preparation': { required: [] },
   'relay-fixture': { required: [] },
+  'trace-plan': { required: [] },
+  'trace-prepare': { required: [] },
+  'trace-report': { required: [] },
+  'trace-review': { required: ['task','checkout'], optional: ['confirm'] },
   'self-check': { required: ['checkout','base','candidate','head'] },
 };
 function parseArgs(raw: string[]): { command: string; flags: Flags } {
@@ -197,6 +207,8 @@ function main() {
   if (command === 'fixture') return preview(fixture(get(flags,'profile')));
   if (command === 'benchmark-fixture') return preview(benchmarkFixture());
   if (command === 'pilot-preparation') return preview(pilotPreparation());
+  if (command === 'trace-plan') { const {scope,bundle}=buildDogfoodDraft(decodeDeliveryJson(stdin())); return preview({status:'read-only-draft',scope,bundle,approved:false,executionAuthorized:false}); }
+  if (command === 'trace-report') return preview(dogfoodTraceReport(decodeDeliveryJson(stdin())));
   if (command === 'self-check') return preview(dogfoodCheck(get(flags,'checkout'),get(flags,'base'),get(flags,'candidate'),get(flags,'head')));
   if (command === 'relay-fixture') return preview(relayFixture());
   const store = new PrivateDeliveryStore({
@@ -204,6 +216,7 @@ function main() {
     projectRoot: process.env.DI_DELIVERY_PROJECT_ROOT,
   });
   const trusted = store.loadTrustedContext();
+  if (command === 'trace-prepare') return process.stdout.write(encodeDraftPlanExchange(prepareDogfoodTrustedDraft(decodeDeliveryJson(stdin()),trusted)).toString('utf8'));
   if (command === 'validate-plan') {
     const b = validateDraftPlanExchange(stdin(), trusted.catalog);
     return preview({ status: 'valid-draft', taskId: b.plan.taskId, planDigest: b.plan.planDigest, approved: false });
@@ -212,6 +225,11 @@ function main() {
   if (command === 'import-receipt') return preview(store.importReceipt(stdin()));
   if (command === 'import-evidence') return preview(store.importEvidence(stdin()));
   const task = get(flags,'task');
+  if (command === 'trace-review') {
+    const ledger=store.readExecution(task),state=ledger.execution;
+    store.readCurrentPlanApproval(task,state.binding.planDigest,trusted,now());
+    return preview(dogfoodReview(store.readPlan(task,state.binding.planDigest),state,trusted,get(flags,'checkout'),decodeDeliveryJson(stdin()),flags.get('confirm')));
+  }
   if (command === 'export-plan') return process.stdout.write(store.exportApprovedPlan(task, get(flags,'plan'), trusted, now()));
   if (command === 'init') return preview(summary(store.initExecution(task, get(flags,'plan'))));
   if (command === 'approve-plan' || command === 'revoke-plan') return preview(summary(doDecision(store, trusted, flags, command)));
@@ -284,7 +302,7 @@ function main() {
   return preview(summary(result));
 }
 const safeErrors = new Set([
-  'Invalid DI dogfood declaration or candidate', 'Git manifest or scope verification failed', 'Invalid delivery command arguments', 'Explicit confirmation does not match plan digest',
+  'Invalid DI dogfood declaration or candidate', 'Invalid or conflicting DI trace observation', 'DI dogfood review requires distinct trusted local authority and exact binding', 'Git manifest or scope verification failed', 'Invalid delivery command arguments', 'Explicit confirmation does not match plan digest',
   'Expected explicit JSON on stdin', 'Invalid delivery JSON', 'Unsafe or unavailable private delivery storage',
   'Missing local catalogue or roster', 'Invalid trusted delivery catalogue', 'Invalid trusted actor roster',
   'Delivery store busy or requires operator recovery', 'Invalid delivery plan exchange', 'Invalid delivery document',
