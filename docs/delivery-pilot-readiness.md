@@ -1,0 +1,109 @@
+# C/D: preparación del spike y piloto supervisado (NO-GO)
+Fecha: 2026-12-25. Referencias #83, #84, #85, #86 y ADR-0008.
+
+Este documento no autoriza ejecutar clientes, iniciar sesión, usar
+credenciales, consultar modelos, consumir APIs, cambiar permisos ni
+publicar datos. A/B prepara el flujo manual. Ningún motor real, control
+OS, proveedor, tarifa, modelo o presupuesto está aprobado/probado aquí.
+No habilitar D desde resultados sintéticos. El modo manual permanece.
+
+## C.1 — Adaptador candidato y negociación
+ACP es candidato agnóstico del IDE; OpenCode es una implementación
+posible, no una dependencia. Referencias oficiales consultadas:
+[ACP v1 initialization](https://agentclientprotocol.com/protocol/v1/initialization),
+[overview](https://agentclientprotocol.com/protocol/v1/overview),
+[security](https://agentclientprotocol.com/protocol/v1/security).
+La documentación presenta v1 estable y v2 preview; limitar el primer
+spike a una versión expresamente seleccionada. No hacer fallback de
+motor, transporte, protocolo o cuenta si falla la negociación.
+
+`acp-spike.ts` prepara un subset cerrado de JSON-RPC v1; petición initialize
+con capacidades de terminal/fs deshabilitadas, respuesta correlacionada,
+versión y nombre/versión declarados, métodos de autenticación vacíos y
+session/new ficticia con ruta fija. El transcript acaba en notificación
+cancel; no session/prompt, subprocess, HOME/FS/IPC/socket ni llamada real.
+Rechaza JSON inválido/duplicado, respuesta incorrecta, versión/identidad
+declarada distinta, auth y sesión no correlacionada. No soporta extensiones
+generales, no es un cliente ACP completo ni mide una versión de OpenCode.
+La identidad transmitida no autentica el proceso; las capacidades son
+declaraciones, y sus niveles probed/enforced siguen no-run/not-verified.
+El recibo sintético unknown no afirma candidato ni terminación.
+La prueba mock puede pasar mientras el resultado real permanece no-go.
+
+Para pasar C.1 real, el operador elige explícitamente binario/version/hash,
+configuración limpia de prueba y transporte. Un supervisor autorizado
+identifica el proceso por configuración de lanzamiento, aplica el
+entorno aislado primero y verifica en un directorio ficticio handshake,
+capabilities y lifecycle con **cero inferencia**. No copiar configuración,
+sesiones, credenciales ni HOME del usuario. Si requiere auth/egress o no
+puede garantizar cero inferencia, detener. Guardar solo evidencia mínima
+de versión, identidad local y resultados; no guardar conversaciones.
+No autorizar ejecución por la mera disponibilidad de initialize.
+
+## C.2 — Aislamiento y cuotas (pendiente de autorización)
+ACP no es un sandbox de OS. El control de permisos remoto no reemplaza
+al aislamiento efectivo del proceso. `isolation-spike.ts` fija el
+inventario de resultados esperados y simula cancelación, sin ejecutar
+ninguna prueba de host. Incluso todos los "pass" ficticios dan no-go.
+
+| Control esperado | Prueba futura autorizada con fixtures benignas |
+| --- | --- |
+| Host/HOME/credenciales | Agente de prueba sin secretos, acceso denegado a sentinelas ficticias fuera del workspace; sin directorios del usuario ni secretos reales. |
+| Scope y broker | Escritura solo dentro de workspace descartable; paths prohibidos, permisos no concedidos/revocados y requests fuera de límite denegados. |
+| Egress | Red denegada por defecto, sin conexiones externas; medir únicamente señal local del harness autorizado. |
+| Cuotas | Supervisión de wall, CPU, memoria y procesos; tokens/requests/coste requieren broker mediado sin ruta de evasión; no simular enforcement. |
+| Crash/stop | Señal sobre grupo propio identificado, verificar root y todos descendientes, revocar lease, cleanup y liquidación; ACK de cancelación o salida del root no es stop. |
+
+Medir y documentar las condiciones exactas y pruebas negativas bajo
+entorno OS elegible y supervisor identificado, no usar procesos ajenos.
+Si falta control, conservar reserva y marcar unknown según #74.
+No ejecutar estas pruebas reales todavía. No interpretar un sandbox de
+CI como el diseño de aislamiento de DI. Si no se puede mediar consumo
+y controlar terminación, D queda bloqueada.
+
+## D.1 — Paquete de decisión (preparado, no aprobado)
+`pilotPreparation()` fija no-go. Antes de decidir, verificar A/B en
+checkout/CI exactos y autorizar C.1/C.2 con sus evidencias independientes.
+Completar una segunda revisión con operador:
+- Motor, versión/hash, configuración y entorno aislado identificados;
+  perfil y scope exactos, quién supervisa, stop y procedimiento de escalado.
+- Proveedor/modelo específico, precio/moneda/unidades y fecha de fuente
+  oficial, cobertura de medición y límites acumulados y por ronda.
+  Por ahora todos son **null**; no inventar tarifas, presupuesto ni
+  transferir permisos de una suscripción.
+- FE y BE ficticios, orden predeclarado FE single→multi, BE multi→single
+  con cuatro rondas seriales como máximo, máximo dos intentos por ronda
+  (inicial y corrección autorizada, no automática). Mantener base/oracle
+  común en cada par, misma política y diferencias explícitas de brazo.
+- Aprobación de inicio y presupuesto separada de publicar cualquier PR
+  de fixture en destino privado. Sin repos de negocio, cuentas, llaves o
+  configuración heredada. Nunca merge automático desde DI.
+
+No-go ante una condición sin evidencia o un techo desconocido.
+No se ha solicitado al usuario un presupuesto hasta tener C verificada.
+
+## D.2 — Protocolo supervisor (no ejecutado)
+Después de autorización y C/D.1 probados, registrar cada ronda del
+protocolo antes del lanzamiento. Reservar límites y probar scope y
+broker; verificar identidad/capacidad exacta del único motor; volver a
+validar cada candidato exacto con QA y auditor independientes, no
+aprobar outputs por su autor. Stop si high/critical, incertidumbre de
+coste o terminación, overrun, scope/policy, regresión, estancamiento o
+pérdida de evidencia independiente. No retry/fallback automático.
+Conservar resultado (incluidos fail, unknown y cancel), cobertura,
+medidas por stream, tiempo humano y activo no solapado, wall y aceptación
+humana por separado. Reproducir el cálculo del benchmark B2.3; no
+inferir causalidad con cuatro rondas. Informe privado y revisión del
+operador antes de publicar, si autoriza destino separado. Estado actual
+`not-run`, no cierre de piloto ni conclusiones de productividad.
+
+Checklist de solo lectura (no necesita roots):
+`pnpm --silent delivery pilot-preparation`.
+
+Pruebas offline:
+```bash
+cd apps/api
+node --import tsx --test src/delivery-acp-spike.test.ts
+```
+Sin ninguna instalación de ACP ni motor. Estas fixtures no tienen
+capacidad para abrir procesos o ejecutar un modelo.

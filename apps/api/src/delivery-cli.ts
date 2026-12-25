@@ -7,6 +7,7 @@ import type { ExecutionLedgerV1, LedgerOperationV1, ObservedAmountsV1, ResourceA
 import { encodeDraftPlanExchange, PrivateDeliveryStore, validateDraftPlanExchange, type TrustedPlanContext } from './delivery/private-store';
 import { decodeDeliveryJson, policySnapshot, sealPlan } from './delivery/snapshots';
 import { benchmarkFixture, deliveryReport } from './delivery/report';
+import { pilotPreparation } from './delivery/isolation-spike';
 
 const help = {
   status: 'preview', mode: 'manual-only', execution: false,
@@ -32,6 +33,7 @@ const help = {
     status: 'status --task TASK-ID',
     report: 'report --task TASK-ID [--observations stdin < observations.json] (read-only)',
     'benchmark-fixture': 'benchmark-fixture (offline synthetic 2 × 2, no model)',
+    'pilot-preparation': 'pilot-preparation (read-only no-go checklist, no model)',
   },
   note: 'No command launches a process, contacts a model, approves QA/audit, publishes or merges. Reserve and settle only local observations.',
 };
@@ -61,6 +63,7 @@ const commands: Record<string, { required: string[]; optional?: string[]; write?
   status: { required: ['task'] },
   report: { required: ['task'], optional: ['observations'] },
   'benchmark-fixture': { required: [] },
+  'pilot-preparation': { required: [] },
 };
 function parseArgs(raw: string[]): { command: string; flags: Flags } {
   const args = raw[0] === '--' ? raw.slice(1) : raw;
@@ -187,6 +190,7 @@ function main() {
   if (command === 'help') return preview(help);
   if (command === 'fixture') return preview(fixture(get(flags,'profile')));
   if (command === 'benchmark-fixture') return preview(benchmarkFixture());
+  if (command === 'pilot-preparation') return preview(pilotPreparation());
   const store = new PrivateDeliveryStore({
     dataRoot: process.env.DI_DELIVERY_DATA_DIR ?? '', authorityRoot: process.env.DI_DELIVERY_AUTHORITY_DIR ?? '',
     projectRoot: process.env.DI_DELIVERY_PROJECT_ROOT,
