@@ -92,3 +92,45 @@ autentica a su llamador ni hace I/O; no es autorización de despacho. La
 aprobación final de entrega llega más adelante, ligada a candidato exacto y
 evidencia independiente. Pruebas: `node --import tsx --test src/delivery-snapshots.test.ts`
 desde apps/api.
+
+## A1.3: catálogo y alcance efectivo
+
+`catalog.ts` define un catálogo de instalación, no de proveedores: perfiles
+tecnológicos (frontend/backend/full-stack/mobile/data/plataforma/DevOps/docs),
+roles, acciones lógicas manuales, receta y oracle por ID/revisión/digest.
+Tecnologías son etiquetas configurables: las fixtures ejercen Vue/TypeScript
+y Elixir, no requieren esos motores. Los roles tienen un máximo de
+responsabilidad inmutable en código. El registro del operador es una entrada
+confiable local, no una identidad declarada en un recibo.
+
+`PolicySnapshotV1` fija proyecto, digest de catálogo **y roster**, ámbitos
+permitidos/excluidos/sensibles, ámbitos de lectura/escritura por rol, riesgos,
+gates y presupuesto. El plan puede estrechar, no ampliar: denegaciones
+prevalecen; prefijos se comparan por segmentos; superficies comunes (tests,
+migraciones, CI, lockfiles, configuración) requieren concesión sensible
+específica, no se heredan de src. Hay denegaciones base para Git, HOME/secretos
+y dependencias; los nombres de paths nunca se ejecutan. No se resuelven
+symlinks ni se inspecciona el árbol aquí: #76 deberá verificar artefacto exacto,
+superficies y alcance, y #84 el aislamiento real. No se afirma que un prefijo
+o una comprobación textual sea un sandbox.
+
+`assertCatalogAdmission` exige gates obligatorios de base + perfil + riesgo y
+recetas/oracles registrados, independencia requerida y los roles necesarios.
+La lista aprobada se congela antes de ejecutar; no permite elegir menos gates
+para pasar. `assertManualRole` comprueba actor y rol desde roster cuyo digest
+coincide con policy, permisos por rol/ámbito, capacidades requeridas y
+separación de implementador, QA, auditor y operador. Solo acciones lógicas,
+no shell, red, deploy, merge ni lanzamiento. `capabilityLevel` diferencia
+declarada, probada y aplicada: incluso un claim de enforcement importado
+solo cuenta como declarado sin prueba local coincidente por identidad, versión
+y referencia; el llamador debe acreditar origen. No hay prueba real de
+capacidad ni broker implementados en este corte.
+
+Usar `recordCataloguedPlanDecision` y `requireCataloguedPlanApproval` como
+entrada de la futura CLI/controlada: primero catálogo, policy y roster
+confiables, luego decisión local sobre bundle exacto. Los reducers puros de
+A1.2 son únicamente internos, no un permiso en sí. Cambios del catálogo,
+roster, política o alcance exigen nuevo plan y aprobación; al revocar se
+mantiene el historial. #72 debe proveer el canal/store privado separado de
+oracles y candidato. Pruebas sintéticas: `node --import tsx --test src/delivery-catalog.test.ts`
+desde apps/api.
