@@ -106,7 +106,7 @@ Preacordar GT-01 integración con fixtures independientes y GT-02 regresión/bui
 | AC-01 | CH-01 manejo de consulta | VER-01/GT-01 | EV-01 pass, independiente |
 | AC-02 | CH-01 y CH-02 validación | VER-02/GT-01 | EV-02 fail, independiente |
 | AC-03 | CH-02 | VER-03/GT-01 | EV-03 pass, independiente |
-| AC-04 | CH-03 filtro de errores | VER-04/GT-03 | no-run / evidencia ausente |
+| AC-04 | CH-03 filtro de errores | VER-04/GT-03 | not-run / evidencia ausente |
 | AC-05 | CH-04 docs | VER-05/GT-04 | declaración del agente, no verificada |
 | Global | manifest completo | VER-06/GT-02 | EV-06 pass, independiente |
 
