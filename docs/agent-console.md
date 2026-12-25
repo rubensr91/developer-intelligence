@@ -161,3 +161,47 @@ consumo de agente ni suma streams. No abre archivos por su cuenta.
 Hasta que un adaptador real aporte observaciones explícitas, el
 consumo queda desconocido. Las referencias de timeline son IDs
 opacos autorizados por el productor, no enlaces arbitrarios.
+
+## Bandeja de preguntas (#112)
+
+El registro v1 acepta opcionalmente `questions` en una sesión que declaró
+`questions` y tiene binding explícito. Cada pregunta usa ID, revisión,
+tipo ordinary/permission, contexto mínimo (sin prompts completos),
+opciones, texto permitido, creación, expiración y estado. Un cambio de
+contenido requiere una revisión nueva. No se asignan preguntas por
+nombre, carpeta ni timestamp. Una pregunta externa se muestra **solo
+lectura**: la capacidad de responder de un adaptador real aún no está
+demostrada. El backend no interpreta texto de agente como instrucciones.
+
+La fixture de interacción está desactivada por defecto. Para probarla
+en tu instalación local, configura autenticación monousuario con la
+contraseña privada de [seguridad](security.md) y arranca la API con
+`DI_AGENT_INTERACTION_FIXTURE=1`. No pongas la contraseña en Git ni chat.
+Sin autenticación o con proxy HTTPS, la fixture sigue solo lectura.
+El centro de control muestra una pregunta ordinaria, una solicitud de
+permiso que solo admite **denegación**, y una segunda pregunta de ejemplo
+tras responder la primera. No hay motor, modelo, inferencia ni gasto.
+Cada fila está marcada simulación. Reiniciar crea una identidad nueva,
+no recupera ni reenvía acciones.
+
+La ruta GET /api/agents/questions agrega únicamente preguntas registradas
+y la fixture opt-in. POST /api/agents/questions/respond solo se permite
+en esa fixture, loopback, single-user, mismo origen, cabecera explícita de
+acción, JSON acotado y sin forwarding/chunking. La respuesta se liga a
+instancia, sesión, tarea, run, intento, revisión de sesión/pregunta,
+requestId y confirmación de operador; la retransmisión exacta devuelve
+el mismo recibo sin gasto o segunda respuesta. Un ID reutilizado con
+otro contenido, una revisión obsoleta, expiración o pérdida de conexión
+se rechazan. No se guarda texto de respuesta ni se emiten comandos.
+El ACK simulado es distinto del estado del agente; perderlo produce
+unknown y no se reenvía automáticamente.
+
+Las decisiones de permisos no se mezclan con respuestas ordinarias.
+En esta fase no hay ninguna ruta de aprobación de acceso, ejecución,
+publicación o gasto; solo denegación explícita de la solicitud simulada.
+La revisión de permisos real necesita política, auditoría y capacidad
+demostradas en un adaptador autorizado.
+
+Pruebas: contrato y HTTP local, identidad/idempotencia, expiración,
+pregunta siguiente, denegación, conexión perdida y ACK desconocido;
+Playwright mock, teclado/accesibilidad y sin peticiones externas.

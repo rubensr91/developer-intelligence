@@ -1,6 +1,7 @@
 import { ChangeDetectionStrategy, Component, DestroyRef, computed, inject, signal } from '@angular/core';
 import { HttpClient } from '@angular/common/http';
 import { timeout, type Subscription } from 'rxjs';
+import { AgentQuestionInbox } from './agent-question-inbox.component';
 import { panelStyles } from './panel-ui';
 
 export const agentStates = {active:'Activo',idle:'En espera', 'waiting-for-human':'Requiere atención',
@@ -46,10 +47,10 @@ const groups=[{title:'Requieren atención',states:['waiting-for-human','stop-req
 const key=(r:AgentRow)=>r.instanceId+':'+r.sessionId;
 
 @Component({
-  selector:'app-agent-console',changeDetection:ChangeDetectionStrategy.OnPush,
+  selector:'app-agent-console',imports:[AgentQuestionInbox],changeDetection:ChangeDetectionStrategy.OnPush,
   template:`
     <div class="agent-toolbar">
-      <div><p class="eyebrow">Operaciones locales</p><p class="module-description">Sesiones conectadas explícitamente. Solo lectura; no se ejecutan ni controlan agentes desde aquí.</p></div>
+      <div><p class="eyebrow">Operaciones locales</p><p class="module-description">Sesiones conectadas explícitamente. Control real no habilitado; la bandeja de preguntas admite simulación supervisada.</p></div>
       <button type="button" class="secondary" (click)="refresh()" [disabled]="loading()">Actualizar ahora</button>
     </div>
     <p class="status" role="status">{{ statusText() }}</p>
@@ -120,6 +121,7 @@ const key=(r:AgentRow)=>r.instanceId+':'+r.sessionId;
         }
       } @else if (data.status==='ok') { <p>No hay sesiones registradas.</p> }
     }
+    <app-agent-question-inbox />
   `,
   styles:[panelStyles,`
     .agent-toolbar{display:flex;align-items:flex-start;justify-content:space-between;gap:12px;flex-wrap:wrap}

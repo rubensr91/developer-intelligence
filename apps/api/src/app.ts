@@ -1,5 +1,5 @@
 import 'reflect-metadata';
-import { BadRequestException, Controller, DynamicModule, Get, Header, Inject, Module, Query } from '@nestjs/common';
+import { BadRequestException, ConflictException, Controller, DynamicModule, Get, Header, HttpCode, Inject, Module, Post, Query, Req } from '@nestjs/common';
 import { parseRadarQuery, RadarQueryError, type RadarFilters } from './radar-filters';
 import { RadarService, type RadarServiceOptions } from './radar-service';
 import { parseJobsQuery, JobsQueryError, type JobsFilters } from './jobs-filters';
@@ -9,6 +9,8 @@ import { AppDatabasePool, resolveAppDatabasePool } from './db/app-pool';
 import { APP_GUARD } from '@nestjs/core';
 import { ApiSecurityGuard, securityConfig } from './security';
 import { loadDeploymentConfig, type PublicConfig } from './deployment-config';
+import type { IncomingMessage } from 'node:http';
+import { AgentInteraction, QuestionFixture, readAgentAction } from './delivery/agent-interaction';
 import { AgentRegistry } from './delivery/agent-registry';
 const PUBLIC_CONFIG = Symbol('public-config');
 
@@ -20,11 +22,20 @@ export class IntelligenceController {
     @Inject(SkillsService) private readonly skillsService: SkillsService,
     @Inject(PUBLIC_CONFIG) private readonly publicConfig: PublicConfig,
     @Inject(AgentRegistry) private readonly agentRegistry: AgentRegistry,
+    @Inject(AgentInteraction) private readonly agentInteraction: AgentInteraction,
   ) {}
   @Get('health') health() { return { status: 'ok' }; }
   @Get('agents')
   @Header('Cache-Control', 'no-store')
   agents() { return this.agentRegistry.snapshot(); }
+  @Get('agents/questions')
+  questions() { return this.agentInteraction.snapshot(); }
+  @Post('agents/questions/respond')
+  @HttpCode(200)
+  async respond(@Req() req:IncomingMessage) {
+    let value:unknown;try{value=await readAgentAction(req);}catch{throw new BadRequestException('Invalid operator action');}
+    try{return this.agentInteraction.respond(value);}catch{throw new ConflictException('Question action rejected');}
+  }
   @Get('config') config() { return this.publicConfig; }
   @Get('radar') radar(@Query() query: Record<string, unknown>) {
     let filters: RadarFilters;
@@ -68,13 +79,16 @@ export class AppModule {
     const deployment = loadDeploymentConfig(options.env ?? process.env);
     const env = deployment.env;
     const config = securityConfig(env);
+    const questionFixture=env.DI_AGENT_INTERACTION_FIXTURE==='1';
+    const writable=questionFixture&&config.mode==='single-user'&&config.origin===null;
     return {
       module: AppModule,
       controllers: [IntelligenceController],
       providers: [
-        { provide: APP_GUARD, useValue: new ApiSecurityGuard(config) },
+        { provide: APP_GUARD, useValue: new ApiSecurityGuard(config,Date.now,writable) },
         { provide: PUBLIC_CONFIG, useValue: deployment.public },
         { provide: AgentRegistry, useFactory: () => new AgentRegistry(env.DI_AGENT_REGISTRY_DIR) },
+        { provide: AgentInteraction, inject:[AgentRegistry], useFactory:(registry:AgentRegistry)=>new AgentInteraction(registry,questionFixture?new QuestionFixture():null,writable) },
         {
           provide: AppDatabasePool,
           useFactory: () => resolveAppDatabasePool({ ...options, env }),
