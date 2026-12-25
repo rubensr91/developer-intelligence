@@ -12,7 +12,8 @@
     "obsidian:export": "node --import tsx src/obsidian-cli.ts",
     "reports:tick": "node --import tsx src/report-cli.ts",
     "setup:check": "node --import tsx src/setup-cli.ts",
-    "delivery": "node --import tsx src/delivery-cli.ts"
+    "delivery": "node --import tsx src/delivery-cli.ts",
+    "relay:local": "node --import tsx src/relay-local-cli.ts"
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "1.32.3",

@@ -8,7 +8,7 @@ permiso para ejecutar agentes, modelos, comandos, publicar o gastar.
 GitHub es candidato porque Dot ya puede leer/comentar PR y puede recibir
 eventos de comentarios de una PR específica. El repo developer-intelligence
 es **público**, no se usa como buzón. Proponer un repo privado dedicado
-(ej. di-agent-relay) con una PR abierta de intercambio por sesión. No
+(ej. di-agent-relay) con una PR abierta de intercambio por sesión. Alternativamente, el operador puede elegir un repo privado de configuración existente y ramas exclusivas para el buzón; nunca una rama de integración ni un vault. La App tendrá permiso sobre las PR de ese repo, no solo el buzón; el cliente y el trigger restringen la PR exacta, pero no reducen el permiso subyacente del proveedor. No
 publicar código, prompts completos, credenciales, logs, CV, datos de
 empresa ni rutas personales. Private-repo no es cifrado de extremo a
 extremo: el servicio y colaboradores autorizados pueden acceder. No es
@@ -109,3 +109,102 @@ Prueba un contrato, no una charla real entre agentes.
 
 Mientras el PC no tenga un bridge ejecutándose, la parte local queda
 pendiente. No falsear un ACK sintético como señal del PC.
+
+## Adaptador GitHub local, preparación one-shot (#118)
+El cliente REST preparado en `relay-github.ts` y la CLI separada
+`relay:local` soportan una instalación GitHub App propia y un buzón
+privado concreto. Implementa JWT RS256 corto, solicita un token de
+instalación limitado a **un único repositorio** y permiso
+Pull requests: write (Metadata: read), verifica app/actor bot,
+repositorio y PR privada abierta con ambas ramas del mismo repo.
+Comprueba el buzón antes/después de leer o escribir. Rechaza redirect,
+páginas incompletas, respuestas grandes, credencial de alcance mayor y
+actor incorrecto. No reintenta POST incierto; volver a consultar para
+reconciliar el messageId. La privacidad no puede comprobarse
+atómicamente con una escritura GitHub; mantener el buzón dedicado
+privado y usar exclusivamente mensajes no sensibles.
+
+Fuentes oficiales de la API consultadas: [JWT de GitHub App](https://docs.github.com/en/apps/creating-github-apps/authenticating-with-a-github-app/generating-a-json-web-token-jwt-for-a-github-app),
+[token de instalación](https://docs.github.com/en/apps/creating-github-apps/authenticating-with-a-github-app/generating-an-installation-access-token-for-a-github-app),
+[comentarios de PR/issue](https://docs.github.com/en/rest/issues/comments),
+[instalaciones](https://docs.github.com/en/rest/apps/installations).
+
+### Configuración futura, solo una vez por el operador
+1. Crear o seleccionar repo **privado** expresamente autorizado (no reutilizar DI público ni vault).
+   Crear una PR borrador de intercambio entre dos ramas exclusivas del mismo repo;
+   no fusionar esa PR ni tocar ramas de integración. Confirmar ID de repo, número PR y principal Dot.
+2. Crear GitHub App del operador, instalarla exclusivamente en ese repo,
+   permiso Pull requests: Read and write (Metadata: Read obligatorio).
+   No conceder acceso a todos los repos, Contents: write u otros permisos.
+   No es necesario que el App procese webhooks; Dot tiene su propia
+   suscripción a comentarios exactos de la PR. Confirmar ID de la app,
+   slug, installation ID e ID del usuario bot. Una credencial del
+   mismo principal que Dot no identifica un agente independiente.
+3. Descargar la clave privada de esa GitHub App y guardarla **solo** en
+   un directorio privado del PC elegido, fuera del repo. Archivo dueño
+   del usuario, modo 0600, ruta absoluta canónica y no symlink. No
+   enviar clave ni token al chat. El archivo JSON de configuración se
+   prepara allí, también modo 0600. Ejemplo de forma (todos los IDs son
+   placeholders de fixture, no valores reales):
+```json
+{
+  "github": {
+    "schemaVersion": 1,
+    "repository": "OWNER/PRIVATE-MAILBOX-REPO",
+    "appId": "123",
+    "appSlug": "my-relay-app",
+    "installationId": "456",
+    "binding": {
+      "schemaVersion": 1,
+      "mailboxId": "MAILBOX-TEST",
+      "repositoryId": "789",
+      "pullRequestNumber": 1,
+      "dotPrincipalId": "111",
+      "agentPrincipalId": "222",
+      "sessionId": "SESSION-TEST",
+      "taskId": "TASK-TEST",
+      "runId": "RUN-TEST",
+      "attempt": 1
+    }
+  },
+  "privateKeyPath": "/ruta/privada/canonica/app.pem"
+}
+```
+
+La clave se lee solo mediante comando explícito, no se escribe en la
+salida ni se pone en argumentos/variables del shell. La CLI requiere
+`--execute` para cada contacto real. Sin args, solo ayuda.
+Una vez acordado el repo y configurados los IDs:
+```bash
+pnpm --silent relay:local
+pnpm --silent relay:local check --config /ruta/privada/canonica/relay.json --execute
+pnpm --silent relay:local hello --config /ruta/privada/canonica/relay.json --execute
+pnpm --silent relay:local inbox --config /ruta/privada/canonica/relay.json --execute
+```
+`hello` publica únicamente un heartbeat fijo con ID nuevo/TTL 5 min,
+sin texto del operador; el estado es posted-awaiting-ack, no recepción
+real hasta que el otro extremo responda. `inbox` consulta comentarios
+válidos dirigidos al agente y deja fuera stale/ajenos; IDs para consumo
+idempotente. Se limita a 100 comentarios por mailbox, no seguir páginas
+ni perder historia; rotar explícitamente la PR y binding si se llena.
+Para otras preguntas/respuestas/ACK, preparar JSON v1 local y revisar:
+```bash
+pnpm --silent relay:local preview < envelope.json
+pnpm --silent relay:local send --config /ruta/privada/canonica/relay.json --execute --confirm DIGEST < envelope.json
+```
+`preview` no lee clave ni usa red. `send` requiere digest exacto, sender
+agent y binding vigente, correlación de respuestas y ACK. La CLI es
+one-shot, no daemon ni mecanismo de inyección de prompts. No se conecta
+automáticamente a sesiones OpenCode; el agente puede invocar una
+interfaz de bandeja explícitamente configurada y consumir IDs de manera
+idempotente. Falta integrar polling persistente/cola local y el
+adaptador de sesión swarm (continúa #118).
+La primera verificación del otro extremo Dot requerirá repositorio privado
+accesible a ambos y respuesta real; no está realizada.
+
+Pruebas offline con wire HTTP sintético y clave RSA generada solo en
+fixture, validación de JWT, permisos acotados, lista de repo privado,
+mensaje y ACK, conflictos y error incierto, y CLI bloqueada sin execute.
+No se ha usado una credencial ni contacto real. No modificar cron o
+hot-reload para arrancar el bridge. El operador selecciona la sesión
+y la conexión local; no ejecutar agente o modelo para probar transporte.
