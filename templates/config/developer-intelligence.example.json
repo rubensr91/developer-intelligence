@@ -8,6 +8,7 @@
   },
   "radarSources": [],
   "leverSources": [],
+  "jobSources": [],
   "reportSources": [],
   "ai": {
     "provider": "none"

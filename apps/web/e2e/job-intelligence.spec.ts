@@ -534,3 +534,28 @@ test('a 320px de ancho no presenta desbordamiento horizontal', async ({ page }) 
   expect(layout.bodyWidth).toBeLessThanOrEqual(layout.viewportWidth);
   expect(layout.overflowing).toEqual([]);
 });
+
+test('distingue cobertura española de elegibilidad remota y mantiene atribución y filtro de fuente', async ({ page }) => {
+  const sources = [
+    { source: 'Tecnoempleo · Sevilla', label: 'España · Sevilla (filtro del feed)', checkedAt: CHECKED_AT, ok: true, count: 1, limit: 100 },
+    { source: 'Remotive', label: 'Desarrollo remoto', checkedAt: CHECKED_AT, ok: true, count: 1, limit: 100 },
+  ];
+  const seville: JobFixture = { id: 'feed-1', title: 'Backend de prueba', source: sources[0].source, url: 'https://www.tecnoempleo.com/oferta-ficticia' };
+  const remote: JobFixture = { id: 'remote-1', title: 'Remote fixture', source: sources[1].source, url: 'https://remotive.com/remote-jobs/software-dev/fixture-1', workplaceType: 'remote', remoteEligibility: { kind: 'worldwide', label: 'Worldwide' } };
+  const mock = await installApiMocks(page, { jobs: url => jobsResponse(url.searchParams.get('eligibleFrom') ? [remote] : [seville, remote], { coverage: sources }) });
+  await page.goto('/');
+  const region = jobsRegion(page);
+  await expect(region.getByRole('heading', { name: 'Cobertura de fuentes' })).toBeVisible();
+  await expect(region.getByText('Elegibilidad remota: Worldwide')).toBeVisible();
+  await expect(region.getByRole('link', { name: remote.title })).toHaveAttribute('href', remote.url);
+  await expect(region.getByText('País: ES')).toHaveCount(0);
+  await region.getByRole('combobox', { name: 'Fuente' }).selectOption('Remotive');
+  await region.getByRole('checkbox', { name: 'Remoto con elegibilidad explícita desde España' }).check();
+  const response = await applyAndWaitForJobs(page, () => region.getByRole('button', { name: 'Aplicar filtros' }).click());
+  expect(response.searchParams.get('source')).toBe('Remotive');
+  expect(response.searchParams.get('eligibleFrom')).toBe('ES');
+  expect(response.searchParams.get('country')).toBeNull();
+  await expect(region.getByRole('link', { name: seville.title })).toHaveCount(0);
+  await expectNoWcagAaViolations(page);
+  expect(mock.externalRequests).toEqual([]);
+});

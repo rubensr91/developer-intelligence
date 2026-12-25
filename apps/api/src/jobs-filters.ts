@@ -5,10 +5,7 @@ import type {
   JobWorkplaceType,
   StoredJobsResponse,
 } from './jobs';
-import {
-  findLeverSource,
-  type LeverSourceDefinition,
-} from './lever-sources';
+import type { JobSourceDefinition } from './job-sources';
 
 export type JobsFilters = {
   source?: string;
@@ -17,6 +14,7 @@ export type JobsFilters = {
   region?: 'EU';
   workplaceType?: JobWorkplaceType;
   limit?: number;
+  eligibleFrom?: string;
 };
 
 export class JobsQueryError extends Error {
@@ -64,6 +62,7 @@ const ALLOWED_QUERY_KEYS = new Set([
   'region',
   'workplaceType',
   'limit',
+  'eligibleFrom',
 ]);
 const MAX_TERM_LENGTH = 100;
 const MAX_LIMIT = 100;
@@ -90,7 +89,7 @@ function readSingleQueryValue(
 
 export function parseJobsQuery(
   query: Record<string, unknown> | null | undefined,
-  definitions: readonly LeverSourceDefinition[] = [],
+  definitions: readonly JobSourceDefinition[] = [],
 ): JobsFilters {
   if (query === null || query === undefined) return {};
   if (typeof query !== 'object' || Array.isArray(query)) {
@@ -110,7 +109,7 @@ export function parseJobsQuery(
     if (!trimmed || trimmed.length > 100 || hasControlCharacters(trimmed)) {
       throw new JobsQueryError('Invalid source query parameter');
     }
-    const definition = findLeverSource(definitions, trimmed);
+    const definition = definitions.find(d => d.id.toLowerCase() === trimmed.toLowerCase() || d.source.toLowerCase() === trimmed.toLowerCase());
     if (!definition) throw new JobsQueryError('Unknown source query parameter');
     filters.source = definition.source;
   }
@@ -159,6 +158,13 @@ export function parseJobsQuery(
     filters.workplaceType = normalized;
   }
 
+  const eligible = readSingleQueryValue(query, 'eligibleFrom');
+  if (eligible !== undefined) {
+    const code = eligible.trim().toUpperCase();
+    if (!/^[A-Z]{2}$/.test(code)) throw new JobsQueryError('Invalid eligibleFrom query parameter');
+    filters.eligibleFrom = code;
+  }
+
   const rawLimit = readSingleQueryValue(query, 'limit');
   if (rawLimit !== undefined) {
     const trimmed = rawLimit.trim();
@@ -182,7 +188,7 @@ export function hasJobsFilters(filters: JobsFilters): boolean {
     filters.country !== undefined ||
     filters.region !== undefined ||
     filters.workplaceType !== undefined ||
-    filters.limit !== undefined
+    filters.limit !== undefined || filters.eligibleFrom !== undefined
   );
 }
 
@@ -197,6 +203,10 @@ export function matchesJobsFilters(item: JobItem, filters: JobsFilters): boolean
     item.workplaceType !== filters.workplaceType
   ) {
     return false;
+  }
+  if (filters.eligibleFrom !== undefined) {
+    const e = item.remoteEligibility;
+    if (item.workplaceType !== 'remote' || !e || !(e.kind === 'worldwide' || (e.kind === 'eu' && EU_COUNTRY_SET.has(filters.eligibleFrom)) || (e.kind === 'countries' && e.countries?.includes(filters.eligibleFrom)))) return false;
   }
   if (filters.q !== undefined) {
     const needle = filters.q.trim().toLowerCase();

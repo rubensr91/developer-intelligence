@@ -1,7 +1,7 @@
 import { closeSync, constants, fstatSync, openSync, readSync, realpathSync } from 'node:fs';
 import { isAbsolute, relative, resolve, sep } from 'node:path';
 import { parseRadarSourceSelection, RADAR_SOURCE_CATALOG } from './radar-sources';
-import { parseLeverSourceSelection } from './lever-sources';
+import { parseJobSources, PUBLIC_JOB_SOURCES } from './job-sources';
 
 const MAX_BYTES = 32 * 1024;
 const ROLES = ['general', 'frontend', 'backend', 'full-stack', 'mobile', 'data', 'platform', 'devops', 'qa', 'security', 'other'] as const;
@@ -52,14 +52,15 @@ function preferences(value: unknown): Preferences {
 const selection = (ids: string[]) => ids.length ? ids.join(',') : 'none';
 
 export function parseDeploymentFile(value: unknown): { preferences: Preferences; env: NodeJS.ProcessEnv } {
-  const root = object(value, ['version', 'preferences', 'radarSources', 'leverSources', 'ai', 'reportSources']);
+  const root = object(value, ['version', 'preferences', 'radarSources', 'leverSources', 'jobSources', 'ai', 'reportSources']);
   if (root.version !== 1) throw invalid();
   const env: NodeJS.ProcessEnv = {
     RADAR_SOURCES: selection(catalogIds(has(root, 'radarSources') ? root.radarSources : [])),
     JOBS_LEVER_SOURCES: selection(list(has(root, 'leverSources') ? root.leverSources : [], 5, /^[a-z0-9](?:[a-z0-9-]{0,62}[a-z0-9])?@(global|eu)$/)),
+    JOBS_PUBLIC_SOURCES: selection(list(has(root, 'jobSources') ? root.jobSources : [], PUBLIC_JOB_SOURCES.length, /^[a-z0-9-]{1,50}$/)),
     AI_PROVIDER: 'none',
   };
-  parseLeverSourceSelection(env.JOBS_LEVER_SOURCES);
+  parseJobSources(env);
   if (has(root, 'reportSources')) env.REPORT_RADAR_SOURCES = selection(catalogIds(root.reportSources));
   if (has(root, 'ai')) {
     const ai = object(root.ai, ['provider', 'model', 'sources', 'maxInputTokens', 'maxOutputTokens', 'maxCostUsd', 'inputUsdPerMillion', 'outputUsdPerMillion']);
@@ -127,6 +128,6 @@ export function loadDeploymentConfig(env: NodeJS.ProcessEnv = process.env): Depl
   // Empty override must not quietly enable the entire catalogue when a file explicitly opted out.
   if (path !== undefined && merged.RADAR_SOURCES?.trim() === '') throw invalid();
   const radarSourceIds = parseRadarSourceSelection(merged.RADAR_SOURCES).map(source => source.id);
-  parseLeverSourceSelection(merged.JOBS_LEVER_SOURCES);
+  parseJobSources(merged);
   return { configured: path !== undefined, env: merged, public: { version: 1, preferences: file.preferences, radarSourceIds } };
 }
