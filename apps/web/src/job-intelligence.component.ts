@@ -1,7 +1,10 @@
-import { ChangeDetectionStrategy, Component, computed, input, signal } from '@angular/core';
+import { ChangeDetectionStrategy, Component, computed, inject, input, signal } from '@angular/core';
 import { httpResource } from '@angular/common/http';
 import { isHttpsUrl, panelStyles, type SummaryMetric } from './panel-ui';
 import { DEFAULT_REGIONS, regionLabel } from './deployment-preferences';
+import { CvSession } from './cv-session';
+import { rankCvJobs, type RankingMode, type PreferenceMatch } from '../../api/src/cv-matching';
+import { SKILL_TAXONOMY, type SkillId } from '../../api/src/skill-taxonomy';
 
 type JobWorkplaceType = 'on-site' | 'remote' | 'hybrid';
 
@@ -21,7 +24,7 @@ type JobItem = {
   workplaceType?: JobWorkplaceType;
   salary?: JobSalary;
   requirements?: string[];
-  remoteEligibility?: { kind: string; label: string };
+  remoteEligibility?: { kind: string; label: string; countries?: string[] };
 };
 
 type JobsStatus = 'not-configured' | 'ok' | 'partial' | 'unavailable';
@@ -81,6 +84,16 @@ type AppliedFilters = {
         <div class="actions"><button type="submit">Aplicar filtros</button><button type="reset" class="secondary">Limpiar</button></div>
       </form>
 
+      @if (cv.confirmed()) {
+        <div class="personalization">
+          <label class="check"><input type="checkbox" [checked]="personalized()" (change)="toggleMatching($event)" /> Personalizar con perfil confirmado</label>
+          @if (personalized()) {
+            <label for="cv-ranking">Orden de compatibilidad</label>
+            <select id="cv-ranking" [value]="ranking()" (change)="setRanking($event)"><option value="matches">Más coincidencias confirmadas</option><option value="gaps">Menos carencias confirmadas</option></select>
+            <p class="meta">Orden local solo de ofertas observadas; no es una probabilidad de contratación. Las habilidades no declaradas son desconocidas, no carencias.</p>
+          }
+        </div>
+      }
       <p class="status" role="status" aria-live="polite">{{ statusMessage() }}</p>
 
       @if (jobs.isLoading()) {
@@ -129,7 +142,8 @@ type AppliedFilters = {
                 <p class="meta">Ninguna oferta coincide con los filtros aplicados.</p>
               } @else {
                 <ul class="job-list">
-                  @for (job of response.items; track job.source + ':' + job.id) {
+                  @for (row of visibleJobs(); track row.job.source + ':' + row.job.id) {
+                    @let job = row.job;
                     <li class="job">
                       <h3 class="job-title">
                         @if (isHttpsUrl(job.url)) {
@@ -147,6 +161,22 @@ type AppliedFilters = {
                         @if (job.workplaceType) { <span class="fact">Modalidad: {{ job.workplaceType }}</span> }
                         @if (salaryText(job.salary); as salary) { <span class="fact salary">Salario: {{ salary }}</span> }
                       </div>
+                      @if (row.match; as match) {
+                        <div class="match-details">
+                          <h4>Compatibilidad con tu perfil</h4>
+                          @if (match.recognized) {
+                            <p>{{match.matched.length}} de {{match.recognized}} habilidades reconocidas coinciden.</p>
+                            <p class="meta">Coincidencias: {{skillNames(match.matched)}}.</p>
+                            <p class="meta">Carencias confirmadas: {{skillNames(match.gaps)}}.</p>
+                            <p class="meta">No declaradas / desconocidas: {{skillNames(match.unknown)}}.</p>
+                          } @else { <p class="meta">Sin habilidades reconocibles en requisitos publicados; no evaluable.</p> }
+                          @if (match.requirementsWithNoRecognizedSkills) { <p class="meta">Requisitos sin habilidad reconocida: {{match.requirementsWithNoRecognizedSkills}}.</p> }
+                          @if (match.location !== 'not-selected') { <p class="meta">Ubicación: {{preferenceText(match.location)}}.</p> }
+                          @if (match.modality !== 'not-selected') { <p class="meta">Modalidad: {{preferenceText(match.modality)}}.</p> }
+                          @if (match.eligibility !== 'not-selected') { <p class="meta">Elegibilidad remota: {{preferenceText(match.eligibility)}}.</p> }
+                          <p class="meta">Experiencia e idioma: no evaluados; faltan datos estructurados.</p>
+                        </div>
+                      }
                       @if (job.requirements; as requirements) {
                         @if (requirements.length > 0) {
                           <p class="meta">Requisitos:</p>
@@ -168,6 +198,8 @@ type AppliedFilters = {
     </section>
   `,
   styles: [panelStyles, `
+    .personalization,.match-details { border:1px solid var(--line); padding:10px 12px; border-radius:8px; margin:8px 0; }
+    .match-details h4 { margin:0 0 6px; font-size:.88rem; } .match-details p {margin:4px 0;}
     .source-coverage { border: 1px solid var(--border); padding: 10px 12px; border-radius: 8px; overflow-wrap: anywhere; }
     .source-coverage h3 { margin: 0 0 6px; font-size: .9rem; }
     .job-title { margin: 0 0 5px; font-size: 1.04rem; letter-spacing: -.015em; }
@@ -183,6 +215,9 @@ type AppliedFilters = {
   `],
 })
 export class JobIntelligence {
+  readonly cv = inject(CvSession);
+  readonly personalized = signal(false);
+  readonly ranking = signal<RankingMode>('matches');
   readonly regions = input<readonly string[]>(DEFAULT_REGIONS);
   readonly regionLabel = regionLabel;
   readonly isHttpsUrl = isHttpsUrl;
@@ -201,6 +236,18 @@ export class JobIntelligence {
     if (filters.eligibleFromSpain) params['eligibleFrom'] = 'ES';
     return { url: '/api/jobs', params };
   });
+
+  readonly visibleJobs = computed(() => {
+    const response=this.jobs.hasValue()?this.jobs.value():undefined, filters=this.applied();
+    return rankCvJobs(response?.items??[],this.personalized()?this.cv.confirmed():null,this.ranking(),{
+      ...(filters.location==='EU'?{region:'EU' as const}:filters.location?{country:filters.location}:{}),
+      ...(filters.remote?{workplaceType:'remote' as const}:{}),...(filters.eligibleFromSpain?{eligibleFrom:'ES'}:{}),
+    });
+  });
+  toggleMatching(event:Event){this.personalized.set((event.target as HTMLInputElement).checked&&!!this.cv.confirmed());}
+  setRanking(event:Event){this.ranking.set((event.target as HTMLSelectElement).value==='gaps'?'gaps':'matches');}
+  skillNames(ids:readonly SkillId[]){return ids.map(id=>SKILL_TAXONOMY.find(skill=>skill.id===id)?.label??id).join(', ')||'Ninguna';}
+  preferenceText(value:PreferenceMatch){return value==='match'?'Coincide con tu filtro':value==='different'?'Distinta de tu filtro':'Desconocida';}
 
   readonly summaryMetric = computed<SummaryMetric>(() => {
     if (this.jobs.isLoading()) return { count: null, note: 'Consultando datos' };

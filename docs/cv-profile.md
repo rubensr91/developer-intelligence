@@ -21,3 +21,7 @@ Requiere modo local monousuario autenticado (`DI_AUTH_MODE=single-user`, contras
 «Cargar para revisar» carga un borrador, no lo activa. Eliminar guardado requiere una confirmación aparte y revisión exacta. La eliminación de la sesión no elimina automáticamente el guardado y viceversa. Si una respuesta se pierde, reconsultar el estado antes de repetir. No se guardan originales, ni se promete borrado físico de copias del sistema de archivos. No subir este directorio a Git.
 
 Pruebas: proyección cerrada y compatible con el analizador, datos faltantes, límites, privacidad, modo y symlink, ruta HTTP autenticada y revisión; E2E genera PDFs sintéticos en memoria, revisa edición, confirmación y ausencia de egress. No se usa un CV real.
+
+## Matching explicable (#91)
+
+Con perfil confirmado en memoria, activa «Personalizar con perfil confirmado» en ofertas. La comparación local analiza solo menciones reconocidas de la sección de requisitos publicada, nunca el título. Distingue coincidencias, carencias explícitamente confirmadas y no declaradas; sin datos no evalúa. El orden permite priorizar coincidencias o reducir carencias confirmadas, con filas sin evidencia al final y orden estable. No es probabilidad de contratación. Ubicación/modalidad/elegibilidad solo se comparan contra filtros elegidos y campos publicados; experiencia/idioma quedan sin evaluar si no hay contrato estructurado. El CV no cambia las peticiones de ofertas ni se envía al proveedor. Se conserva el estado parcial y el orden original si se desactiva.
