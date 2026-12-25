@@ -49,13 +49,14 @@ function validationState(bundle:VerifiedPlanBundleV1,manifest:GitManifestV1,runI
     terminationRef:'REF-FIXTURE-STOP',settlementRef:'REF-FIXTURE-SETTLE'});
   return advance(s,{kind:'begin-validation',channel:'local-verifier',actorId:'ACTOR-1',runId,candidate:manifest.candidate,reservationRef:'REF-QA'});
 }
-async function browserContext(browser:Browser):Promise<BrowserContext>{
-  return browser.newContext({viewport:viewports[0],deviceScaleFactor:1,locale:'en-US',timezoneId:'UTC',colorScheme:'light',
+async function browserContext(browser:Browser,viewport=viewports[0]):Promise<BrowserContext>{
+  return browser.newContext({viewport,deviceScaleFactor:1,locale:'en-US',timezoneId:'UTC',colorScheme:'light',
     serviceWorkers:'block',reducedMotion:'reduce'});
 }
 interface Baseline { environmentDigest:string; referenceDigest:string; images:Buffer[]; digests:string[]; approval:'synthetic-fixture-only' }
 async function stableScreenshot(page:Page,viewport:{width:number;height:number}):Promise<Buffer>{
-  await page.setViewportSize(viewport);
+  const current=page.viewportSize();
+  if(!current||current.width!==viewport.width||current.height!==viewport.height)await page.setViewportSize(viewport);
   await page.mouse.move(0,0);
   await page.evaluate(async()=>{
     (document.activeElement as HTMLElement|null)?.blur();
@@ -88,27 +89,52 @@ async function pixelDifference(page:Page,before:Buffer,after:Buffer){
   },[before.toString('base64'),after.toString('base64')]);
 }
 async function referenceBaseline(browser:Browser,reference:string,environmentDigest:string):Promise<Baseline>{
-  const ctx=await browserContext(browser);
-  try{
-    await ctx.route('**/*',route=>route.request().url()===origin+'/'?route.fulfill({contentType:'text/html',body:reference}):route.abort());
-    const page=await ctx.newPage();await page.goto(origin+'/');
-    const images:Buffer[]=[];
-    for(const viewport of viewports)images.push(await stableScreenshot(page,viewport));
-    return {environmentDigest,referenceDigest:sha(reference),images,digests:images.map(sha),approval:'synthetic-fixture-only'};
-  }finally{await ctx.close();}
-}
-async function visualCases(page:Page,baseline:Baseline|undefined,environmentDigest:string,referenceDigest:string):Promise<{results:CaseResult[];imageDigests:string[];diagnostics:Array<{changed:number;bounds:number[]|null}>}>{
-  if(!baseline||baseline.approval!=='synthetic-fixture-only'||baseline.environmentDigest!==environmentDigest||baseline.referenceDigest!==referenceDigest)
-    return {results:cases.visual.map(id=>({id,outcome:'not-run'})),imageDigests:[],diagnostics:[]};
-  const results:CaseResult[]=[],imageDigests:string[]=[],diagnostics:Array<{changed:number;bounds:number[]|null}>=[];
-  for(const [i,viewport] of viewports.entries()){
-    if(sha(baseline.images[i])!==baseline.digests[i]) throw new Error('Invalid independent fixture reference');
-    const actual=await stableScreenshot(page,viewport);
-    imageDigests.push(sha(actual));
-    const difference=await pixelDifference(page,baseline.images[i],actual);diagnostics.push(difference);
-    results.push({id:cases.visual[i],outcome:difference.changed===0?'pass':'fail'});
+  // Each viewport starts in a fresh context at its final size, never a
+  // resized reference. Candidate mobile is measured the same way.
+  const images:Buffer[]=[];
+  for(const viewport of viewports){
+    const ctx=await browserContext(browser,viewport);
+    try{
+      await ctx.route('**/*',route=>route.request().url()===origin+'/'?route.fulfill({contentType:'text/html',body:reference}):route.abort());
+      const page=await ctx.newPage();await page.goto(origin+'/');
+      images.push(await stableScreenshot(page,viewport));
+    }finally{await ctx.close();}
   }
-  return {results,imageDigests,diagnostics};
+  return {environmentDigest,referenceDigest:sha(reference),images,digests:images.map(sha),approval:'synthetic-fixture-only'};
+}
+async function visualCase(page:Page,index:number,baseline:Baseline|undefined,environmentDigest:string,referenceDigest:string){
+  const id=cases.visual[index];
+  if(!baseline||baseline.approval!=='synthetic-fixture-only'||baseline.environmentDigest!==environmentDigest||baseline.referenceDigest!==referenceDigest)
+    return {result:{id,outcome:'not-run' as CaseOutcome},imageDigest:null,diagnostic:null};
+  if(sha(baseline.images[index])!==baseline.digests[index]) throw new Error('Invalid independent fixture reference');
+  const actual=await stableScreenshot(page,viewports[index]);
+  const difference=await pixelDifference(page,baseline.images[index],actual);
+  return {result:{id,outcome:(difference.changed===0?'pass':'fail') as CaseOutcome},imageDigest:sha(actual),diagnostic:difference};
+}
+async function mobileVisual(browser:Browser,html:string,baseline:Baseline,environment:string,referenceDigest:string){
+  const ctx=await browserContext(browser,viewports[1]);let failNext=false;
+  const externalRequests:string[]=[];
+  try{
+    await ctx.route('**/*',async route=>{
+      const url=new URL(route.request().url());
+      if(url.origin!==origin){externalRequests.push(url.origin);return route.abort();}
+      if(url.pathname==='/')return route.fulfill({contentType:'text/html',body:html});
+      if(url.pathname==='/api/items'){
+        if(failNext){failNext=false;return route.fulfill({status:503,contentType:'application/json',body:'{}'});}
+        const category=url.searchParams.get('category');
+        return route.fulfill({contentType:'application/json',body:JSON.stringify(data.filter(item=>category==='all'||item.category===category))});
+      }
+      return route.fulfill({status:404,body:''});
+    });
+    const page=await ctx.newPage(),select=page.getByRole('combobox',{name:'Category'}),status=page.getByRole('status');
+    await page.goto(origin+'/');await expect(status).toHaveText('3 results');
+    await select.selectOption('frontend');await expect(status).toHaveText('2 results');
+    failNext=true;await page.getByRole('button',{name:'Refresh'}).click();await expect(page.getByRole('alert')).toBeVisible();
+    await page.getByRole('button',{name:'Retry'}).press('Enter');
+    await expect(page.getByRole('heading',{name:'Results'})).toBeFocused();
+    const result=await visualCase(page,1,baseline,environment,referenceDigest);
+    expect(externalRequests).toEqual([]);return result;
+  }finally{await ctx.close();}
 }
 async function observe(browser:Browser,html:string,baseline:Baseline,environment:string,referenceDigest:string){
   const startedAt=new Date().toISOString(),started=performance.now();
@@ -156,16 +182,18 @@ async function observe(browser:Browser,html:string,baseline:Baseline,environment
     await check(functional,'CASE-KEYBOARD',async()=>{
       await select.focus();await page.keyboard.press('Tab');await expect(page.getByRole('button',{name:'Refresh'})).toBeFocused();
     });
+    const absent=await visualCase(page,0,undefined,environment,referenceDigest);
+    expect(absent.result.outcome).toBe('not-run');
+    const desktop=await visualCase(page,0,baseline,environment,referenceDigest);
+    const mobile=await mobileVisual(browser,html,baseline,environment,referenceDigest);
     await check(functional,'CASE-RESPONSIVE',async()=>{
       await page.setViewportSize({width:320,height:844});
       expect(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth)).toBe(true);
       await expect(select).toBeVisible();await expect(page.getByRole('heading',{name:'Results'})).toBeVisible();
     });
-    const absent=await visualCases(page,undefined,environment,referenceDigest);
-    expect(absent.results.every(x=>x.outcome==='not-run')).toBe(true);
-    const visual=await visualCases(page,baseline,environment,referenceDigest);
     expect(externalRequests).toEqual([]);
-    return {results:{e2e:functional,accessibility:a11y,visual:visual.results},imageDigests:visual.imageDigests,visualDiagnostics:visual.diagnostics,
+    return {results:{e2e:functional,accessibility:a11y,visual:[desktop.result,mobile.result]},
+      imageDigests:[desktop.imageDigest,mobile.imageDigest],visualDiagnostics:[desktop.diagnostic,mobile.diagnostic],
       startedAt,finishedAt:new Date().toISOString(),durationMs:Math.round(performance.now()-started)};
   }finally{release();await ctx.close();}
 }
