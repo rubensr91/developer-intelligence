@@ -299,3 +299,7 @@ MVP autohospedable, sin credenciales en Git, catálogo de fuentes cerrado y conf
 ### Matching CV (#91)
 
 - Personalización local opt-in, ranking configurable, menciones confirmadas/ausencias confirmadas/desconocidas, no título ni probabilidad de contratación. Sin CV en consultas; falta de datos y cobertura parcial explícitas.
+
+### Plan aprendizaje CV (#92)
+
+- Muestra de ofertas seleccionadas deduplicada, frecuencia con denominador publicado, carencias confirmadas y desconocidos separados. Objetivo editable, ejercicios concretos y evidencias; local sin exportaciones ni llamadas a modelos.

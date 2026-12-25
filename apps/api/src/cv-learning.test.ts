@@ -1,0 +1,30 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { cvLearningPlan } from './cv-learning';
+import { emptyCvProfile,parseCvProfile } from './cv-profile';
+import type { MatchableJob } from './cv-matching';
+const job=(id:string,requirements?:string[]):MatchableJob=>({id,source:'fixture',title:'Angular title ignored',url:'https://example.invalid/'+id,requirements});
+test('deduplicates observed offers, denominator is jobs with requirement text and separates confirmed gaps from unknown',()=>{
+ const a=job('a',['Angular TypeScript','Angular','RxJS']),b=job('b',['Angular Docker','Docker']),c=job('c',['Communication']);
+ const p=parseCvProfile({...emptyCvProfile(),skills:['angular','typescript'],notSkills:['rxjs']});
+ const plan=cvLearningPlan([a,b,c,job('d'),{...a,id:'x'},{...b,url:'https://example.invalid/duplicate-id'}],p)!;
+ assert.equal(plan.totalJobs,4);assert.equal(plan.withRequirements,3);assert.equal(plan.withRecognizedSkills,2);
+ const angular=plan.items.find(x=>x.id==='angular')!;assert.equal(angular.jobCount,2);assert.equal(angular.frequency,2/3);assert.equal(angular.state,'confirmed');
+ assert.equal(plan.items[0].id,'rxjs');assert.equal(plan.items[0].state,'gap');assert.equal(plan.items[0].nearby,true);
+ const docker=plan.items.find(x=>x.id==='docker')!;assert.equal(docker.state,'unknown');assert.equal(docker.nearby,false);
+ assert.equal(angular.evidence.length,2);assert.ok(plan.items.every(x=>x.exercise.length>20));
+});
+test('backend profile and editable goal order same-priority items, not invent missing demand',()=>{
+ const p=parseCvProfile({...emptyCvProfile(),skills:['nodejs'],notSkills:['docker','postgresql']});
+ const sample=[job('a',['Docker PostgreSQL Node.js']),job('b',['Docker Redis'])];
+ assert.equal(cvLearningPlan(sample,p)!.items[0].id,'docker');
+ const goal=cvLearningPlan(sample,p,'postgresql')!;assert.equal(goal.items[0].id,'postgresql');assert.equal(goal.goalObserved,true);
+ assert.equal(cvLearningPlan(sample,p,'angular')!.goalObserved,false);
+ assert.equal(goal.items.find(x=>x.id==='postgresql')?.nearby,true);
+ assert.equal(cvLearningPlan(sample,null),null);
+ assert.deepEqual(cvLearningPlan([job('c')],p)?.items,[]);
+});
+test('evidence bounded, counts unique jobs rather than repeated terms',()=>{
+ const p=emptyCvProfile();const plan=cvLearningPlan(Array.from({length:5},(_,i)=>job(String(i),['Java Java Java'])),p)!;
+ assert.equal(plan.items[0].jobCount,5);assert.equal(plan.items[0].frequency,1);assert.equal(plan.items[0].evidence.length,3);assert.equal(plan.items[0].state,'unknown');
+});

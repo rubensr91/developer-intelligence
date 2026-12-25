@@ -1,0 +1,28 @@
+import { test,expect } from '@playwright/test';
+import { installApiMocks, jobsResponse, demoJob } from './support/api-mocks';
+test('CV learning plan uses selected observed coverage, explicit gaps, unknown skills and editable goal without leakage',async({page})=>{
+  const a=demoJob({id:'a',url:'https://jobs.lever.co/fixture/a',title:'Frontend fixture',requirements:['Angular TypeScript Docker']});
+  const b=demoJob({id:'b',url:'https://jobs.lever.co/fixture/b',title:'Backend fixture',requirements:['Docker PostgreSQL']});
+  const c=demoJob({id:'c',url:'https://jobs.lever.co/fixture/c',title:'No requirement fixture',requirements:undefined});
+  const mock=await installApiMocks(page,{jobs:jobsResponse([a,b,c],{status:'partial',failedSources:['fixture-unavailable']})});
+  await page.goto('/#perfil'); const profile=page.getByRole('region',{name:'Mi perfil / CV'});
+  await profile.getByLabel('Angular',{exact:true}).selectOption('known');
+  await profile.getByLabel('Docker',{exact:true}).selectOption('missing');
+  await profile.getByLabel('PostgreSQL',{exact:true}).selectOption('missing');
+  await profile.getByRole('button',{name:'Confirmar perfil para esta sesión'}).click();
+  await page.getByRole('link',{name:'Job Intelligence'}).click();
+  const plan=page.getByRole('region',{name:'Plan de aprendizaje según tu CV'});
+  await expect(plan).toContainText('3 ofertas únicas · 2 con requisitos publicados · 2 con habilidades reconocidas.');
+  await expect(plan).toContainText('Cobertura parcial');
+  await expect(plan.getByRole('heading',{level:4}).first()).toHaveText('Docker · Carencia confirmada');
+  await expect(plan.getByText('Demanda observada: 2 de 2 ofertas con requisitos (100%).')).toBeVisible();
+  await expect(plan.getByRole('heading',{name:'TypeScript · Por revisar (no declarada)'})).toBeVisible();
+  await expect(plan.getByRole('heading',{name:'Angular · Declarada'})).toBeVisible();
+  await plan.getByLabel('Objetivo de aprendizaje (opcional)').selectOption('postgresql');
+  await expect(plan.getByRole('heading',{level:4}).first()).toHaveText('PostgreSQL · Carencia confirmada');
+  await expect(plan.getByRole('link',{name:b.title}).first()).toHaveAttribute('href',b.url);
+  await plan.getByLabel('Objetivo de aprendizaje (opcional)').selectOption('react');
+  await expect(plan).toContainText('El objetivo elegido no aparece');
+  expect(mock.profileActions).toEqual([]);expect(mock.externalRequests).toEqual([]);
+  expect(mock.jobsRequests.every(url=>url.search==='')).toBe(true);
+});
