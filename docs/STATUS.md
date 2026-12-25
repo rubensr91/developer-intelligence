@@ -248,6 +248,12 @@ Estimaciones orientativas de ADR-0008: A 16–28 h, B 16–30 h, C 12–24 h, D 
 - [#114 AGENT.5](https://github.com/rubensr91/developer-intelligence/issues/114): piloto local OpenCode condicional con contrato portable.
 - [Arquitectura candidata y alcance](agent-console.md). Todas abiertas; empezar por read-only, luego interacción/control. No se habilita motor, gasto o acceso real por crear issues.
 
+## Backlog adicional: puente remoto Dot ↔ OpenCode
+- [#117 RELAY.1](https://github.com/rubensr91/developer-intelligence/issues/117): contrato privado y fixture local.
+- [#118 RELAY.2](https://github.com/rubensr91/developer-intelligence/issues/118): adapter opt-in de buzón e inbox swarm.
+- [#119 RELAY.3](https://github.com/rubensr91/developer-intelligence/issues/119): piloto real condicionado.
+- [Protocolo y arranque](agent-relay.md). #117 implementa mock pregunta→respuesta→ACK, validación privacidad/identidad y correlación, caducidad, replay, deduplicación, sin red ni credenciales. CLI `pnpm --silent delivery relay-fixture`. Tres tests API nuevos y CLI ampliada, CI antes de fusión. #118–119 pendientes: no hay comunicación real, el cron solo descarga; requiere proceso local ya autorizado/activación inicial.
+
 ## Pendiente
 - Piloto opcional de un tablero de producción por instalación (requiere una autorización distinta del piloto demo #20); #7 piloto real opcional tras configurar proveedor y presupuesto; #9 piloto local opcional con vault elegido; #10 piloto local opcional del scheduler; #11 revisión de despliegue privado y piloto de autenticación opcional; #12 piloto local opcional de onboarding; #13 piloto de importación con métricas propias; #14 piloto de configuración y uso del MCP desde un IDE de confianza.
 - La fase de diseño #24–31 está cerrada. Se han creado las 18 issues #69–86 para implementación de A1/A2/B1/B2 y fases condicionales C/D. A/B offline implementadas (#69–82); #83–86 preparación sin ejecución, siguen abiertas hasta controles y autorización. No hay piloto multiagente ejecutado. Ver backlog anterior. No desplegar públicamente sin controles de acceso.

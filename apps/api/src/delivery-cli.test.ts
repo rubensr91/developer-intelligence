@@ -152,4 +152,9 @@ test('offline synthetic benchmark CLI has a predeclared 2 x 2 design, no authori
   assert.equal(pilot.realCalls,0);
   assert.ok(Object.values(pilot.budget).every(x=>x===null));
   fails(['pilot-preparation','--execute']);
+  const relay=ok(['relay-fixture']);
+  assert.equal(relay.realCommunication,false);
+  assert.equal(relay.localActivationRequired,true);
+  assert.deepEqual(relay.records.map((r:{kind:string})=>r.kind),['question','response','ack']);
+  fails(['relay-fixture','--execute']);
 });
