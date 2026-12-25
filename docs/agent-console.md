@@ -205,3 +205,48 @@ demostradas en un adaptador autorizado.
 Pruebas: contrato y HTTP local, identidad/idempotencia, expiración,
 pregunta siguiente, denegación, conexión perdida y ACK desconocido;
 Playwright mock, teclado/accesibilidad y sin peticiones externas.
+
+## Pausa, reanudación y cancelación supervisadas (#113)
+
+La segunda fixture es independiente del registro de sesiones reales y de
+la bandeja de preguntas. Por defecto está deshabilitada. Únicamente para
+probar el comportamiento, configurar autenticación single-user local y
+`DI_AGENT_CONTROL_FIXTURE=1` al arrancar la API. Su panel muestra capacidades
+probadas **solo en un adaptador simulado en memoria**, identidad de sesión,
+tarea, run, intento, plan, revisión y estado observado. En ausencia de
+autenticación la fixture es informativa. Los agentes externos siguen solo
+lectura; el estado paused de una observación externa no concede capacidad
+de reanudarla.
+
+La ruta GET /api/agents/control consulta la fixture. La única nueva ruta
+POST /api/agents/control/request exige autenticación local, cabecera de
+acción, mismo origen, JSON acotado y flag explícito; no acepta comandos,
+señales, PID, actor, modelo ni parámetros de ejecución. El operador elige
+la acción y confirma (también cancelación) con binding y CAS exactos.
+El requestId hace idempotente el recibo exacto. No se repite una acción
+con otro ID/revisión después de ACK perdido.
+
+El adaptador simulado confirma la recepción por separado y publica su
+observación. En pausa/reanudación se conserva el único intento y la reserva
+del ledger #74; nunca re-reservar, despachar o autocorregir (#81) desde el
+control. El ledger debe seguir en la fase de implementación activa y el
+plan y reserva vigentes. En cancelación se registra request-cancel,
+manteniendo reserva, aunque el adaptador haya enviado ACK. Solo el
+supervisor **fixture** registra confirm-stop y liquidación cuando su
+observación sintética confirma raíz y descendientes. En desconexión,
+ACK perdido, timeout, expiración o terminación parcial, se registra unknown
+y se conserva la reserva. No hay fallback a matar un proceso, ni
+reconciliación automática. La fixture usa valores cero de modelo y coste;
+la duración y la reserva se etiquetan como simuladas. El reinicio genera
+otra instancia, no recupera ni relanza intentos.
+
+Ejercitar esta fixture prueba el contrato, no demuestra que OpenCode u otro
+motor soporte realmente estas acciones. Antes del piloto real (#114) se
+requiere el adaptador específico, capacidad y autoridad verificadas y
+aislamiento/cancelación #83–84, más autorización y presupuesto si hay
+inferencia. No se desbloquea ejecución real por activar la fixture.
+
+Validación: tests de ledger, pausa/reanudación sin nueva reserva, CAS,
+idempotencia, rechazo de permisos, cancelación ACK sin stop, confirmación
+sintética de ambos niveles, pérdida de conexión/timeout/desconocido y HTTP
+exacto; Playwright mock de confirmación y estado/ACK separado, accesibilidad.

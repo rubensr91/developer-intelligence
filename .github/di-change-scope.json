@@ -1,33 +1,109 @@
 {
   "schemaVersion": 1,
-  "taskId": "TASK-DI-112",
-  "base": {"algorithm": "sha1", "hash": "9e5350f8fdd6bf5c48edfd479db40b59ba14d75a"},
+  "taskId": "TASK-DI-113",
+  "base": {
+    "algorithm": "sha1",
+    "hash": "5e5451870929d3677c05510b985fabd44c3b93c8"
+  },
   "allowedPrefixes": [
     ".github/di-change-scope.json",
+    "apps/api/src/delivery/agent-control.ts",
     "apps/api/src/delivery/agent-registry.ts",
-    "apps/api/src/delivery/agent-interaction.ts",
-    "apps/api/src/agent-interaction.test.ts",
+    "apps/api/src/agent-control.test.ts",
     "apps/api/src/app.ts",
     "apps/api/src/security.ts",
-    "apps/web/src/agent-question-inbox.component.ts",
+    "apps/web/src/agent-control-panel.component.ts",
     "apps/web/src/agent-console.component.ts",
-    "apps/web/e2e/agent-inbox.spec.ts",
+    "apps/web/e2e/agent-control.spec.ts",
     "apps/web/e2e/support/api-mocks.ts",
     "docs/agent-console.md",
     "docs/STATUS.md"
   ],
   "sensitivePrefixes": [
     ".github",
-    "apps/api/src/agent-interaction.test.ts",
-    "apps/web/e2e/agent-inbox.spec.ts"
+    "apps/api/src/agent-control.test.ts",
+    "apps/web/e2e/agent-control.spec.ts"
   ],
   "trace": {
     "revision": 1,
-    "objective": "Show explicitly registered agent questions, permit supervised ordinary replies or permission denial only in a proven local fixture, and preserve stale/unknown without controlling real engines.",
+    "objective": "Provide supervised pause, resume and cancel requests only for a proven opt-in local fixture; distinguish ACK, process observation and reservation settlement.",
     "requirements": [
-      {"id":"REQ-INBOX","statement":"Pending questions bind exact registered session/task/run/attempt and revision, with expiration and minimal context.","criteria":[{"id":"AC-INBOX","expected":"Reject malformed and foreign question metadata, show current or stale state and source, and keep external unproven adapters read-only.","checks":["scope","test","build","browser"],"paths":[".github/di-change-scope.json","apps/api/src/delivery/agent-registry.ts","apps/api/src/delivery/agent-interaction.ts","apps/api/src/agent-interaction.test.ts","apps/web/src/agent-question-inbox.component.ts","apps/web/src/agent-console.component.ts"]}]},
-      {"id":"REQ-RESPONSE","statement":"The operator explicitly responds with exact binding, revision and idempotency key; requests and ACK are separate from agent state.","criteria":[{"id":"AC-RESPONSE","expected":"Two clients cannot double reply; stale, expired, changed, disconnected or unsupported questions are rejected; receipt records ACK or unknown without automatic retry.","checks":["test","lint","browser","smoke"],"paths":["apps/api/src/delivery/agent-interaction.ts","apps/api/src/agent-interaction.test.ts","apps/web/src/agent-question-inbox.component.ts","apps/web/e2e/agent-inbox.spec.ts","apps/web/e2e/support/api-mocks.ts"]}]},
-      {"id":"REQ-SECURITY","statement":"Interaction is opt-in fixture only with single-user authentication and local same-origin POST; permission requests never approve access, spending or publication.","criteria":[{"id":"AC-SECURITY","expected":"Default and unsupported sessions remain read-only, strict bounded body and same-origin action header; fixture ordinary response or explicit deny only, no prompt execution or permission approvals.","checks":["test","secrets","browser","postgres"],"paths":["apps/api/src/app.ts","apps/api/src/security.ts","apps/api/src/delivery/agent-interaction.ts","apps/api/src/agent-interaction.test.ts","apps/web/e2e/agent-inbox.spec.ts","docs/agent-console.md","docs/STATUS.md"]}]}
+      {
+        "id": "REQ-CONTROL",
+        "statement": "Only exact authenticated local owner actions are admitted for a demonstrated fixture capability and current session, run, attempt, plan and revision.",
+        "criteria": [
+          {
+            "id": "AC-CONTROL",
+            "expected": "Reject unsupported, stale, unauthorized, duplicate/conflicting and invalid state actions; pause/resume do not create attempts or reserve again.",
+            "checks": [
+              "scope",
+              "test",
+              "lint",
+              "browser"
+            ],
+            "paths": [
+              ".github/di-change-scope.json",
+              "apps/api/src/delivery/agent-control.ts",
+              "apps/api/src/agent-control.test.ts",
+              "apps/api/src/app.ts",
+              "apps/api/src/security.ts",
+              "apps/web/src/agent-control-panel.component.ts",
+              "apps/web/src/agent-console.component.ts",
+              "apps/web/e2e/agent-control.spec.ts",
+              "apps/web/e2e/support/api-mocks.ts"
+            ]
+          }
+        ]
+      },
+      {
+        "id": "REQ-STOP",
+        "statement": "A cancellation request or ACK is not termination; reservations remain until verified root and descendant stop in the simulated adapter.",
+        "criteria": [
+          {
+            "id": "AC-STOP",
+            "expected": "Separate request, receipt and observed state; lost connection/ACK, partial stop or timeout yield unknown and retain reservation; synthetic confirmed stop alone settles.",
+            "checks": [
+              "test",
+              "build",
+              "smoke",
+              "browser"
+            ],
+            "paths": [
+              "apps/api/src/delivery/agent-control.ts",
+              "apps/api/src/agent-control.test.ts",
+              "apps/web/src/agent-control-panel.component.ts",
+              "apps/web/e2e/agent-control.spec.ts"
+            ]
+          }
+        ]
+      },
+      {
+        "id": "REQ-SAFETY",
+        "statement": "No actual engine, arbitrary shell, signals, model, cost or execution; real registered sessions remain read-only and observed paused state is distinct.",
+        "criteria": [
+          {
+            "id": "AC-SAFETY",
+            "expected": "Fixture disabled by default, explicit confirmation especially cancel, bounded narrow same-origin route and no grant to external-adapter controls; document pilot limitations.",
+            "checks": [
+              "secrets",
+              "test",
+              "postgres",
+              "browser"
+            ],
+            "paths": [
+              "apps/api/src/delivery/agent-control.ts",
+              "apps/api/src/delivery/agent-registry.ts",
+              "apps/api/src/agent-control.test.ts",
+              "apps/api/src/security.ts",
+              "apps/api/src/app.ts",
+              "apps/web/src/agent-console.component.ts",
+              "apps/web/src/agent-control-panel.component.ts",
+              "docs/agent-console.md",
+              "docs/STATUS.md"
+            ]
+          }
+        ]
+      }
     ]
   }
 }

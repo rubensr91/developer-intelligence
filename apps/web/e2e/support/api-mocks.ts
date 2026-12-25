@@ -1,4 +1,5 @@
 import type { Page, Route } from '@playwright/test';
+import type { ControlAction, ControlFeed, ControlReceipt } from '../../src/agent-control-panel.component';
 import type { QuestionAction, QuestionFeed, QuestionReceipt } from '../../src/agent-question-inbox.component';
 import type { AgentFeed } from '../../src/agent-console.component';
 import { defaultPublicConfig, type PublicConfig } from '../../src/deployment-preferences';
@@ -64,6 +65,8 @@ export type ApiMock = {
   agentsRequests: URL[];
   questionRequests: URL[];
   questionActions: QuestionAction[];
+  controlRequests: URL[];
+  controlActions: ControlAction[];
   unexpectedApiRequests: URL[];
   externalRequests: string[];
 };
@@ -106,7 +109,7 @@ async function fulfillJson(route: Route, status: number, body: unknown): Promise
 
 export async function installApiMocks(
   page: Page,
-  options: { configuration?: ApiResponseMock<PublicConfig>; health?: ApiResponseMock<{ status: string }>; jobs?: JobsMock; radarItems?: RadarItemFixture[]; radar?: ApiResponseMock<RadarResponseFixture>; skills?: ApiResponseMock<SkillsResponseFixture>; agents?: ApiResponseMock<AgentFeed>; questions?: ApiResponseMock<QuestionFeed>; respond?: (request:QuestionAction)=>ApiMockResult<QuestionReceipt> } = {},
+  options: { configuration?: ApiResponseMock<PublicConfig>; health?: ApiResponseMock<{ status: string }>; jobs?: JobsMock; radarItems?: RadarItemFixture[]; radar?: ApiResponseMock<RadarResponseFixture>; skills?: ApiResponseMock<SkillsResponseFixture>; agents?: ApiResponseMock<AgentFeed>; questions?: ApiResponseMock<QuestionFeed>; respond?: (request:QuestionAction)=>ApiMockResult<QuestionReceipt>; control?: ApiResponseMock<ControlFeed>; controlAction?: (request:ControlAction)=>ApiMockResult<ControlReceipt> } = {},
 ): Promise<ApiMock> {
   const state: ApiMock = {
     jobsRequests: [],
@@ -117,6 +120,8 @@ export async function installApiMocks(
     agentsRequests: [],
     questionRequests: [],
     questionActions: [],
+    controlRequests: [],
+    controlActions: [],
     unexpectedApiRequests: [],
     externalRequests: [],
   };
@@ -172,6 +177,15 @@ export async function installApiMocks(
       return;
     }
 
+    if (url.pathname === '/api/agents/control') {
+      state.controlRequests.push(url);
+      await respond(route, options.control ?? {schemaVersion:1,checkedAt:CHECKED_AT,mode:'not-configured',session:null,executionAuthorized:false},url,state.controlRequests.length);
+      return;
+    }
+    if (url.pathname === '/api/agents/control/request') {
+      const action=request.postDataJSON() as ControlAction;state.controlActions.push(action);
+      await respond(route, options.controlAction?.(action) ?? {httpStatus:403},url,state.controlActions.length);return;
+    }
     if (url.pathname === '/api/agents/questions') {
       state.questionRequests.push(url);
       await respond(route, options.questions ?? {schemaVersion:1,checkedAt:CHECKED_AT,mode:'not-configured',questions:[],executionAuthorized:false}, url, state.questionRequests.length);
