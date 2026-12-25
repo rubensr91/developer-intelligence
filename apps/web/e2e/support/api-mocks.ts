@@ -1,4 +1,5 @@
 import type { Page, Route } from '@playwright/test';
+import type { AgentFeed } from '../../src/agent-console.component';
 import { defaultPublicConfig, type PublicConfig } from '../../src/deployment-preferences';
 
 export const CHECKED_AT = '2026-12-24T12:00:00.000Z';
@@ -59,6 +60,7 @@ export type ApiMock = {
   configRequests: URL[];
   radarRequests: URL[];
   skillsRequests: URL[];
+  agentsRequests: URL[];
   unexpectedApiRequests: URL[];
   externalRequests: string[];
 };
@@ -101,7 +103,7 @@ async function fulfillJson(route: Route, status: number, body: unknown): Promise
 
 export async function installApiMocks(
   page: Page,
-  options: { configuration?: ApiResponseMock<PublicConfig>; health?: ApiResponseMock<{ status: string }>; jobs?: JobsMock; radarItems?: RadarItemFixture[]; radar?: ApiResponseMock<RadarResponseFixture>; skills?: ApiResponseMock<SkillsResponseFixture> } = {},
+  options: { configuration?: ApiResponseMock<PublicConfig>; health?: ApiResponseMock<{ status: string }>; jobs?: JobsMock; radarItems?: RadarItemFixture[]; radar?: ApiResponseMock<RadarResponseFixture>; skills?: ApiResponseMock<SkillsResponseFixture>; agents?: ApiResponseMock<AgentFeed> } = {},
 ): Promise<ApiMock> {
   const state: ApiMock = {
     jobsRequests: [],
@@ -109,6 +111,7 @@ export async function installApiMocks(
     configRequests: [],
     radarRequests: [],
     skillsRequests: [],
+    agentsRequests: [],
     unexpectedApiRequests: [],
     externalRequests: [],
   };
@@ -161,6 +164,12 @@ export async function installApiMocks(
     if (url.pathname === '/api/skills') {
       state.skillsRequests.push(url);
       await respond(route, skillsMock, url, state.skillsRequests.length);
+      return;
+    }
+
+    if (url.pathname === '/api/agents') {
+      state.agentsRequests.push(url);
+      await respond(route, options.agents ?? {schemaVersion:1,checkedAt:CHECKED_AT,status:'not-configured',sources:[],sessions:[],readOnly:true}, url, state.agentsRequests.length);
       return;
     }
 

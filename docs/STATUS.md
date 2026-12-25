@@ -266,6 +266,9 @@ Estimaciones orientativas de ADR-0008: A 16–28 h, B 16–30 h, C 12–24 h, D 
 ## #110 — Registro de agentes de solo lectura
 - Registro opt-in por UID y archivos privados, validación cerrada, snapshot/delta, caducidad y reconciliación; GET /api/agents bajo guard local. Mocks etiquetados, sin control real ni acceso a procesos. [Contrato y límites](agent-console.md).
 
+## #111 — Centro de control de agentes
+- Panel Angular de solo lectura con grupos, filtros, timeline, detalle y cobertura de costes por stream; snapshots privados cada 15 s, backoff y estado desconocido al desconectar; proyección explícita desde #80. Pruebas Playwright y accesibilidad sintéticas. [Documentación](agent-console.md). #112–114 pendientes, sin control real.
+
 ## Pendiente
 - Piloto opcional de un tablero de producción por instalación (requiere una autorización distinta del piloto demo #20); #7 piloto real opcional tras configurar proveedor y presupuesto; #9 piloto local opcional con vault elegido; #10 piloto local opcional del scheduler; #11 revisión de despliegue privado y piloto de autenticación opcional; #12 piloto local opcional de onboarding; #13 piloto de importación con métricas propias; #14 piloto de configuración y uso del MCP desde un IDE de confianza.
 - La fase de diseño #24–31 está cerrada. Se han creado las 18 issues #69–86 para implementación de A1/A2/B1/B2 y fases condicionales C/D. A/B offline implementadas (#69–82); #83–86 preparación sin ejecución, siguen abiertas hasta controles y autorización. No hay piloto multiagente ejecutado. Ver backlog anterior. No desplegar públicamente sin controles de acceso.

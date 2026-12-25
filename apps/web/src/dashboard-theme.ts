@@ -77,6 +77,8 @@ export const dashboardTheme = `
   .stat-icon svg { width: 19px; height: 19px; }
   .stat-value { display: block; font-size: 2rem; font-weight: 700; letter-spacing: -.045em; margin: 7px 0 0; line-height: 1.2; }
   .stat-note { display: block; color: var(--muted); font-size: .76rem; margin-top: 5px; }
+  .agent-section { border:1px solid var(--line); background:var(--panel); border-radius:var(--radius); padding:clamp(16px,2vw,24px); min-width:0; }
+  .agent-section h2 { font-size:1.4rem; margin:0 0 10px; }
   .configuration, .access { border: 1px solid var(--line); background: var(--panel); border-radius: var(--radius); padding: 16px; margin: 0 0 20px; }
   .configuration h2, .access h2 { font-size: 1.08rem; margin: 0 0 8px; }
   .configuration p { margin: 4px 0; color: var(--muted); }
