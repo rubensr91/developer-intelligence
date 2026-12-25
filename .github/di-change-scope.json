@@ -1,112 +1,75 @@
 {
   "schemaVersion": 1,
-  "taskId": "TASK-DI-90",
+  "taskId": "TASK-DI-91",
   "base": {
     "algorithm": "sha1",
-    "hash": "00e45eb3dc3855ab8d64f8ad1e71d5581a6e30b4"
+    "hash": "9d92015ae172fa3f9b8914a6ae174ccc6fe30a86"
   },
   "allowedPrefixes": [
     ".github/di-change-scope.json",
-    "apps/api/src/cv-profile.ts",
-    "apps/api/src/cv-store.ts",
-    "apps/api/src/cv-profile.test.ts",
-    "apps/api/src/app.ts",
-    "apps/api/src/security.ts",
-    "apps/web/src/cv-profile.component.ts",
-    "apps/web/src/cv-pdf.ts",
-    "apps/web/src/cv-session.ts",
-    "apps/web/src/main.ts",
-    "apps/web/e2e/cv-profile.spec.ts",
-    "apps/web/e2e/job-intelligence.spec.ts",
-    "apps/web/e2e/support/api-mocks.ts",
-    "apps/web/package.json",
-    "apps/web/angular.json",
-    "pnpm-lock.yaml",
+    "apps/api/src/cv-matching.ts",
+    "apps/api/src/cv-matching.test.ts",
+    "apps/web/src/job-intelligence.component.ts",
+    "apps/web/e2e/cv-matching.spec.ts",
     "docs/cv-profile.md",
-    "docs/STATUS.md",
-    "README.md"
+    "docs/STATUS.md"
   ],
   "sensitivePrefixes": [
     ".github",
-    "apps/api/src/cv-profile.test.ts",
-    "apps/web/e2e/cv-profile.spec.ts",
-    "apps/web/e2e/job-intelligence.spec.ts",
-    "apps/web/package.json",
-    "pnpm-lock.yaml"
+    "apps/api/src/cv-matching.test.ts",
+    "apps/web/e2e/cv-matching.spec.ts"
   ],
   "trace": {
     "revision": 1,
-    "objective": "Import text PDFs locally in an isolated browser worker or enter a minimal editable professional projection, explicitly confirm before use, and save optionally to owner-only local storage.",
+    "objective": "Explain and optionally rank published job requirement mentions using only the explicitly confirmed local CV projection.",
     "requirements": [
       {
-        "id": "REQ-IMPORT",
-        "statement": "Bound PDF worker, parse text only and offer manual alternative without PDF transfer.",
+        "id": "REQ-MATCH",
+        "statement": "Separate matching skills, confirmed gaps, unknown and insufficient evidence; no inferred requirements or employability.",
         "criteria": [
           {
-            "id": "AC-IMPORT",
-            "expected": "Synthetic PDF, scanned or malformed, bounds and no external network; no raw document rendered or stored.",
+            "id": "AC-MATCH",
+            "expected": "Synthetic frontend/backend, missing skills and optional fields; deterministic comparison and no title inference.",
             "checks": [
               "scope",
+              "test",
+              "lint"
+            ],
+            "paths": [
+              "apps/api/src/cv-matching.ts",
+              "apps/api/src/cv-matching.test.ts"
+            ]
+          }
+        ]
+      },
+      {
+        "id": "REQ-RANK",
+        "statement": "User-opt-in local ranking, two modes and explicit preference signals, existing filters intact.",
+        "criteria": [
+          {
+            "id": "AC-RANK",
+            "expected": "Browser toggles personalization and ranking, sees reasons and provider status, preserves filter semantics.",
+            "checks": [
               "test",
               "build",
               "browser"
             ],
             "paths": [
-              ".github/di-change-scope.json",
-              "apps/web/src/cv-profile.component.ts",
-              "apps/web/src/cv-pdf.ts",
-              "apps/web/src/cv-session.ts",
-              "apps/web/src/main.ts",
-              "apps/web/e2e/cv-profile.spec.ts",
-              "apps/web/e2e/job-intelligence.spec.ts",
-              "apps/web/e2e/support/api-mocks.ts",
-              "apps/web/package.json",
-              "apps/web/angular.json",
-              "pnpm-lock.yaml",
-              "apps/api/src/cv-profile.ts"
+              "apps/web/src/job-intelligence.component.ts",
+              "apps/web/e2e/cv-matching.spec.ts",
+              "apps/api/src/cv-matching.ts",
+              "apps/api/src/cv-matching.test.ts"
             ]
           }
         ]
       },
       {
-        "id": "REQ-PROFILE",
-        "statement": "Projection uses fixed taxonomy and closed fields, distinguishing mentions from confirmed and unknown.",
+        "id": "REQ-PRIVACY",
+        "statement": "No profile query, provider request or automatic application; status and coverage remain visible.",
         "criteria": [
           {
-            "id": "AC-PROFILE",
-            "expected": "Edit, confirm, replace and remove session profile; reject extra private fields and ambiguous experience.",
-            "checks": [
-              "test",
-              "browser",
-              "lint"
-            ],
-            "paths": [
-              "apps/api/src/cv-profile.ts",
-              "apps/api/src/cv-store.ts",
-              "apps/api/src/cv-profile.test.ts",
-              "apps/api/src/app.ts",
-              "apps/api/src/security.ts",
-              "apps/web/src/cv-profile.component.ts",
-              "apps/web/src/cv-pdf.ts",
-              "apps/web/src/cv-session.ts",
-              "apps/web/src/main.ts",
-              "apps/web/e2e/cv-profile.spec.ts",
-              "apps/web/e2e/job-intelligence.spec.ts",
-              "apps/web/e2e/support/api-mocks.ts",
-              "apps/web/package.json",
-              "apps/web/angular.json",
-              "pnpm-lock.yaml"
-            ]
-          }
-        ]
-      },
-      {
-        "id": "REQ-STORE",
-        "statement": "Optional private authenticated local store with explicit save and delete.",
-        "criteria": [
-          {
-            "id": "AC-STORE",
-            "expected": "Reject unconfigured, unsafe storage and stale revision, same-origin authenticated bounded writes only; no CV or PII in requests or logs.",
+            "id": "AC-PRIVACY",
+            "expected": "Inspect network in synthetic E2E and maintain no-CV fallback, document limits.",
             "checks": [
               "secrets",
               "test",
@@ -115,24 +78,13 @@
               "browser"
             ],
             "paths": [
-              "apps/api/src/cv-profile.ts",
-              "apps/api/src/cv-store.ts",
-              "apps/api/src/cv-profile.test.ts",
-              "apps/api/src/app.ts",
-              "apps/api/src/security.ts",
-              "apps/web/src/cv-profile.component.ts",
-              "apps/web/src/cv-pdf.ts",
-              "apps/web/src/cv-session.ts",
-              "apps/web/src/main.ts",
-              "apps/web/e2e/cv-profile.spec.ts",
-              "apps/web/e2e/job-intelligence.spec.ts",
-              "apps/web/e2e/support/api-mocks.ts",
-              "apps/web/package.json",
-              "apps/web/angular.json",
-              "pnpm-lock.yaml",
+              ".github/di-change-scope.json",
+              "apps/api/src/cv-matching.ts",
+              "apps/api/src/cv-matching.test.ts",
+              "apps/web/src/job-intelligence.component.ts",
+              "apps/web/e2e/cv-matching.spec.ts",
               "docs/cv-profile.md",
-              "docs/STATUS.md",
-              "README.md"
+              "docs/STATUS.md"
             ]
           }
         ]
