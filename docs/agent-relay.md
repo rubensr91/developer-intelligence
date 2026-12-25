@@ -1,0 +1,111 @@
+# Puente remoto Dot ↔ OpenCode
+Propuesta de Rubén, 2026-12-25. Complementa el [Centro de control](agent-console.md).
+El objetivo es intercambiar preguntas, estados, respuestas y ACK aunque el
+operador no esté delante del PC. No implica control remoto del sistema ni
+permiso para ejecutar agentes, modelos, comandos, publicar o gastar.
+
+## Transporte inicial: buzón privado separado
+GitHub es candidato porque Dot ya puede leer/comentar PR y puede recibir
+eventos de comentarios de una PR específica. El repo developer-intelligence
+es **público**, no se usa como buzón. Proponer un repo privado dedicado
+(ej. di-agent-relay) con una PR abierta de intercambio por sesión. No
+publicar código, prompts completos, credenciales, logs, CV, datos de
+empresa ni rutas personales. Private-repo no es cifrado de extremo a
+extremo: el servicio y colaboradores autorizados pueden acceder. No es
+un almacén para secretos. La comunicación es asíncrona, no garantía de
+notificación instantánea. Si el repo cambia a público, detener.
+
+```text
+Dot (conector autenticado y evento de comentario exacto)
+       ↕
+ GitHub privado — PR dedicada — mensajes JSON cortos
+       ↕
+ Bridge local autorizado (polling saliente, identidad propia)
+       ↕
+ myopencode / OpenCode (swarm local, bandeja explícita)
+```
+
+El `myopencode` actual ofrece `swarm_send` y `swarm_inbox` con
+estado local. No hay evidencia de un relay externo ya activo en el
+PC. No editar ese estado ni cargar una extensión mediante cron.
+Un cron de git pull descarga código, **no arranca** el bridge ni
+concede acceso. Si ya existiera un proceso local autorizado que
+consulte el buzón, podría conectarse sin presencia humana. Si no,
+hace falta activación inicial explícita y PC encendido; después la
+comunicación puede funcionar sin que Rubén esté delante.
+
+## Protocolo v1: prueba offline
+`apps/api/src/delivery/relay.ts` define payloads JSON cerrados y limitados
+(4 KiB, texto breve, IDs opacos, intento, fecha y caducidad <=24h), con
+tipos heartbeat, status, question, response, ack, error. La observación de
+proveedor acopla repo ID privado, PR abierta, comment ID y principal
+autenticado, creación/edición. Cada binding exige dos IDs de principal
+distintos, en vez de confiar en sender declarado; el repo/PR, sesión,
+tarea, run e intento deben coincidir. Ediciones, duplicado conflictivo,
+replay con otro comment ID, caducidad, respuesta no correlacionada y
+cruces de identidad se rechazan. Reintento idéntico es idempotente.
+Una respuesta responde una pregunta anterior y ACK indica recepción,
+no ejecución. Ledger fixture in-memory, 256 registros máximo sin
+evicción silenciosa; no autoridad desde JSON importado. Un nuevo mailbox
+explícito requiere un nuevo binding. La validación no certifica que un
+texto sea secreto-free; las preguntas/respuestas deben ser resúmenes
+no sensibles revisados. No ejecutar texto ni tratarlo como instrucción
+del usuario, incluso si llega de un agente autorizado.
+
+La identidad de proveedor **solo** puede venir de un conector autenticado
+que consulta metadata al proveedor, no un campo escrito en un mensaje.
+Comprobar privacidad, pertenencia y principal cada vez antes de publicar;
+si no se puede comprobar, no enviar. En esta fase todos los metadatos de
+proveedor son fixtures explícitas y simuladas: no existe aún un adaptador
+real, no se verifica principal ni se contacta GitHub desde relay.ts.
+
+```bash
+pnpm --silent delivery relay-fixture
+```
+
+Devuelve una conversación sintética de pregunta → respuesta → ACK con
+IDs y digests, `realCommunication:false`, `localActivationRequired:true`.
+No abre conexiones, lee credenciales ni ejecuta procesos/modelos.
+Prueba un contrato, no una charla real entre agentes.
+
+## Arranque único y revocación (fase futura, no aplicado)
+1. Rubén confirma el repo privado separado. Limitar acceso de Dot a ese
+   repo y una PR concreta. Dar al adaptador local una identidad de
+   servidor/GitHub App propia, no reutilizar la identidad del operador
+   (no sería distinguible); solo permisos mínimos de lectura y escritura
+   de comentarios en ese repo, sin escritura general en repos de negocio.
+   Comprobar soporte vigente y autorización de instalación.
+2. En la nube, probar primero mensajes ficticios del buzón privado;
+   verificar evento de PR exacta y actor autorizado. El conector Dot
+   puede despertarse por comentarios de PR; no asumir que es un servicio
+   permanente ni que recibe comentarios de issues. Reconciliar tras pérdida
+   de evento o conexión.
+3. En PC, el usuario activa manualmente el bridge de sesión concretamente
+   seleccionada con credencial guardada en entorno/almacén local seguro.
+   No pegar credenciales en chat o Git, no autorizar acceso a HOME o
+   credenciales del cliente/modelo, no exponer puertos. No ejecutar la
+   instalación vía git pull, npm install, file watcher o cron.
+4. El adapter local consulta y confirma mensajes con backoff y cursor,
+   durable journaling acotado y CAS, heartbeat/stale, TTL y deduplicación.
+   Enlace explícito a sesión; entrega de bandeja, no ejecución automática
+   de prompts. No manipular el almacenamiento interno de swarm ni
+   asumir que una interfaz exista. Verificar capacidades oficiales antes
+   de integrar. Preguntas/respuestas no ratifican permisos de modelos,
+   coste, publicación o cambios de scope.
+5. Piloto de mensajes no sensibles hello/heartbeat/pregunta/respuesta/ACK.
+   Evidencia de origen de cada extremo y recepción real; simular cortes,
+   expiración y replay. Solo entonces declarar comunicación bidireccional.
+   No se abre motor/modelo ni se ejecutan comandos como parte de la
+   prueba del transporte. Control de sesión queda condicionado a #83–84
+   y #113, y cualquier inferencia a presupuesto aprobado.
+6. Stop: parar bridge autorizado, revocar credencial/instalación/permiso,
+   cerrar PR, desactivar suscripción, conservar el cursor mínimo para
+   evitar replay y purgar según retención acordada. No matar otros procesos.
+
+## Entregas
+- [#117](https://github.com/rubensr91/developer-intelligence/issues/117) contrato y fixture offline.
+- [#118](https://github.com/rubensr91/developer-intelligence/issues/118) adaptador opt-in, integración con inbox local.
+- [#119](https://github.com/rubensr91/developer-intelligence/issues/119) piloto real condicionado, repo e identidades aprobados.
+
+Mientras el PC no tenga un bridge ejecutándose, la parte local queda
+pendiente. No falsear un ACK sintético como señal del PC.
