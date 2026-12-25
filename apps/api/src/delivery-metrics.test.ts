@@ -7,6 +7,8 @@ import { opencodeMetricsAdapter } from './metrics/opencode';
 import { metricSourceKey, projectTaskMetricsImport, projectExplicitUsage, sealUsageSnapshot,
   reconcileUsageSnapshots, metricsView, type MetricBindingV1 } from './delivery/metrics';
 import { catalogFixture } from './delivery/catalog-fixtures';
+import { startLedger } from './delivery/ledger';
+import { deliveryReport } from './delivery/report';
 import { newExecution, reduceExecution, type ExecutionStateV1 } from './delivery/execution';
 
 const uuid=(n:number)=>'00000000-0000-0000-0000-'+String(n).padStart(12,'0');
@@ -153,5 +155,19 @@ test('invalid metric coverage, unsafe numeric totals and malformed legacy snapsh
     ambiguous.tasks[0].streams[0].money.estimatedCost.knownSubtotal=0;
     ambiguous.tasks[0].streams[0].money.estimatedCost.observedValue=0;
     assert.throws(()=>projectTaskMetricsImport(ambiguous,s.instance,[s.binding],time(10)),/Invalid/);
+  }finally{s.cleanup();}
+});
+
+test('local delivery report displays only explicitly mapped task streams, not a fellow task or unlinked observations',()=>{
+  const s=source();try{
+    const f=catalogFixture('backend'),binding={...s.binding,taskId:f.bundle.plan.taskId,projectId:f.bundle.plan.projectId};
+    const p=projectTaskMetricsImport(s.report,s.instance,[binding],time(10));
+    const q=projectTaskMetricsImport(s.report,'SOURCE-OTHER',[],time(10));
+    const history=[sealUsageSnapshot(p.drafts[0],1,null,time(10)),sealUsageSnapshot(q.drafts[0],1,null,time(10))];
+    const report=deliveryReport(f.bundle,startLedger(f.bundle),time(12),{schemaVersion:1,metricSnapshots:history,metricPresence:[p.presence,q.presence],conflictingSourceKeys:[],intervals:[]});
+    assert.equal(report.metrics.rows.length,1);assert.equal(report.metrics.unlinkedOrOtherTaskCount,1);
+    assert.equal(report.metrics.rows[0].streams.length,2);
+    assert.equal(report.metrics.crossStreamTotal,null);
+    assert.equal(report.resources.completedTotal,null);
   }finally{s.cleanup();}
 });

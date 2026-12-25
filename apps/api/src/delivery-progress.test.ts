@@ -12,6 +12,7 @@ import { type EvidenceRefV1 } from './delivery/contracts';
 import { parseExecutionEvent } from './delivery/execution';
 import { corroborateLocalEvidence,corroborateChangeLinks } from './delivery/quality';
 import { observeProgress,assessCorrection,assertCorrectionDecision,type ProgressObservationV1 } from './delivery/progress';
+import { deliveryReport } from './delivery/report';
 const git=(repo:string,...args:string[])=>execFileSync('/usr/bin/git',['-c','user.name=Fixture','-c','user.email=example@example.invalid',...args],{cwd:repo,encoding:'utf8',
   env:{PATH:'/usr/bin:/bin',GIT_CONFIG_NOSYSTEM:'1',GIT_CONFIG_GLOBAL:'/dev/null',LC_ALL:'C'},stdio:['ignore','pipe','pipe']}).trim();
 const at=(s:number)=>new Date(Date.parse('2026-01-01T10:00:00.000Z')+s*1000).toISOString();
@@ -76,6 +77,18 @@ function fixture(){
     const observation=observeProgress(context,[],partial?evidence.slice(0,-1):evidence,links,'qa');
     apply({kind:'record-validation',...qa,runId,candidate:revision,outcome:'fail',assessmentRef:'REF-ASSESS-'+attempt,assessmentDigest:observation.assessmentDigest,
       blockingFindings:0,terminationRef:'REF-QA-STOP-'+attempt,settlementRef:'REF-QA-SETTLE-'+attempt},settle(qaRef,'REF-QA-SETTLE-'+attempt));
+    const report=deliveryReport(bundle,ledger,at(ledger.execution.stateVersion),{
+      schemaVersion:1,metricSnapshots:[],metricPresence:[],conflictingSourceKeys:[],intervals:[
+        {kind:'human',start:at(2),end:at(4),proofRef:'REF-TIME-1'},
+        {kind:'human',start:at(3),end:at(5),proofRef:'REF-TIME-2'},
+        {kind:'active',start:at(3),end:at(5),proofRef:'REF-TIME-3'},
+      ]},{manifest,reported:[],independent:partial?evidence.slice(0,-1):evidence,links});
+    assert.equal(report.matrix.state,'locally-corroborated-view');
+    if(report.matrix.state==='locally-corroborated-view'&&'recordedValidationMatches' in report.matrix)
+      assert.equal(report.matrix.recordedValidationMatches,true);
+    assert.equal(report.timing.humanKnownUnionMs,3000);assert.equal(report.timing.activeKnownUnionMs,2000);
+    assert.equal(report.timing.sumHumanAndActiveMs,null);
+    assert.equal(report.humanAcceptance.state,'not-recorded');
     return observation;
   }
   const decision=(o:ProgressObservationV1,next=maximum,override=ledger)=>assessCorrection(bundle,override,o,history,next,at(ledger.execution.stateVersion));

@@ -5,7 +5,8 @@ import { catalogFixture } from './delivery/catalog-fixtures';
 import { executionBinding, type ExecutionEventV1, type ExecutionStateV1 } from './delivery/execution';
 import type { ExecutionLedgerV1, LedgerOperationV1, ObservedAmountsV1, ResourceAmountsV1 } from './delivery/ledger';
 import { encodeDraftPlanExchange, PrivateDeliveryStore, validateDraftPlanExchange, type TrustedPlanContext } from './delivery/private-store';
-import { policySnapshot, sealPlan } from './delivery/snapshots';
+import { decodeDeliveryJson, policySnapshot, sealPlan } from './delivery/snapshots';
+import { benchmarkFixture, deliveryReport } from './delivery/report';
 
 const help = {
   status: 'preview', mode: 'manual-only', execution: false,
@@ -29,6 +30,8 @@ const help = {
     'revoke-plan': 'revoke-plan --task TASK-ID --plan DIGEST --actor ACTOR-ID --confirm DIGEST --execute',
     'replace-plan': 'replace-plan --task TASK-ID --plan NEW-DIGEST --actor ACTOR-ID --confirm NEW-DIGEST --execute',
     status: 'status --task TASK-ID',
+    report: 'report --task TASK-ID [--observations stdin < observations.json] (read-only)',
+    'benchmark-fixture': 'benchmark-fixture (offline synthetic 2 × 2, no model)',
   },
   note: 'No command launches a process, contacts a model, approves QA/audit, publishes or merges. Reserve and settle only local observations.',
 };
@@ -56,6 +59,8 @@ const commands: Record<string, { required: string[]; optional?: string[]; write?
   'revoke-plan': { required: [...common,'plan'], write: true },
   'replace-plan': { required: [...common,'plan'], write: true },
   status: { required: ['task'] },
+  report: { required: ['task'], optional: ['observations'] },
+  'benchmark-fixture': { required: [] },
 };
 function parseArgs(raw: string[]): { command: string; flags: Flags } {
   const args = raw[0] === '--' ? raw.slice(1) : raw;
@@ -181,6 +186,7 @@ function main() {
   const { command, flags } = parseArgs(process.argv.slice(2));
   if (command === 'help') return preview(help);
   if (command === 'fixture') return preview(fixture(get(flags,'profile')));
+  if (command === 'benchmark-fixture') return preview(benchmarkFixture());
   const store = new PrivateDeliveryStore({
     dataRoot: process.env.DI_DELIVERY_DATA_DIR ?? '', authorityRoot: process.env.DI_DELIVERY_AUTHORITY_DIR ?? '',
     projectRoot: process.env.DI_DELIVERY_PROJECT_ROOT,
@@ -199,6 +205,11 @@ function main() {
   if (command === 'approve-plan' || command === 'revoke-plan') return preview(summary(doDecision(store, trusted, flags, command)));
   const ledger = store.readExecution(task), state = ledger.execution;
   if (command === 'status') return preview(summary(ledger));
+  if (command === 'report') {
+    if (flags.has('observations')&&get(flags,'observations')!=='stdin') return fail();
+    return preview(deliveryReport(store.readPlan(task,ledger.execution.binding.planDigest),ledger,now(),
+      flags.has('observations')?decodeDeliveryJson(stdin()):undefined));
+  }
   const actorId = get(flags,'actor');
   const active = ledger.reservations.find((r) => r.ref === ledger.activeReservationRef);
   let fields: Record<string, unknown>, operation: LedgerOperationV1 = noOp;

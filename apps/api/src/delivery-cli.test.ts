@@ -94,6 +94,18 @@ test('real CLI FE and BE sequence reaches validation pending offline with explic
       assert.equal(pending.committed.tokens,0);
       assert.equal(pending.activeLease,null);
       assert.equal(pending.verification,'not-certified-by-cli');
+      const reportView=ok(['report',...task],undefined,env);
+      assert.equal(reportView.phase,'validation_pending');
+      assert.equal(reportView.humanAcceptance.state,'not-recorded');
+      assert.equal(reportView.matrix.state,'independent-evidence-not-reconstructed');
+      assert.ok(reportView.matrix.gates.every((g:{verifiedCases:unknown;outcome:string})=>g.verifiedCases===null&&g.outcome==='not-run'));
+      assert.equal(reportView.audit.state,'not-run');
+      assert.equal(reportView.timing.humanKnownUnionMs,null);
+      assert.equal(reportView.resources.completedTotal.tokens,0);
+      assert.deepEqual(reportView.metrics.rows,[]);
+      assert.equal(ok(['report',...task,'--observations','stdin'],{schemaVersion:1,metricSnapshots:[],metricPresence:[],conflictingSourceKeys:[],intervals:[]},env).phase,'validation_pending');
+      fails(['report',...task,'--execute'],undefined,env);
+      assert.equal(ok(['status',...task],undefined,env).stateVersion,pending.stateVersion);
       fails(['approve-review',...operator],undefined,env);
       const revoked = ok(['revoke-plan',...operator,...binding],undefined,env);
       assert.equal(revoked.phase,'blocked');
@@ -113,6 +125,7 @@ test('cancellation and unknown keep reservations until explicit supervisor recon
     assert.equal(stop.phase,'cancel_requested'); assert.equal(stop.retained.wallMs,60000);
     const unknown = ok(['mark-unknown',...supervisor],undefined,env);
     assert.equal(unknown.phase,'unknown'); assert.equal(unknown.activeLease.observed.tokens,null);
+    assert.equal(ok(['report',...task],undefined,env).resources.completedTotal,null);
     fails(['confirm-stop',...supervisor,'--termination-ref','REF-STOP','--settlement-ref','REF-SETTLE',...zero,'--wall-ms','1000'],undefined,env);
     const blocked = ok(['reconcile-unknown',...supervisor,'--termination-ref','REF-STOP','--settlement-ref','REF-SETTLE',...zero,'--wall-ms','1000'],undefined,env);
     assert.equal(blocked.phase,'blocked'); assert.equal(blocked.activeLease,null); assert.equal(blocked.attempts,1);
@@ -120,4 +133,18 @@ test('cancellation and unknown keep reservations until explicit supervisor recon
     const msg = fails(['status',...task],undefined,env);
     assert.ok(!msg.includes(s.parent));
   } finally { s.cleanup(); }
+});
+
+test('offline synthetic benchmark CLI has a predeclared 2 x 2 design, no authority or gains',()=>{
+  const view=ok(['benchmark-fixture']);
+  assert.deepEqual(view.summary.predeclaredOrder,view.declaration.order);
+  assert.equal(view.results.length,4);
+  assert.equal(view.summary.modelCalls,0);
+  assert.equal(view.summary.realHumanAcceptance,false);
+  assert.equal(view.summary.realPerformanceClaim,false);
+  assert.equal(view.summary.completeCoverage,false);
+  assert.ok(view.summary.rows.every((r:{humanKnownUnionMs:number;activeKnownUnionMs:number})=>r.humanKnownUnionMs===7000&&r.activeKnownUnionMs===6000));
+  assert.deepEqual(view.summary.arms.map((a:{costPerFixtureAccepted:unknown})=>a.costPerFixtureAccepted),
+    [{numeratorMicroUsd:5,denominator:1},{numeratorMicroUsd:5,denominator:1}]);
+  fails(['benchmark-fixture','--execute']);
 });
