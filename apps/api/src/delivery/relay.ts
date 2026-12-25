@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { decodeDeliveryJson, deliveryDigest } from './snapshots';
+import { diagnosticReportSchema, expectedServicesSchema } from './relay-diagnostics';
 
 const id = z.string().regex(/^[A-Z][A-Z0-9_-]{1,63}$/);
 const providerId = z.string().regex(/^[1-9][0-9]{0,20}$/);
@@ -27,6 +28,15 @@ const envelopeSchema = z.discriminatedUnion('kind', [
 ]).refine(m => m.sender !== m.receiver && Date.parse(m.expiresAt) > Date.parse(m.createdAt) &&
   Date.parse(m.expiresAt) - Date.parse(m.createdAt) <= maxTtl);
 export type RelayEnvelopeV1 = z.infer<typeof envelopeSchema>;
+const diagnosticBase={...base,schemaVersion:z.literal(2)};
+const diagnosticEnvelopeSchema=z.discriminatedUnion('kind',[
+  z.strictObject({...diagnosticBase,kind:z.literal('diagnostic-request'),sender:z.literal('dot'),receiver:z.literal('agent'),request:z.literal('di-health')}),
+  z.strictObject({...diagnosticBase,kind:z.literal('diagnostic-result'),sender:z.literal('agent'),receiver:z.literal('dot'),replyTo:messageId,report:diagnosticReportSchema,expectedServices:expectedServicesSchema}),
+  z.strictObject({...diagnosticBase,kind:z.literal('diagnostic-status'),sender:z.literal('agent'),receiver:z.literal('dot'),report:diagnosticReportSchema,expectedServices:expectedServicesSchema}),
+]).refine(m=>Date.parse(m.expiresAt)>Date.parse(m.createdAt)&&Date.parse(m.expiresAt)-Date.parse(m.createdAt)<=15*60_000&&
+  (!('report' in m)||(Date.parse(m.report.observedAt)<=Date.parse(m.createdAt)&&Date.parse(m.createdAt)-Date.parse(m.report.observedAt)<=120_000)));
+export type RelayEnvelope=RelayEnvelopeV1|z.infer<typeof diagnosticEnvelopeSchema>;
+const allEnvelopes=z.union([envelopeSchema,diagnosticEnvelopeSchema]);
 
 const bindingSchema = z.strictObject({
   schemaVersion: z.literal(1), mailboxId: id, repositoryId: providerId,
@@ -46,7 +56,7 @@ const providerFixtureSchema = z.strictObject({
   createdAt: utc, updatedAt: utc, body: z.string().max(maxBodyBytes),
 });
 export type RelayProviderFixtureV1 = z.infer<typeof providerFixtureSchema>;
-type RecordV1 = Readonly<{ commentId: string; providerCreatedAt: string; principalId: string; digest: string; envelope: Readonly<RelayEnvelopeV1> }>;
+type RecordV1 = Readonly<{ commentId: string; providerCreatedAt: string; principalId: string; digest: string; envelope: Readonly<RelayEnvelope> }>;
 export interface RelayFixtureStateV1 {
   readonly binding: Readonly<RelayBindingV1>;
   readonly records: readonly RecordV1[];
@@ -64,11 +74,11 @@ export function parseRelayBinding(input: unknown): RelayBindingV1 { return bindi
 export function startRelayFixture(input: unknown): RelayFixtureStateV1 {
   return makeState(parseRelayBinding(input), []);
 }
-export function parseRelayEnvelope(body: string): RelayEnvelopeV1 {
+export function parseRelayEnvelope(body: string): RelayEnvelope {
   if (typeof body !== 'string' || Buffer.byteLength(body, 'utf8') > maxBodyBytes) return invalid();
   const bytes = Buffer.from(body, 'utf8');
   if (bytes.toString('utf8') !== body) return invalid();
-  return envelopeSchema.parse(decodeDeliveryJson(bytes));
+  return allEnvelopes.parse(decodeDeliveryJson(bytes));
 }
 
 // No tool, network, process, persistence, real identity verification or
@@ -98,10 +108,11 @@ export function receiveRelayFixture(previous: RelayFixtureStateV1, input: unknow
     return result(previous, 'duplicate');
   }
   if (previous.records.some(r => r.envelope.messageId === m.messageId) || previous.records.length >= maxRecords) return invalid();
-  if (m.kind === 'ack' || m.kind === 'response') {
+  if (m.kind === 'ack' || m.kind === 'response' || m.kind === 'diagnostic-result') {
     const referenced = previous.records.find(r => r.envelope.messageId === m.replyTo)?.envelope;
     if (!referenced || referenced.sender !== m.receiver || referenced.receiver !== m.sender ||
       referenced.kind === 'ack' || (m.kind === 'response' && referenced.kind !== 'question') ||
+      (m.kind === 'diagnostic-result' && referenced.kind !== 'diagnostic-request') ||
       Date.parse(referenced.createdAt) > Date.parse(m.createdAt) || Date.parse(referenced.expiresAt) <= now ||
       previous.records.some(r => (r.envelope.kind === m.kind) && r.envelope.replyTo === m.replyTo)) return invalid();
   }

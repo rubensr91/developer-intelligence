@@ -1,7 +1,7 @@
 import { createPrivateKey, sign } from 'node:crypto';
 import { z } from 'zod';
 import { deliveryDigest } from './snapshots';
-import { parseRelayBinding, parseRelayEnvelope, receiveRelayFixture, startRelayFixture, type RelayEnvelopeV1 } from './relay';
+import { parseRelayBinding, parseRelayEnvelope, receiveRelayFixture, startRelayFixture } from './relay';
 
 // The only production origin. No arbitrary URLs, redirects, shell, or retry
 // on a possibly-sent POST. Tests inject a fake wire, not real credentials.
@@ -83,7 +83,7 @@ export function relayEnvelopeConfirmation(body:string):string {
 }
 
 export function createGitHubRelayTransport(input:unknown, pem:Uint8Array,
-  options:{wire?:GitHubRelayWire;clock?:()=>Date}={}){
+  options:{wire?:GitHubRelayWire;clock?:()=>Date;diagnosticsEnabled?:boolean}={}){
   const c=parseGitHubRelayConfig(input),b=c.binding,wire=options.wire??fetchGitHubRelayJson,clock=options.clock??(()=>new Date());
   const paths=c.repository.split('/').map(encodeURIComponent).join('/');
   const root='/repos/'+paths,prPath=root+'/pulls/'+b.pullRequestNumber,commentsPath=root+'/issues/'+b.pullRequestNumber+'/comments';
@@ -167,12 +167,12 @@ export function createGitHubRelayTransport(input:unknown, pem:Uint8Array,
       return {mode,privateMailboxVerified:true,ignored:h.ignored,mailboxLimit:100,executionAuthorized:false,
         // Poll is read-only. Caller must consume IDs idempotently; no agent
         // prompt injection and no claim that a message was executed.
-        messages:h.ledger.records.filter(x=>x.envelope.receiver==='agent'&&x.envelope.expiresAt>h.now)
+        messages:h.ledger.records.filter(x=>x.envelope.receiver==='agent'&&x.envelope.expiresAt>h.now&&(options.diagnosticsEnabled?x.envelope.schemaVersion===2:x.envelope.schemaVersion===1))
           .map(x=>({messageId:x.envelope.messageId,commentId:x.commentId,digest:x.digest,envelope:x.envelope}))};
     },
     async send(body:string,confirm:string){
-      const m:RelayEnvelopeV1=parseRelayEnvelope(body);
-      if(m.sender!=='agent'||relayEnvelopeConfirmation(body)!==confirm)return invalid();
+      const m=parseRelayEnvelope(body);
+      if(m.sender!=='agent'||(options.diagnosticsEnabled?m.schemaVersion!==2:m.schemaVersion!==1)||relayEnvelopeConfirmation(body)!==confirm)return invalid();
       const credential=await connect(),h=await history(credential);
       const old=h.ledger.records.find(r=>r.envelope.messageId===m.messageId);
       // A rejected existing comment bearing the same ID may be an

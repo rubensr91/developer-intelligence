@@ -319,3 +319,7 @@ MVP autohospedable, sin credenciales en Git, catálogo de fuentes cerrado y conf
 ### Diagnóstico local de DI (#143)
 
 - Doctor sin dependencias, comprobaciones acotadas de instalación/health loopback, supervisor opt-in de API/web con categorías privadas y sin logs brutos persistidos. Arranque de API sin IPC de CLI tsx. #144 transporte de evidencia y autocorrección verificable pendiente; no acceso remoto automático. Ver [diagnóstico local](diagnostics.md).
+
+### Transporte de diagnóstico (#144, implementación offline)
+
+- Contrato v2 con petición `di-health`, resultado/estado cerrados y actor vinculados; worker opt-in independiente de LLM, rate/ledger, no reintento POST incierto ni comandos remotos. Pruebas sintéticas y documentación; piloto y verificación local posterior a corrección pendientes. No implica control de PC.
