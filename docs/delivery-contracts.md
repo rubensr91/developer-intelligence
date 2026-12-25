@@ -376,3 +376,29 @@ No ejecutar un candidato arbitrario de un agente con este harness.
 Ejecutar tras instalar Chromium: `pnpm --filter @di/web exec playwright test e2e/delivery-frontend.spec.ts`.
 En cloud local la descarga oficial de Chromium devuelve 403; la matriz CI
 completa ejecuta el navegador real en tres versiones Node.
+
+## B1.3: fixture backend con QA de contrato
+
+`fixtures/delivery/backend/` define un contrato HTTP mínimo independiente
+del stack del producto: GET /example/items, 101 registros ficticios ordenados,
+limit default 20 y entero 1..100, errores de entrada sin llamada a almacenamiento,
+respuesta mínima e invariante de privacidad, fallo de almacenamiento simulado
+y recuperación. El runner de fixture inicia únicamente código conocido
+descartable en proceso hijo, sin entorno heredado/credenciales, escucha en
+loopback con puerto efímero y lo cierra verificando identidad; no es sandbox
+para código de agentes. La fuente de datos/oracle y contador de consultas
+están en el proceso padre independiente mediante IPC. No DB real ni red
+externa. El candidato defectuoso acepta limit=0; se registra fail positivo
+en el contrato negativo y en la invariante de no consultar almacenamiento,
+se materializa otro commit exacto y se repite matriz. La duración de una
+consulta local acotada (3 s fixture, no SLA de producción), ausencia de
+campos internos/errores privados, status/body/cache-control y límites se
+miden por el harness, no por una declaración del candidato.
+
+Usa manifest real y observaciones normalizadas con referencias a casos
+fijados y resultados HTTP actual en B1.1. Tras el fix pasan los gates de
+contrato, integración y rendimiento de esta fixture; seguridad/arquitectura
+y restantes gates no medidos quedan not-run, no piloto ni aceptación.
+La QA de privacidad prueba proyección/error de esta fixture, no reemplaza
+auditoría independiente (#79). Prueba:
+`node --import tsx --test src/delivery-backend-fixture.test.ts` desde apps/api.
