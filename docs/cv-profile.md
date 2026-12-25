@@ -1,0 +1,23 @@
+# Mi perfil / CV (#90)
+
+La pestaña **Mi perfil / CV** permite importar un PDF con texto o introducir datos manualmente. PDF.js (versión fijada 6.5.438, Apache-2.0) se carga de forma diferida, con el worker y licencia servidos desde el origen de la propia instalación; no CDN ni modelo. El archivo (máximo 5 MiB, 20 páginas, 100 000 caracteres extraídos, 15 s) se procesa en un Web Worker dedicado, sin renderizarlo ni seguir enlaces, anotaciones, scripts o adjuntos. No hay OCR, DOCX ni PDFs cifrados: usar entrada manual cuando no se pueda leer el texto. El timeout termina el worker, pero el navegador no ofrece una cuota dura de memoria por worker; por ello no se debe importar un documento no confiable si no es necesario.
+
+La extracción es una propuesta de menciones de la taxonomía existente (#6), roles y formación de vocabulario cerrado, y años de experiencia solo si una expresión explícita no es ambigua. No deduce conocimientos, nivel, empresa, fechas, títulos completados, certificaciones verificadas ni experiencia a partir de ausencia. **Corrige el borrador y confirma**; sin confirmación no hay perfil activo. El editor permite marcar una habilidad como declarada, desconocida o una carencia explícitamente confirmada. La proyección versionada solo incluye IDs de habilidades, roles/formación y años de experiencia declarados; no nombre, datos de contacto, originales, dirección, empresa, texto libre ni metadatos de archivo.
+
+El perfil confirmado existe en memoria de la sesión del navegador y se pierde al recargar/cerrar. Se puede reemplazar o borrar sin afectar los otros módulos. No se guarda automáticamente ni se transmite a bolsas de empleo, modelos, MCP, Obsidian, telemetría ni almacenamiento de navegador. La configuración de `SKILLS_PROFILE_PATH` sigue funcionando de forma independiente; el nuevo contrato tiene una proyección compatible de habilidades declaradas. El matching y plan de aprendizaje se integrarán en #91–93.
+
+## Guardado opcional local POSIX
+
+Para persistir exclusivamente una proyección ya confirmada, preparar un directorio dedicado de propietario único, fuera del repositorio:
+
+```bash
+mkdir -p "$HOME/.local/share/di-private-cv"
+chmod 700 "$HOME/.local/share/di-private-cv"
+export DI_CV_PROFILE_DIR="$HOME/.local/share/di-private-cv"
+```
+
+Requiere modo local monousuario autenticado (`DI_AUTH_MODE=single-user`, contraseña aleatoria según [security.md](security.md), sin `DI_HTTPS_ORIGIN`). Reiniciar API; autenticar en el navegador; seleccionar «Guardar perfil confirmado». El navegador envía solo la proyección mínima al servidor local por una ruta autenticada, POST exacto same-origin JSON ≤4096 bytes con confirmación y CAS de revisión. No se aceptan rutas, nombres de archivo ni campos adicionales en el body. `GET /api/profile` responde no-store. Si el directorio falta, es enlace simbólico, está dentro/encima del repo o es accesible por otros usuarios, el almacén no está disponible. Archivo fijo `cv-profile.json`, propietario, modo 0600, sin enlaces ni hardlinks; reemplazo atómico en la misma carpeta. El guardado exige POSIX, no se habilita en Windows; en ese caso se puede usar memoria. Una sola instancia/UID local de confianza; no es un almacén multiusuario ni una barrera contra otro proceso del mismo UID.
+
+«Cargar para revisar» carga un borrador, no lo activa. Eliminar guardado requiere una confirmación aparte y revisión exacta. La eliminación de la sesión no elimina automáticamente el guardado y viceversa. Si una respuesta se pierde, reconsultar el estado antes de repetir. No se guardan originales, ni se promete borrado físico de copias del sistema de archivos. No subir este directorio a Git.
+
+Pruebas: proyección cerrada y compatible con el analizador, datos faltantes, límites, privacidad, modo y symlink, ruta HTTP autenticada y revisión; E2E genera PDFs sintéticos en memoria, revisa edición, confirmación y ausencia de egress. No se usa un CV real.

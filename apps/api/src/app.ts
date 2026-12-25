@@ -13,6 +13,7 @@ import type { IncomingMessage } from 'node:http';
 import { AgentControl, ControlFixture } from './delivery/agent-control';
 import { AgentInteraction, QuestionFixture, readAgentAction } from './delivery/agent-interaction';
 import { AgentRegistry } from './delivery/agent-registry';
+import { CvStore } from './cv-store';
 const PUBLIC_CONFIG = Symbol('public-config');
 
 @Controller('api')
@@ -25,6 +26,7 @@ export class IntelligenceController {
     @Inject(AgentRegistry) private readonly agentRegistry: AgentRegistry,
     @Inject(AgentInteraction) private readonly agentInteraction: AgentInteraction,
     @Inject(AgentControl) private readonly agentControl: AgentControl,
+    @Inject(CvStore) private readonly cvStore: CvStore,
   ) {}
   @Get('health') health() { return { status: 'ok' }; }
   @Get('agents')
@@ -45,6 +47,14 @@ export class IntelligenceController {
   async requestControl(@Req() req:IncomingMessage) {
     let value:unknown;try{value=await readAgentAction(req);}catch{throw new BadRequestException('Invalid operator action');}
     try{return this.agentControl.request(value);}catch{throw new ConflictException('Agent control action rejected');}
+  }
+  @Get('profile') profile() { return this.cvStore.snapshot(); }
+  @Post('profile')
+  @HttpCode(200)
+  async updateProfile(@Req() req: IncomingMessage) {
+    let value: unknown;
+    try { value = await readAgentAction(req); } catch { throw new BadRequestException('Invalid profile action'); }
+    try { return this.cvStore.apply(value); } catch { throw new ConflictException('Profile action rejected'); }
   }
   @Get('config') config() { return this.publicConfig; }
   @Get('radar') radar(@Query() query: Record<string, unknown>) {
@@ -93,12 +103,14 @@ export class AppModule {
     const controlFixture=env.DI_AGENT_CONTROL_FIXTURE==='1';
     const authenticated=config.mode==='single-user'&&config.origin===null;
     const writable=questionFixture&&authenticated, controlWritable=controlFixture&&authenticated;
+    const profileEnabled=authenticated&&!!env.DI_CV_PROFILE_DIR;
     return {
       module: AppModule,
       controllers: [IntelligenceController],
       providers: [
-        { provide: APP_GUARD, useValue: new ApiSecurityGuard(config,Date.now,{questions:writable,control:controlWritable}) },
+        { provide: APP_GUARD, useValue: new ApiSecurityGuard(config,Date.now,{questions:writable,control:controlWritable,profile:profileEnabled}) },
         { provide: PUBLIC_CONFIG, useValue: deployment.public },
+        { provide: CvStore, useFactory: () => new CvStore(env.DI_CV_PROFILE_DIR,profileEnabled) },
         { provide: AgentRegistry, useFactory: () => new AgentRegistry(env.DI_AGENT_REGISTRY_DIR) },
         { provide: AgentInteraction, inject:[AgentRegistry], useFactory:(registry:AgentRegistry)=>new AgentInteraction(registry,questionFixture?new QuestionFixture():null,writable) },
         { provide: AgentControl, useFactory:()=>new AgentControl(controlFixture?new ControlFixture():null,controlWritable) },

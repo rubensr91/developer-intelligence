@@ -51,7 +51,7 @@ function allowedOrigin(origin: string, host: string, config: SecurityConfig): bo
   } catch { return false; }
 }
 
-function sameOriginRequest(req: IncomingMessage, config: SecurityConfig, fixtureActions: {questions:boolean;control:boolean}): boolean {
+function sameOriginRequest(req: IncomingMessage, config: SecurityConfig, fixtureActions: {questions:boolean;control:boolean;profile?:boolean}): boolean {
   if (!loopback(req.socket.remoteAddress) || headerCount(req, 'host') !== 1 || typeof req.headers.host !== 'string') return false;
   const host = req.headers.host.toLowerCase();
   const configuredAuthority = config.mode === 'single-user' && config.origin ? new URL(config.origin).host : null;
@@ -69,10 +69,10 @@ function sameOriginRequest(req: IncomingMessage, config: SecurityConfig, fixture
     catch { return false; }
   }
   if(req.method==='GET'||req.method==='HEAD')return true;
-  // Only the explicit, local authenticated fixture action route is writable.
+  // Only explicitly configured local authenticated action routes are writable.
   // No cross-origin, URL parameters, proxy headers, chunking or simple-form CSRF.
   const length=req.headers['content-length'];
-  const route=fixtureActions.questions&&req.url==='/api/agents/questions/respond'||fixtureActions.control&&req.url==='/api/agents/control/request';
+  const route=fixtureActions.questions&&req.url==='/api/agents/questions/respond'||fixtureActions.control&&req.url==='/api/agents/control/request'||fixtureActions.profile===true&&req.url==='/api/profile';
   return route&&config.mode==='single-user'&&config.origin===null&&req.method==='POST'&&
     localAuthority(host)&&typeof origin==='string'&&allowedOrigin(origin,host,config)&&site==='same-origin'&&
     !FORWARDED.some(name=>req.headers[name]!==undefined)&&req.headers['x-di-operator-action']==='1'&&headerCount(req,'x-di-operator-action')===1&&
@@ -106,7 +106,7 @@ export class ApiSecurityGuard implements CanActivate {
   private failedSince = 0;
   private failed = 0;
 
-  constructor(private readonly config: SecurityConfig, private readonly clock: () => number = Date.now, private readonly fixtureActions={questions:false,control:false}) {}
+  constructor(private readonly config: SecurityConfig, private readonly clock: () => number = Date.now, private readonly fixtureActions:{questions:boolean;control:boolean;profile?:boolean}={questions:false,control:false}) {}
 
   canActivate(context: ExecutionContext): boolean {
     const http = context.switchToHttp();

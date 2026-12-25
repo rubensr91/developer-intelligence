@@ -1,3 +1,4 @@
+import type { CvStoreState } from '../../../api/src/cv-profile';
 import type { Page, Route } from '@playwright/test';
 import type { ControlAction, ControlFeed, ControlReceipt } from '../../src/agent-control-panel.component';
 import type { QuestionAction, QuestionFeed, QuestionReceipt } from '../../src/agent-question-inbox.component';
@@ -71,6 +72,8 @@ export type ApiMock = {
   controlActions: ControlAction[];
   unexpectedApiRequests: URL[];
   externalRequests: string[];
+  profileRequests: URL[];
+  profileActions: unknown[];
 };
 
 export function demoJob(overrides: Partial<JobFixture> = {}): JobFixture {
@@ -111,7 +114,7 @@ async function fulfillJson(route: Route, status: number, body: unknown): Promise
 
 export async function installApiMocks(
   page: Page,
-  options: { configuration?: ApiResponseMock<PublicConfig>; health?: ApiResponseMock<{ status: string }>; jobs?: JobsMock; radarItems?: RadarItemFixture[]; radar?: ApiResponseMock<RadarResponseFixture>; skills?: ApiResponseMock<SkillsResponseFixture>; agents?: ApiResponseMock<AgentFeed>; questions?: ApiResponseMock<QuestionFeed>; respond?: (request:QuestionAction)=>ApiMockResult<QuestionReceipt>; control?: ApiResponseMock<ControlFeed>; controlAction?: (request:ControlAction)=>ApiMockResult<ControlReceipt> } = {},
+  options: { configuration?: ApiResponseMock<PublicConfig>; health?: ApiResponseMock<{ status: string }>; jobs?: JobsMock; radarItems?: RadarItemFixture[]; radar?: ApiResponseMock<RadarResponseFixture>; skills?: ApiResponseMock<SkillsResponseFixture>; agents?: ApiResponseMock<AgentFeed>; questions?: ApiResponseMock<QuestionFeed>; respond?: (request:QuestionAction)=>ApiMockResult<QuestionReceipt>; control?: ApiResponseMock<ControlFeed>; controlAction?: (request:ControlAction)=>ApiMockResult<ControlReceipt>; profile?: ApiResponseMock<CvStoreState>; profileAction?: (request:unknown)=>ApiMockResult<CvStoreState> } = {},
 ): Promise<ApiMock> {
   const state: ApiMock = {
     jobsRequests: [],
@@ -126,6 +129,8 @@ export async function installApiMocks(
     controlActions: [],
     unexpectedApiRequests: [],
     externalRequests: [],
+    profileRequests: [],
+    profileActions: [],
   };
 
   const jobsMock: JobsMock =
@@ -205,6 +210,16 @@ export async function installApiMocks(
       return;
     }
 
+    if (url.pathname === '/api/profile') {
+      if(request.method()==='POST'){
+        const action=request.postDataJSON() as unknown;state.profileActions.push(action);
+        await respond(route,options.profileAction?.(action)??{httpStatus:403},url,state.profileActions.length);
+      }else{
+        state.profileRequests.push(url);
+        await respond(route,options.profile??{status:'disabled'},url,state.profileRequests.length);
+      }
+      return;
+    }
     if (url.pathname === '/api/jobs') {
       state.jobsRequests.push(url);
       const result =

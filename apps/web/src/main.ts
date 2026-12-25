@@ -5,13 +5,14 @@ import { JobIntelligence } from './job-intelligence.component';
 import { AiRadar } from './ai-radar.component';
 import { AgentConsole } from './agent-console.component';
 import { SkillGap } from './skill-gap.component';
+import { CvProfilePanel } from './cv-profile.component';
 import { dashboardTheme } from './dashboard-theme';
 import { defaultPublicConfig, validPublicConfig, languageLabel, roleLabel } from './deployment-preferences';
 
 @Component({
   selector: 'app-root',
   changeDetection: ChangeDetectionStrategy.OnPush,
-  imports: [JobIntelligence, AiRadar, SkillGap, AgentConsole],
+  imports: [JobIntelligence, AiRadar, SkillGap, AgentConsole, CvProfilePanel],
   host: { '(window:hashchange)': 'updateHash()' },
   template: `
     <div class="workspace" [class.light]="lightTheme()">
@@ -39,8 +40,8 @@ import { defaultPublicConfig, validPublicConfig, languageLabel, roleLabel } from
               <a href="#agentes" [attr.aria-current]="active('agentes') ? 'location' : null">
                 <svg aria-hidden="true" focusable="false" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"><rect x="3" y="5" width="18" height="14" rx="3"/><path d="M8 10h1m6 0h1M8 15h8M12 5V2"/></svg>Centro de control de agentes
               </a>
+              <a href="#perfil" [attr.aria-current]="active('perfil') ? 'location' : null"><svg aria-hidden="true" focusable="false" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><circle cx="12" cy="8" r="3"/><path d="M5 21v-3a7 7 0 0 1 14 0v3"/></svg>Mi perfil / CV</a>
             </nav>
-            <div class="planned"><b>Mi perfil / CV</b>Planificado · aún no disponible</div>
           </div>
         }
         <div class="sidebar-note"><strong>Entorno local</strong>Datos de fuentes configuradas. Tu perfil no se publica.</div>
@@ -83,7 +84,9 @@ import { defaultPublicConfig, validPublicConfig, languageLabel, roleLabel } from
             <p role="status">Cargando configuración…</p>
           } @else {
             @if (configuration.error() || invalidConfiguration()) { <p class="configuration" role="status">No se pudo cargar la configuración. Se usan las opciones locales por defecto.</p> }
-            @if (active('agentes')) {
+            @if (active('perfil')) {
+              <app-cv-profile />
+            } @else if (active('agentes')) {
               <section class="agent-section" id="agentes" tabindex="-1" aria-labelledby="agents-heading">
                 <h2 id="agents-heading">Centro de control de agentes</h2>
                 <app-agent-console />
@@ -153,7 +156,7 @@ class App {
   readonly jobPanel = viewChild(JobIntelligence);
   readonly radarPanel = viewChild(AiRadar);
   readonly skillsPanel = viewChild(SkillGap);
-  readonly navigationLabel = computed(() => (({ ofertas: 'Job Intelligence', radar: 'AI Radar', habilidades: 'Skill Gap Analyzer', agentes:'Centro de control de agentes' } as Record<string,string>)[this.activeHash()] ?? 'Resumen'));
+  readonly navigationLabel = computed(() => (({ ofertas: 'Job Intelligence', radar: 'AI Radar', habilidades: 'Skill Gap Analyzer', agentes:'Centro de control de agentes',perfil:'Mi perfil / CV' } as Record<string,string>)[this.activeHash()] ?? 'Resumen'));
   readonly summaries = computed(() => [
     { id: 'ofertas', label: 'Ofertas en vista', ...(this.jobPanel()?.summaryMetric() ?? {count:null,note:'Consultando datos'}) },
     { id: 'radar', label: 'Novedades en vista', ...(this.radarPanel()?.summaryMetric() ?? {count:null,note:'Consultando datos'}) },
@@ -163,7 +166,7 @@ class App {
   updateHash(): void {
     const previous=this.activeHash(), next=location.hash.slice(1) || 'resumen';
     this.activeHash.set(next);
-    if ((previous==='agentes'||next==='agentes')&&['agentes','resumen','ofertas','radar','habilidades'].includes(next)) {
+    if ((['agentes','perfil'].includes(previous)||['agentes','perfil'].includes(next))&&['agentes','perfil','resumen','ofertas','radar','habilidades'].includes(next)) {
       afterNextRender(()=>document.getElementById(next)?.focus(),{injector:this.injector});
     }
   }
