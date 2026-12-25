@@ -36,6 +36,7 @@ const roleId = opaque('ROLE');
 const deliverableId = opaque('DEL');
 const refId = opaque('REF');
 const slotId = opaque('SLOT');
+const caseId = opaque('CASE');
 const verificationId = opaque('VER');
 const adapterId = opaque('ADAPTER');
 const toolVersion = z.string().min(1).max(64).regex(/^[A-Za-z0-9][A-Za-z0-9._+-]*$/);
@@ -90,8 +91,21 @@ export const GateDefinitionV1Schema = object({
   recipe: object({ id: opaque('RECIPE'), revision, digest: sha256 }),
   oracle: object({ id: opaque('ORACLE'), revision, digest: sha256 }),
   slotIds: uniqueRefs(slotId, 1), expected: note, limitMs: positiveAmount,
+  // Optional for phase-A drafts already sealed before B1. Without this pinned
+  // inventory a gate can never count as independently passed.
+  verification: object({
+    environmentDigest: sha256, fixtureDigest: sha256, inventoryDigest: sha256,
+    slots: uniqueRows(object({ id: slotId, criterionIds: uniqueRefs(acId), caseIds: uniqueRefs(caseId, 1) }), 1),
+  }).optional(),
 }).superRefine((g, ctx) => {
   if (!g.global && !g.criterionIds.length) ctx.addIssue({ code: 'custom', message: 'Gate needs criteria or global scope' });
+  if (g.verification) {
+    const slots = g.verification.slots;
+    if (g.slotIds.length !== slots.length || slots.some((s, i) => s.id !== g.slotIds[i]) ||
+      slots.some((s) => s.criterionIds.some((id) => !g.criterionIds.includes(id))) ||
+      g.criterionIds.some((id) => !slots.some((s) => s.criterionIds.includes(id))))
+      ctx.addIssue({ code: 'custom', message: 'Verification inventory does not cover gate slots and criteria' });
+  }
   if (g.priority === 'required' && !g.independentRequired) ctx.addIssue({ code: 'custom', message: 'Required gate needs independent evidence' });
 });
 export const SpecificationV1Schema = object({
@@ -206,6 +220,7 @@ export const EvidenceRefV1Schema = object({
     'timeout', 'cancelled', 'infrastructure-error', 'evidence-mismatch', 'unsupported',
     'cleanup-error', 'conflicting-results', 'unverified-origin']),
   artifactDigest: sha256.nullable(), localRef: refId.nullable(), counts: coverage,
+  caseResults: uniqueRows(object({ id: caseId, outcome })).optional(),
 }).superRefine((e, ctx) => {
   if (e.finishedAt !== null && e.finishedAt < e.startedAt) ctx.addIssue({ code: 'custom', message: 'Evidence time reversed' });
   if (e.candidate.algorithm !== e.base.algorithm) ctx.addIssue({ code: 'custom', message: 'Git algorithm mismatch' });
