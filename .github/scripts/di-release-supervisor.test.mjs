@@ -1,0 +1,59 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtempSync,mkdirSync,rmSync,readFileSync,writeFileSync,chmodSync } from 'node:fs';
+import { join } from 'node:path';
+import { tmpdir } from 'node:os';
+import { parseSupervisorArgs, ownedCommand, recordMatches,selectCandidate } from './di-release-supervisor.mjs';
+import { openSupervisorJournal,withSupervisorLock } from './di-release-state.mjs';
+const a='a'.repeat(40),b='b'.repeat(40),c='c'.repeat(40);
+const config={schemaVersion:1,repository:'example/di',repositoryId:'1234',origin:'https://github.com/example/di.git',branch:'develop',workflowId:'5678'};
+function fixture(t){const base=mkdtempSync(join(tmpdir(),'di-supervisor-')),root=join(base,'root'),dir=join(base,'state');mkdirSync(root,{mode:0o700});mkdirSync(dir,{mode:0o700});t.after(()=>rmSync(base,{recursive:true,force:true}));return {root,dir};}
+test('explicit flags and fixed local no-provider environment',()=>{
+ const values=['--config','/a','--state-dir','/b','--diagnostic-dir','/c','--pnpm','/d','--allow-network-install','--allow-start','--execute'];
+ assert.equal(parseSupervisorArgs([]),null);assert.throws(()=>parseSupervisorArgs(values.slice(0,-1)));assert.throws(()=>parseSupervisorArgs([...values,'--command','bad']));assert.throws(()=>parseSupervisorArgs([...values,'--execute']));
+ assert.deepEqual(parseSupervisorArgs(values),{configPath:'/a',stateDir:'/b',diagnosticDir:'/c',pnpmPath:'/d'});
+ const plan=ownedCommand({repo:'/a/repo',sha:a,stageVerified:true},'api','/diag');
+ assert.deepEqual(plan.args,['/a/repo/.github/scripts/di-doctor.mjs','run','--service','api','--state-dir','/diag','--execute']);
+ assert.equal(plan.env.AI_PROVIDER,'none');assert.equal(plan.env.DATABASE_URL,'');assert.equal(plan.env.OPENAI_API_KEY,undefined);assert.equal(plan.env.DI_CONFIG_PATH,undefined);
+ assert.throws(()=>ownedCommand({stageVerified:true},'arbitrary','/diag'));assert.throws(()=>ownedCommand({stageVerified:false},'api','/diag'));
+});
+test('fresh records need exact checkout and distinct attempt with readiness marker',()=>{
+ const record={status:'observed',record:{checkoutSha:a,startedAt:'2026-01-01T00:00:01.000Z',attempt:'new',stage:'running',logs:{counts:{'ready-marker':1}}}},start='2026-01-01T00:00:00.000Z';
+ assert(recordMatches(record,a,start,'old'));assert(!recordMatches(record,b,start,'old'));assert(!recordMatches(record,a,start,'new'));assert(!recordMatches(record,a,start,'old','different'));
+ assert(!recordMatches({...record,status:'historical'},a,start,'old'));
+ assert(!recordMatches({...record,record:{...record.record,logs:{counts:{'ready-marker':0}}}},a,start,'old'));
+ assert(!recordMatches(record,a,start,'old','new','stopped'));
+ assert(recordMatches({...record,record:{...record.record,stage:'stopped'}},a,start,'old','new','stopped'));
+});
+test('candidate selection denies attempted, unverified ancestry and unknown stage',()=>{
+ const state={active:a,failed:[b]},stage={records:[]};
+ assert.equal(selectCandidate(a,stage,state),'skip');assert.equal(selectCandidate(b,stage,state),'skip');assert.equal(selectCandidate(c,stage,state),'prepare');
+ assert.equal(selectCandidate(c,{records:[{sha:c,state:'ready',previous:a}]},state),'ready');
+ assert.equal(selectCandidate(c,{records:[{sha:c,state:'ready',previous:b}]},state),'skip');
+ assert.equal(selectCandidate(c,{records:[{sha:b,state:'unknown'}]},state),'skip');
+});
+test('journal persists attempt before start and crash cannot be treated stopped',t=>{
+ const {root,dir}=fixture(t),j=openSupervisorJournal(dir,root,config);
+ assert.equal(j.read().phase,'stopped');assert.throws(()=>j.set('running','verified',{active:a}));
+ j.set('starting','starting',{candidate:a});const after=openSupervisorJournal(dir,root,config);
+ assert.equal(after.read().phase,'starting');assert.equal(after.read().candidate,a);
+ assert.throws(()=>openSupervisorJournal(dir,root,{...config,workflowId:'5'}));
+});
+test('rollback once to verified prior and failed SHA cannot restart',t=>{
+ const {root,dir}=fixture(t),j=openSupervisorJournal(dir,root,config);
+ j.set('starting','starting',{candidate:a});j.set('running','verified',{active:a,candidate:null});
+ j.set('stopping','switch',{candidate:b});j.set('starting','starting',{candidate:b,active:a});
+ j.set('stopping','candidate-failed');j.set('rollback','rollback',{active:null,previous:null,candidate:a,failed:[b]});
+ j.set('running','verified',{active:a,candidate:null,previous:null});
+ assert.deepEqual(j.read().failed,[b]);j.set('stopping','operator-stop');j.set('stopped','operator-stop',{candidate:null});
+ assert.throws(()=>j.set('starting','starting',{candidate:b}));assert.throws(()=>j.set('starting','starting',{candidate:c,failed:[]}));
+ j.set('starting','starting',{candidate:c});j.set('blocked','stop-unknown');assert.throws(()=>j.set('starting','starting',{candidate:a}));
+});
+test('exclusive supervisor lock and unsafe journal fail closed',async t=>{
+ const {root,dir}=fixture(t);
+ await withSupervisorLock(dir,root,async()=>assert.rejects(withSupervisorLock(dir,root,async()=>{})));
+ const j=openSupervisorJournal(dir,root,config);j.set('starting','starting',{candidate:a});
+ const p=join(dir,'di-release-supervisor.json');assert.equal(JSON.parse(readFileSync(p)).phase,'starting');
+ chmodSync(p,0o644);assert.throws(()=>openSupervisorJournal(dir,root,config));
+ chmodSync(p,0o600);writeFileSync(p,'{}');assert.throws(()=>openSupervisorJournal(dir,root,config));
+});

@@ -28,3 +28,33 @@ export function openStageJournal(dir,root,config){
   return {read:()=>structuredClone(j),reserve(record){need(validRecord(record)&&record.state==='preparing'&&record.reason==='reserved'&&j.records.length<MAX_ATTEMPTS&&!j.records.some(r=>r.sha===record.sha||r.state==='preparing'||r.state==='unknown')&&(record.previous===null||j.records.some(r=>r.sha===record.previous&&r.state==='ready')));save({...j,records:[...j.records,record]});},finish(sha,record){const old=j.records.find(r=>r.sha===sha);need(old?.state==='preparing'&&validRecord(record)&&record.sha===old.sha&&record.previous===old.previous&&record.runId===old.runId&&record.updatedAt>=old.updatedAt&&record.state!=='preparing');save({...j,records:j.records.map(r=>r.sha===sha?record:r)});}};
 }
 export async function withStageLock(dir,root,fn){verifyReleaseDirectory(dir,root);const path=join(dir,'di-release-stage.lock');const fd=openSync(path,constants.O_WRONLY|constants.O_CREAT|constants.O_EXCL|constants.O_NOFOLLOW,0o600);closeSync(fd);try{return await fn();}finally{unlinkSync(path);}}
+
+// Supervisor state never contains a PID, command, credential or mutable process handle.
+// Ownership survives only in memory; a crash is deliberately not recovered automatically.
+const supervisorPhases=['stopped','starting','running','stopping','rollback','blocked'];
+const supervisorReason=['initial','operator-stop','starting','verified','switch','candidate-failed','rollback','stop-unknown','health-failed','state-unknown'];
+function validateSupervisor(j,b){
+  need(j&&Object.keys(j).sort().join(',')==='active,bindingDigest,candidate,failed,phase,previous,reason,schemaVersion,updatedAt'&&j.schemaVersion===1&&j.bindingDigest===b&&supervisorPhases.includes(j.phase)&&supervisorReason.includes(j.reason)&&iso(j.updatedAt)&&[j.active,j.candidate,j.previous].every(v=>v===null||releaseSha(v))&&Array.isArray(j.failed)&&j.failed.length<=MAX_ATTEMPTS&&j.failed.every(releaseSha)&&new Set(j.failed).size===j.failed.length);
+  need(j.previous===null||j.previous!==j.active);
+  if(j.phase==='running')need(j.active!==null&&j.candidate===null&&!j.failed.includes(j.active));
+  if(j.phase==='stopped')need(j.candidate===null&&(j.active===null||!j.failed.includes(j.active)));
+  if(j.phase==='starting'||j.phase==='rollback')need(j.candidate!==null&&!j.failed.includes(j.candidate));
+  return j;
+}
+export function openSupervisorJournal(dir,root,config){
+  verifyReleaseDirectory(dir,root);const b=bind(parseReleaseConfig(config)),path=join(dir,'di-release-supervisor.json');
+  let j=exists(path)?validateSupervisor(read(path),b):{schemaVersion:1,bindingDigest:b,phase:'stopped',active:null,previous:null,candidate:null,failed:[],reason:'initial',updatedAt:new Date().toISOString()};
+  const transitions={stopped:['starting','blocked'],starting:['running','rollback','stopping','blocked'],running:['stopping','blocked'],stopping:['stopped','starting','rollback','blocked'],rollback:['running','stopping','blocked'],blocked:[]};
+  return {read:()=>structuredClone(j),set(phase,reason,fields={}){
+    need(transitions[j.phase].includes(phase)&&Object.keys(fields).every(k=>['active','previous','candidate','failed'].includes(k)));
+    const next={...j,...fields,phase,reason,updatedAt:new Date().toISOString()};
+    need(j.failed.every(s=>next.failed.includes(s)));validateSupervisor(next,b);verifyReleaseDirectory(dir,root);write(dir,path,next);j=next;return structuredClone(next);
+  }};
+}
+export async function withSupervisorLock(dir,root,fn){
+  verifyReleaseDirectory(dir,root);const path=join(dir,'di-release-supervisor.lock');
+  const fd=openSync(path,constants.O_WRONLY|constants.O_CREAT|constants.O_EXCL|constants.O_NOFOLLOW,0o600);
+  try{fsyncSync(fd);}finally{closeSync(fd);}
+  const parent=openSync(dir,constants.O_RDONLY|constants.O_DIRECTORY);try{fsyncSync(parent);}finally{closeSync(parent);}
+  try{return await fn();}finally{unlinkSync(path);}
+}
