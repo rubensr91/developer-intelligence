@@ -119,3 +119,57 @@ antes de actuar. Nunca borrar ledger/decisiones para desbloquear.
 Pruebas: `pnpm --filter @di/api test` (o desde apps/api,
 `node --import tsx --test src/delivery-cli.test.ts`). Los flujos FE/BE y
 cancelación se prueban con el entry point de usuario y archivos ficticios.
+
+## Informe y benchmark offline (B2.3)
+
+```bash
+pnpm --silent delivery report --task TASK-FE-01
+pnpm --silent delivery benchmark-fixture
+```
+
+`report` lee el plan y ledger locales protegidos; muestra intentos,
+resultado del implementador, aceptación humana separada, recursos
+liquidados y retenidos, estado de QA/audit y coverage esperado.
+Sin reconstruir pruebas independientes no dice que los gates pasaron:
+not-run, unknown o not-reconstructed según estado. No verifica ni
+ejecuta, no añade registros. El módulo local de informe también admite
+corroboraciones B1 directamente (no desde JSON) y compara los digests
+de la vista reconstruida con las evaluaciones registradas.
+
+Opcionalmente, proporcionar una exportación local explícita de
+observaciones (máximo 256 KiB, JSON estricto):
+```bash
+pnpm --silent delivery report --task TASK-FE-01 --observations stdin < observations.json
+```
+Forma v1 (vacío significa sin observaciones, no cero):
+```json
+{"schemaVersion":1,"metricSnapshots":[],"metricPresence":[],"conflictingSourceKeys":[],"intervals":[]}
+```
+Usa snapshots B2.1, no logs del IDE. Por intervalo:
+`{"kind":"human"|"active","start":"...Z","end":"...Z","proofRef":"REF-..." }`
+(en JSON real, elegir un kind, ISO UTC con milisegundos). Estos intervalos
+son reportados y pueden ser parciales; se acotan al intervalo de tarea.
+La unión temporal por dimensión evita sumar intervalos solapados; no se
+suman humano y activo, ni se confunde wall de reserva con wall de tarea.
+Solo muestra streams explícitamente vinculados a la tarea y proyecto.
+No suma costes estimados, cargos, allowance ni streams solapados.
+Sin liquidación o con reservas sin resolver, no hay total completo.
+
+`benchmark-fixture` no necesita roots ni configuración. Muestra una
+declaración previa con 2 perfiles × 2 brazos (single/multi) y orden
+contrabalanceado FE single→multi, BE multi→single, identificadores
+de base/oracle/config comunes dentro de cada par. Las cuatro filas son
+**datos ficticios preescritos para probar el cálculo**, no resultado de
+ejecutar agentes. La aceptación fixture es distinta de resultado técnico
+y nunca equivale a aprobación humana. El coste fixture por aceptado
+conserva coste de fallos/cancelaciones; denominador explícito, nulo si
+falta un par comparable, coste o aceptado. La cobertura incompleta se
+mantiene visible aunque la comparación del diseño sea válida.
+No se calcula productividad real ni ganancias de IA.
+
+Antes de un piloto real: predeclarar tareas, bases, oracles, configuración,
+orden, coste/stream, medición humana y aceptación independiente; comprobar
+todos los controles C/D y presupuesto específico. Registrar también
+fallos, cancelaciones y desconocidos. Las fixtures B1 ejecutan QA real
+sobre código ficticio, no constituyen comparación de modelos. Estado:
+A/B offline disponible; piloto real no ejecutado.

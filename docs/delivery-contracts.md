@@ -509,3 +509,14 @@ máquina de estados y ledger reales sin inferencia; mejora, estancamiento,
 regresión, alternancia, cobertura, margen, incertidumbre, cancelación,
 y hallazgos audit bloqueantes. Desde apps/api:
 `node --import tsx --test src/delivery-progress.test.ts src/delivery-audit.test.ts`.
+
+## B2.3: lectura y evaluación offline
+
+`report.ts` proyecta estado protegido y observaciones B2.1, entre
+intentos y evaluación independiente. Las corroboraciones locales pueden
+recalcular matriz/audit exactos; un digest histórico sin corroboración
+no reconstruye una prueba. La CLI de solo lectura distingue no-run y
+not-reconstructed, aceptación humana, wall/intervalos unidos,
+costes y cobertura. El benchmark v1 fijado de 2 × 2 usa observaciones
+ficticias reproducibles y conserva coste de fallos/cancelaciones, sin
+afirmar ahorro o rendimiento real. [Comandos y protocolo](delivery-cli.md).
