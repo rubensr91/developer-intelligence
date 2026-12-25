@@ -331,3 +331,7 @@ MVP autohospedable, sin credenciales en Git, catálogo de fuentes cerrado y conf
 ### AI Engineering y taxonomía v2 (#140)
 
 - Cuatro habilidades diferenciadas ES/EN y rol editable, ejercicios sin gasto, matching solo desde requisitos explícitos y desconocidos separados. Perfiles v1 preservados; snapshots MCP v1 legibles sin reetiquetar. Pruebas sintéticas, no se afirma demanda real hasta piloto de fuentes.
+
+### Planner de reconciliación (#150)
+
+- Contrato offline sintético de candidato/CI exactos, checkout y runtime, staging, stop propio, salud/identidad de release y rollback acotado. Decisiones advisory, no ejecución ni identidad real verificadas. #151 implementará adaptadores reales y supervisor opt-in; #148 sigue pendiente de piloto.
