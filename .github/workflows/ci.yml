@@ -61,6 +61,8 @@ jobs:
         run: node --test .github/scripts/di-release-attestation.test.mjs
       - name: DI private release stage synthetic tests
         run: node --test .github/scripts/di-release-stage.test.mjs
+      - name: DI owned release supervisor synthetic tests
+        run: node --test .github/scripts/di-release-supervisor.test.mjs
       - name: Local DI doctor synthetic tests
         run: node --test .github/scripts/di-doctor.test.mjs
       - name: Secret scanner synthetic tests

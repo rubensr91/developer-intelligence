@@ -3,32 +3,32 @@
   "taskId": "TASK-DI-151",
   "base": {
     "algorithm": "sha1",
-    "hash": "c8d8c996c0a9e1778cfc2acbedebbd72ce03a597"
+    "hash": "cfc8caf44b5fc9c42ede58b529518e6c259b4918"
   },
   "allowedPrefixes": [
     ".github/di-change-scope.json",
+    ".github/scripts/di-release-supervisor.mjs",
+    ".github/scripts/di-release-supervisor.test.mjs",
     ".github/scripts/di-release-state.mjs",
-    ".github/scripts/di-release-stage.mjs",
-    ".github/scripts/di-release-stage.test.mjs",
     ".github/workflows/ci.yml",
     "docs/reconcile.md",
     "docs/STATUS.md"
   ],
   "sensitivePrefixes": [
     ".github",
-    ".github/scripts/di-release-stage.test.mjs"
+    ".github/scripts/di-release-supervisor.test.mjs"
   ],
   "trace": {
     "revision": 1,
-    "objective": "Opt-in staging of a freshly attested DI release in a dedicated private directory, fixed Git and frozen build steps, fail-closed journal. No activation or restart.",
+    "objective": "Local opt-in supervisor for owned DI processes, immutable verified releases, bounded rollback and fail-closed restart.",
     "requirements": [
       {
-        "id": "REQ-STAGE",
-        "statement": "Immutable candidate SHA, private separate checkout, bounded fixed Git/install/build, pinned runtime/manager, no remote commands or local config inheritance.",
+        "id": "REQ-OWN",
+        "statement": "Start only verified release wrappers in a dedicated local no-provider pilot; signal only owned child handles.",
         "criteria": [
           {
-            "id": "AC-STAGE",
-            "expected": "Synthetic tree/manifest checks, exact sequence and fresh attestation gate; no fixture can stage real release.",
+            "id": "AC-OWN",
+            "expected": "Fixed startup plan, record identity, health and port checks; synthetic negative cases.",
             "checks": [
               "scope",
               "test",
@@ -37,30 +37,30 @@
             ],
             "paths": [
               ".github/di-change-scope.json",
-              ".github/scripts/di-release-state.mjs",
-              ".github/scripts/di-release-stage.mjs",
-              ".github/scripts/di-release-stage.test.mjs"
+              ".github/scripts/di-release-supervisor.mjs",
+              ".github/scripts/di-release-supervisor.test.mjs",
+              ".github/scripts/di-release-state.mjs"
             ]
           }
         ]
       },
       {
-        "id": "REQ-JOURNAL",
-        "statement": "Persistent private journal, no overwrite or retry of failed/unknown release, stage evidence recheck without activation.",
+        "id": "REQ-STATE",
+        "statement": "Persist ownership transitions and single rollback; crash, stale lock, failed candidates or uncertain shutdown block.",
         "criteria": [
           {
-            "id": "AC-JOURNAL",
-            "expected": "Synthetic private journal, collision/unsafe paths, failure/unknown and cancellation, cleanup limitations documented.",
+            "id": "AC-STATE",
+            "expected": "Private journal, bounded distinct attempts, exact prior SHA, fixture state tests.",
             "checks": [
               "test",
-              "secrets",
               "smoke",
+              "secrets",
               "postgres"
             ],
             "paths": [
+              ".github/scripts/di-release-supervisor.mjs",
+              ".github/scripts/di-release-supervisor.test.mjs",
               ".github/scripts/di-release-state.mjs",
-              ".github/scripts/di-release-stage.mjs",
-              ".github/scripts/di-release-stage.test.mjs",
               ".github/workflows/ci.yml"
             ]
           }
@@ -68,14 +68,14 @@
       },
       {
         "id": "REQ-DOC",
-        "statement": "Explicit network/install opt-in and limitations; no supervisor or claim real release prepared.",
+        "statement": "Explain explicit opt-in, no DB/persistence, no remote commands, and pilot still pending.",
         "criteria": [
           {
             "id": "AC-DOC",
-            "expected": "CI includes standalone tests, UI regression green and docs clarify not changing user clone, services or cron.",
+            "expected": "Standalone CI and documentation state real limitations.",
             "checks": [
-              "browser",
-              "test"
+              "test",
+              "browser"
             ],
             "paths": [
               ".github/workflows/ci.yml",

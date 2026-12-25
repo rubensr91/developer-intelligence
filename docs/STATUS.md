@@ -343,3 +343,7 @@ MVP autohospedable, sin credenciales en Git, catálogo de fuentes cerrado y conf
 ### Staging de releases (#151, segundo corte)
 
 - Stage local explícito y verificado por CI/commit, release privado separado, instalación congelada sin hooks/scripts de instalación, build fijo, recuento/tiempo/límites y journal previo; no activa procesos ni borra versiones ajenas. Recheck de release preparado para supervisor; tests offline y piloto real aún pendiente.
+
+### Supervisor de releases (#151, tercer corte)
+
+- Piloto sin proveedores ni BD: start local explícito y proceso en primer plano, lock/journal privado de transición, salud y registros nuevos de SHA/intento, solo hijos propios, stop/puertos libres y rollback único. No instala en el PC ni modifica cron. [Contrato y límites](reconcile.md). Pruebas sintéticas; #151/#148 siguen abiertas hasta evidencia de piloto real.
