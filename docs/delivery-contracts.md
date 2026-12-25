@@ -444,3 +444,30 @@ No ejecutar el código observado, no exploits, ni scanner de seguridad
 general, credenciales, datos reales o servicio externo. El scope actual
 no es un audit de producción ni certificación OWASP/NIST. Prueba:
 `node --import tsx --test src/delivery-audit.test.ts` desde apps/api.
+
+## B2.1: métricas importadas por tarea y agente
+
+`metrics.ts` proyecta la importación versionada #13 en snapshots
+independientes por fuente/tarea/stream (native y Go, por ejemplo).
+El identificador de fuente es estable y opaco; mapear la tarea requiere
+binding explícito. Sin binding queda unlinked, nunca se atribuye por fecha
+o nombre. Una fuente de granularidad tarea no permite inventar uso por
+agente, rol, run o intento. Un adaptador detallado debe demostrar ese
+scope mediante binding explícito a la ejecución/plan y actor observado.
+No se infiere identidad histórica desde el plan actual.
+
+Los tokens separan observados/faltantes y evitan sumar reasoning otra vez;
+costes en USD como decimales canónicos, distinguiendo estimación de tarifa,
+cargo real y allowance. Cero observado no equivale a desconocido.
+No se suman streams solapados, estimaciones y cargos, ni se presenta un
+total de modelo si hay observaciones incompletas. La vista conserva
+snapshots faltantes como stale; conflicto de versión bloquea la confianza.
+La reconciliación exige revisión y digest previo, idempotencia exacta,
+sustituye el snapshot en lugar de sumar, y no permite reasignar una fuente
+a otra tarea. Importaciones no prueban control del presupuesto
+(`ledgerEnforced: false`) ni aceptación humana del resultado.
+
+Pruebas con adaptador #13 y datos sintéticos, native y Go separados,
+con fuente detallada ficticia y binding explícito; sin consultas,
+credenciales, persistencia real, motor o gasto. Desde apps/api:
+`node --import tsx --test src/delivery-metrics.test.ts`.
