@@ -76,3 +76,7 @@ API de loopback y guard global sobre todos los controladores, modo local de conf
 ## Configuración portable (#12)
 
 La configuración de instalación versión 1 en `DI_CONFIG_PATH` se valida una vez; el adaptador de entorno traduce solo campos permitidos (señales de preferencias y selección no secreta de fuentes/proveedor), con precedencia del entorno explícito. API, runner IA y scheduler comparten esta resolución. Guard #11 protege `/api/config` de solo lectura, con proyección mínima para UI, no perfil ni secretos. El sistema no tiene dependencia de IDE; los adaptadores de métricas #13 tienen contrato versionado independiente, y MCP #14 será una extensión opcional. Véase [guía de onboarding](onboarding.md).
+
+## Evolución: ingeniería multiagente (#24)
+
+[ADR-0001: arquitectura multiagente agnóstica del IDE](adr/0001-multiagent-architecture.md). Decisión de diseño: un dominio de control de entregas separado y adaptadores externos optativos; intercambio manual primero, ACP como transporte candidato para sesiones futuras, MCP actual de consulta sin ejecución. Roles y perfiles por capacidades, revisión humana y QA independiente. No añade runtime, herramientas de escritura, llamadas a modelos ni dependencias al MVP actual.
