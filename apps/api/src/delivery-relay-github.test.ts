@@ -51,6 +51,8 @@ test('app JWT uses RSA-SHA256 short expiry and exact app issuer',()=>{
 test('synthetic HTTP provider passes scoped token, private mailbox, inbox, send and duplicate reconciliation',async()=>{
   const h=harness(), checked=await h.transport.check();
   assert.equal(checked.mode,'synthetic-http-fixture');assert.equal(checked.privateMailboxVerified,true);
+  await h.transport.check();
+  assert.equal(h.calls.filter(c=>c==='POST /app/installations/77/access_tokens').length,1);
   const inbox=await h.transport.inbox();
   assert.equal(inbox.messages.length,1);assert.equal(inbox.messages[0].envelope.kind,'question');
   const body=JSON.stringify(a),confirmation=relayEnvelopeConfirmation(body);
@@ -80,6 +82,8 @@ test('local CLI preview has no network and actual operations require explicit ex
   const preview=cli(['preview'],JSON.stringify(a));assert.equal(preview.status,0);assert.equal(JSON.parse(preview.stdout).digest,relayEnvelopeConfirmation(JSON.stringify(a)));
   assert.equal(cli(['check','--config','/not-present']).status,1);
   assert.equal(cli(['hello','--config','/not-present']).status,1);
+  assert.equal(cli(['watch','--config','/not-present','--spool','/not-present/relay-inbox.json']).status,1);
+  assert.equal(cli(['read-spool','--spool','/not-present/relay-inbox.json']).status,1);
   assert.equal(cli(['send','--config','/not-present','--execute'],JSON.stringify(a)).status,1);
 });
 

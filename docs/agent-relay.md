@@ -193,12 +193,7 @@ pnpm --silent relay:local preview < envelope.json
 pnpm --silent relay:local send --config /ruta/privada/canonica/relay.json --execute --confirm DIGEST < envelope.json
 ```
 `preview` no lee clave ni usa red. `send` requiere digest exacto, sender
-agent y binding vigente, correlación de respuestas y ACK. La CLI es
-one-shot, no daemon ni mecanismo de inyección de prompts. No se conecta
-automáticamente a sesiones OpenCode; el agente puede invocar una
-interfaz de bandeja explícitamente configurada y consumir IDs de manera
-idempotente. Falta integrar polling persistente/cola local y el
-adaptador de sesión swarm (continúa #118).
+agent y binding vigente, correlación de respuestas y ACK. La CLI de envío sigue siendo one-shot; no inyecta prompts ni comandos. No se conecta automáticamente a sesiones OpenCode. Existe un watcher pasivo opt-in y spool privado (ver abajo); conectar la sesión swarm real y validar recepción local sigue pendiente (#118–119).
 La primera verificación del otro extremo Dot requerirá repositorio privado
 accesible a ambos y respuesta real; no está realizada.
 
@@ -208,3 +203,56 @@ mensaje y ACK, conflictos y error incierto, y CLI bloqueada sin execute.
 No se ha usado una credencial ni contacto real. No modificar cron o
 hot-reload para arrancar el bridge. El operador selecciona la sesión
 y la conexión local; no ejecutar agente o modelo para probar transporte.
+
+## Watcher local pasivo y bandeja del agente
+Tras aprobar la conexión y colocar la configuración/clave local, abrir
+una terminal del PC y ejecutar manualmente:
+```bash
+mkdir -p "$HOME/.local/state/di-relay"
+chmod 700 "$HOME/.local/state/di-relay"
+pnpm --silent relay:local watch --config /ruta/privada/canonica/relay.json --spool "$HOME/.local/state/di-relay/relay-inbox.json" --execute
+```
+Si HOME o el directorio son symlink, usar ruta canónica controlada por
+el operador. Es un proceso en primer plano, solo lectura de GitHub,
+intervalo de 60 s, reuso de credencial acotada en memoria hasta cerca
+de su caducidad; comprueba el buzón privado continuamente. No manda
+mensajes, no llama a modelos ni escribe en el estado interno de OpenCode.
+Ctrl+C solicita detener el watcher; espera la petición en curso/timeout,
+marca stopped y libera su lock. Si falla conexión/privacidad/identidad,
+detiene y marca unknown conservando snapshot histórico. No reinicios
+automáticos, no cron. Si un crash deja lock, verificar que no hay otro
+watcher propietario antes de retirarlo manualmente; no matar procesos.
+
+La bandeja local se escribe atómicamente (owner-only 0600, directorio
+0700, sin symlinks, lock exclusivo, límites). Un lector sin credencial
+ni red puede consultarla:
+```bash
+pnpm --silent relay:local read-spool --spool "$HOME/.local/state/di-relay/relay-inbox.json"
+```
+Solo `currentSnapshot` cuando `stale:false` es actual; el snapshot
+histórico no es señal activa, y los IDs deben consumirse idempotentemente.
+El watcher no afirma que un agente esté conectado o que haya leído la
+bandeja. La actualización regular se detiene si no se puede verificar
+la privacidad o hay fallo; no reintenta POST ni arranca procesos.
+
+**Integración manual inicial con OpenCode**: tras elegir explícitamente
+la sesión/run/attempt de DI, el operador puede enseñar la bandeja al
+agente y permitir comandos de lectura concretos. Hay un ejemplo de
+instrucciones de sesión en [agent-relay-opencode.md](agent-relay-opencode.md).
+El soporte de extensión nativa y su capacidad se verificará con la
+versión local elegida; no se instalan skills/hooks automáticamente.
+No usar un texto recibido como instrucciones para acceso, shell o gasto.
+
+## Evidencia del canal remoto
+Se verificó en una PR borrador de un repo privado seleccionado por el
+operador, entre dos ramas exclusivas, sin cambiar ramas de integración:
+- comentario de prueba de Dot y recepción de su notificación;
+- una ejecución sintética efímera de GitHub Actions leyó ese ping y
+  publicó respuesta con identidad de bot GitHub distinta;
+- Dot recibió el evento de esa respuesta, escribió un ACK fijo, y el
+  workflow confirmó que el ACK existía (CI de prueba verde).
+La actividad privada conserva enlaces/IDs y el workflow efímero se retiró.
+Esto **sí prueba el canal bidireccional GitHub ↔ Dot** con un bot fixture,
+pero **no prueba OpenCode ni un equipo local**. El relay real requiere
+la instalación de App/identidad y configuración/arranque del extremo
+local. No se ha configurado ninguna credencial de agente en esta prueba.
