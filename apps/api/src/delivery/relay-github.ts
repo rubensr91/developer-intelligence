@@ -87,7 +87,12 @@ export function createGitHubRelayTransport(input:unknown, pem:Uint8Array,
     if(pr.number!==b.pullRequestNumber||pr.state!=='open'||pr.merged)return invalid();
     expectedRepo(pr.base.repo);expectedRepo(pr.head.repo);
   }
+  let cached:{credential:string;expiresAt:number}|null=null;
   async function connect(){
+    if(cached&&cached.expiresAt>clock().getTime()+120_000){
+      try{await checkMailbox(cached.credential);return cached.credential;}catch(e){cached=null;throw e;}
+    }
+    cached=null;
     const jwt=signRelayAppJwt(c.appId,pem,clock());
     const app=z.object({id:numericId,slug:z.string()}).parse(await ask('/app',jwt));
     if(String(app.id)!==c.appId||app.slug!==c.appSlug)return invalid();
@@ -107,6 +112,7 @@ export function createGitHubRelayTransport(input:unknown, pem:Uint8Array,
     const bot=z.object({id:numericId,type:z.string(),login:z.string()}).parse(await ask('/users/'+encodeURIComponent(c.appSlug+'[bot]'),credential));
     if(bot.type!=='Bot'||String(bot.id)!==b.agentPrincipalId||bot.login!==c.appSlug+'[bot]')return invalid();
     await checkMailbox(credential);
+    cached={credential,expiresAt:end};
     return credential;
   }
   function observation(raw:unknown) {
