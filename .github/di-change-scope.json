@@ -1,60 +1,33 @@
 {
   "schemaVersion": 1,
-  "taskId": "TASK-DI-128",
-  "base": {"algorithm": "sha1", "hash": "e0e22b146ba4b00163c9b97cb1998ac6871f742a"},
+  "taskId": "TASK-DI-112",
+  "base": {"algorithm": "sha1", "hash": "9e5350f8fdd6bf5c48edfd479db40b59ba14d75a"},
   "allowedPrefixes": [
     ".github/di-change-scope.json",
-    ".github/workflows/ci.yml",
-    ".github/scripts/dogfood-evidence.mjs",
-    ".github/scripts/dogfood-evidence.test.mjs",
-    "apps/api/src/delivery/dogfood.ts",
-    "apps/api/src/delivery/dogfood-trace.ts",
-    "apps/api/src/delivery/dogfood-review.ts",
-    "apps/api/src/delivery-cli.ts",
-    "apps/api/src/delivery-dogfood.test.ts",
-    "apps/api/src/delivery-dogfood-trace.test.ts",
-    "docs/dogfood.md",
-    "docs/STATUS.md",
-    "AGENTS.md"
+    "apps/api/src/delivery/agent-registry.ts",
+    "apps/api/src/delivery/agent-interaction.ts",
+    "apps/api/src/agent-interaction.test.ts",
+    "apps/api/src/app.ts",
+    "apps/api/src/security.ts",
+    "apps/web/src/agent-question-inbox.component.ts",
+    "apps/web/src/agent-console.component.ts",
+    "apps/web/e2e/agent-inbox.spec.ts",
+    "apps/web/e2e/support/api-mocks.ts",
+    "docs/agent-console.md",
+    "docs/STATUS.md"
   ],
   "sensitivePrefixes": [
     ".github",
-    ".github/scripts/dogfood-evidence.test.mjs",
-    "apps/api/src/delivery-dogfood.test.ts",
-    "apps/api/src/delivery-dogfood-trace.test.ts"
+    "apps/api/src/agent-interaction.test.ts",
+    "apps/web/e2e/agent-inbox.spec.ts"
   ],
   "trace": {
     "revision": 1,
-    "objective": "Use real DI task requirements, exact candidate and CI outcomes to build a traceability report; independent review remains a separately authorized local act.",
+    "objective": "Show explicitly registered agent questions, permit supervised ordinary replies or permission denial only in a proven local fixture, and preserve stale/unknown without controlling real engines.",
     "requirements": [
-      {
-        "id": "REQ-PLAN",
-        "statement": "A task declares measurable criteria and file scope before development.",
-        "criteria": [
-          {"id":"AC-PLAN","expected":"A deterministic specification and non-authorizing plan bind the exact base and named criteria; missing or duplicate mappings are rejected.","checks":["scope","test"],"paths":[".github/di-change-scope.json","apps/api/src/delivery/dogfood.ts","apps/api/src/delivery-dogfood.test.ts","AGENTS.md"]}
-        ]
-      },
-      {
-        "id": "REQ-EVIDENCE",
-        "statement": "Real CI observations are correlated to the exact candidate and gate inventory without inventing independent evidence.",
-        "criteria": [
-          {"id":"AC-EVIDENCE","expected":"All runner outcomes bind the same task, spec, plan, candidate, manifest and runtime; foreign, conflicting or missing evidence cannot count as passed.","checks":["test","lint","build","scope","secrets"],"paths":[".github/workflows/ci.yml",".github/scripts/dogfood-evidence.mjs",".github/scripts/dogfood-evidence.test.mjs","apps/api/src/delivery/dogfood-trace.ts","apps/api/src/delivery-dogfood-trace.test.ts"]}
-        ]
-      },
-      {
-        "id": "REQ-REVIEW",
-        "statement": "An explicit local reviewer may corroborate the observed CI step through B1 only against a protected approved task, not its own work.",
-        "criteria": [
-          {"id":"AC-REVIEW","expected":"Review requires bound private ledger, trusted distinct actor, exact confirmation and matching evidence; no serialized CI approval or automatic state mutation.","checks":["test","lint","secrets"],"paths":["apps/api/src/delivery/dogfood-review.ts","apps/api/src/delivery-cli.ts","apps/api/src/delivery-dogfood-trace.test.ts"]}
-        ]
-      },
-      {
-        "id":"REQ-REPORT",
-        "statement":"Produce a report for this real issue, preserve incomplete coverage and distinguish rework and cost from unknown values.",
-        "criteria":[
-          {"id":"AC-REPORT","expected":"Report links each changed path to declared criteria and shows observed gates and runtimes; previous failed revisions count only when supplied; cost and acceptance are not inferred.","checks":["scope","test","build","postgres","smoke","browser"],"paths":["apps/api/src/delivery/dogfood-trace.ts","apps/api/src/delivery-cli.ts","docs/dogfood.md","docs/STATUS.md","apps/api/src/delivery-dogfood-trace.test.ts"]}
-        ]
-      }
+      {"id":"REQ-INBOX","statement":"Pending questions bind exact registered session/task/run/attempt and revision, with expiration and minimal context.","criteria":[{"id":"AC-INBOX","expected":"Reject malformed and foreign question metadata, show current or stale state and source, and keep external unproven adapters read-only.","checks":["scope","test","build","browser"],"paths":[".github/di-change-scope.json","apps/api/src/delivery/agent-registry.ts","apps/api/src/delivery/agent-interaction.ts","apps/api/src/agent-interaction.test.ts","apps/web/src/agent-question-inbox.component.ts","apps/web/src/agent-console.component.ts"]}]},
+      {"id":"REQ-RESPONSE","statement":"The operator explicitly responds with exact binding, revision and idempotency key; requests and ACK are separate from agent state.","criteria":[{"id":"AC-RESPONSE","expected":"Two clients cannot double reply; stale, expired, changed, disconnected or unsupported questions are rejected; receipt records ACK or unknown without automatic retry.","checks":["test","lint","browser","smoke"],"paths":["apps/api/src/delivery/agent-interaction.ts","apps/api/src/agent-interaction.test.ts","apps/web/src/agent-question-inbox.component.ts","apps/web/e2e/agent-inbox.spec.ts","apps/web/e2e/support/api-mocks.ts"]}]},
+      {"id":"REQ-SECURITY","statement":"Interaction is opt-in fixture only with single-user authentication and local same-origin POST; permission requests never approve access, spending or publication.","criteria":[{"id":"AC-SECURITY","expected":"Default and unsupported sessions remain read-only, strict bounded body and same-origin action header; fixture ordinary response or explicit deny only, no prompt execution or permission approvals.","checks":["test","secrets","browser","postgres"],"paths":["apps/api/src/app.ts","apps/api/src/security.ts","apps/api/src/delivery/agent-interaction.ts","apps/api/src/agent-interaction.test.ts","apps/web/e2e/agent-inbox.spec.ts","docs/agent-console.md","docs/STATUS.md"]}]}
     ]
   }
 }

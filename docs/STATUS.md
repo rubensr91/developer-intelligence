@@ -275,6 +275,9 @@ Estimaciones orientativas de ADR-0008: A 16–28 h, B 16–30 h, C 12–24 h, D 
 ## #128 — Requisitos, CI y revisión real
 - Declaración previa de requisitos/criterios por issue, mapa de cambios, planes y digests deterministas, reportes CI por runtime y agregación offline; revisión B1 local explícita para pasos CI sobre un plan protegido, sin autoaprobación ni independencia simulada. [Guía](dogfood.md).
 
+## #112 — Bandeja de preguntas
+- Observación de preguntas vinculadas a sesión/tarea/intento, respuesta ordinaria o denegación explícitas en fixture autenticada, ACK/idempotencia/caducidad y fallback read-only. Sin aprobación de permisos ni conexión real de motor. [Guía](agent-console.md).
+
 ## Pendiente
 - Piloto opcional de un tablero de producción por instalación (requiere una autorización distinta del piloto demo #20); #7 piloto real opcional tras configurar proveedor y presupuesto; #9 piloto local opcional con vault elegido; #10 piloto local opcional del scheduler; #11 revisión de despliegue privado y piloto de autenticación opcional; #12 piloto local opcional de onboarding; #13 piloto de importación con métricas propias; #14 piloto de configuración y uso del MCP desde un IDE de confianza.
 - La fase de diseño #24–31 está cerrada. Se han creado las 18 issues #69–86 para implementación de A1/A2/B1/B2 y fases condicionales C/D. A/B offline implementadas (#69–82); #83–86 preparación sin ejecución, siguen abiertas hasta controles y autorización. No hay piloto multiagente ejecutado. Ver backlog anterior. No desplegar públicamente sin controles de acceso.

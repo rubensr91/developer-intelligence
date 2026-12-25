@@ -51,7 +51,7 @@ function allowedOrigin(origin: string, host: string, config: SecurityConfig): bo
   } catch { return false; }
 }
 
-function sameOriginRequest(req: IncomingMessage, config: SecurityConfig): boolean {
+function sameOriginRequest(req: IncomingMessage, config: SecurityConfig, fixtureActions: boolean): boolean {
   if (!loopback(req.socket.remoteAddress) || headerCount(req, 'host') !== 1 || typeof req.headers.host !== 'string') return false;
   const host = req.headers.host.toLowerCase();
   const configuredAuthority = config.mode === 'single-user' && config.origin ? new URL(config.origin).host : null;
@@ -68,7 +68,15 @@ function sameOriginRequest(req: IncomingMessage, config: SecurityConfig): boolea
     try { if (!allowedOrigin(new URL(referer).origin, host, config)) return false; }
     catch { return false; }
   }
-  return req.method === 'GET' || req.method === 'HEAD';
+  if(req.method==='GET'||req.method==='HEAD')return true;
+  // Only the explicit, local authenticated fixture action route is writable.
+  // No cross-origin, URL parameters, proxy headers, chunking or simple-form CSRF.
+  const length=req.headers['content-length'];
+  return fixtureActions&&config.mode==='single-user'&&config.origin===null&&req.method==='POST'&&req.url==='/api/agents/questions/respond'&&
+    localAuthority(host)&&typeof origin==='string'&&allowedOrigin(origin,host,config)&&site==='same-origin'&&
+    !FORWARDED.some(name=>req.headers[name]!==undefined)&&req.headers['x-di-operator-action']==='1'&&headerCount(req,'x-di-operator-action')===1&&
+    req.headers['content-type']==='application/json'&&headerCount(req,'content-type')===1&&
+    typeof length==='string'&&/^[1-9]\d{0,3}$/.test(length)&&Number(length)<=4096&&headerCount(req,'content-length')===1&&req.headers['transfer-encoding']===undefined;
 }
 
 function suppliedCredential(req: IncomingMessage): Buffer | null {
@@ -89,7 +97,7 @@ function securityHeaders(response: ServerResponse) {
 }
 
 /**
- * Global, read-only gate. Every controller including health is covered; neither query
+ * Global read-only gate, except explicitly enabled authenticated fixture actions. Every controller including health is covered; neither query
  * parameters nor forwarding headers authenticate an identity. One owner per process;
  * no tenant selector, no multi-user or anonymous remote mode.
  */
@@ -97,14 +105,14 @@ export class ApiSecurityGuard implements CanActivate {
   private failedSince = 0;
   private failed = 0;
 
-  constructor(private readonly config: SecurityConfig, private readonly clock: () => number = Date.now) {}
+  constructor(private readonly config: SecurityConfig, private readonly clock: () => number = Date.now, private readonly fixtureActions=false) {}
 
   canActivate(context: ExecutionContext): boolean {
     const http = context.switchToHttp();
     const req = http.getRequest<IncomingMessage>();
     const res = http.getResponse<ServerResponse>();
     securityHeaders(res);
-    if (!sameOriginRequest(req, this.config)) throw new ForbiddenException('Request not allowed');
+    if (!sameOriginRequest(req, this.config, this.fixtureActions)) throw new ForbiddenException('Request not allowed');
     if (this.config.mode === 'local') return true;
     const candidate = suppliedCredential(req);
     const matches = timingSafeEqual(digest(candidate ?? Buffer.alloc(0)), this.config.digest);

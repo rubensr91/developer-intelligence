@@ -1,4 +1,5 @@
 import type { Page, Route } from '@playwright/test';
+import type { QuestionAction, QuestionFeed, QuestionReceipt } from '../../src/agent-question-inbox.component';
 import type { AgentFeed } from '../../src/agent-console.component';
 import { defaultPublicConfig, type PublicConfig } from '../../src/deployment-preferences';
 
@@ -61,6 +62,8 @@ export type ApiMock = {
   radarRequests: URL[];
   skillsRequests: URL[];
   agentsRequests: URL[];
+  questionRequests: URL[];
+  questionActions: QuestionAction[];
   unexpectedApiRequests: URL[];
   externalRequests: string[];
 };
@@ -103,7 +106,7 @@ async function fulfillJson(route: Route, status: number, body: unknown): Promise
 
 export async function installApiMocks(
   page: Page,
-  options: { configuration?: ApiResponseMock<PublicConfig>; health?: ApiResponseMock<{ status: string }>; jobs?: JobsMock; radarItems?: RadarItemFixture[]; radar?: ApiResponseMock<RadarResponseFixture>; skills?: ApiResponseMock<SkillsResponseFixture>; agents?: ApiResponseMock<AgentFeed> } = {},
+  options: { configuration?: ApiResponseMock<PublicConfig>; health?: ApiResponseMock<{ status: string }>; jobs?: JobsMock; radarItems?: RadarItemFixture[]; radar?: ApiResponseMock<RadarResponseFixture>; skills?: ApiResponseMock<SkillsResponseFixture>; agents?: ApiResponseMock<AgentFeed>; questions?: ApiResponseMock<QuestionFeed>; respond?: (request:QuestionAction)=>ApiMockResult<QuestionReceipt> } = {},
 ): Promise<ApiMock> {
   const state: ApiMock = {
     jobsRequests: [],
@@ -112,6 +115,8 @@ export async function installApiMocks(
     radarRequests: [],
     skillsRequests: [],
     agentsRequests: [],
+    questionRequests: [],
+    questionActions: [],
     unexpectedApiRequests: [],
     externalRequests: [],
   };
@@ -167,6 +172,17 @@ export async function installApiMocks(
       return;
     }
 
+    if (url.pathname === '/api/agents/questions') {
+      state.questionRequests.push(url);
+      await respond(route, options.questions ?? {schemaVersion:1,checkedAt:CHECKED_AT,mode:'not-configured',questions:[],executionAuthorized:false}, url, state.questionRequests.length);
+      return;
+    }
+    if (url.pathname === '/api/agents/questions/respond') {
+      const action=request.postDataJSON() as QuestionAction;
+      state.questionActions.push(action);
+      await respond(route, options.respond?.(action) ?? {httpStatus:403},url,state.questionActions.length);
+      return;
+    }
     if (url.pathname === '/api/agents') {
       state.agentsRequests.push(url);
       await respond(route, options.agents ?? {schemaVersion:1,checkedAt:CHECKED_AT,status:'not-configured',sources:[],sessions:[],readOnly:true}, url, state.agentsRequests.length);

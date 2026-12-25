@@ -2,6 +2,7 @@ import { type Stats, closeSync, constants, fstatSync, lstatSync, openSync, readS
 import { isAbsolute, join, resolve } from 'node:path';
 import { z } from 'zod';
 import { canonicalDeliveryJson, decodeDeliveryJson } from './snapshots';
+import { AgentQuestionSchema } from './agent-interaction';
 import { metricsView } from './metrics';
 
 const id = (prefix: string) => z.string().regex(new RegExp('^'+prefix+'-[A-Z0-9][A-Z0-9_-]{0,62}$'));
@@ -23,11 +24,12 @@ const stream = z.strictObject({id:label, tokens:metric, estimatedCostUsd:money, 
 const event = z.strictObject({revision:sequence,at:utc,state,kind:z.enum(['registered','heartbeat','state-changed','milestone','evidence']),referenceId:id('REF').nullable()});
 const session = z.strictObject({sessionId:id('SESSION'),agentId:id('AGENT'),binding:binding.nullable(),model:model.nullable(),
   startedAt:utc,heartbeatAt:utc,lastActivityAt:utc,state,revision:sequence,declaredCapabilities:z.array(capability).max(5),probedCapabilities:z.array(z.literal('observe')).max(1),
-  usage:z.array(stream).max(16).nullable(),events:z.array(event).min(1).max(32)}).superRefine((s,ctx)=>{
+  usage:z.array(stream).max(16).nullable(),questions:z.array(AgentQuestionSchema).max(8).optional(),events:z.array(event).min(1).max(32)}).superRefine((s,ctx)=>{
   const bad=()=>ctx.addIssue({code:'custom',message:'Invalid session observation'});
   if(s.startedAt>s.lastActivityAt||s.lastActivityAt>s.heartbeatAt||new Set(s.declaredCapabilities).size!==s.declaredCapabilities.length||
     s.probedCapabilities.some(c=>!s.declaredCapabilities.includes(c))||s.usage&&new Set(s.usage.map(u=>u.id)).size!==s.usage.length)bad();
   if(s.events.some((e,i)=>e.at<s.startedAt||e.at>s.heartbeatAt||i>0&&(e.revision!==s.events[i-1].revision+1||e.at<s.events[i-1].at)))bad();
+  if(s.questions&&(!s.binding||!s.declaredCapabilities.includes('questions')||new Set(s.questions.map(q=>q.id)).size!==s.questions.length||s.questions.some(q=>q.createdAt>s.heartbeatAt)))bad();
   const last=s.events.at(-1)!;
   if(last.revision!==s.revision||last.state!==s.state)bad();
 });
@@ -69,6 +71,7 @@ function checkSessionChange(old:Session,next:Session){
   if(old.agentId!==next.agentId||old.startedAt!==next.startedAt||!same(old.binding,next.binding)||next.revision<old.revision||next.heartbeatAt<old.heartbeatAt||next.lastActivityAt<old.lastActivityAt)return invalid();
   if(next.revision===old.revision){if(!same(old,next))invalid();return;}
   if(['stopped','failed'].includes(old.state)&&next.state!==old.state)return invalid();
+  for(const q of old.questions??[]){const n=next.questions?.find(x=>x.id===q.id);if(n&&(n.revision<q.revision||n.revision===q.revision&&!same(n,q)))return invalid();}
   // Any overlapping history must be immutable. A newer full snapshot can cover a retention gap.
   for(const previous of old.events){const current=next.events.find(e=>e.revision===previous.revision);if(current&&!same(previous,current))invalid();}
 }
