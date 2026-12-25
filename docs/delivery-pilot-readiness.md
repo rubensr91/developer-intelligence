@@ -141,3 +141,29 @@ subir logs ni datos privados a Git.
 
 Prueba sintética del diagnóstico (no ejecuta OpenCode):
 `node --test .github/scripts/local-agent-check.test.mjs`.
+
+## C.1 — evidencia local de handshake y prueba reproducible (#83)
+
+**Observación manual comunicada por el operador (25/12/2026):** después del inventario y una prueba benigna de Bubblewrap, se obtuvo una versión OpenCode 2.6.6 de un ELF x86-64 cuyo SHA-256 se comparó localmente. El proceso aislado respondió a `initialize` ACP v1 con nombre OpenCode y versión 2.6.6, las capacidades declaradas `_meta`, `loadSession`, `mcpCapabilities`, `promptCapabilities` y `sessionCapabilities`, y un método de autenticación anunciado (no ejecutado). Cerró stdin con código 0. No se creó sesión, ni se envió prompt, ni se inició sesión con un proveedor. La salida fue compartida por el operador, no observada directamente por DI ni por CI. No se publica su configuración, ruta local ni hash específico.
+
+La prueba previa del host confirmó que un sentinela ficticio fuera de la carpeta de trabajo no era visible, que la carpeta desechable era escribible, que el montaje /usr tenía opción ro y que el namespace de red era distinto. No certifica el aislamiento completo, recursos ni terminación de descendientes (#84).
+
+Nuevo comando local **opt-in** independiente del fixture offline, en Linux x64; no arranca ningún motor sin las opciones explícitas. Vista previa:
+
+```bash
+node .github/scripts/local-acp-probe.mjs --help
+```
+
+Solo después de elegir y verificar el ejecutable, hash y versión, y autorizar esta ejecución local sin inferencia:
+
+```bash
+node .github/scripts/local-acp-probe.mjs --execute \
+  --binary "$(readlink -f "$(command -v opencode)")" \
+  --sha256 <SHA256_VERIFICADO> --version <VERSION_VERIFICADA>
+```
+
+El comando hace una copia temporal privada acotada del ELF seleccionado, compara su SHA-256 antes de lanzar, y monta únicamente esa copia de solo lectura y un workspace vacío, además de librerías del sistema de solo lectura. Bubblewrap usa nuevos namespaces (incluido red), entorno limpio y HOME/XDG temporales, sin abrir el repo real ni credenciales. Se limita el proceso exterior con timeout, wire UTF-8/JSONL ≤64 KiB, profundidad acotada, una única petición correlacionada por vez. Se rechazan respuestas RPC desconocidas, duplicadas, versión/identidad distintas, error o timeout. La identidad anunciada no es autenticación independiente; la huella valida solo el binario elegido. La publicidad de métodos de auth no ejecuta ninguno.
+
+**Opcional, con aprobación explícita para una sesión descartable:** añadir `--session-lifecycle`. Después del handshake, se exige que el agente declare `sessionCapabilities.close`, se solicita una sola sesión vacía en `/work/project` sin MCP y se solicita su cierre por el ID correlacionado. No hay `session/prompt`, herramientas, terminal, login, fallback ni inferencia. Si requiere autorización, una respuesta no reconocida o falla sin red, detener y reportar no-go. El proceso cierra stdin; el timeout y limpieza actúan solo sobre el grupo expresamente lanzado para la prueba. No se confunde salida del root con verificación de descendientes.
+
+El JSON de resultado omite stdout/stderr brutos, auth, configuraciones, sesiones y rutas. Separa lanzamiento intentado, handshake observado, capacidades declaradas, creación/cierre de sesión, código de salida observado y no-go para ejecución/inferencia. Las capacidades declaradas no prueban enforcement. La ejecución real del nuevo CLI se verifica manualmente en el PC del operador; CI solo prueba argumentos, wire sintético y rechazo previo al lanzamiento. No activar cron, no heredar config, no autorizar D, #114 ni gasto por esta prueba. Si no se puede implementar el aislamiento, cuotas y cancelación completos, continúa el flujo manual.
