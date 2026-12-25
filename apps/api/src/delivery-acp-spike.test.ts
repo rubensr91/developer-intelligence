@@ -1,0 +1,46 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { catalogFixture } from './delivery/catalog-fixtures';
+import { capabilityLevel } from './delivery/catalog';
+import { mockAcpFixture,assessMockHandshake } from './delivery/acp-spike';
+import { assessMockIsolation,mockCancellation,isolationCaseIds,pilotPreparation } from './delivery/isolation-spike';
+const bytes=(value:unknown)=>Buffer.from(JSON.stringify(value),'utf8');
+test('offline ACP v1 fixture negotiates closed subset but self-claims cannot authorize execution',()=>{
+  const f=catalogFixture('frontend'),mock=mockAcpFixture(f.bundle,'RUN-FIXTURE',1,'2026-01-01T10:00:00.000Z');
+  assert.equal(mock.result.fixtureGo,true);assert.equal(mock.result.go,false);assert.equal(mock.result.modelCalls,0);
+  assert.equal(mock.result.trustedProcessIdentity,false);assert.equal(mock.realEngineApproved,false);
+  assert.equal(mock.receipt.receipt.status,'unknown');assert.equal(mock.receipt.receipt.candidate,null);
+  assert.equal(mock.terminationVerified,false);assert.equal(mock.fallback,null);
+  assert.notEqual(capabilityLevel(mock.engine,'execution'),'enforced');
+  const response=structuredClone(mock.trace[1]) as {jsonrpc:string;id:number;result:{protocolVersion:number;agentInfo:{name:string;version:string};authMethods:unknown[]}};
+  const session=bytes(mock.trace[3]);
+  const check=(r:unknown,s:Uint8Array|undefined=session)=>assessMockHandshake(mock.selection,bytes(r),s);
+  assert.equal(check({...response,id:9}).fixtureGo,false);
+  assert.equal(check({...response,result:{...response.result,protocolVersion:2}}).reason,'unsupported-version-no-fallback');
+  assert.equal(check({...response,result:{...response.result,agentInfo:{name:'another',version:'1.0.0'}}}).reason,'declared-identity-mismatch');
+  assert.equal(check({...response,result:{...response.result,authMethods:[{id:'fixture-auth'}]}}).reason,'authentication-not-authorized');
+  assert.equal(check(response,bytes({jsonrpc:'2.0',id:55,result:{sessionId:'fixture'}})).fixtureGo,false);
+  assert.equal(assessMockHandshake(mock.selection,Buffer.from('{"jsonrpc":"2.0","id":1,"id":2}'),session).reason,'invalid-json');
+  assert.ok(mock.trace.every(x=>!('method' in x)||x.method!=='session/prompt'));
+});
+test('isolation inventory and mock cancellation fail closed; even all mock passes are no-go',()=>{
+  const complete=assessMockIsolation(isolationCaseIds.map(id=>({id,outcome:'pass'})));
+  assert.equal(complete.fixturePass,true);assert.equal(complete.actualProbeStatus,'not-run');assert.equal(complete.go,false);
+  assert.equal(complete.osIsolationVerified,false);
+  assert.equal(assessMockIsolation([{id:'host-denied',outcome:'fail'}]).fixturePass,false);
+  assert.equal(assessMockIsolation([]).results.length,isolationCaseIds.length);
+  assert.throws(()=>assessMockIsolation([{id:'host-denied',outcome:'pass'},{id:'host-denied',outcome:'pass'}]));
+  const maximum={requests:1,tokens:10,costMicroUsd:20,wallMs:100};
+  const ack={requested:true,acknowledged:true,mockRootStopped:true,mockAllDescendantsStopped:false,mockCleanupVerified:false,mockSettlementKnown:false};
+  const unknown=mockCancellation(ack,maximum);
+  assert.equal(unknown.fixtureState,'unknown');assert.deepEqual(unknown.fixtureRetained,maximum);assert.equal(unknown.actualReleaseAuthorized,false);
+  const stopped=mockCancellation({...ack,mockAllDescendantsStopped:true,mockCleanupVerified:true,mockSettlementKnown:true},maximum);
+  assert.equal(stopped.fixtureState,'simulated-stop');assert.equal(stopped.actualTerminationVerified,false);assert.equal(stopped.actualReleaseAuthorized,false);
+  assert.equal(stopped.actualLedgerMutation,false);
+});
+test('pilot preparation is no-go, ceilings and tariffs absent, four serial rounds only',()=>{
+  const p=pilotPreparation();assert.equal(p.decision,'no-go');assert.equal(p.pilot,'not-run');
+  assert.equal(p.rounds.length,4);assert.equal(p.maxAttemptsPerRound,2);assert.equal(p.serial,true);
+  assert.equal(p.model,null);assert.equal(p.tariff,null);assert.ok(Object.values(p.budget).every(x=>x===null));
+  assert.equal(p.autoDispatch,false);assert.equal(p.autoApprove,false);assert.equal(p.autoPublish,false);
+});

@@ -173,3 +173,10 @@ todos los controles C/D y presupuesto específico. Registrar también
 fallos, cancelaciones y desconocidos. Las fixtures B1 ejecutan QA real
 sobre código ficticio, no constituyen comparación de modelos. Estado:
 A/B offline disponible; piloto real no ejecutado.
+
+## Estado C/D
+`pnpm --silent delivery pilot-preparation` muestra el checklist
+condicional no-go: modelos, tarifas y presupuesto sin seleccionar,
+cuatro rondas ficticias previstas, controles pendientes. No abre
+un cliente, no reserva recursos, no ejecuta ni autoriza un piloto.
+[Protocolo y límites C/D](delivery-pilot-readiness.md).

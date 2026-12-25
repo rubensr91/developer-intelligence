@@ -147,4 +147,9 @@ test('offline synthetic benchmark CLI has a predeclared 2 x 2 design, no authori
   assert.deepEqual(view.summary.arms.map((a:{costPerFixtureAccepted:unknown})=>a.costPerFixtureAccepted),
     [{numeratorMicroUsd:5,denominator:1},{numeratorMicroUsd:5,denominator:1}]);
   fails(['benchmark-fixture','--execute']);
+  const pilot=ok(['pilot-preparation']);
+  assert.equal(pilot.decision,'no-go');
+  assert.equal(pilot.realCalls,0);
+  assert.ok(Object.values(pilot.budget).every(x=>x===null));
+  fails(['pilot-preparation','--execute']);
 });
