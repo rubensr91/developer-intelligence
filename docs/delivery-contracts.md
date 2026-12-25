@@ -471,3 +471,41 @@ Pruebas con adaptador #13 y datos sintéticos, native y Go separados,
 con fuente detallada ficticia y binding explícito; sin consultas,
 credenciales, persistencia real, motor o gasto. Desde apps/api:
 `node --import tsx --test src/delivery-metrics.test.ts`.
+
+## B2.2: progreso verificable y corrección manual
+
+`progress.ts` compara observaciones independientes de candidatos Git
+exactos. `observeProgress` vuelve a calcular matriz (y audit en su
+etapa) desde corroboraciones locales; conserva identidades de casos,
+fallos y cobertura completa del lane. Una QA fallida no dice que la
+auditoría posterior se haya ejecutado. Los resultados sin artefacto,
+casos sin ejecutar, contradicciones, cambios sin trazar y hallazgos
+bloqueantes no permiten afirmar progreso. No se serializa autoridad.
+
+`assessCorrection` recibe el ledger del root de autoridad, no un
+reporte del implementador; exige correspondencia de todos los intentos,
+plan y digests de evaluaciones, reservas liquidadas, techo conocido y
+margen acumulado y temporal. Primera corrección solo desde fallo
+independiente cubierto. Después, progreso = subconjunto estricto de
+fallos previos del mismo lane e inventario; añadir fallos, repetir un
+árbol anterior (aunque cambie commit o alterne A/B/A), perder cobertura,
+cambiar lane, agotar margen o cancelar bloquea la propuesta. No se
+infieren mejoras por recuentos, tiempo o coste.
+
+El resultado es una propuesta para revisión humana o blocked, nunca
+despacho. Para escribir `propose-correction` en el store protegido,
+el operador debe proporcionar una propuesta no serializable recalculada
+para el instante del evento. El guard bajo el lock verifica plan, intento,
+candidato, assessment, versión/generación y cadena actual, y progressRef
+contiene el SHA-256 completo en base32. El evento sigue requiriendo
+rol operador, aprobación vigente y liquidación. Una reserva posterior
+es otra decisión explícita bajo límites del plan y vuelve a comprobarse
+en el ledger; cada nuevo candidato vuelve a validar. No hay CLI de
+autocorrección, supervisor real ni ejecución de modelo. Si se perdió
+el historial corroborado, escalar a revisión, no importarlo como autoridad.
+
+Pruebas con repos Git descartables, casos negativos de fuente sintética,
+máquina de estados y ledger reales sin inferencia; mejora, estancamiento,
+regresión, alternancia, cobertura, margen, incertidumbre, cancelación,
+y hallazgos audit bloqueantes. Desde apps/api:
+`node --import tsx --test src/delivery-progress.test.ts src/delivery-audit.test.ts`.
