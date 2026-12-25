@@ -1,4 +1,4 @@
-# Estado del MVP — 2026-12-24
+# Estado del MVP y siguiente fase — 2026-12-25
 
 Fuente de tareas: GitHub Issues. PR #1 fusionado en `develop` (e50f66a) y issue #2 cerrada. La issue #3 (persistencia y migraciones) está fusionada en PR #17 (commit 0f89f00). #4/#15 están cerradas con el PR #18 fusionado en `develop` (commit cdfe494) y CI 51584274876 en verde. La issue #5 (Job Intelligence) está fusionada en PR #21 (commit e2f7a00) y cerrada; CI del PR 51587408690 y CI postmerge de `develop` 51587592359 en verde.
 
@@ -152,9 +152,38 @@ Todas las issues de esta fase están cerradas (#16 MIT, #20 piloto de demo inclu
 ## #31 Piloto de entrega supervisada — decisión de diseño
 - [ADR-0008](adr/0008-supervised-delivery-pilot.md): puertas A/B manuales offline, C spike sin inferencia y D opcional autorizado, dos tareas ficticias frontend y backend con criterios y oracles, corrección de fallos benignos, límites y cancelación verificable, revisión humana y PR privada de prueba solo con autorización y sin merge. Comparación de dos pares single/multi, presupuesto real desconocido y requiere aprobación; no piloto ejecutado. Hoja de ruta A1/A2 y B1/B2, estimación provisional total A+B 32–58 h y con C/D 56–106 h (ADR-0001, reestimar entregables sin sumar RFC solapados). #29–31 cerradas mediante [PR #67](https://github.com/rubensr91/developer-intelligence/pull/67), fusionada en `develop` (8de3def); [CI del PR 51701126422](https://github.com/rubensr91/developer-intelligence/actions/runs/51701126422) y [posfusión 51701393586](https://github.com/rubensr91/developer-intelligence/actions/runs/51701393586) verdes en las tres versiones Node 22/24/26. Los ocho RFC #24–31 están cerrados como decisiones de diseño; no implementación ni ejecución.
 
+## Backlog de implementación multiagente — 2026-12-25
+
+18 issues abiertas al crear este backlog. Los RFC #24–31 son decisiones cerradas, no implementaciones. Prioridades P0 (núcleo), P1 (entrega/validación), P2 (posterior condicionado); las dependencias prevalecen sobre la prioridad. No se asigna ejecución ni gasto por abrir una issue.
+
+| Bloque | Issue | Entregable | Prioridad | Depende de |
+| --- | --- | --- | --- | --- |
+| A1.1 | [#69](https://github.com/rubensr91/developer-intelligence/issues/69) | Contratos de dominio v1 y validación estricta | P0 | — |
+| A1.2 | [#70](https://github.com/rubensr91/developer-intelligence/issues/70) | Snapshots inmutables, digest y aprobación de planes | P0 | #69 |
+| A1.3 | [#71](https://github.com/rubensr91/developer-intelligence/issues/71) | Catálogo de perfiles, roles y políticas de alcance | P0 | #69 |
+| A1.4 | [#72](https://github.com/rubensr91/developer-intelligence/issues/72) | Almacén privado e intercambio seguro de planes y evidencias | P0 | #69, #70, #71 |
+| A2.1 | [#73](https://github.com/rubensr91/developer-intelligence/issues/73) | Máquina de estados y correlación de intentos manuales | P0 | #70, #71 |
+| A2.2 | [#74](https://github.com/rubensr91/developer-intelligence/issues/74) | Ledger acumulado, reservas e invariantes de concurrencia | P0 | #72, #73 |
+| A2.3 | [#75](https://github.com/rubensr91/developer-intelligence/issues/75) | CLI manual de planificación, despacho y recibos | P0 | #73, #74 |
+| B1.1 | [#76](https://github.com/rubensr91/developer-intelligence/issues/76) | Matriz de trazabilidad y verificación independiente de gates | P0 | #75 |
+| B1.2 | [#77](https://github.com/rubensr91/developer-intelligence/issues/77) | Fixture frontend con QA funcional, visual y accesibilidad | P1 | #76 |
+| B1.3 | [#78](https://github.com/rubensr91/developer-intelligence/issues/78) | Fixture backend con QA de contrato y casos negativos | P1 | #76 |
+| B1.4 | [#79](https://github.com/rubensr91/developer-intelligence/issues/79) | Auditoría independiente, hallazgos y triage | P0 | #76, #77, #78 |
+| B2.1 | [#80](https://github.com/rubensr91/developer-intelligence/issues/80) | Importación y atribución de métricas multiagente | P1 | #75 |
+| B2.2 | [#81](https://github.com/rubensr91/developer-intelligence/issues/81) | Progreso objetivo, autocorrección propuesta y escalado | P0 | #79, #74 |
+| B2.3 | [#82](https://github.com/rubensr91/developer-intelligence/issues/82) | Resumen de revisión, evaluación y comparación offline | P1 | #80, #81, #79 |
+| C.1 | [#83](https://github.com/rubensr91/developer-intelligence/issues/83) | Spike ACP/adaptador: capacidades e identidad sin inferencia | P2 | #82 |
+| C.2 | [#84](https://github.com/rubensr91/developer-intelligence/issues/84) | Spike de aislamiento, cuotas y cancelación verificable | P2 | #83 |
+| D.1 | [#85](https://github.com/rubensr91/developer-intelligence/issues/85) | Preparación y aprobación explícita del piloto supervisado | P2 | #84, #82 |
+| D.2 | [#86](https://github.com/rubensr91/developer-intelligence/issues/86) | Piloto supervisado single/multi y evaluación de resultados | P2 | #85 |
+
+**Orden:** iniciar #69; #70 y #71 tras #69, luego #72/#73 y #74/#75 (fase A manual). B: #76 después de #75, #77/#78 tras #76, #79 tras ambos; #80 puede avanzar después de #75. #81 y #82 cierran el flujo de revisión offline. C (#83–84) y D (#85–86) solo con autorización específica y puertas anteriores verificadas. A/B utilizables sin inferencia, red de modelos ni motor obligatorio. C sin inferencia; D sin proveedor, modelo, tarifas ni presupuesto aprobados hasta #85. No ejecutar automáticamente ni hacer merge desde el producto.
+
+Estimaciones orientativas de ADR-0008: A 16–28 h, B 16–30 h, C 12–24 h, D 12–24 h. Reestimar por entregable tras revisar alcance; no sumar estimaciones solapadas de los ADR ni interpretar horas como consumo de IA. Cada issue incluye criterios verificables, pruebas, límites y referencias. [Ver issues abiertas](https://github.com/rubensr91/developer-intelligence/issues?q=is%3Aissue+is%3Aopen).
+
 ## Pendiente
 - Piloto opcional de un tablero de producción por instalación (requiere una autorización distinta del piloto demo #20); #7 piloto real opcional tras configurar proveedor y presupuesto; #9 piloto local opcional con vault elegido; #10 piloto local opcional del scheduler; #11 revisión de despliegue privado y piloto de autenticación opcional; #12 piloto local opcional de onboarding; #13 piloto de importación con métricas propias; #14 piloto de configuración y uso del MCP desde un IDE de confianza.
-- Todos los RFC #24–31 están cerrados: arquitectura, requisitos/trazabilidad, QA, autocorrección, UX/UI, auditoría, observabilidad y piloto supervisado documentados en ADR-0001 a ADR-0008. Próxima fase propuesta: planificar y aprobar las tareas de implementación A1/A2 (contratos, snapshots, aprobación, reductor y ledger manual, intercambio), luego B1/B2 (QA independiente y matriz/métricas). No se han abierto issues de implementación ni ejecutado pilotos multiagente. Spike C y piloto D requieren autorización y pruebas de capacidad/seguridad/presupuesto. No desplegar públicamente sin controles de acceso.
+- La fase de diseño #24–31 está cerrada. Se han creado las 18 issues #69–86 para implementación de A1/A2/B1/B2 y fases condicionales C/D. Todavía no hay implementación ni piloto multiagente ejecutado. Ver backlog anterior. No desplegar públicamente sin controles de acceso.
 
 ## Decisiones
 MVP autohospedable, sin credenciales en Git, catálogo de fuentes cerrado y configurable solo desde el servidor; no se presenta ausencia de datos como éxito si fallan todas las fuentes. Instalación reproducible fijada con lockfile. El escáner de árbol se complementa con Gitleaks fijado (rangos de commits, #19); ambos son heurísticos y no garantizan ausencia de secretos. PostgreSQL es opcional y la API debe seguir arrancando sin él; las credenciales de base de datos viven solo en el entorno del servidor. Las fuentes RSS usan parser mantenido (`sax`), sin DTD/entidades externas ni redirecciones; solo metadatos publicados sin licencia inferida. Los filtros se validan y no se cachean por consulta arbitraria. Las ofertas Lever quedan deshabilitadas por defecto y solo se habilitan sitios aprobados por el operador, con GET, datos mínimos publicados, pruebas sintéticas en CI y piloto manual de demo #20, sin inferencias y sin presentar histórico como fresco. El pool PostgreSQL de la API tiene un único owner en `AppModule` y los pools externos no se cierran desde el módulo. Actualizar este documento con cada PR, incluyendo pruebas y limitaciones.
