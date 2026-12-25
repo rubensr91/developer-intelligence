@@ -35,3 +35,7 @@ No se envía CV, perfil, preferencias, ni query del usuario a los proveedores. L
 ## Verificación y piloto pendiente
 
 Pruebas offline con GET inyectado, RSS y JSON inventados: selección inválida, respuesta malformada, DTD, enlace incorrecto, tamaño, duplicación, cuota, fallos parciales y enfriamiento, filtro de elegibilidad y país. E2E mockea todas las rutas. CI no debe contactar portales. La futura validación real en una instancia privada requiere aprobación explícita de fuentes, condiciones, cadencia y cualquier credencial/coste; informar únicamente recuentos/cobertura agregados. Si un feed no responde o su contrato no coincide, deshabilitarlo hasta corregir con evidencia oficial.
+
+### Cobertura de requisitos (#139)
+
+Los adaptadores actualmente publicados de Tecnoempleo RSS y Remotive son de descubrimiento: no extraen el campo `requirements`. Aunque produzcan numerosas ofertas, no pueden fundamentar un plan de habilidades por sí solos. El piloto #133 debe medir por separado ofertas únicas, elegibilidad remota explícita desde España, ofertas con requisitos y ofertas con habilidades reconocidas. Un tablero empresarial autorizado con un bloque explícito de requisitos puede aportar evidencia; no se debe convertir una descripción HTML general en un conjunto de requisitos, ni descargar anuncios reales sin autorización. La UI muestra los recuentos del proveedor antes de filtros y, por separado, los datos de evidencia de la muestra después de filtros y deduplicación.

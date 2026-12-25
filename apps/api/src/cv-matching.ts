@@ -10,7 +10,7 @@ export type MatchableJob = {
 export type MatchPreferences = { country?:string; region?:'EU'; workplaceType?:'on-site'|'hybrid'|'remote'; eligibleFrom?:string };
 export type PreferenceMatch = 'match'|'different'|'unknown'|'not-selected';
 export type RankingMode = 'matches'|'gaps';
-export type CvJobMatch = { matched:SkillId[]; gaps:SkillId[]; unknown:SkillId[]; recognized:number; requirementsWithNoRecognizedSkills:number;
+export type CvJobMatch = { matched:SkillId[]; gaps:SkillId[]; unknown:SkillId[]; recognized:number; hasRequirements:boolean; requirementsWithNoRecognizedSkills:number;
   location:PreferenceMatch; modality:PreferenceMatch; eligibility:PreferenceMatch; experience:'unknown'; language:'unknown' };
 const eu = new Set(['AT','BE','BG','HR','CY','CZ','DK','EE','FI','FR','DE','GR','HU','IE','IT','LV','LT','LU','MT','NL','PL','PT','RO','SK','SI','ES','SE']);
 export function recognizedJobSkills(job:Pick<MatchableJob,'requirements'>): { skills:SkillId[]; unrecognized:number; hasRequirements:boolean } {
@@ -37,10 +37,36 @@ function eligibility(job:MatchableJob,p:MatchPreferences):PreferenceMatch{
   if(e.kind==='countries'&&e.countries?.length)return e.countries.includes(p.eligibleFrom)?'match':'different';
   return 'unknown';
 }
+/** Stable attribution to one source for every unique offer; shared with the learning plan. */
+export function uniqueMatchableJobs<T extends MatchableJob>(jobs:readonly T[]):T[]{
+  const seenUrls=new Set<string>(),seenIds=new Set<string>();
+  return [...jobs].sort((a,b)=>a.source<b.source?-1:a.source>b.source?1:a.id<b.id?-1:a.id>b.id?1:a.url<b.url?-1:a.url>b.url?1:0).filter(job=>{
+    const identity=job.source+'\u0000'+job.id;
+    if(seenUrls.has(job.url)||seenIds.has(identity))return false;
+    seenUrls.add(job.url);seenIds.add(identity);return true;
+  });
+}
+export type JobEvidenceCounts = { totalJobs:number; eligibleFromSpain:number; withRequirements:number; withRecognizedSkills:number };
+export type JobEvidenceCoverage = JobEvidenceCounts & { bySource:Array<JobEvidenceCounts & {source:string}> };
+const emptyCounts=():JobEvidenceCounts=>({totalJobs:0,eligibleFromSpain:0,withRequirements:0,withRecognizedSkills:0});
+/** Receives the filtered response, not the pre-filter provider counts. Missing eligibility is not proof of exclusion. */
+export function jobEvidenceCoverage(jobs:readonly MatchableJob[]):JobEvidenceCoverage{
+  const total=emptyCounts(), bySource=new Map<string,JobEvidenceCounts>();
+  for(const job of uniqueMatchableJobs(jobs)){
+    const found=recognizedJobSkills(job), eligible=eligibility(job,{eligibleFrom:'ES'})==='match';
+    const source=bySource.get(job.source)??emptyCounts();
+    for(const counts of [total,source]){
+      counts.totalJobs++;if(eligible)counts.eligibleFromSpain++;
+      if(found.hasRequirements)counts.withRequirements++;if(found.skills.length)counts.withRecognizedSkills++;
+    }
+    bySource.set(job.source,source);
+  }
+  return {...total,bySource:[...bySource].map(([source,counts])=>({source,...counts}))};
+}
 export function explainCvMatch(job:MatchableJob,profile:CvProfile,p:MatchPreferences={}):CvJobMatch{
   const c=parseCvProfile(profile), found=recognizedJobSkills(job);
   return {matched:found.skills.filter(id=>c.skills.includes(id)),gaps:found.skills.filter(id=>c.notSkills.includes(id)),unknown:found.skills.filter(id=>!c.skills.includes(id)&&!c.notSkills.includes(id)),
-    recognized:found.skills.length,requirementsWithNoRecognizedSkills:found.unrecognized,location:location(job,p),modality:modality(job,p),eligibility:eligibility(job,p),experience:'unknown',language:'unknown'};
+    recognized:found.skills.length,hasRequirements:found.hasRequirements,requirementsWithNoRecognizedSkills:found.unrecognized,location:location(job,p),modality:modality(job,p),eligibility:eligibility(job,p),experience:'unknown',language:'unknown'};
 }
 /** Stable local ranking: no-facts rows last, no unknown counted as confirmed gap.
  * No scores as probability and no use of title/identity or free text from profile.

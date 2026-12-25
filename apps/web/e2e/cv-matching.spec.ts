@@ -22,7 +22,7 @@ test('matching runs locally only after confirmation and preserves source coverag
   await expect(card).toContainText('2 de 4 habilidades reconocidas coinciden.');
   await expect(card).toContainText('Carencias confirmadas: React.');
   await expect(card).toContainText('No declaradas / desconocidas: Node.js.');
-  await expect(panel.getByText('Sin habilidades reconocibles en requisitos publicados; no evaluable.')).toBeVisible();
+  await expect(panel.getByText('La oferta no aporta requisitos para comparar tu CV; no evaluable.')).toBeVisible();
   await expect(panel.getByText('Fuentes con error: fixture-unavailable')).toBeVisible();
   await panel.getByLabel('Orden de compatibilidad').selectOption('gaps');
   await expect(panel.getByRole('heading',{level:3}).first()).toHaveText(backend.title);

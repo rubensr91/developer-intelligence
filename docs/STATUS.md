@@ -311,3 +311,7 @@ MVP autohospedable, sin credenciales en Git, catálogo de fuentes cerrado y conf
 ### C.1 prueba ACP local (#83)
 
 - Operador verificó manualmente OpenCode 2.6.6 ACP v1, identidad declarada, sin sesión/prompt y salida 0. Prueba benigna de aislamiento parcial superada. CLI reproducible opt-in con hash, sandbox y lifecycle descartable opcional; sin inferencia, sin autorización de ejecución de tareas. Ver [preparación y prueba ACP](delivery-pilot-readiness.md). #84 y pilotos reales siguen condicionados.
+
+### Cobertura de ofertas y requisitos CV (#139)
+
+- Muestra filtrada/deduplicada con recuentos totales y por fuente de descubrimiento, elegibilidad remota explícita desde España, requisitos y habilidades reconocidas; estados de evidencia vacía diferenciados. No cambia fuentes habilitadas ni usa CV para consultas. Pruebas sintéticas; piloto real #133 sigue pendiente.
