@@ -189,3 +189,43 @@ resistencia a renombrado/montaje concurrente por el mismo UID o root; aislamient
 /protección real llegan en fases posteriores. Pruebas con directorios
 descartables, no datos reales: `node --import tsx --test src/delivery-store.test.ts`
 desde apps/api.
+
+## A2.1: máquina de estados manual
+
+`execution.ts` contiene `newExecution(bundle)`, `parseExecutionEvent` y
+`reduceExecution(previous, trustedEvent)`, completamente puros. El último
+estado es inmutable; se reconstruye desde eventos locales y su digest
+`di:event:v1`. El reducer verifica secuencia, versión esperada, enlace al previo,
+identidad de tarea/proyecto, spec/plan/policy, hora monotónica y correlación.
+Repetir exactamente un ID/digest es idempotente; un ID modificado o evento
+fuera de orden se rechaza. Solo acepta modo manual: no motor activo.
+
+- draft → plan_approved (decisión explícita local) → attempt_reserved
+  (referencia de autorización y reserva) → dispatched_manually (registro
+  manual, no prueba de ejecución) → receipt_received (reportado) →
+  validation_pending (candidato exacto y manifest/terminación corroborados).
+- validating → audit_pending → auditing → review_required →
+  approved_for_review requiere cada evento de evaluación de un actor
+  independiente, resultado obligatorio, revisión exacta y referencias de
+  terminación y saldo; el estado final **no** publica, mergea ni deploya.
+  El reducer no determina si los gates pasaron: A/B posterior aportará
+  evaluación verificable (B1). A2.3 solo ofrecerá despacho/recibo manual hasta
+  validación pendiente, sin poder fabricar aprobaciones de QA.
+- Un fallo no arranca corrección. La propuesta explícita referencia hallazgo,
+  evaluación y progreso; no acepta desconocido, bloqueo crítico, actor autor
+  ni agotamiento. Nuevo intento y autorización/reserva distintas, contadores
+  acumulados, nuevo candidato y evidencias. No existe reintento por timer/import.
+- cancel_requested no libera intento, unknown tampoco. Solo supervisor local
+  registra prueba de terminación y conciliación para cerrar intento o quedar
+  bloqueado; un recibo tardío no lo resucita. Cambiar/sustituir plan tras bloqueo
+  invalida aprobaciones, conserva intentos y exige nueva decisión; vencimiento
+  impide acciones nuevas pero permite cancelación/reconciliación.
+
+El motor no escribe este journal. El canal/actor, permisos, aprobación
+protegida A1.4, reservas duraderas (#74), verificador independiente (#76–79) y
+prueba de terminación deberán acreditarse en el llamador confiable; un string
+`local-supervisor` o un digest no prueban origen. Los eventos son contratos
+internos, no API de importación de eventos del motor. El reducer no hace I/O,
+ejecuciones, enforcement de cuotas ni cambios de Git; esto no acredita un
+piloto. Tests: `node --import tsx --test src/delivery-execution.test.ts`
+desde apps/api.

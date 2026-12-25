@@ -152,7 +152,7 @@ export function canonicalDeliveryJson(input: unknown): string {
   return serialize(input, 0);
 }
 
-const domains = ['spec', 'policy', 'plan', 'evidence', 'approval'] as const;
+const domains = ['spec', 'policy', 'plan', 'evidence', 'approval', 'event'] as const;
 type DigestDomain = typeof domains[number];
 export function deliveryDigest(domain: DigestDomain, input: unknown): string {
   if (!domains.includes(domain)) return invalid();
