@@ -3,7 +3,7 @@
   "private": true,
   "license": "MIT",
   "scripts": {
-    "dev": "tsx src/main.ts",
+    "dev": "node --import tsx src/main.ts",
     "build": "tsc",
     "test": "tsx --test src/*.test.ts",
     "db:migrate": "tsx src/db/migrate-cli.ts",

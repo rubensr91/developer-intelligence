@@ -19,6 +19,8 @@ pnpm smoke
 
 `pnpm dev:api` escucha en `127.0.0.1:3000` y `pnpm dev:web` en `127.0.0.1:4200`. `pnpm dev:api` no necesita base de datos; si se define `DATABASE_URL` la API persiste en PostgreSQL (ver la sección siguiente). `pnpm smoke` arranca API y web con datos sintéticos, comprueba `/api/health`, `/api/jobs`, `/api/skills` y el proxy `/api` sin llamadas externas; usa el puerto 3000 para la API y un puerto efímero para la web, por lo que no necesita el 4200 libre.
 
+Si no arranca, `node .github/scripts/di-doctor.mjs check --execute` verifica la instalación y la salud local incluso sin dependencias. Para capturar errores propios de DI en proyección privada, usa el supervisor opt-in descrito en [diagnóstico local](docs/diagnostics.md). No arranca agentes ni usa modelos.
+
 ### Radar de fuentes
 
 El radar consulta fuentes públicas oficiales sin credenciales. El catálogo es cerrado y se configura en el servidor; el cliente no puede aportar URLs arbitrarias:
