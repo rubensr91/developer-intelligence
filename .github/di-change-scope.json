@@ -1,98 +1,88 @@
 {
   "schemaVersion": 1,
-  "taskId": "TASK-DI-144",
+  "taskId": "TASK-DI-141",
   "base": {
     "algorithm": "sha1",
-    "hash": "996c6d24aff34aaffd8b8ffaeb573c64c4aa17c7"
+    "hash": "91e4b4e0d034b22302061303dbcffbeb1a9c32b7"
   },
   "allowedPrefixes": [
     ".github/di-change-scope.json",
-    "apps/api/src/delivery/relay.ts",
-    "apps/api/src/delivery/relay-github.ts",
-    "apps/api/src/delivery/relay-diagnostics.ts",
-    "apps/api/src/delivery-relay-diagnostics.test.ts",
-    ".github/scripts/di-diagnostic-relay.mjs",
-    ".github/scripts/di-diagnostic-relay.test.mjs",
-    ".github/workflows/ci.yml",
-    "apps/api/package.json",
-    "package.json",
+    "apps/api/src/delivery/relay-inbox.ts",
+    "apps/api/src/delivery/relay-mcp-server.ts",
+    "apps/api/src/delivery/relay-notice.ts",
+    "apps/api/src/delivery-relay-notice.test.ts",
+    "apps/api/relay-opencode-plugin/index.ts",
+    "docs/agent-relay-opencode.md",
     "docs/agent-relay.md",
-    "docs/diagnostics.md",
     "docs/STATUS.md"
   ],
   "sensitivePrefixes": [
     ".github",
-    ".github/scripts/di-diagnostic-relay.test.mjs",
-    "apps/api/src/delivery-relay-diagnostics.test.ts",
-    "apps/api/package.json",
-    "package.json"
+    "apps/api/src/delivery-relay-notice.test.ts"
   ],
   "trace": {
     "revision": 1,
-    "objective": "Opt-in standalone typed diagnostic requests and change-only status over authenticated private relay, independent of IDE/inference.",
+    "objective": "Opt-in OpenCode V2 primary context notice for a selected session and private validated existing MCP inbox. No raw content insertion, no new model request or execution.",
     "requirements": [
       {
-        "id": "REQ-CONTRACT",
-        "statement": "Versioned strict types, minimal report projection, authenticated correlation and fail-closed invalid/replayed messages.",
+        "id": "REQ-INBOX",
+        "statement": "Validate private current spool, exact binding, receiver, digest and TTL; share validator with ordinary read-only MCP.",
         "criteria": [
           {
-            "id": "AC-CONTRACT",
-            "expected": "Tests with valid fixed diagnostic request/result/status and rejection of free text/other identities/extra fields/expiry; preserve v1 transport.",
+            "id": "AC-INBOX",
+            "expected": "Synthetic fixtures reject stale/unknown/foreign/edited/conflicting or expired snapshots; existing MCP regression tests pass.",
             "checks": [
               "scope",
               "test",
-              "lint"
+              "lint",
+              "build"
             ],
             "paths": [
               ".github/di-change-scope.json",
-              "apps/api/src/delivery/relay.ts",
-              "apps/api/src/delivery/relay-github.ts",
-              "apps/api/src/delivery/relay-diagnostics.ts",
-              "apps/api/src/delivery-relay-diagnostics.test.ts"
+              "apps/api/src/delivery/relay-inbox.ts",
+              "apps/api/src/delivery/relay-mcp-server.ts",
+              "apps/api/src/delivery/relay-notice.ts",
+              "apps/api/src/delivery-relay-notice.test.ts"
             ]
           }
         ]
       },
       {
-        "id": "REQ-WORKER",
-        "statement": "Standalone explicitly activated worker reads only DI health and own structured evidence; persistent bounded dedup/rate, no uncertain retry or arbitrary commands.",
+        "id": "REQ-NOTICE",
+        "statement": "Only exact enabled session/location receives fixed context notice once per fresh coordination message. No new turn, shell, prompt, raw payload or network.",
         "criteria": [
           {
-            "id": "AC-WORKER",
-            "expected": "Offline journal/replay, transition status/rate/stale, fixed request selection, stop, no arbitrary execution and no model.",
+            "id": "AC-NOTICE",
+            "expected": "Fake V2 hook with two sessions, repeat, offline/stale, resume, stop; no tool/permission modifications and no real inference.",
             "checks": [
-              "secrets",
               "test",
-              "build",
-              "smoke",
-              "postgres"
+              "secrets",
+              "browser"
             ],
             "paths": [
-              "apps/api/src/delivery/relay-diagnostics.ts",
-              "apps/api/src/delivery-relay-diagnostics.test.ts",
-              ".github/scripts/di-diagnostic-relay.mjs",
-              ".github/scripts/di-diagnostic-relay.test.mjs",
-              ".github/workflows/ci.yml",
-              "apps/api/package.json",
-              "package.json"
+              "apps/api/src/delivery/relay-notice.ts",
+              "apps/api/src/delivery-relay-notice.test.ts",
+              "apps/api/relay-opencode-plugin/index.ts"
             ]
           }
         ]
       },
       {
         "id": "REQ-DOC",
-        "statement": "Document one-time activation and remote verification boundary; no claim real worker started or fault fixed.",
+        "statement": "Document local opt-in, active/idle difference, validation boundaries and pilot remaining.",
         "criteria": [
           {
             "id": "AC-DOC",
-            "expected": "Usage and negative/corrective gates documented; regression CI browser success.",
+            "expected": "Official V2 API shape and pilot instructions, full smoke and downstream gates pass.",
             "checks": [
-              "browser",
-              "test"
+              "smoke",
+              "postgres",
+              "test",
+              "build"
             ],
             "paths": [
+              "docs/agent-relay-opencode.md",
               "docs/agent-relay.md",
-              "docs/diagnostics.md",
               "docs/STATUS.md"
             ]
           }
