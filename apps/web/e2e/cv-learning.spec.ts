@@ -54,3 +54,14 @@ test('discovery and explicit requirements coverage are separate, including filte
  await filter(employer.source);await expect(coverage).toContainText('Muestra vacía');await expect(plan).toContainText('Muestra vacía');
  expect(mock.profileActions).toEqual([]);expect(mock.externalRequests).toEqual([]);
 });
+
+test('AI engineering role and explicit skill evidence in the CV workspace without external requests',async({page})=>{
+ const a=demoJob({id:'ai',title:'AI Engineer fixture',url:'https://example.invalid/ai',requirements:['Orquestación multiagente, prompt engineering, evaluación de modelos, optimización de tokens']});
+ const b=demoJob({id:'ai-title',title:'Prompt engineering title only',url:'https://example.invalid/ai-title',requirements:undefined});
+ const mock=await installApiMocks(page,{jobs:jobsResponse([a,b])});await page.goto('/#perfil');const profile=page.getByRole('region',{name:'Mi perfil / CV'});
+ await profile.getByRole('checkbox',{name:'AI Engineering',exact:true}).check();
+ await profile.getByLabel('Orquestación multiagente',{exact:true}).selectOption('known');await profile.getByLabel('Evaluación de modelos',{exact:true}).selectOption('missing');
+ await profile.getByRole('button',{name:'Confirmar perfil para esta sesión'}).click();const plan=page.getByRole('region',{name:'Plan de aprendizaje según tu CV'});
+ await expect(plan).toContainText('2 ofertas únicas · 1 con requisitos publicados · 1 con habilidades reconocidas.');await expect(plan.getByRole('heading',{name:'Evaluación de modelos · Carencia confirmada'})).toBeVisible();await expect(plan.getByRole('heading',{name:'Ingeniería de prompts · Por revisar (no declarada)'})).toBeVisible();await expect(plan.getByRole('heading',{name:'Orquestación multiagente · Declarada'})).toBeVisible();
+ await plan.getByLabel('Objetivo de aprendizaje (opcional)').selectOption('ai-cost-optimization');await expect(plan).toContainText('sin gasto real');expect(mock.profileActions).toEqual([]);expect(mock.externalRequests).toEqual([]);
+});

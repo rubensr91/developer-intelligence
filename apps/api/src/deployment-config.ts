@@ -4,7 +4,7 @@ import { parseRadarSourceSelection, RADAR_SOURCE_CATALOG } from './radar-sources
 import { parseJobSources, PUBLIC_JOB_SOURCES } from './job-sources';
 
 const MAX_BYTES = 32 * 1024;
-const ROLES = ['general', 'frontend', 'backend', 'full-stack', 'mobile', 'data', 'platform', 'devops', 'qa', 'security', 'other'] as const;
+const ROLES = ['general', 'frontend', 'backend', 'full-stack', 'mobile', 'data', 'platform', 'devops', 'qa', 'security', 'ai-engineering', 'other'] as const;
 type ProfessionalRole = typeof ROLES[number];
 export type Preferences = { role: ProfessionalRole; technologies: string[]; languages: string[]; regions: string[] };
 export type PublicConfig = { version: 1; preferences: Preferences; radarSourceIds: string[] };

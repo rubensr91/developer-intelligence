@@ -160,3 +160,14 @@ test('HTTP skill gap uses the validated jobs collection and keeps the profile lo
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('AI engineering taxonomy v2 distinguishes explicit bilingual capabilities, tools and narrow negations',()=>{
+ const positive='Multi-agent orchestration, Prompt engineering, LLM evaluation, inference cost optimization';
+ const esp='Orquestación multiagente, ingeniería de prompts, evaluación de modelos, optimización de costes de inferencia';
+ const ids=['agent-orchestration','ai-cost-optimization','model-evaluation','prompt-engineering'];
+ assert.deepEqual([...detectSkills(positive)].sort(),ids);assert.deepEqual([...detectSkills(esp)].sort(),ids);
+ assert.deepEqual([...detectSkills('AI, machine learning, OpenCode, Codex, Gemini, ChatGPT, Claude, cost optimization, tokens')],[]);
+ assert.deepEqual([...detectSkills('No se requiere ingeniería de prompts. No experience with LLM evaluation. Orquestación multiagente no es un requisito. Inference cost optimization not required.')],[]);
+ assert.deepEqual([...parseSkillsProfile({skills:['Prompt engineering','Orquestación multiagente','LLM evaluation','Optimización de tokens y coste de IA']})].sort(),ids);
+ const result=analyzeSkills([job('ai',['Prompt engineering','No se requiere evaluación de modelos']),job('title')],new Set());assert.equal(result.taxonomyVersion,2);assert.deepEqual(result.items.map(x=>x.id),['prompt-engineering']);
+});

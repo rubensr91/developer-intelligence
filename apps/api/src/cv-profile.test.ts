@@ -86,3 +86,10 @@ test('API profile writes require configured authenticated same-origin bounded JS
     assert.deepEqual(await deleted.json(),{status:'ready',revision:null,profile:null});assert.equal(egress,0);
   }finally{await app.close();rmSync(dir,{recursive:true,force:true});}
 });
+
+test('v1 stored profile remains valid and new AI competencies are unconfirmed editable mentions',()=>{
+ const old=parseCvProfile({version:1,skills:['typescript'],notSkills:[],roles:['frontend'],education:[],experienceYears:null});assert.deepEqual(old.skills,['typescript']);assert.equal(old.version,1);
+ const draft=extractCvDraft('Senior AI Engineer. Orquestación multiagente, prompt engineering, model evaluation, optimización de tokens. No experience with inference cost optimization. OpenCode and Codex.');
+ assert.deepEqual(draft.skills,['agent-orchestration','ai-cost-optimization','model-evaluation','prompt-engineering']);assert.deepEqual(draft.roles,['ai-engineering']);assert.deepEqual(draft.notSkills,[]);
+ const corrected=parseCvProfile({...draft,skills:['agent-orchestration'],notSkills:['model-evaluation']});assert.deepEqual(corrected.skills,['agent-orchestration']);assert.deepEqual(corrected.notSkills,['model-evaluation']);assert.equal(corrected.version,1);
+});

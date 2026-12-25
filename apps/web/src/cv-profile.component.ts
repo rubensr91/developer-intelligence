@@ -7,7 +7,7 @@ import { CvSession } from './cv-session';
 import { readCvPdf } from './cv-pdf';
 import { panelStyles } from './panel-ui';
 
-const roleLabels: Record<CvRole,string> = { frontend:'Frontend', backend:'Backend', 'full-stack':'Full stack', software:'Software engineering', mobile:'Móvil', data:'Datos', platform:'Plataforma',devops:'DevOps',qa:'QA',security:'Seguridad' };
+const roleLabels: Record<CvRole,string> = { frontend:'Frontend', backend:'Backend', 'full-stack':'Full stack', software:'Software engineering', mobile:'Móvil', data:'Datos', platform:'Plataforma',devops:'DevOps',qa:'QA',security:'Seguridad','ai-engineering':'AI Engineering' };
 const educationLabels: Record<CvEducation,string> = {degree:'Grado universitario',master:'Máster',vocational:'Formación profesional',certificate:'Certificación'};
 @Component({
   selector:'app-cv-profile',

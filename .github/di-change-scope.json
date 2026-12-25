@@ -1,36 +1,51 @@
 {
   "schemaVersion": 1,
-  "taskId": "TASK-DI-141",
+  "taskId": "TASK-DI-140",
   "base": {
     "algorithm": "sha1",
-    "hash": "91e4b4e0d034b22302061303dbcffbeb1a9c32b7"
+    "hash": "8701d4dab562eecf5c853d9bc9a223782b57c248"
   },
   "allowedPrefixes": [
     ".github/di-change-scope.json",
-    "apps/api/src/delivery/relay-inbox.ts",
-    "apps/api/src/delivery/relay-mcp-server.ts",
-    "apps/api/src/delivery/relay-notice.ts",
-    "apps/api/src/delivery-relay-notice.test.ts",
-    "apps/api/relay-opencode-plugin/index.ts",
-    "docs/agent-relay-opencode.md",
-    "docs/agent-relay.md",
-    "docs/STATUS.md"
+    "apps/api/src/skill-taxonomy.ts",
+    "apps/api/src/cv-profile.ts",
+    "apps/api/src/cv-learning.ts",
+    "apps/api/src/mcp/learning.ts",
+    "apps/api/src/skills.test.ts",
+    "apps/api/src/cv-profile.test.ts",
+    "apps/api/src/cv-learning.test.ts",
+    "apps/api/src/mcp.test.ts",
+    "apps/api/src/deployment-config.ts",
+    "apps/api/src/deployment-config.test.ts",
+    "apps/web/src/deployment-preferences.ts",
+    "apps/web/src/cv-profile.component.ts",
+    "apps/web/e2e/cv-learning.spec.ts",
+    "docs/cv-profile.md",
+    "docs/mcp.md",
+    "docs/STATUS.md",
+    "README.md"
   ],
   "sensitivePrefixes": [
     ".github",
-    "apps/api/src/delivery-relay-notice.test.ts"
+    "apps/api/src/skills.test.ts",
+    "apps/api/src/cv-profile.test.ts",
+    "apps/api/src/cv-learning.test.ts",
+    "apps/api/src/mcp.test.ts",
+    "apps/api/src/deployment-config.ts",
+    "apps/api/src/deployment-config.test.ts",
+    "apps/web/e2e/cv-learning.spec.ts"
   ],
   "trace": {
     "revision": 1,
-    "objective": "Opt-in OpenCode V2 primary context notice for a selected session and private validated existing MCP inbox. No raw content insertion, no new model request or execution.",
+    "objective": "Version generic AI engineering skills and roles with explicit evidence, preserve existing profile and historical plan semantics.",
     "requirements": [
       {
-        "id": "REQ-INBOX",
-        "statement": "Validate private current spool, exact binding, receiver, digest and TTL; share validator with ordinary read-only MCP.",
+        "id": "REQ-SKILLS",
+        "statement": "Four distinct closed AI engineering competencies, ES/EN aliases, narrow explicit negative exclusions and offline exercises.",
         "criteria": [
           {
-            "id": "AC-INBOX",
-            "expected": "Synthetic fixtures reject stale/unknown/foreign/edited/conflicting or expired snapshots; existing MCP regression tests pass.",
+            "id": "AC-SKILLS",
+            "expected": "Synthetic positive, boundary, tool-only and negative samples; no titles, no automatic qualification, local learning and previous MCP plan accepted under original taxonomy.",
             "checks": [
               "scope",
               "test",
@@ -39,51 +54,58 @@
             ],
             "paths": [
               ".github/di-change-scope.json",
-              "apps/api/src/delivery/relay-inbox.ts",
-              "apps/api/src/delivery/relay-mcp-server.ts",
-              "apps/api/src/delivery/relay-notice.ts",
-              "apps/api/src/delivery-relay-notice.test.ts"
+              "apps/api/src/skill-taxonomy.ts",
+              "apps/api/src/cv-profile.ts",
+              "apps/api/src/cv-learning.ts",
+              "apps/api/src/mcp/learning.ts",
+              "apps/api/src/skills.test.ts",
+              "apps/api/src/cv-profile.test.ts",
+              "apps/api/src/cv-learning.test.ts",
+              "apps/api/src/mcp.test.ts"
             ]
           }
         ]
       },
       {
-        "id": "REQ-NOTICE",
-        "statement": "Only exact enabled session/location receives fixed context notice once per fresh coordination message. No new turn, shell, prompt, raw payload or network.",
+        "id": "REQ-ROLE",
+        "statement": "Old profile v1 remains valid, new roles and skills are editable, goal and matching work without egress.",
         "criteria": [
           {
-            "id": "AC-NOTICE",
-            "expected": "Fake V2 hook with two sessions, repeat, offline/stale, resume, stop; no tool/permission modifications and no real inference.",
+            "id": "AC-ROLE",
+            "expected": "API configuration and CV UI support AI Engineer, test new learning goal, confirmed/unknown/gap and local privacy.",
             "checks": [
+              "browser",
               "test",
-              "secrets",
-              "browser"
+              "build"
             ],
             "paths": [
-              "apps/api/src/delivery/relay-notice.ts",
-              "apps/api/src/delivery-relay-notice.test.ts",
-              "apps/api/relay-opencode-plugin/index.ts"
+              "apps/api/src/deployment-config.ts",
+              "apps/api/src/deployment-config.test.ts",
+              "apps/web/src/deployment-preferences.ts",
+              "apps/web/src/cv-profile.component.ts",
+              "apps/web/e2e/cv-learning.spec.ts"
             ]
           }
         ]
       },
       {
         "id": "REQ-DOC",
-        "statement": "Document local opt-in, active/idle difference, validation boundaries and pilot remaining.",
+        "statement": "Document taxonomy version and backwards compatibility; no live source/model/CV transfer.",
         "criteria": [
           {
             "id": "AC-DOC",
-            "expected": "Official V2 API shape and pilot instructions, full smoke and downstream gates pass.",
+            "expected": "Documentation and secret/smoke/postgres checks green; no claim real market demand.",
             "checks": [
+              "secrets",
               "smoke",
               "postgres",
-              "test",
-              "build"
+              "test"
             ],
             "paths": [
-              "docs/agent-relay-opencode.md",
-              "docs/agent-relay.md",
-              "docs/STATUS.md"
+              "docs/cv-profile.md",
+              "docs/mcp.md",
+              "docs/STATUS.md",
+              "README.md"
             ]
           }
         ]

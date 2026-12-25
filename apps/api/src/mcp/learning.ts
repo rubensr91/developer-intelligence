@@ -1,10 +1,10 @@
-import { SKILL_TAXONOMY, SKILL_TAXONOMY_VERSION, type SkillId } from '../skill-taxonomy';
+import { SKILL_TAXONOMY, SKILL_TAXONOMY_VERSION, isAiEngineeringSkill, type SkillId } from '../skill-taxonomy';
 import { normalizePublishedAt } from '../radar-metadata';
 
 const invalid = () => new Error('Invalid learning plan snapshot');
 type Recommendation = { id: SkillId; jobCount: number; recommendation: 'review' | 'maintain' };
 type LearningPlan = {
-  version: 1; taxonomyVersion: 1; status: 'ok' | 'partial' | 'unavailable' | 'not-configured';
+  version: 1; taxonomyVersion: 1 | typeof SKILL_TAXONOMY_VERSION; status: 'ok' | 'partial' | 'unavailable' | 'not-configured';
   checkedAt: string | null; totalJobs: number; jobsWithRequirements: number; jobsWithRecognizedSkills: number; items: Recommendation[];
 };
 function object(value: unknown): Record<string, unknown> {
@@ -25,7 +25,7 @@ const order = (a: Recommendation, b: Recommendation) =>
 export function decodeLearningPlan(raw: unknown): LearningPlan {
   const value = object(raw);
   exact(value, ['version','taxonomyVersion','status','checkedAt','totalJobs','jobsWithRequirements','jobsWithRecognizedSkills','items']);
-  if (value.version !== 1 || value.taxonomyVersion !== SKILL_TAXONOMY_VERSION ||
+  if (value.version !== 1 || (value.taxonomyVersion !== 1 && value.taxonomyVersion !== SKILL_TAXONOMY_VERSION) ||
     (value.status !== 'ok' && value.status !== 'partial' && value.status !== 'unavailable' && value.status !== 'not-configured')) throw invalid();
   const checkedAt = value.checkedAt;
   if (value.status === 'not-configured' ? checkedAt !== null : typeof checkedAt !== 'string' || normalizePublishedAt(checkedAt) !== checkedAt) throw invalid();
@@ -38,12 +38,12 @@ export function decodeLearningPlan(raw: unknown): LearningPlan {
     exact(entry, ['id','jobCount','recommendation']);
     const skill = SKILL_TAXONOMY.find(s => s.id === entry.id);
     const jobCount = count(entry.jobCount);
-    if (!skill || seen.has(skill.id) || !jobCount || jobCount > jobsWithRecognizedSkills || (entry.recommendation !== 'review' && entry.recommendation !== 'maintain')) throw invalid();
+    if (!skill || (value.taxonomyVersion===1&&isAiEngineeringSkill(skill.id)) || seen.has(skill.id) || !jobCount || jobCount > jobsWithRecognizedSkills || (entry.recommendation !== 'review' && entry.recommendation !== 'maintain')) throw invalid();
     seen.add(skill.id);
     return { id: skill.id, jobCount, recommendation: entry.recommendation };
   }).sort(order);
   if ((jobsWithRecognizedSkills === 0) !== (items.length === 0) || items.reduce((sum, item) => sum + item.jobCount, 0) < jobsWithRecognizedSkills) throw invalid();
-  return { version: 1, taxonomyVersion: SKILL_TAXONOMY_VERSION, status: value.status, checkedAt: checkedAt as string | null, totalJobs, jobsWithRequirements, jobsWithRecognizedSkills, items };
+  return { version: 1, taxonomyVersion: value.taxonomyVersion, status: value.status, checkedAt: checkedAt as string | null, totalJobs, jobsWithRequirements, jobsWithRecognizedSkills, items };
 }
 
 // Explicit offline projection of the #6 /api/skills response from stdin. No profile or job loading.

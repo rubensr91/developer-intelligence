@@ -1,5 +1,5 @@
 // Versioned, generic vocabulary. Matching finds mentions, not verified requirements.
-export const SKILL_TAXONOMY_VERSION = 1;
+export const SKILL_TAXONOMY_VERSION = 2;
 export const SKILL_TAXONOMY = [
   { id: 'angular', label: 'Angular', aliases: ['angular'] },
   { id: 'angularjs', label: 'AngularJS', aliases: ['angularjs', 'angular.js', 'angular js'] },
@@ -41,9 +41,15 @@ export const SKILL_TAXONOMY = [
   { id: 'llm', label: 'LLM', aliases: ['llm', 'llms', 'large language model', 'large language models'] },
   { id: 'rag', label: 'RAG', aliases: ['rag', 'retrieval augmented generation', 'retrieval-augmented generation'] },
   { id: 'mcp', label: 'MCP', aliases: ['model context protocol', 'mcp'] },
+  { id: 'agent-orchestration', label: 'Orquestación multiagente', aliases: ['multi-agent orchestration', 'multiagent orchestration', 'multi agent orchestration', 'agent orchestration', 'orquestación multiagente', 'orquestacion multiagente', 'orquestación multi-agente', 'orquestacion multi-agente', 'orquestación de agentes', 'orquestacion de agentes'] },
+  { id: 'prompt-engineering', label: 'Ingeniería de prompts', aliases: ['prompt engineering', 'ingeniería de prompts', 'ingenieria de prompts', 'ingeniería del prompt', 'ingenieria del prompt'] },
+  { id: 'model-evaluation', label: 'Evaluación de modelos', aliases: ['model evaluation', 'model evaluations', 'llm evaluation', 'llm evaluations', 'llm evals', 'ai model evaluation', 'evaluación de modelos', 'evaluacion de modelos', 'evaluación de modelos de ia', 'evaluacion de modelos de ia', 'evaluación de llm', 'evaluacion de llm'] },
+  { id: 'ai-cost-optimization', label: 'Optimización de tokens y coste de IA', aliases: ['token optimization', 'token cost optimization', 'llm cost optimization', 'ai cost optimization', 'inference cost optimization', 'optimización de tokens', 'optimizacion de tokens', 'optimización de tokens y costes', 'optimizacion de tokens y costes', 'optimización de tokens y coste de ia', 'optimizacion de tokens y coste de ia', 'optimización de costes y tokens', 'optimizacion de costes y tokens', 'optimización de costes de inferencia', 'optimizacion de costes de inferencia', 'optimización de costes de ia', 'optimizacion de costes de ia'] },
 ] as const;
 
 export type SkillId = typeof SKILL_TAXONOMY[number]['id'];
+export const AI_ENGINEERING_SKILL_IDS: readonly SkillId[] = ['agent-orchestration','prompt-engineering','model-evaluation','ai-cost-optimization'];
+export const isAiEngineeringSkill=(id:SkillId)=>AI_ENGINEERING_SKILL_IDS.includes(id);
 const normalize = (value: string) => value.normalize('NFKC').trim().toLowerCase().replace(/\s+/gu, ' ');
 const escapeRegex = (value: string) => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
@@ -64,11 +70,20 @@ export function canonicalSkill(value: string): SkillId | undefined {
   return profileIds.get(key) ?? aliasIds.get(key);
 }
 
+// Strict, bounded suppression of a few explicit ES/EN negation forms for the
+// new capabilities only. Not a general language/experience parser; absence
+// must remain unknown. Generic tool names never map to these capabilities.
+function explicitlyNegated(text:string,start:number,length:number){
+  const left=text.slice(Math.max(0,start-96),start),right=text.slice(start+length,start+length+80);
+  return /(?:^|\s)(?:no (?:se requiere[n]?|se requiere experiencia en|se necesitan? conocimientos? de|es necesari[oa]|es imprescindible|hace falta)|sin (?:experiencia (?:en|con|de)|conocimientos? (?:de|en))|no (?:experience (?:in|with|of)|knowledge of|need for)|(?:do not|does not) require|not required)\s*:?\s*$/u.test(left)||
+    /^\s*(?:(?:is|are)\s+)?(?:not required|not necessary|not needed|no es un requisito|no es necesari[oa]|no se requiere|no requerid[oa]s?)(?![\p{L}\p{N}_])/u.test(right);
+}
 export function detectSkills(value: string): Set<SkillId> {
   const result = new Set<SkillId>();
-  for (const match of normalize(value).matchAll(mentions)) {
+  const normalized=normalize(value);
+  for (const match of normalized.matchAll(mentions)) {
     const id = aliasIds.get(match[0]);
-    if (id) result.add(id);
+    if (id && (!isAiEngineeringSkill(id)||!explicitlyNegated(normalized,match.index,match[0].length))) result.add(id);
   }
   return result;
 }
