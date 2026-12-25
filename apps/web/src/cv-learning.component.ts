@@ -21,7 +21,9 @@ import { isHttpsUrl, panelStyles } from './panel-ui';
          @for(skill of vocabulary;track skill.id){<option [value]="skill.id">{{skill.label}}</option>}
        </select>
        @if (result.goalObserved === false) { <p class="meta">El objetivo elegido no aparece en los requisitos reconocidos de esta muestra; no inventamos demanda.</p> }
-       @if (!result.items.length) { <p class="meta">Sin habilidades reconocidas para proponer mejoras. Añade o cambia fuentes y filtros cuando haya datos.</p> }
+       @if (!result.totalJobs) { <p class="meta">Muestra vacía: no hay ofertas para establecer demanda.</p> }
+       @else if (!result.withRequirements) { <p class="meta">Las ofertas de esta muestra no aportan requisitos para proponer mejoras. No es una carencia del perfil.</p> }
+       @else if (!result.withRecognizedSkills) { <p class="meta">Hay requisitos publicados, pero sin habilidades reconocidas por el vocabulario actual. No es una carencia del perfil.</p> }
        @else {
          <ol class="learning-list">
            @for(item of result.items;track item.id){

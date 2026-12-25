@@ -4,7 +4,7 @@ import { isHttpsUrl, panelStyles, type SummaryMetric } from './panel-ui';
 import { DEFAULT_REGIONS, regionLabel } from './deployment-preferences';
 import { CvSession } from './cv-session';
 import { CvLearning } from './cv-learning.component';
-import { rankCvJobs, type RankingMode, type PreferenceMatch } from '../../api/src/cv-matching';
+import { jobEvidenceCoverage, rankCvJobs, type RankingMode, type PreferenceMatch } from '../../api/src/cv-matching';
 import { SKILL_TAXONOMY, type SkillId } from '../../api/src/skill-taxonomy';
 
 type JobWorkplaceType = 'on-site' | 'remote' | 'hybrid';
@@ -116,6 +116,24 @@ type AppliedFilters = {
               }
             </div>
           }
+          @if (response.status === 'ok' || response.status === 'partial') {
+            @if (evidenceCoverage(); as sample) {
+              <div class="source-coverage sample-coverage" role="region" aria-label="Evidencia en la muestra filtrada">
+                <p><strong>Evidencia en la muestra filtrada</strong></p>
+                <p class="meta">Ofertas únicas: {{sample.totalJobs}} · Elegibilidad remota explícita desde España: {{sample.eligibleFromSpain}} · Con requisitos publicados: {{sample.withRequirements}} · Con habilidades reconocidas: {{sample.withRecognizedSkills}}.</p>
+                <p class="meta">Solo la muestra seleccionada y deduplicada; los recuentos por fuente no son el total del mercado.</p>
+                @if (!sample.totalJobs) { <p class="meta">Muestra vacía: no hay ofertas para analizar.</p> }
+                @else if (!sample.withRequirements) { <p class="meta">Las fuentes seleccionadas sirven para descubrir ofertas, pero no aportan requisitos para comparar tu CV.</p> }
+                @else if (!sample.withRecognizedSkills) { <p class="meta">Hay requisitos publicados, pero no contienen habilidades reconocidas por el vocabulario actual.</p> }
+                @for (source of sample.bySource; track source.source) {
+                  <p class="meta"><strong>{{source.source}}</strong> · Únicas: {{source.totalJobs}} · Elegibles en remoto desde España: {{source.eligibleFromSpain}} · Con requisitos: {{source.withRequirements}} · Con habilidades reconocidas: {{source.withRecognizedSkills}}.
+                    @if (!source.withRequirements) { Solo descubrimiento en esta muestra. }
+                    @else if (!source.withRecognizedSkills) { Requisitos sin habilidades reconocidas. }
+                  </p>
+                }
+              </div>
+            }
+          }
           @switch (response.status) {
             @case ('not-configured') {
               <p class="meta">La instalación no tiene fuentes de ofertas habilitadas.</p>
@@ -171,7 +189,8 @@ type AppliedFilters = {
                             <p class="meta">Coincidencias: {{skillNames(match.matched)}}.</p>
                             <p class="meta">Carencias confirmadas: {{skillNames(match.gaps)}}.</p>
                             <p class="meta">No declaradas / desconocidas: {{skillNames(match.unknown)}}.</p>
-                          } @else { <p class="meta">Sin habilidades reconocibles en requisitos publicados; no evaluable.</p> }
+                          } @else if (!match.hasRequirements) { <p class="meta">La oferta no aporta requisitos para comparar tu CV; no evaluable.</p> }
+                          @else { <p class="meta">Sin habilidades reconocibles en requisitos publicados; no evaluable.</p> }
                           @if (match.requirementsWithNoRecognizedSkills) { <p class="meta">Requisitos sin habilidad reconocida: {{match.requirementsWithNoRecognizedSkills}}.</p> }
                           @if (match.location !== 'not-selected') { <p class="meta">Ubicación: {{preferenceText(match.location)}}.</p> }
                           @if (match.modality !== 'not-selected') { <p class="meta">Modalidad: {{preferenceText(match.modality)}}.</p> }
@@ -204,6 +223,7 @@ type AppliedFilters = {
     .personalization,.match-details { border:1px solid var(--line); padding:10px 12px; border-radius:8px; margin:8px 0; }
     .match-details h4 { margin:0 0 6px; font-size:.88rem; } .match-details p {margin:4px 0;}
     .source-coverage { border: 1px solid var(--border); padding: 10px 12px; border-radius: 8px; overflow-wrap: anywhere; }
+    .sample-coverage { margin: 8px 0; } .sample-coverage p { margin: 4px 0; }
     .source-coverage h3 { margin: 0 0 6px; font-size: .9rem; }
     .job-title { margin: 0 0 5px; font-size: 1.04rem; letter-spacing: -.015em; }
     .job-title a { color: var(--text); text-decoration-color: var(--accent); }
@@ -240,6 +260,8 @@ export class JobIntelligence {
     if (filters.eligibleFromSpain) params['eligibleFrom'] = 'ES';
     return { url: '/api/jobs', params };
   });
+
+  readonly evidenceCoverage = computed(() => this.jobs.hasValue() ? jobEvidenceCoverage(this.jobs.value()?.items ?? []) : null);
 
   readonly visibleJobs = computed(() => {
     const response=this.jobs.hasValue()?this.jobs.value():undefined, filters=this.applied();

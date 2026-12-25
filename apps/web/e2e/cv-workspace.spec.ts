@@ -62,7 +62,7 @@ test('responsive workspace keeps partial coverage and empty results explicit wit
   await results.getByLabel('Ubicación').selectOption('ES');
   await results.getByRole('button',{name:'Aplicar filtros'}).click();
   await expect(results.getByText('Ninguna oferta coincide con los filtros aplicados.')).toBeVisible();
-  await expect(results.getByRole('region',{name:'Plan de aprendizaje según tu CV'})).toContainText('Sin habilidades reconocidas para proponer mejoras.');
+  await expect(results.getByRole('region',{name:'Plan de aprendizaje según tu CV'})).toContainText('Muestra vacía: no hay ofertas para establecer demanda.');
   expect(mock.jobsRequests.some(url=>url.searchParams.get('country')==='ES')).toBe(true);
   expect(mock.jobsRequests.every(url=>[...url.searchParams.keys()].every(key=>['country','region','source','workplaceType','eligibleFrom'].includes(key)))).toBe(true);
   expect(mock.profileActions).toEqual([]);expect(mock.externalRequests).toEqual([]);

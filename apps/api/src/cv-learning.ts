@@ -1,5 +1,5 @@
 import { parseCvProfile, type CvProfile } from './cv-profile';
-import { recognizedJobSkills, type MatchableJob } from './cv-matching';
+import { recognizedJobSkills, uniqueMatchableJobs, type MatchableJob } from './cv-matching';
 import { SKILL_TAXONOMY, type SkillId } from './skill-taxonomy';
 
 const groups: readonly (readonly SkillId[])[] = [
@@ -57,11 +57,7 @@ export type CvLearningResult = { totalJobs:number; withRequirements:number; with
 export function cvLearningPlan(jobs:readonly MatchableJob[],profile:CvProfile|null,goal:SkillId|null=null):CvLearningResult|null{
   if(!profile)return null;
   const c=parseCvProfile(profile);
-  const seenUrls=new Set<string>(),seenIds=new Set<string>();
-  const sample=[...jobs].sort((a,b)=>a.source<b.source?-1:a.source>b.source?1:a.id<b.id?-1:a.id>b.id?1:a.url<b.url?-1:a.url>b.url?1:0).filter(job=>{
-    const identity=job.source+'\u0000'+job.id;if(seenUrls.has(job.url)||seenIds.has(identity))return false;
-    seenUrls.add(job.url);seenIds.add(identity);return true;
-  });
+  const sample=uniqueMatchableJobs(jobs);
   const counts=new Map<SkillId,{jobCount:number;evidence:Evidence[]}>();
   let withRequirements=0,withRecognizedSkills=0;
   for(const job of sample){

@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { cvLearningPlan } from './cv-learning';
 import { emptyCvProfile,parseCvProfile } from './cv-profile';
-import type { MatchableJob } from './cv-matching';
+import { jobEvidenceCoverage, type MatchableJob } from './cv-matching';
 const job=(id:string,requirements?:string[]):MatchableJob=>({id,source:'fixture',title:'Angular title ignored',url:'https://example.invalid/'+id,requirements});
 test('deduplicates observed offers, denominator is jobs with requirement text and separates confirmed gaps from unknown',()=>{
  const a=job('a',['Angular TypeScript','Angular','RxJS']),b=job('b',['Angular Docker','Docker']),c=job('c',['Communication']);
@@ -27,4 +27,12 @@ test('backend profile and editable goal order same-priority items, not invent mi
 test('evidence bounded, counts unique jobs rather than repeated terms',()=>{
  const p=emptyCvProfile();const plan=cvLearningPlan(Array.from({length:5},(_,i)=>job(String(i),['Java Java Java'])),p)!;
  assert.equal(plan.items[0].jobCount,5);assert.equal(plan.items[0].frequency,1);assert.equal(plan.items[0].evidence.length,3);assert.equal(plan.items[0].state,'unknown');
+});
+
+test('same deduplication and requirement denominators as coverage, never title-derived demand',()=>{
+ const rows=[{...job('rss'),source:'Sevilla fixture'},{...job('remote'),source:'Remote fixture',workplaceType:'remote' as const,remoteEligibility:{kind:'worldwide',label:'Worldwide'}},{...job('employer',['Node.js']),source:'Employer fixture'}];
+ const coverage=jobEvidenceCoverage(rows), plan=cvLearningPlan([...rows,rows[0]],emptyCvProfile())!;
+ assert.equal(plan.totalJobs,coverage.totalJobs);assert.equal(plan.withRequirements,coverage.withRequirements);assert.equal(plan.withRecognizedSkills,coverage.withRecognizedSkills);
+ assert.deepEqual(plan.items.map(x=>x.id),['nodejs']);
+ assert.equal(cvLearningPlan(rows.slice(0,2),emptyCvProfile())!.withRequirements,0);
 });

@@ -1,83 +1,99 @@
 {
   "schemaVersion": 1,
-  "taskId": "TASK-DI-83",
+  "taskId": "TASK-DI-139",
   "base": {
     "algorithm": "sha1",
-    "hash": "9534043d8023ed9a3e395a0c94740fbf71dd3f9c"
+    "hash": "1fd66ab2ad1c5b561fdb148c6ffba77cccd7ba70"
   },
   "allowedPrefixes": [
     ".github/di-change-scope.json",
-    ".github/scripts/local-acp-probe.mjs",
-    ".github/scripts/local-agent-check.test.mjs",
-    "docs/delivery-pilot-readiness.md",
-    "docs/STATUS.md"
+    "apps/api/src/cv-matching.ts",
+    "apps/api/src/cv-learning.ts",
+    "apps/api/src/cv-matching.test.ts",
+    "apps/api/src/cv-learning.test.ts",
+    "apps/web/src/job-intelligence.component.ts",
+    "apps/web/src/cv-learning.component.ts",
+    "apps/web/e2e/cv-matching.spec.ts",
+    "apps/web/e2e/cv-learning.spec.ts",
+    "docs/cv-profile.md",
+    "docs/job-sources.md",
+    "docs/STATUS.md",
+    "apps/web/e2e/cv-workspace.spec.ts"
   ],
   "sensitivePrefixes": [
     ".github",
-    ".github/scripts/local-agent-check.test.mjs"
+    "apps/api/src/cv-matching.test.ts",
+    "apps/api/src/cv-learning.test.ts",
+    "apps/web/e2e/cv-matching.spec.ts",
+    "apps/web/e2e/cv-learning.spec.ts",
+    "apps/web/e2e/cv-workspace.spec.ts"
   ],
   "trace": {
     "revision": 1,
-    "objective": "Make the already observed local ACP v1 initialize proof reproducible, with an explicit pinned executable, a bounded isolated transport, optional disposable session lifecycle, and declared-only capabilities.",
+    "objective": "Separate observed job discovery, explicit remote eligibility, requirement availability and recognized skill evidence for the selected sample.",
     "requirements": [
       {
-        "id": "REQ-WIRE",
-        "statement": "Fixed ACP v1 requests with bounded exact response correlation; no prompt, authentication or arbitrary tools.",
+        "id": "REQ-MEASURE",
+        "statement": "Deduplicate independently of profile; count only explicit evidence in the filtered sample, by source and total.",
         "criteria": [
           {
-            "id": "AC-WIRE",
-            "expected": "Offline wire tests cover real-shaped capability/auth advertisement, invalid JSON/version/identity, session correlation and no fallback.",
+            "id": "AC-MEASURE",
+            "expected": "Synthetic three-source fixture, duplicates and ambiguous eligibility; only explicitly published requirements feed the learning denominator.",
             "checks": [
               "scope",
               "test",
-              "lint"
-            ],
-            "paths": [
-              ".github/scripts/local-acp-probe.mjs",
-              ".github/scripts/local-agent-check.test.mjs"
-            ]
-          }
-        ]
-      },
-      {
-        "id": "REQ-LOCAL",
-        "statement": "Explicit operator invocation only, matching executable hash and isolated temporary workspace.",
-        "criteria": [
-          {
-            "id": "AC-LOCAL",
-            "expected": "Help/preview no launch; validate binary, resource bounds, fixed bwrap args and no private paths or raw output. No actual engine launched in CI.",
-            "checks": [
-              "secrets",
-              "test",
+              "lint",
               "build"
             ],
             "paths": [
               ".github/di-change-scope.json",
-              ".github/scripts/local-acp-probe.mjs",
-              ".github/scripts/local-agent-check.test.mjs",
-              "docs/delivery-pilot-readiness.md",
-              "docs/STATUS.md"
+              "apps/api/src/cv-matching.ts",
+              "apps/api/src/cv-learning.ts",
+              "apps/api/src/cv-matching.test.ts",
+              "apps/api/src/cv-learning.test.ts"
             ]
           }
         ]
       },
       {
-        "id": "REQ-EVIDENCE",
-        "statement": "Keep observation separate from full sandbox, cancellation, cost and execution authorization.",
+        "id": "REQ-UI",
+        "statement": "Show source and sample coverage, distinguish missing requirements from unknown skills and empty results.",
         "criteria": [
           {
-            "id": "AC-EVIDENCE",
-            "expected": "Document operator-reported initialize/exit proof and reproducible commands, no-go for later gates.",
+            "id": "AC-UI",
+            "expected": "Accessible UI displays counts and distinct limitations; source-filter E2E and CV matching distinguish missing and unrecognized requirements with no egress.",
             "checks": [
               "test",
-              "postgres",
-              "smoke",
-              "browser"
+              "browser",
+              "build",
+              "lint"
             ],
             "paths": [
-              ".github/scripts/local-acp-probe.mjs",
-              ".github/scripts/local-agent-check.test.mjs",
-              "docs/delivery-pilot-readiness.md",
+              "apps/web/src/job-intelligence.component.ts",
+              "apps/web/src/cv-learning.component.ts",
+              "apps/web/e2e/cv-matching.spec.ts",
+              "apps/web/e2e/cv-learning.spec.ts",
+              "apps/web/e2e/cv-workspace.spec.ts"
+            ]
+          }
+        ]
+      },
+      {
+        "id": "REQ-PILOT",
+        "statement": "Document current discovery-only adapters and future live-source evidence, no external requests or profile leaking.",
+        "criteria": [
+          {
+            "id": "AC-PILOT",
+            "expected": "Docs describe denominators and separate source approval, all secret/smoke/postgres checks stay green.",
+            "checks": [
+              "secrets",
+              "postgres",
+              "smoke",
+              "test"
+            ],
+            "paths": [
+              "docs/cv-profile.md",
+              "docs/job-sources.md",
               "docs/STATUS.md"
             ]
           }
