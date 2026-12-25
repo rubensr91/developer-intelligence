@@ -170,7 +170,7 @@ Como entregable piloto B basta una fixture FE de pantallas/estados acordados, pr
 
 | Riesgo | Medida |
 | --- | --- |
-| El agente homogeneiza UI, copia marca o crea un design system paralelo | Brief aprobado y tokens/componentes propios, referencia licenciada, revisar scoping y tradeoffs, no imporner framework |
+| El agente homogeneiza UI, copia marca o crea un design system paralelo | Brief aprobado y tokens/componentes propios, referencia licenciada, revisar scoping y tradeoffs, no imponer framework |
 | Pixel-perfect pero flujo no funciona o usuario no comprende | Gates funcionales/interacción y revisión humana, estados negativos, contrato de API y semantics |
 | Baseline creado por autor/auto-update oculta regresión | Captura independiente, digest/entorno y aprobación separada, baseline versionado, no reemplazo tras fail; test de regresión positiva/negativa |
 | Fuentes/OS/DPR/locales generan falsos positivos o comparación incompatible | Entornos fijos y slots, fixtures deterministas, tolerancias/masks preaprobados, unknown si incompatibilidad; no retry until green |
