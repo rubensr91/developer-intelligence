@@ -44,4 +44,4 @@ Capturas desktop/tablet/mobile de la interfaz anterior verificadas
 en CI. La captura desktop muestra el contenedor oscuro aislado, botones
 y bloques con jerarquía uniforme; el rediseño evita ese contenedor,
 reorganiza navegación y hace visibles los resultados actuales.
-Después: CI de la revisión de diseño en [PR #109](https://github.com/rubensr91/developer-intelligence/pull/109).
+Después: [CI 51772929902](https://github.com/rubensr91/developer-intelligence/actions/runs/51772929902), artifact `dashboard-synthetic-0642d00df41423d77de08dd8308dfba058e67ccd`. Capturas desktop/tablet/mobile y tema claro revisadas manualmente; CI 33 E2E verde en las tres versiones y [PR #109](https://github.com/rubensr91/developer-intelligence/pull/109) fusionada. Las capturas son de revisión, no baselines aprobados.
