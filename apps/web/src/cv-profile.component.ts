@@ -25,11 +25,11 @@ const educationLabels: Record<CvEducation,string> = {degree:'Grado universitario
           <legend>Habilidades declaradas</legend>
           <div class="cv-skills">
             @for (skill of skills; track skill.id) {
-              <label class="field" [for]="'cv-skill-'+skill.id">{{skill.label}}
+              <div class="field"><label [for]="'cv-skill-'+skill.id">{{skill.label}}</label>
                 <select [id]="'cv-skill-'+skill.id" [value]="skillState(skill.id)" [disabled]="busy()" (change)="setSkill(skill.id,$event)">
                   <option value="unknown">No consta</option><option value="known">Confirmada</option><option value="missing">Confirmo que no la domino</option>
                 </select>
-              </label>
+              </div>
             }
           </div>
         </fieldset>
