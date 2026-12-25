@@ -1,0 +1,44 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { planLocalReconciliation,type ReconcileFixtureEvidence } from './delivery/reconcile-policy';
+const now='2026-01-01T10:00:00.000Z',old='a'.repeat(40),next='b'.repeat(40),other='c'.repeat(40);
+const policy={schemaVersion:1,mode:'synthetic-only',repository:'fixture/di',repositoryId:'101',branch:'develop',maxAttempts:1};
+const jobs=['22.22.3','24.24.0','26.15.1'].map(runtime=>({runtime,outcome:'pass',checks:{scope:'pass',secrets:'pass',lint:'pass',test:'pass',build:'pass',postgres:'pass',smoke:'pass',browser:'pass'}}));
+const goodOwned={state:'owned-running',sha:old,stopProof:'not-recorded',api:'healthy',web:'healthy',proxy:'healthy',apiRecordSha:old,webRecordSha:old} as const;
+const stable={phase:'stable',activeVerifiedSha:old,candidateSha:null,attempts:0,rollbackAttempts:0,previousRelease:null,previousReleaseEvidence:'unknown'} as const;
+const candidate={repository:'fixture/di',repositoryId:'101',origin:'https://github.com/fixture/di.git',branch:'develop',sha:next,observedAt:now,ancestry:'fast-forward',ancestryBase:old,ci:{repository:'fixture/di',repositoryId:'101',head:next,branch:'develop',event:'push',workflowPath:'.github/workflows/ci.yml',runId:'1000',completedAt:now,outcome:'pass',jobs}};
+const fixture={schemaVersion:1,source:'synthetic-fixture',checkedAt:now,candidate,checkout:{originMatches:true,branch:'develop',trackedClean:true,untrackedClean:true,nodeCompatible:true,packageManagerPinned:true},owned:goodOwned,staging:null,ledger:stable,verificationDeadlinePassed:false,cancelRequested:false} as unknown as ReconcileFixtureEvidence;
+const plan=(p:unknown=fixture)=>planLocalReconciliation(policy,p,now);
+const staged={sha:next,tree:'pass',dependencies:'pass',build:'pass',outcome:'pass'} as const;
+const attempt={phase:'staged',activeVerifiedSha:old,candidateSha:next,attempts:1,rollbackAttempts:0,previousRelease:old,previousReleaseEvidence:'pass'} as const;
+const free={state:'owned-stopped',sha:old,stopProof:'verified',api:'free',web:'free',proxy:'free',apiRecordSha:old,webRecordSha:old} as const;
+const nextOwned={...goodOwned,sha:next,apiRecordSha:next,webRecordSha:next};
+test('closed candidate eligibility checks reject wrong repo, origin, CI gate, stale, dirty, divergence or unknown ownership',()=>{
+ const ok=plan();assert.equal(ok.decision,'propose-stage');assert.equal(ok.executionAuthorized,false);assert.equal(ok.providerIdentityVerified,false);assert.equal(ok.automaticMutation,false);
+ for(const c of [{...candidate,origin:'https://example.invalid/fixture/di.git'},{...candidate,repositoryId:'102'},{...candidate,branch:'main'},{...candidate,ancestry:'diverged'},{...candidate,ancestryBase:other},{...candidate,ci:{...candidate.ci,event:'pull_request'}},{...candidate,ci:{...candidate.ci,head:other}},{...candidate,ci:{...candidate.ci,jobs:jobs.slice(1)}},{...candidate,ci:{...candidate.ci,jobs:[...jobs.slice(0,2),jobs[0]]}},{...candidate,ci:{...candidate.ci,jobs:jobs.map((j,i)=>i===0?{...j,checks:{...j.checks,browser:'fail'}}:j)}}])assert.equal(plan({...fixture,candidate:c}).decision,'blocked');
+ for(const patch of [{trackedClean:false},{untrackedClean:false},{nodeCompatible:false},{packageManagerPinned:false},{originMatches:false}])assert.equal(plan({...fixture,checkout:{...fixture.checkout,...patch}}).decision,'blocked');
+ assert.equal(plan({...fixture,checkedAt:'2026-01-01T09:00:00.000Z'}).decision,'blocked');assert.equal(plan({...fixture,owned:{...fixture.owned,state:'foreign'}}).decision,'blocked');assert.throws(()=>plan({...fixture,command:'arbitrary'}));
+});
+test('stage, explicit verified stop/free ports, exact process health, no retry after unknown',()=>{
+ assert.equal(plan({...fixture,ledger:{...attempt,phase:'preparing'},staging:{...staged,outcome:'fail'}}).reason,'staging-failed-or-unknown');
+ assert.equal(plan({...fixture,ledger:{...attempt,phase:'preparing'},staging:staged}).decision,'record-staged');
+ assert.equal(plan({...fixture,ledger:attempt,staging:staged}).decision,'propose-stop-owned');
+ assert.equal(plan({...fixture,ledger:attempt,staging:staged,owned:{...free,stopProof:'unknown'}}).decision,'blocked');
+ assert.equal(plan({...fixture,ledger:attempt,staging:staged,owned:free}).decision,'propose-start-candidate');
+ assert.equal(plan({...fixture,candidate:{...candidate,ancestry:'unknown'},ledger:attempt,staging:staged,owned:free}).reason,'attempt-ancestry-invalid');
+ assert.equal(plan({...fixture,ledger:{...attempt,phase:'verifying'},staging:staged,owned:nextOwned}).decision,'record-verified');
+ assert.equal(plan({...fixture,ledger:{...attempt,phase:'verifying'},staging:staged,owned:{...nextOwned,webRecordSha:old}}).decision,'wait');
+ assert.equal(plan({...fixture,ledger:{...attempt,phase:'unknown'},staging:staged}).decision,'blocked');
+ assert.equal(plan({...fixture,ledger:{...stable,attempts:1}}).decision,'blocked');
+});
+test('bounded rollback, wrong or foreign ownership, cancellation and initial install',()=>{
+ const verification={...fixture,ledger:{...attempt,phase:'verifying'},staging:staged,owned:{...nextOwned,web:'unhealthy'}};
+ assert.equal(plan(verification).decision,'record-rollback-pending');const pending={...verification,ledger:{...attempt,phase:'rollback-pending'}};
+ assert.equal(plan(pending).decision,'propose-stop-owned');assert.equal(plan({...pending,owned:{...free,sha:next}}).decision,'propose-rollback');assert.equal(plan({...pending,ledger:{...attempt,phase:'rollback-pending',rollbackAttempts:1}}).decision,'blocked');
+ assert.equal(plan({...pending,ledger:{...attempt,phase:'rollback-verifying',rollbackAttempts:1},owned:goodOwned}).decision,'record-rollback-verified');
+ assert.equal(plan({...pending,ledger:{...attempt,phase:'rollback-verifying',rollbackAttempts:1},owned:{...goodOwned,api:'unhealthy'}}).reason,'rollback-health-unknown-or-failed');
+ assert.equal(plan({...fixture,cancelRequested:true}).decision,'propose-stop-owned');assert.equal(plan({...fixture,cancelRequested:true,owned:{...goodOwned,state:'foreign'}}).decision,'blocked');
+ const fresh={...fixture,candidate:{...candidate,ancestry:'initial',ancestryBase:null},ledger:{...stable,activeVerifiedSha:null},owned:{...free,state:'not-started',sha:null,stopProof:'not-recorded',apiRecordSha:null,webRecordSha:null}};
+ assert.equal(plan(fresh).decision,'propose-stage');assert.equal(plan({...fresh,owned:{...fresh.owned,api:'unknown'}}).decision,'blocked');
+ const failedInitial={...fresh,ledger:{...attempt,phase:'rollback-pending',activeVerifiedSha:null,previousRelease:null},staging:staged,owned:{...nextOwned,web:'unhealthy'}};assert.equal(plan(failedInitial).decision,'propose-stop-owned');assert.equal(plan({...failedInitial,owned:{...free,sha:next}}).reason,'rollback-unavailable-or-used');
+});

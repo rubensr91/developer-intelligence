@@ -1,51 +1,32 @@
 {
   "schemaVersion": 1,
-  "taskId": "TASK-DI-140",
+  "taskId": "TASK-DI-150",
   "base": {
     "algorithm": "sha1",
-    "hash": "8701d4dab562eecf5c853d9bc9a223782b57c248"
+    "hash": "d4f7ed419e36bb11bf7a64b871db9ba198580737"
   },
   "allowedPrefixes": [
     ".github/di-change-scope.json",
-    "apps/api/src/skill-taxonomy.ts",
-    "apps/api/src/cv-profile.ts",
-    "apps/api/src/cv-learning.ts",
-    "apps/api/src/mcp/learning.ts",
-    "apps/api/src/skills.test.ts",
-    "apps/api/src/cv-profile.test.ts",
-    "apps/api/src/cv-learning.test.ts",
-    "apps/api/src/mcp.test.ts",
-    "apps/api/src/deployment-config.ts",
-    "apps/api/src/deployment-config.test.ts",
-    "apps/web/src/deployment-preferences.ts",
-    "apps/web/src/cv-profile.component.ts",
-    "apps/web/e2e/cv-learning.spec.ts",
-    "docs/cv-profile.md",
-    "docs/mcp.md",
-    "docs/STATUS.md",
-    "README.md"
+    "apps/api/src/delivery/reconcile-policy.ts",
+    "apps/api/src/delivery-reconcile-policy.test.ts",
+    "docs/reconcile.md",
+    "docs/STATUS.md"
   ],
   "sensitivePrefixes": [
     ".github",
-    "apps/api/src/skills.test.ts",
-    "apps/api/src/cv-profile.test.ts",
-    "apps/api/src/cv-learning.test.ts",
-    "apps/api/src/mcp.test.ts",
-    "apps/api/src/deployment-config.ts",
-    "apps/api/src/deployment-config.test.ts",
-    "apps/web/e2e/cv-learning.spec.ts"
+    "apps/api/src/delivery-reconcile-policy.test.ts"
   ],
   "trace": {
     "revision": 1,
-    "objective": "Version generic AI engineering skills and roles with explicit evidence, preserve existing profile and historical plan semantics.",
+    "objective": "Fail-closed offline update and rollback decision planner; no execution or authority from declared facts.",
     "requirements": [
       {
-        "id": "REQ-SKILLS",
-        "statement": "Four distinct closed AI engineering competencies, ES/EN aliases, narrow explicit negative exclusions and offline exercises.",
+        "id": "REQ-CANDIDATE",
+        "statement": "Closed evidence for repository, branch, exact candidate, runtime and full CI push gates, clean checkout and ancestry.",
         "criteria": [
           {
-            "id": "AC-SKILLS",
-            "expected": "Synthetic positive, boundary, tool-only and negative samples; no titles, no automatic qualification, local learning and previous MCP plan accepted under original taxonomy.",
+            "id": "AC-CANDIDATE",
+            "expected": "Reject wrong origin, mutable/mismatched ref, stale CI, missing matrices/gates, dirty/divergent checkout, unsupported runtime and foreign ports.",
             "checks": [
               "scope",
               "test",
@@ -54,58 +35,46 @@
             ],
             "paths": [
               ".github/di-change-scope.json",
-              "apps/api/src/skill-taxonomy.ts",
-              "apps/api/src/cv-profile.ts",
-              "apps/api/src/cv-learning.ts",
-              "apps/api/src/mcp/learning.ts",
-              "apps/api/src/skills.test.ts",
-              "apps/api/src/cv-profile.test.ts",
-              "apps/api/src/cv-learning.test.ts",
-              "apps/api/src/mcp.test.ts"
+              "apps/api/src/delivery/reconcile-policy.ts",
+              "apps/api/src/delivery-reconcile-policy.test.ts"
             ]
           }
         ]
       },
       {
-        "id": "REQ-ROLE",
-        "statement": "Old profile v1 remains valid, new roles and skills are editable, goal and matching work without egress.",
+        "id": "REQ-RECONCILE",
+        "statement": "Deterministic bounded staging, owned stop, activation, verification, rollback and unknown states without side effects.",
         "criteria": [
           {
-            "id": "AC-ROLE",
-            "expected": "API configuration and CV UI support AI Engineer, test new learning goal, confirmed/unknown/gap and local privacy.",
+            "id": "AC-RECONCILE",
+            "expected": "Synthetic cases of healthy exact candidate, failed staging, wrong candidate, unknown stop, retry/rollback limits and cancellation; always no execution.",
             "checks": [
-              "browser",
               "test",
-              "build"
+              "secrets",
+              "smoke",
+              "postgres"
             ],
             "paths": [
-              "apps/api/src/deployment-config.ts",
-              "apps/api/src/deployment-config.test.ts",
-              "apps/web/src/deployment-preferences.ts",
-              "apps/web/src/cv-profile.component.ts",
-              "apps/web/e2e/cv-learning.spec.ts"
+              "apps/api/src/delivery/reconcile-policy.ts",
+              "apps/api/src/delivery-reconcile-policy.test.ts"
             ]
           }
         ]
       },
       {
         "id": "REQ-DOC",
-        "statement": "Document taxonomy version and backwards compatibility; no live source/model/CV transfer.",
+        "statement": "Document fixture-only authority boundary and future runtime adapter/approval.",
         "criteria": [
           {
             "id": "AC-DOC",
-            "expected": "Documentation and secret/smoke/postgres checks green; no claim real market demand.",
+            "expected": "No real updater or process starts; regression UI and CI pass.",
             "checks": [
-              "secrets",
-              "smoke",
-              "postgres",
+              "browser",
               "test"
             ],
             "paths": [
-              "docs/cv-profile.md",
-              "docs/mcp.md",
-              "docs/STATUS.md",
-              "README.md"
+              "docs/reconcile.md",
+              "docs/STATUS.md"
             ]
           }
         ]
