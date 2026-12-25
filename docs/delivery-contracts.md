@@ -285,3 +285,61 @@ Pruebas con fixtures y dos procesos competidores reales en roots desechables:
 ## A2.3: CLI de operador
 
 [Guía de uso y ejercicio offline FE/BE](delivery-cli.md). La CLI carga únicamente catálogo/roster del root de autoridad y planes/recibos de stdin, exige ejecución explícita y confirmación de digest para decisiones. No ejecuta motor ni permite aprobar los gates de QA/auditoría todavía.
+
+## B1.1: inventario Git y matriz de trazabilidad
+
+`git-manifest.ts` captura el inventario exacto de todo cambio
+base→candidato, no el diff descrito por el implementador. El operador selecciona
+un checkout **local descartable y standalone** asociado al ID de proyecto
+aprobado, con Git en `/usr/bin/git` (Linux). Requiere HEAD exacto, ancestro
+válido, algoritmo Git, árbol limpio incluso archivos ignorados, blobs
+regulares y nombres de paths admitidos. Ejecuta comandos Git fijos de
+solo lectura, sin shell, hooks, diff externo/textconv, lazy-fetch, protocolos
+de red ni config global heredada. Rechaza worktrees enlazados, includes,
+alternates, grafts, filtros de config y cambios/enlaces/submódulos no
+soportados; límites de salida y tiempo. Es un verificador local conservador,
+no sandbox ante un checkout/host administrado por un adversario; el
+operador debe aislarlo. No usa scripts del candidato. Incluye modos y OIDs
+anteriores/posteriores, renombre como eliminación+alta, base y candidato
+exactos incluidas revisiones distintas con el mismo árbol. Verifica
+denegaciones de policy/alcance y superficie sensible/roles. El manifest
+lleva digest SHA-256 de dominio y paths relativos **privados**, no se envía
+a telemetría ni se publica; el resumen solo contiene IDs y conteos.
+
+`GateDefinitionV1.verification` fija digests de entorno, fixture e inventario
+de slots y casos (IDs por gate/slot). Esto amplía el contrato A de forma
+compatible: un plan antiguo sin inventario sigue siendo válido para
+intercambio manual, pero el gate queda bloqueado para verificación B1.
+Se exige nuevo plan/policy aprobados con oracles/inventario precalculados
+para poder pasar. En cada observación evidencia se liga a task/run/intento,
+plan/spec/policy, revisión/manifest, gate/slot, recipe/oracle/entorno/fixture e
+inventario de casos. No se permite añadir un caso después para ocultar otro.
+
+`quality.ts`: el operador/QA/auditor aporta **observación independiente
+corroborada localmente** por canal protegido y rol/actor distinto de autor.
+`corroborateLocalEvidence` y `corroborateChangeLinks` verifican referencias
+y separación de autoridad y generan tokens válidos únicamente en el proceso
+local; no se pueden importar por JSON ni reproducir declarando un campo
+trusted. El llamador debe haber comprobado el origen, oracles/entorno,
+artefacto y la referencia de corroboración; un hash por sí solo no prueba
+que se ejecutó una prueba. La categoría de runner verificado por aislamiento
+OS queda para fases posteriores; nunca promover un recibo del implementador.
+Los tokens no son permisos ni credenciales.
+
+`evaluateTraceability` verifica cambios→criterio/entregable, cada
+criterio/gate→slots/casos y evidencias exactas. Requiere todos los slots
+obligatorios/globales, casos positivos/negativos incluidos, resultado y
+conteos reconciliados; missing/skipped/no ejecutado/unknown/conflictos
+bloquean, ningún promedio ni suma de ejecuciones alternativas da pass.
+Conserva fallos independientes incluso discrepancias, distingue reported
+de corroborated, adverse y advisory de obligatorio. Devuelve resumen
+versionado con digest, evidencias referenciadas y cobertura, no aprueba
+ni modifica el estado/Git. Los oracles de fixtures FE/BE llegan en #77/#78,
+auditoría #79, evaluación #82. No certificar el producto por los tests
+estructurales.
+
+Pruebas: `node --import tsx --test src/delivery-quality.test.ts`
+desde apps/api: repos Git ficticios y commits reales descartables, manifest y
+casos de ámbito, revisión, inventario, fallo/unknown y separación de origen.
+Las observaciones de QA de estas pruebas son sintéticas y no un runner
+independiente real.

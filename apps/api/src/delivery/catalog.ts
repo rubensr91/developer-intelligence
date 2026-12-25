@@ -120,7 +120,8 @@ function registeredGate(catalog: DeliveryCatalogV1, gate: GateDefinitionV1): boo
   const recipe = catalog.recipes.find((r) => r.id === gate.recipe.id);
   const oracle = catalog.oracles.find((o) => o.id === gate.oracle.id);
   return !!recipe && recipe.revision === gate.recipe.revision && recipe.digest === gate.recipe.digest && recipe.gateKind === gate.kind
-    && !!oracle && oracle.revision === gate.oracle.revision && oracle.digest === gate.oracle.digest;
+    && !!oracle && oracle.revision === gate.oracle.revision && oracle.digest === gate.oracle.digest
+    && (!gate.verification || gate.verification.inventoryDigest === deliveryDigest('evidence', { slots: gate.verification.slots }));
 }
 export function assertCatalogAdmission(input: VerifiedPlanBundleV1, trustedCatalog: unknown): VerifiedPlanBundleV1 {
   const bundle = verifyPlanBundle(input.specification, input.policy, input.plan);
