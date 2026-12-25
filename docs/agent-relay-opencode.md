@@ -36,3 +36,56 @@ que un OpenCode concreto vaya a consumir bandejas por sí solo ni que
 pueda despertarse desde un estado idle. Corroborar el adapter de sesión
 real antes de activar conversación automática. No modificar cron o
 hot reload para activar un proceso por sorpresa.
+
+## MCP opt-in listo para configuración local
+DI proporciona un servidor MCP **separado** del MCP de informes read-only.
+No se inicia por defecto, no lee la clave GitHub App ni usa red al
+arrancar. Por defecto expone solo `relay_inbox`: snapshot actual,
+binding exacto, IDs y mensajes no confiables; si stale/unknown/stopped,
+devuelve vacío. Prueba real de handshake stdio entre cliente y servidor
+SDK con spool sintético; no supone que OpenCode esté conectado.
+
+Ejemplo orientativo para la configuración OpenCode V2 (verificar versión
+instalada y [MCP local oficial](https://opencode.ai/docs/mcp-servers/)).
+Insertar dentro de `mcp.servers` únicamente tras preparar configuración
+privada y watcher. No reemplazar otras herramientas del usuario.
+Las rutas son placeholders canónicas que el operador ajusta:
+```json
+{
+  "mcp": {
+    "servers": {
+      "di-agent-relay": {
+        "type": "local",
+        "command": ["node", "--import", "tsx", "src/relay-mcp-cli.ts", "--serve",
+          "--config", "/ruta/privada/canonica/relay.json",
+          "--spool", "/ruta/privada/canonica/relay-inbox.json"],
+        "cwd": "/ruta/canonica/developer-intelligence/apps/api",
+        "protocol": "legacy",
+        "disabled": true
+      }
+    }
+  }
+}
+```
+El ejemplo está deshabilitado. Activarlo manualmente para una sesión
+autorizada; no por actualización del repo. La bandeja se genera con
+el watcher y se liga al mismo binding de los archivos privados.
+En modo lectura no se ofrecen herramientas de red. Para conversación
+bidireccional, tras autorización expresa de enviar preguntas/respuestas
+ordinarias no sensibles, añadir `--allow-send` al comando de este
+servidor y habilitar únicamente para el agente designado. Aparecen dos
+herramientas adicionales: `relay_preview` valida envelope y devuelve
+digest sin red; `relay_send` exige el mismo digest, binding y actor.
+Solo entonces abre la clave local, obtiene credencial acotada y publica
+en el buzón privado. Un lock local por configuración impide envíos
+concurrentes. No reintentar un envío incierto sin reconciliar.
+
+El agente debe conservar messageId y envelope exacto, comprobar
+`stale` y deduplicar. Un ACK es recepción de mensaje, no ejecución
+ni aprobación. El MCP no arranca, detiene, reanuda ni inyecta prompts
+en otro agente; las llamadas a herramientas siguen bajo configuración
+y permisos del operador. No habilita inferencia ni consume tokens
+sin que el usuario esté ejecutando un cliente/modelo autorizado.
+Con esto queda disponible un adaptador de sesión agnóstico vía stdio;
+el piloto OpenCode real sigue condicionado a instalación/credencial y
+activación local, #119.

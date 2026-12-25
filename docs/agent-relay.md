@@ -218,9 +218,7 @@ intervalo de 60 s, reuso de credencial acotada en memoria hasta cerca
 de su caducidad; comprueba el buzón privado continuamente. No manda
 mensajes, no llama a modelos ni escribe en el estado interno de OpenCode.
 Ctrl+C solicita detener el watcher; espera la petición en curso/timeout,
-marca stopped y libera su lock. Si falla conexión/privacidad/identidad,
-detiene y marca unknown conservando snapshot histórico. No reinicios
-automáticos, no cron. Si un crash deja lock, verificar que no hay otro
+marca stopped y libera su lock. Si falla privacidad, identidad o permiso, detiene y marca unknown conservando snapshot histórico. Solo para indisponibilidad transitoria HTTP/timeout explícita, reintenta lecturas hasta tres veces con backoff y Retry-After (máximo 15 min); no reintenta POST. No reinicio de procesos ni cron. Si un crash deja lock, verificar que no hay otro
 watcher propietario antes de retirarlo manualmente; no matar procesos.
 
 La bandeja local se escribe atómicamente (owner-only 0600, directorio
@@ -256,3 +254,15 @@ Esto **sí prueba el canal bidireccional GitHub ↔ Dot** con un bot fixture,
 pero **no prueba OpenCode ni un equipo local**. El relay real requiere
 la instalación de App/identidad y configuración/arranque del extremo
 local. No se ha configurado ninguna credencial de agente en esta prueba.
+
+### MCP local opt-in
+`pnpm --silent relay:mcp --serve --config /ruta/privada/canonica/relay.json --spool /ruta/privada/canonica/relay-inbox.json`
+ofrece únicamente lectura de bandeja por stdio. El servidor de informes
+MCP anterior permanece sin cambios. Con `--allow-send` explícito
+se añaden preview y send confirmados; una llamada de envío no
+autoriza ninguna acción del otro extremo. Ver
+[configuración OpenCode](agent-relay-opencode.md) y pruebas stdio
+con datos ficticios. El lock de envío es local por configuración,
+no un CAS remoto distribuido; no usar la misma identidad en
+varios bridges concurrentes. Si un crash deja lock, verificar primero
+que no hay proceso propietario antes de retirarlo manualmente.

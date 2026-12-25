@@ -19,7 +19,8 @@
     "reports:tick": "pnpm --filter @di/api reports:tick",
     "setup:check": "pnpm --filter @di/api setup:check",
     "delivery": "pnpm --filter @di/api delivery",
-    "relay:local": "pnpm --filter @di/api relay:local"
+    "relay:local": "pnpm --filter @di/api relay:local",
+    "relay:mcp": "pnpm --filter @di/api relay:mcp"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.0",

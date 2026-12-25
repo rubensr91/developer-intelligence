@@ -4,6 +4,7 @@ import { randomUUID } from 'node:crypto';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { z } from 'zod';
 import { decodeDeliveryJson } from './snapshots';
+import { GitHubRelayTransientError } from './relay-github';
 
 const maxSpool = 256 * 1024;
 const invalid = ():never=>{throw new Error('Invalid relay spool or another watcher already holds its lock');};
@@ -51,12 +52,12 @@ export function readRelaySpool(path:string,now:Date=new Date()){
 // Passive read-only listener. Explicit call only. No model, prompt injection,
 // local swarm mutation, command dispatch, automatic ACK or outbound messaging.
 export async function watchRelayInbox(path:string,poll:()=>Promise<unknown>,signal:AbortSignal,
-  options:{clock?:()=>Date;delay?:(signal:AbortSignal)=>Promise<void>}={}){
+  options:{clock?:()=>Date;delay?:(signal:AbortSignal,ms:number)=>Promise<void>}={}){
   verifyDirectory(path);
   const lock=path+'.lock';let fd:number|undefined;
   try{fd=openSync(lock,constants.O_WRONLY|constants.O_CREAT|constants.O_EXCL|constants.O_NOFOLLOW,0o600);}
   catch{return invalid();}
-  let last:unknown=null;
+  let last:unknown=null,retries=0;
   const clock=options.clock??(()=>new Date());
   const write=(state:RelayLocalSpool['state'])=>writeSpool(path,{schemaVersion:1,kind:'relay-local-spool',state,checkedAt:clock().toISOString(),
     snapshot:last,deliveryOnly:true,executionAuthorized:false});
@@ -65,10 +66,16 @@ export async function watchRelayInbox(path:string,poll:()=>Promise<unknown>,sign
     // Do not display a prior run as connected while the first poll is pending.
     write('unknown');
     while(!signal.aborted){
-      try{last=await poll();write('observed');}
-      catch{write('unknown');throw new Error('GitHub relay: watcher stopped; last snapshot marked unknown');}
+      let interval=60_000;
+      try{last=await poll();write('observed');retries=0;}
+      catch(e){
+        write('unknown');
+        if(!(e instanceof GitHubRelayTransientError)||retries>=3)throw new Error('GitHub relay: watcher stopped; last snapshot marked unknown',{cause:e});
+        interval=Math.max(60_000*2**retries,e.retryAfterMs);retries++;
+        if(!Number.isFinite(interval)||interval>900_000)throw new Error('GitHub relay: watcher stopped; provider retry delay exceeds limit',{cause:e});
+      }
       if(signal.aborted)break;
-      try{await (options.delay?options.delay(signal):sleep(60_000,undefined,{signal}));}
+      try{await (options.delay?options.delay(signal,interval):sleep(interval,undefined,{signal}));}
       catch(e){if(!signal.aborted){write('unknown');throw e;}}
     }
     write('stopped');

@@ -1,23 +1,11 @@
 import { randomUUID } from 'node:crypto';
-import { closeSync, constants, fstatSync, openSync, readSync, realpathSync } from 'node:fs';
-import { isAbsolute, resolve } from 'node:path';
-import { z } from 'zod';
-import { decodeDeliveryJson } from './delivery/snapshots';
+import { readSync } from 'node:fs';
 import { readRelaySpool, watchRelayInbox } from './delivery/relay-watch';
-import { createGitHubRelayTransport, parseGitHubRelayConfig, relayEnvelopeConfirmation } from './delivery/relay-github';
+import { createGitHubRelayTransport, relayEnvelopeConfirmation } from './delivery/relay-github';
+import { localRelayConfig, privateRelayFile, withLocalRelaySendLock } from './delivery/relay-local-config';
 
-const MAX_FILE=32768, MAX_MESSAGE=4096;
+const MAX_MESSAGE=4096;
 const invalid=():never=>{throw new Error('Invalid local relay input');};
-function privateFile(path:string):Buffer{
-  if(!isAbsolute(path)||resolve(path)!==path||realpathSync(path)!==path||process.getuid===undefined)return invalid();
-  const fd=openSync(path,constants.O_RDONLY|constants.O_NOFOLLOW|constants.O_NONBLOCK);
-  try{
-    const s=fstatSync(fd);
-    if(!s.isFile()||s.uid!==process.getuid()||(s.mode&0o077)!==0||s.nlink!==1||s.size<=0||s.size>MAX_FILE)return invalid();
-    const out=Buffer.alloc(s.size),n=readSync(fd,out,0,out.length,null);
-    if(n!==out.length||fstatSync(fd).size!==s.size)return invalid();return out;
-  }finally{closeSync(fd);}
-}
 function messageFromStdin():string{
   if(process.stdin.isTTY)return invalid();
   const bytes=Buffer.alloc(MAX_MESSAGE+1);let n=0;
@@ -51,8 +39,8 @@ async function main(){
   ]},null,2));return;}
   if(command==='preview'){console.log(JSON.stringify({digest:relayEnvelopeConfirmation(messageFromStdin()),network:false,executionAuthorized:false}));return;}
   if(command==='read-spool'){console.log(JSON.stringify(readRelaySpool(flags.get('--spool')!),null,2));return;}
-  const raw=z.strictObject({github:z.unknown(),privateKeyPath:z.string().min(1).max(4096)}).parse(decodeDeliveryJson(privateFile(flags.get('--config')!)));
-  const config=parseGitHubRelayConfig(raw.github), key=privateFile(raw.privateKeyPath);
+  const local=localRelayConfig(flags.get('--config')!);
+  const config=local.github,key=privateRelayFile(local.privateKeyPath);
   try{
     const transport=createGitHubRelayTransport(config,key);
     let result:unknown;
@@ -68,8 +56,8 @@ async function main(){
       const body=JSON.stringify({schemaVersion:1,mailboxId:b.mailboxId,sessionId:b.sessionId,taskId:b.taskId,runId:b.runId,attempt:b.attempt,
         messageId:'MSG-'+randomUUID().toUpperCase(),sender:'agent',receiver:'dot',kind:'heartbeat',
         createdAt:new Date(t).toISOString(),expiresAt:new Date(t+5*60_000).toISOString()});
-      result=await transport.send(body,relayEnvelopeConfirmation(body));
-    }else result=await transport.send(messageFromStdin(),flags.get('--confirm')!);
+      result=await withLocalRelaySendLock(flags.get('--config')!,()=>transport.send(body,relayEnvelopeConfirmation(body)));
+    }else {const body=messageFromStdin();result=await withLocalRelaySendLock(flags.get('--config')!,()=>transport.send(body,flags.get('--confirm')!));}
     console.log(JSON.stringify(result,null,2));
   }finally{key.fill(0);}
 }
