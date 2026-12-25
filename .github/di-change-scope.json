@@ -1,77 +1,82 @@
 {
   "schemaVersion": 1,
-  "taskId": "TASK-DI-92",
+  "taskId": "TASK-DI-93",
   "base": {
     "algorithm": "sha1",
-    "hash": "c39e145410fee0a24fef11cee067a8459b7fd82b"
+    "hash": "26e2c7de34097a43e82213844cb6f3b0c3a9d631"
   },
   "allowedPrefixes": [
     ".github/di-change-scope.json",
-    "apps/api/src/cv-learning.ts",
-    "apps/api/src/cv-learning.test.ts",
-    "apps/web/src/cv-learning.component.ts",
+    "apps/web/src/main.ts",
+    "apps/web/src/dashboard-theme.ts",
     "apps/web/src/job-intelligence.component.ts",
-    "apps/web/e2e/cv-learning.spec.ts",
+    "apps/web/src/cv-learning.component.ts",
+    "apps/web/e2e/cv-workspace.spec.ts",
     "docs/cv-profile.md",
-    "docs/STATUS.md"
+    "docs/STATUS.md",
+    "README.md"
   ],
   "sensitivePrefixes": [
     ".github",
-    "apps/api/src/cv-learning.test.ts",
-    "apps/web/e2e/cv-learning.spec.ts"
+    "apps/web/e2e/cv-workspace.spec.ts"
   ],
   "trace": {
     "revision": 1,
-    "objective": "Compute local learning recommendations from confirmed CV and deduplicated selected job requirements, retaining demand evidence and uncertainty.",
+    "objective": "Unify private CV editing, confirmed matching and actionable learning recommendations in a responsive workspace without exposing the profile.",
     "requirements": [
       {
-        "id": "REQ-DEMAND",
-        "statement": "Count unique observed jobs with explicit requirements and separate confirmed, missing, unknown skills.",
+        "id": "REQ-WORKSPACE",
+        "statement": "One profile screen with explicit confirmation, existing source filters and integrated results/learning.",
         "criteria": [
           {
-            "id": "AC-DEMAND",
-            "expected": "Synthetic FE/BE, absent requirements, duplicates, partial data and no profile; bounded evidence.",
+            "id": "AC-WORKSPACE",
+            "expected": "Unconfirmed profile no personalized requests; confirm, edit, disable and clear update same-screen matching; navigation unaffected.",
             "checks": [
               "scope",
-              "test",
-              "lint"
-            ],
-            "paths": [
-              "apps/api/src/cv-learning.ts",
-              "apps/api/src/cv-learning.test.ts"
-            ]
-          }
-        ]
-      },
-      {
-        "id": "REQ-PLAN",
-        "statement": "Prioritize concrete exercises by observed demand, explicit editable goal and proximity without inferring competence.",
-        "criteria": [
-          {
-            "id": "AC-PLAN",
-            "expected": "Browser displays sample denominator, skill states, goal selection and permitted evidence links.",
-            "checks": [
               "test",
               "build",
               "browser"
             ],
             "paths": [
-              "apps/api/src/cv-learning.ts",
-              "apps/api/src/cv-learning.test.ts",
-              "apps/web/src/cv-learning.component.ts",
+              ".github/di-change-scope.json",
+              "apps/web/src/main.ts",
+              "apps/web/src/dashboard-theme.ts",
               "apps/web/src/job-intelligence.component.ts",
-              "apps/web/e2e/cv-learning.spec.ts"
+              "apps/web/src/cv-learning.component.ts",
+              "apps/web/e2e/cv-workspace.spec.ts"
+            ]
+          }
+        ]
+      },
+      {
+        "id": "REQ-UX",
+        "statement": "Responsive and accessible workflow including partial/unavailable and empty results.",
+        "criteria": [
+          {
+            "id": "AC-UX",
+            "expected": "Desktop and mobile browser fixtures, keyboard/focus, no overflow, axe, screenshot and radar link.",
+            "checks": [
+              "lint",
+              "browser",
+              "build"
+            ],
+            "paths": [
+              "apps/web/src/main.ts",
+              "apps/web/src/dashboard-theme.ts",
+              "apps/web/src/job-intelligence.component.ts",
+              "apps/web/src/cv-learning.component.ts",
+              "apps/web/e2e/cv-workspace.spec.ts"
             ]
           }
         ]
       },
       {
         "id": "REQ-PRIVACY",
-        "statement": "Local-only plan, no CV export or provider query; preserve legacy analysis and explicit coverage.",
+        "statement": "No raw CV or profile in provider queries, explicit optional private save; document setup and pilot limits.",
         "criteria": [
           {
             "id": "AC-PRIVACY",
-            "expected": "No outbound request or sensitive profile transfer, explain limits and no auto export.",
+            "expected": "Synthetic browser checks no external calls or POST unless explicit store, existing auth and API tests green.",
             "checks": [
               "secrets",
               "test",
@@ -80,14 +85,14 @@
               "browser"
             ],
             "paths": [
-              ".github/di-change-scope.json",
-              "apps/api/src/cv-learning.ts",
-              "apps/api/src/cv-learning.test.ts",
-              "apps/web/src/cv-learning.component.ts",
+              "apps/web/src/main.ts",
+              "apps/web/src/dashboard-theme.ts",
               "apps/web/src/job-intelligence.component.ts",
-              "apps/web/e2e/cv-learning.spec.ts",
+              "apps/web/src/cv-learning.component.ts",
+              "apps/web/e2e/cv-workspace.spec.ts",
               "docs/cv-profile.md",
-              "docs/STATUS.md"
+              "docs/STATUS.md",
+              "README.md"
             ]
           }
         ]

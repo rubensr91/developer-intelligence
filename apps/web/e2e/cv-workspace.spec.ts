@@ -1,0 +1,83 @@
+import { test,expect } from '@playwright/test';
+import AxeBuilder from '@axe-core/playwright';
+import { installApiMocks, jobsResponse, demoJob, CHECKED_AT } from './support/api-mocks';
+
+const front=demoJob({id:'a',url:'https://jobs.lever.co/fixture/a',title:'Frontend fixture',requirements:['Angular TypeScript Docker']});
+const back=demoJob({id:'b',url:'https://jobs.lever.co/fixture/b',title:'Backend fixture',requirements:['Java PostgreSQL Docker']});
+const coverage=[{source:front.source,label:'Tablero sintético',checkedAt:CHECKED_AT,ok:true,count:2,limit:100}];
+
+test('integrated private workspace unlocks local matching and plan only after confirmation',async({page},info)=>{
+  await page.setViewportSize({width:1440,height:1000});
+  const mock=await installApiMocks(page,{jobs:jobsResponse([back,front],{coverage})});
+  await page.goto('/#perfil');
+  const profile=page.getByRole('region',{name:'Mi perfil / CV'});
+  const results=page.getByRole('region',{name:'Ofertas y compatibilidad'});
+  await expect(page.getByRole('region',{name:'Tus oportunidades'})).toBeVisible();
+  expect(mock.jobsRequests).toHaveLength(0);
+  await profile.getByLabel('Angular',{exact:true}).selectOption('known');
+  await profile.getByLabel('TypeScript',{exact:true}).selectOption('known');
+  await profile.getByLabel('Docker',{exact:true}).selectOption('missing');
+  await expect(results).toHaveCount(0);
+  await profile.getByRole('button',{name:'Confirmar perfil para esta sesión'}).click();
+  await expect(results.getByRole('heading',{name:front.title,exact:true})).toBeVisible();
+  await expect(results.getByRole('checkbox',{name:'Personalizar con perfil confirmado'})).toBeChecked();
+  const card=results.getByRole('listitem').filter({has:page.getByRole('heading',{name:front.title,exact:true})});
+  await expect(card).toContainText('2 de 3 habilidades reconocidas coinciden.');
+  await expect(results.getByRole('region',{name:'Plan de aprendizaje según tu CV'})).toContainText('Docker · Carencia confirmada');
+  await expect(results.getByRole('link',{name:'Consultar novedades en AI Radar'})).toHaveAttribute('href','#radar');
+  await page.getByRole('button',{name:'Ver ofertas y aprendizaje'}).click();
+  await expect(results).toBeFocused();
+  await page.evaluate(()=>document.fonts.ready);
+  await page.screenshot({path:info.outputPath('dashboard-cv-workspace.png'),fullPage:true,animations:'disabled',caret:'hide'});
+  const axe=await new AxeBuilder({page}).withTags(['wcag2a','wcag2aa','wcag21a','wcag21aa','wcag22aa']).analyze();
+  expect(axe.violations.map(v=>v.id)).toEqual([]);
+  await profile.getByLabel('Angular',{exact:true}).selectOption('unknown');
+  await profile.getByLabel('TypeScript',{exact:true}).selectOption('unknown');
+  await profile.getByLabel('Docker',{exact:true}).selectOption('known');
+  await expect(card).toContainText('2 de 3 habilidades reconocidas coinciden.');
+  await profile.getByRole('button',{name:'Confirmar perfil para esta sesión'}).click();
+  await expect(card).toContainText('1 de 3 habilidades reconocidas coinciden.');
+  await results.getByRole('checkbox',{name:'Personalizar con perfil confirmado'}).uncheck();
+  await expect(results.getByRole('heading',{name:'Compatibilidad con tu perfil'})).toHaveCount(0);
+  await expect(results.getByRole('region',{name:'Plan de aprendizaje según tu CV'})).toBeVisible();
+  await profile.getByRole('button',{name:'Eliminar perfil de esta sesión'}).click();
+  await expect(results).toHaveCount(0);
+  await expect(page.getByRole('region',{name:'Tus oportunidades'})).toBeVisible();
+  expect(mock.profileActions).toEqual([]);expect(mock.externalRequests).toEqual([]);expect(mock.unexpectedApiRequests).toEqual([]);
+  expect(mock.jobsRequests.every(url=>url.search==='')).toBe(true);
+});
+
+test('responsive workspace keeps partial coverage and empty results explicit without scrolling horizontally',async({page},info)=>{
+  await page.setViewportSize({width:390,height:844});
+  const mock=await installApiMocks(page,{jobs:(url)=>jobsResponse(url.searchParams.get('country')?[]:[front],{status:'partial',failedSources:['fixture-unavailable'],coverage})});
+  await page.goto('/#perfil');
+  const profile=page.getByRole('region',{name:'Mi perfil / CV'});const results=page.getByRole('region',{name:'Ofertas y compatibilidad'});
+  await profile.getByLabel('Angular',{exact:true}).selectOption('known');
+  await profile.getByRole('button',{name:'Confirmar perfil para esta sesión'}).click();
+  await expect(results.getByRole('heading',{name:front.title,exact:true})).toBeVisible();
+  await expect(results.getByText('Fuentes con error: fixture-unavailable')).toBeVisible();
+  await page.screenshot({path:info.outputPath('dashboard-cv-mobile.png'),fullPage:true,animations:'disabled'});
+  const widths=await page.evaluate(()=>({viewport:window.innerWidth,document:document.documentElement.scrollWidth}));
+  expect(widths.document).toBeLessThanOrEqual(widths.viewport);
+  await results.getByLabel('Ubicación').selectOption('ES');
+  await results.getByRole('button',{name:'Aplicar filtros'}).click();
+  await expect(results.getByText('Ninguna oferta coincide con los filtros aplicados.')).toBeVisible();
+  await expect(results.getByRole('region',{name:'Plan de aprendizaje según tu CV'})).toContainText('Sin habilidades reconocidas para proponer mejoras.');
+  expect(mock.jobsRequests.some(url=>url.searchParams.get('country')==='ES')).toBe(true);
+  expect(mock.jobsRequests.every(url=>[...url.searchParams.keys()].every(key=>['country','region','source','workplaceType','eligibleFrom'].includes(key)))).toBe(true);
+  expect(mock.profileActions).toEqual([]);expect(mock.externalRequests).toEqual([]);
+});
+
+test('integrated workspace can retry a failed jobs call without sending the CV',async({page})=>{
+  const mock=await installApiMocks(page,{jobs:(_url,count)=>count===1?{httpStatus:503}:jobsResponse([],{status:'unavailable',failedSources:['fixture-unavailable']})});
+  await page.goto('/#perfil');
+  const profile=page.getByRole('region',{name:'Mi perfil / CV'});const results=page.getByRole('region',{name:'Ofertas y compatibilidad'});
+  await profile.getByLabel('Angular',{exact:true}).selectOption('known');
+  await profile.getByRole('button',{name:'Confirmar perfil para esta sesión'}).click();
+  await expect(results.getByText('La API de ofertas no respondió o devolvió un error.')).toBeVisible();
+  await results.getByRole('button',{name:'Reintentar'}).click();
+  await expect(results.getByText('Ninguna fuente de ofertas respondió.')).toBeVisible();
+  await expect(results.getByRole('region',{name:'Plan de aprendizaje según tu CV'})).toContainText('Sin datos de ofertas suficientes para establecer demanda.');
+  expect(mock.jobsRequests).toHaveLength(2);expect(mock.jobsRequests.every(url=>url.search==='')).toBe(true);
+  expect(mock.profileActions).toEqual([]);expect(mock.externalRequests).toEqual([]);
+});
