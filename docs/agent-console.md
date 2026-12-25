@@ -136,3 +136,28 @@ envían comandos ni prompts.
 Para construir un ejemplo de evento/snapshot, ver
 `apps/api/src/delivery-agent-registry.test.ts`; los tests no usan
 procesos ni modelos externos.
+
+## Panel de agentes (#111)
+
+Desde la navegación lateral, «Centro de control de agentes» muestra
+la lista agrupada por estado, filtros por agente/tarea/proyecto y
+detalle del binding, duración observada, timeline y consumo por
+stream con cobertura. Las simulaciones se distinguen de sesiones
+locales. No se muestran controles de ejecución ni mensajes privados.
+La vista consulta un snapshot completo del GET privado cada 15 s
+solo mientras está abierta, con backoff de 30/60 s tras error,
+timeout y actualización manual; no inicia conexiones con IDEs.
+Se degrada la última vista a unknown al fallar, sin inventar
+confirmaciones de parada, y se reconcilia con el siguiente snapshot.
+No se infiere actividad por la duración ni se muestra un coste cero
+si faltan observaciones.
+
+Los productores pueden reutilizar `projectAgentUsage` de
+`delivery/agent-registry.ts` para proyectar el historial validado de
+#80 (#82 usa el mismo modelo de evidencia). Requiere sourceKey, actorId
+y binding exactos de proyecto/tarea/run/attempt/rol. Descarta streams
+stale/conflict, no reetiqueta un agregado de tarea o intento como
+consumo de agente ni suma streams. No abre archivos por su cuenta.
+Hasta que un adaptador real aporte observaciones explícitas, el
+consumo queda desconocido. Las referencias de timeline son IDs
+opacos autorizados por el productor, no enlaces arbitrarios.

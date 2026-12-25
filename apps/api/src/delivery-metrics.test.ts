@@ -8,6 +8,7 @@ import { metricSourceKey, projectTaskMetricsImport, projectExplicitUsage, sealUs
   reconcileUsageSnapshots, metricsView, type MetricBindingV1 } from './delivery/metrics';
 import { catalogFixture } from './delivery/catalog-fixtures';
 import { startLedger } from './delivery/ledger';
+import { projectAgentUsage } from './delivery/agent-registry';
 import { deliveryReport } from './delivery/report';
 import { newExecution, reduceExecution, type ExecutionStateV1 } from './delivery/execution';
 
@@ -133,7 +134,15 @@ test('detailed adapter may bind a demonstrated actor/run; cannot relabel a task 
     const draft=projectExplicitUsage(input,binding,run);
     assert.equal(draft.binding.scope,'actor');assert.equal(draft.scopeSemantics,'explicit-scope-snapshot');
     const snapshot=sealUsageSnapshot(draft,1,null,time(6));
-    assert.equal(metricsView(reconcileUsageSnapshots([],snapshot)).rows[0].binding.scope,'actor');
+    const history=reconcileUsageSnapshots([],snapshot);
+    assert.equal(metricsView(history).rows[0].binding.scope,'actor');
+    const selection={sourceKey:key,actorId:binding.actorId,binding:{projectId:b.projectId,taskId:b.taskId,runId:'RUN-1',attempt:1,roleId:'ROLE-IMPLEMENTER'}};
+    const usage=projectAgentUsage(history,[],selection);
+    assert.equal(usage?.length,2);
+    assert.equal(usage?.find(s=>s.id==='native')?.tokens.knownSubtotal,165);
+    assert.equal(usage?.find(s=>s.id==='go')?.balanceChargeUsd.knownSubtotal,'0');
+    assert.equal(projectAgentUsage(history,[],{...selection,actorId:'ACTOR-OTHER'}),null);
+    assert.equal(projectAgentUsage(history,[],selection,[key]),null);
     assert.throws(()=>projectExplicitUsage(input,{...binding,actorId:'ACTOR-OTHER'},run),/Invalid/);
     assert.throws(()=>projectExplicitUsage(input,{...binding,runId:'RUN-OTHER'},run),/Invalid/);
     const legacy={...input,adapter:s.report.adapter};

@@ -1,8 +1,9 @@
-import { ChangeDetectionStrategy, Component, computed, signal, viewChild, provideZonelessChangeDetection } from '@angular/core';
+import { ChangeDetectionStrategy, Component, computed, signal, viewChild, provideZonelessChangeDetection, afterNextRender, inject, Injector } from '@angular/core';
 import { HttpErrorResponse, httpResource, provideHttpClient, withFetch } from '@angular/common/http';
 import { bootstrapApplication } from '@angular/platform-browser';
 import { JobIntelligence } from './job-intelligence.component';
 import { AiRadar } from './ai-radar.component';
+import { AgentConsole } from './agent-console.component';
 import { SkillGap } from './skill-gap.component';
 import { dashboardTheme } from './dashboard-theme';
 import { defaultPublicConfig, validPublicConfig, languageLabel, roleLabel } from './deployment-preferences';
@@ -10,7 +11,7 @@ import { defaultPublicConfig, validPublicConfig, languageLabel, roleLabel } from
 @Component({
   selector: 'app-root',
   changeDetection: ChangeDetectionStrategy.OnPush,
-  imports: [JobIntelligence, AiRadar, SkillGap],
+  imports: [JobIntelligence, AiRadar, SkillGap, AgentConsole],
   host: { '(window:hashchange)': 'updateHash()' },
   template: `
     <div class="workspace" [class.light]="lightTheme()">
@@ -34,6 +35,9 @@ import { defaultPublicConfig, validPublicConfig, languageLabel, roleLabel } from
               </a>
               <a href="#habilidades" [attr.aria-current]="active('habilidades') ? 'location' : null">
                 <svg aria-hidden="true" focusable="false" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20V4m0 16h16M8 16v-4m4 4V8m4 8v-6m4 6V5"/></svg>Skill Gap Analyzer
+              </a>
+              <a href="#agentes" [attr.aria-current]="active('agentes') ? 'location' : null">
+                <svg aria-hidden="true" focusable="false" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"><rect x="3" y="5" width="18" height="14" rx="3"/><path d="M8 10h1m6 0h1M8 15h8M12 5V2"/></svg>Centro de control de agentes
               </a>
             </nav>
             <div class="planned"><b>Mi perfil / CV</b>Planificado · aún no disponible</div>
@@ -79,6 +83,12 @@ import { defaultPublicConfig, validPublicConfig, languageLabel, roleLabel } from
             <p role="status">Cargando configuración…</p>
           } @else {
             @if (configuration.error() || invalidConfiguration()) { <p class="configuration" role="status">No se pudo cargar la configuración. Se usan las opciones locales por defecto.</p> }
+            @if (active('agentes')) {
+              <section class="agent-section" id="agentes" tabindex="-1" aria-labelledby="agents-heading">
+                <h2 id="agents-heading">Centro de control de agentes</h2>
+                <app-agent-console />
+              </section>
+            } @else {
             @if (preferences().role !== 'general' || preferences().technologies.length || preferences().languages.length) {
               <section class="configuration" aria-labelledby="preference-heading">
                 <h2 id="preference-heading">Objetivos profesionales</h2>
@@ -109,6 +119,7 @@ import { defaultPublicConfig, validPublicConfig, languageLabel, roleLabel } from
               <app-ai-radar [sourceIds]="publicConfig().radarSourceIds" [technologies]="preferences().technologies" />
               <app-skill-gap [regions]="preferences().regions" />
             </div>
+            }
           }
           <footer>Instancia local · Datos de fuentes configuradas, sin publicación del perfil.</footer>
         </div>
@@ -136,19 +147,26 @@ class App {
   readonly needsLogin = computed(() => this.accessCode() === 401);
   readonly accessDenied = computed(() => [401, 403, 429].includes(this.accessCode() ?? 0));
   readonly ready = computed(() => !this.health.isLoading() && !this.accessDenied() && !this.configuration.isLoading());
+  private readonly injector = inject(Injector);
   readonly activeHash = signal(location.hash.slice(1) || 'resumen');
   readonly lightTheme = signal(this.loadTheme());
   readonly jobPanel = viewChild(JobIntelligence);
   readonly radarPanel = viewChild(AiRadar);
   readonly skillsPanel = viewChild(SkillGap);
-  readonly navigationLabel = computed(() => (({ ofertas: 'Job Intelligence', radar: 'AI Radar', habilidades: 'Skill Gap Analyzer' } as Record<string,string>)[this.activeHash()] ?? 'Resumen'));
+  readonly navigationLabel = computed(() => (({ ofertas: 'Job Intelligence', radar: 'AI Radar', habilidades: 'Skill Gap Analyzer', agentes:'Centro de control de agentes' } as Record<string,string>)[this.activeHash()] ?? 'Resumen'));
   readonly summaries = computed(() => [
     { id: 'ofertas', label: 'Ofertas en vista', ...(this.jobPanel()?.summaryMetric() ?? {count:null,note:'Consultando datos'}) },
     { id: 'radar', label: 'Novedades en vista', ...(this.radarPanel()?.summaryMetric() ?? {count:null,note:'Consultando datos'}) },
     { id: 'habilidades', label: 'Habilidades por revisar', ...(this.skillsPanel()?.summaryMetric() ?? {count:null,note:'Consultando datos'}) },
   ]);
   active(id: string): boolean { return this.activeHash() === id; }
-  updateHash(): void { this.activeHash.set(location.hash.slice(1) || 'resumen'); }
+  updateHash(): void {
+    const previous=this.activeHash(), next=location.hash.slice(1) || 'resumen';
+    this.activeHash.set(next);
+    if ((previous==='agentes'||next==='agentes')&&['agentes','resumen','ofertas','radar','habilidades'].includes(next)) {
+      afterNextRender(()=>document.getElementById(next)?.focus(),{injector:this.injector});
+    }
+  }
   private loadTheme(): boolean {
     try { return localStorage.getItem('di.theme.v1') === 'light'; } catch { return false; }
   }

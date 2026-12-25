@@ -2,6 +2,7 @@ import { type Stats, closeSync, constants, fstatSync, lstatSync, openSync, readS
 import { isAbsolute, join, resolve } from 'node:path';
 import { z } from 'zod';
 import { canonicalDeliveryJson, decodeDeliveryJson } from './snapshots';
+import { metricsView } from './metrics';
 
 const id = (prefix: string) => z.string().regex(new RegExp('^'+prefix+'-[A-Z0-9][A-Z0-9_-]{0,62}$'));
 const label = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$/);
@@ -15,7 +16,7 @@ const manifest = z.strictObject({schemaVersion:z.literal(1),sources:z.array(regi
 const binding = z.strictObject({projectId:id('PROJECT'),taskId:id('TASK'),runId:id('RUN'),attempt:sequence,roleId:id('ROLE')});
 const metric = z.strictObject({knownSubtotal:z.number().int().min(0).max(Number.MAX_SAFE_INTEGER).nullable(),missingObservations:z.number().int().min(0).max(1000000),knownObservations:z.number().int().min(0).max(1000000)})
   .refine(m=>(m.knownObservations===0)===(m.knownSubtotal===null));
-const money = z.strictObject({knownSubtotal:z.string().regex(/^(0|[1-9]\d{0,14})(\.\d{1,12})?$/).nullable(),missingObservations:z.number().int().min(0).max(1000000),knownObservations:z.number().int().min(0).max(1000000)})
+const money = z.strictObject({knownSubtotal:z.string().max(64).refine(v=>Number.isFinite(Number(v))&&Number(v)>=0&&Number(v)<=Number.MAX_SAFE_INTEGER&&String(Number(v))===v).nullable(),missingObservations:z.number().int().min(0).max(1000000),knownObservations:z.number().int().min(0).max(1000000)})
   .refine(m=>(m.knownObservations===0)===(m.knownSubtotal===null));
 const stream = z.strictObject({id:label, tokens:metric, estimatedCostUsd:money, listPriceUsd:money, balanceChargeUsd:money, allowanceConsumptionUsd:money});
 // Only opaque IDs and typed metadata. No messages, arbitrary activity text, paths or prompts.
@@ -127,4 +128,21 @@ export class AgentRegistry {
     const status=sources.some(s=>s.status!=='observed')?(sources.some(s=>s.status==='observed')?'partial':'unavailable'):'ok';
     return {schemaVersion:1,checkedAt,status,sources,sessions,readOnly:true};
   }
+}
+
+// Producer-side projection from #80. An explicit source key and actor binding
+// are mandatory; task/attempt totals are never assigned to a single agent.
+export function projectAgentUsage(history:readonly unknown[],presence:readonly unknown[],selection:{
+  sourceKey:string; actorId:string; binding:z.infer<typeof binding>;
+},conflicts:readonly string[]=[]):z.infer<typeof stream>[]|null{
+  const row=metricsView(history,presence,conflicts).rows.find(r=>r.source.key===selection.sourceKey);
+  const b=row?.binding,expected=binding.parse(selection.binding);
+  if(!row||!b||b.scope!=='actor'||b.actorId!==selection.actorId||row.conflicted||row.missingTask||
+    b.projectId!==expected.projectId||b.taskId!==expected.taskId||b.runId!==expected.runId||b.attempt!==expected.attempt||b.roleId!==expected.roleId)return null;
+  const strip=<T>(m:{knownSubtotal:T|null;knownObservations:number;missingObservations:number})=>({
+    knownSubtotal:m.knownSubtotal,knownObservations:m.knownObservations,missingObservations:m.missingObservations});
+  const result=row.streams.filter(s=>s.linkedCurrent&&s.state==='current').map(({stream:s})=>stream.parse({
+    id:s.id,tokens:strip(s.tokens.totalExcludingDoubleCount),estimatedCostUsd:strip(s.money.estimatedCost),
+    listPriceUsd:strip(s.money.listPrice),balanceChargeUsd:strip(s.money.balanceCharge),allowanceConsumptionUsd:strip(s.money.allowanceConsumption)}));
+  return result.length&&result.length<=16?result:null;
 }
