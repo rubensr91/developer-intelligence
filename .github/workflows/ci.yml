@@ -62,6 +62,7 @@ jobs:
           GITLEAKS_BIN: ${{ runner.temp }}/di-gitleaks/gitleaks
         run: node --test .github/scripts/check-secrets.test.mjs
       - name: Secret scan tree and commit range
+        id: secrets
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
@@ -73,13 +74,38 @@ jobs:
           node .github/scripts/check-secrets.mjs --range "$BASE_SHA" "$HEAD_SHA" --gitleaks "$GITLEAKS_BIN"
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
+      - name: DI dogfood evidence tests
+        run: node --test .github/scripts/dogfood-evidence.test.mjs
+      - name: DI self-check on exact materialized revision
+        id: scope
+        env:
+          DI_BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+          DI_HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+          DI_CANDIDATE_SHA: ${{ github.sha }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          mkdir -p "$RUNNER_TEMP/di-dogfood-observed"
+          checkout="$(mktemp -d "$RUNNER_TEMP/di-dogfood-XXXXXXXX")"
+          trap 'rm -rf -- "$checkout"' EXIT
+          env -i PATH=/usr/bin:/bin LC_ALL=C GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null GIT_ALLOW_PROTOCOL=file \
+            git -c core.hooksPath=/dev/null clone --local --no-hardlinks --no-checkout -- "$GITHUB_WORKSPACE" "$checkout/repo"
+          env -i PATH=/usr/bin:/bin LC_ALL=C GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null GIT_ALLOW_PROTOCOL='' \
+            git -C "$checkout/repo" -c core.hooksPath=/dev/null checkout --detach "$DI_CANDIDATE_SHA"
+          pnpm --silent delivery self-check --checkout "$checkout/repo" --base "$DI_BASE_SHA" --candidate "$DI_CANDIDATE_SHA" --head "$DI_HEAD_SHA" > "$checkout/manifest.json"
+          mv "$checkout/manifest.json" "$RUNNER_TEMP/di-dogfood-observed/manifest.json"
       - name: Lint
+        id: lint
         run: pnpm lint
       - name: Test
+        id: test
         run: pnpm test
       - name: Build
+        id: build
         run: pnpm build
       - name: Validate Compose PostgreSQL and run database tests
+        id: postgres
         env:
           POSTGRES_PASSWORD: ci-placeholder-password
         run: |
@@ -100,10 +126,12 @@ jobs:
           pnpm --filter @di/api db:migrate
           pnpm --filter @di/api test:postgres
       - name: Smoke API and web
+        id: smoke
         run: pnpm smoke
       - name: Install Playwright Chromium
         run: pnpm --filter @di/web exec playwright install --with-deps chromium
       - name: Web E2E tests
+        id: browser
         run: pnpm --filter @di/web test:e2e
       - name: Save synthetic dashboard screenshots
         if: success() && matrix.node == '24.24.0'
@@ -112,4 +140,31 @@ jobs:
           name: dashboard-synthetic-${{ github.event.pull_request.head.sha || github.sha }}
           path: apps/web/test-results/**/dashboard-*.png
           if-no-files-found: error
+          retention-days: 14
+
+      - name: Record DI dogfood observations
+        if: always()
+        env:
+          DI_BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+          DI_HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+          DI_CANDIDATE_SHA: ${{ github.sha }}
+          DI_CHECK_SECRETS: ${{ steps.secrets.outcome }}
+          DI_CHECK_SCOPE: ${{ steps.scope.outcome }}
+          DI_CHECK_LINT: ${{ steps.lint.outcome }}
+          DI_CHECK_TEST: ${{ steps.test.outcome }}
+          DI_CHECK_BUILD: ${{ steps.build.outcome }}
+          DI_CHECK_POSTGRES: ${{ steps.postgres.outcome }}
+          DI_CHECK_SMOKE: ${{ steps.smoke.outcome }}
+          DI_CHECK_BROWSER: ${{ steps.browser.outcome }}
+        run: |
+          umask 077
+          mkdir -p "$RUNNER_TEMP/di-dogfood-observed"
+          node .github/scripts/dogfood-evidence.mjs > "$RUNNER_TEMP/di-dogfood-observed/result.json"
+      - name: Save DI dogfood observations
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: di-dogfood-${{ matrix.node }}-${{ github.sha }}
+          path: ${{ runner.temp }}/di-dogfood-observed/*.json
+          if-no-files-found: warn
           retention-days: 14
