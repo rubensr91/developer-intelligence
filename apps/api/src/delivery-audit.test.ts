@@ -10,7 +10,8 @@ import { catalogDigest } from './delivery/catalog';
 import type { EvidenceRefV1, GateDefinitionV1, GitRevisionV1 } from './delivery/contracts';
 import { captureGitManifest, type GitManifestV1 } from './delivery/git-manifest';
 import { newExecution, reduceExecution, type ExecutionEventV1, type ExecutionStateV1 } from './delivery/execution';
-import { corroborateLocalEvidence } from './delivery/quality';
+import { corroborateLocalEvidence, corroborateChangeLinks } from './delivery/quality';
+import { observeProgress } from './delivery/progress';
 import { auditOracleDigest, confirmAuditFinding, evaluateIndependentAudit, findingFingerprint, historicalAuditFix, ratifyAuditDisposition,
   type AuditCatalogV1,type AuditControlV1,type AuditFindingV1 } from './delivery/audit';
 import { deliveryDigest, policySnapshot, sealPlan, type VerifiedPlanBundleV1 } from './delivery/snapshots';
@@ -139,6 +140,13 @@ test('independent source/manifest audit blocks synthetic privacy, architecture a
     assert.equal(assessment.requiredOutcome,'blocked');
     assert.deepEqual(assessment.blockingFindingIds,['FIND-PRIVACY','FIND-SECURITY']);
     assert.equal(assessment.severityCounts.critical,1);
+    const links=corroborateChangeLinks(a.ctx,f.trusted,m1.changes.map(c=>({changeId:c.id,criterionIds:['AC-01'],deliverableIds:['DEL-01']})),
+      {actorId:'ACTOR-1',roleId:'ROLE-QA',proofRef:'REF-SYNTHETIC-LINKS',at:a.at()});
+    const progress=observeProgress(a.ctx,[],a.records,links,'audit',{trusted:f.trusted,catalog:f.auditCatalog,
+      reported:[rawPrivacy,rawSecurity],confirmed:[privacy,security],dispositions:[],asOf:a.at()});
+    assert.equal(progress.blocking,true);
+    assert.equal(progress.fullyCovered,false); // no complete independent QA inventory
+
     assert.equal(evaluateIndependentAudit(a.ctx,f.trusted,f.auditCatalog,[...a.records,a.records[0]],
       [rawPrivacy,rawSecurity,rawPrivacy],[privacy,security,privacy],[],a.at()).auditDigest,assessment.auditDigest);
     assert.ok(assessment.controls.some(c=>c.family==='architecture'&&c.outcome==='fail'));

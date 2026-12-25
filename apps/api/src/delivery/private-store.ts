@@ -12,6 +12,7 @@ import {
 import { actorRosterDigest, parseCatalog, assertCatalogAdmission, assertTrustedActorAction, assertTrustedImplementer, recordCataloguedPlanDecision, requireCataloguedPlanApproval } from './catalog';
 
 import { executionBinding, parseExecutionEvent, type ExecutionEventV1 } from './execution';
+import { assertCorrectionDecision, type CorrectionDecisionV1 } from './progress';
 import { applyLedgerTransition, parseLedgerOperation, startLedger, type ExecutionLedgerV1, type LedgerOperationV1 } from './ledger';
 
 const MAX_EXECUTION_ENTRIES = 512;
@@ -449,7 +450,7 @@ export class PrivateDeliveryStore {
   // Protected local journal entry point. The caller must establish that an
   // explicit operator/verifier/supervisor action actually occurred. Never
   // call this function from receipt import or untrusted runtime events.
-  commitExecution(eventInput: unknown, operationInput: unknown, trusted: TrustedPlanContext): ExecutionLedgerV1 {
+  commitExecution(eventInput: unknown, operationInput: unknown, trusted: TrustedPlanContext, correction?: CorrectionDecisionV1): ExecutionLedgerV1 {
     const event = parseExecutionEvent(eventInput), operation = parseLedgerOperation(operationInput);
     return this.exclusive(() => {
       const journal = this.executionJournal(event.taskId);
@@ -467,6 +468,7 @@ export class PrivateDeliveryStore {
         'propose-correction'].includes(event.kind)) {
         this.currentApproval(event.taskId, current.plan.planDigest, trusted, event.at);
       }
+      if (event.kind === 'propose-correction') assertCorrectionDecision(journal.ledger, event, correction);
       if (event.kind === 'approve-plan') {
         const approval = this.journal(event.taskId).at(-1)?.approval;
         if (!approval || approval.id !== event.approvalId || approval.approvalDigest !== event.approvalDigest ||
