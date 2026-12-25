@@ -324,6 +324,10 @@ function verifiedHistory(bundle: VerifiedPlanBundleV1, records: readonly unknown
   }
   return history;
 }
+export function validateProtectedApprovalHistory(input: VerifiedPlanBundleV1, records: readonly unknown[]): ApprovalRecordV1[] {
+  const bundle = verifyPlanBundle(input.specification, input.policy, input.plan);
+  return freeze(verifiedHistory(bundle, records));
+}
 function assertReady(bundle: VerifiedPlanBundleV1, at: string): void {
   if (!utc.safeParse(at).success || at >= bundle.plan.budget.expiresAt ||
     bundle.specification.assumptions.some((s) => !s.confirmed) ||
