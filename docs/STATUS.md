@@ -291,3 +291,7 @@ MVP autohospedable, sin credenciales en Git, catálogo de fuentes cerrado y conf
 ### Fuentes públicas (#95)
 
 - Catálogo opt-in Tecnoempleo RSS por provincia y Remotive software remoto; defaults deshabilitados, cobertura por fuente y elegibilidad separada del país, sin inferir requisitos. Cache en memoria con cooldown de seis horas, estados parciales y atribución. Ver [fuentes de empleo](job-sources.md). Piloto real pendiente de aprobación específica, no se ha descargado ningún anuncio real.
+
+### Perfil CV (#90)
+
+- Lectura local de PDF con texto mediante worker; revisión y confirmación de proyección cerrada, sesión en memoria y guardado privado opt-in con autenticación local. Ver [perfil CV](cv-profile.md). Sin originales/transmisión a proveedores. Matching y aprendizaje posteriores.

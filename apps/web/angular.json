@@ -12,7 +12,19 @@
             "browser": "src/main.ts",
             "index": "src/index.html",
             "tsConfig": "tsconfig.json",
-            "outputPath": "dist/web"
+            "outputPath": "dist/web",
+            "assets": [
+              {
+                "glob": "pdf.worker.min.mjs",
+                "input": "node_modules/pdfjs-dist/build",
+                "output": "cv-pdf"
+              },
+              {
+                "glob": "LICENSE",
+                "input": "node_modules/pdfjs-dist",
+                "output": "cv-pdf"
+              }
+            ]
           }
         },
         "serve": {

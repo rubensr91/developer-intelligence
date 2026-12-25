@@ -255,3 +255,7 @@ Las issues de implementación, licencia MIT y piloto de demo de Lever están cer
 ### Fuentes de empleo adicionales
 
 El catálogo local opt-in incluye los feeds RSS provinciales de Tecnoempleo y la API de Remotive para desarrollo remoto. No se habilitan automáticamente: revisar [condiciones, configuración, cobertura y piloto pendiente](docs/job-sources.md). `JOBS_PUBLIC_SOURCES` acepta únicamente IDs del catálogo; no URL ni CV. La elegibilidad remota no equivale al país de la vacante.
+
+### Mi perfil / CV
+
+Importación de PDF con texto y edición manual sin transferir archivos a modelos o portales. La proyección requiere confirmación explícita. [Uso y guardado privado opcional](docs/cv-profile.md).
