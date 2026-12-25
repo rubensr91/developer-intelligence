@@ -335,3 +335,7 @@ MVP autohospedable, sin credenciales en Git, catálogo de fuentes cerrado y conf
 ### Planner de reconciliación (#150)
 
 - Contrato offline sintético de candidato/CI exactos, checkout y runtime, staging, stop propio, salud/identidad de release y rollback acotado. Decisiones advisory, no ejecución ni identidad real verificadas. #151 implementará adaptadores reales y supervisor opt-in; #148 sigue pendiente de piloto.
+
+### Evidencia de release de GitHub (#151, primer corte)
+
+- Inspector opt-in de repo/ref/workflow/CI push exactos, tres runtimes y gates verificables por GET acotados, sin credenciales ni datos de comentarios. Pruebas sintéticas y comando read-only independiente; no autoriza stage/ejecución. Staging y supervisor siguen pendientes.

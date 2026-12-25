@@ -1,0 +1,93 @@
+import { get } from 'node:https';
+import { closeSync, constants, fstatSync, lstatSync, openSync, readSync, realpathSync } from 'node:fs';
+import { dirname, isAbsolute, resolve } from 'node:path';
+import { pathToFileURL } from 'node:url';
+
+// Read-only release verification, not an installer or authority to execute the candidate.
+const SHA=/^[a-f0-9]{40}$/;
+const ID=/^[1-9][0-9]{0,15}$/;
+const REPO=/^[A-Za-z0-9_.-]{1,39}\/[A-Za-z0-9_.-]{1,100}$/;
+const WORKFLOW='.github/workflows/ci.yml';
+const MAX=2_000_000, TIMEOUT=10000;
+const runtimes=Object.freeze(['22.22.3','24.24.0','26.15.1']);
+const gates=Object.freeze({scope:'DI self-check on exact materialized revision',secrets:'Secret scan tree and commit range',lint:'Lint',test:'Test',build:'Build',postgres:'Validate Compose PostgreSQL and run database tests',smoke:'Smoke API and web',browser:'Web E2E tests'});
+const verified=new WeakSet();
+const bad=()=>new Error('DI release evidence unavailable or unverified');
+const requireFact=ok=>{if(!ok)throw bad();};
+const obj=v=>v!==null&&typeof v==='object'&&!Array.isArray(v);
+const id=v=>typeof v==='string'&&ID.test(v)&&Number.isSafeInteger(Number(v));
+const numberId=v=>Number.isSafeInteger(v)&&v>0;
+const sha=v=>typeof v==='string'&&SHA.test(v)&&v!=='0'.repeat(40);
+function freeze(v){if(v&&typeof v==='object'){for(const value of Object.values(v))freeze(value);Object.freeze(v);}return v;}
+export function parseReleaseConfig(raw){
+  requireFact(obj(raw)&&Object.keys(raw).sort().join(',')==='branch,origin,repository,repositoryId,schemaVersion,workflowId');
+  requireFact(raw.schemaVersion===1&&typeof raw.repository==='string'&&REPO.test(raw.repository)&&raw.repository.split('/').every(p=>p!=='.'&&p!=='..')&&id(raw.repositoryId)&&id(raw.workflowId)&&raw.branch==='develop'&&raw.origin===`https://github.com/${raw.repository}.git`);
+  return Object.freeze({...raw});
+}
+export function readReleaseConfig(path){
+  requireFact(typeof path==='string'&&isAbsolute(path)&&resolve(path)===path&&realpathSync(path)===path&&process.getuid!==undefined);
+  const parent=lstatSync(dirname(path));requireFact(parent.isDirectory()&&parent.uid===process.getuid()&&(parent.mode&0o077)===0);
+  const fd=openSync(path,constants.O_RDONLY|constants.O_NOFOLLOW|constants.O_NONBLOCK);
+  try{const s=fstatSync(fd);requireFact(s.isFile()&&s.uid===process.getuid()&&(s.mode&0o077)===0&&s.nlink===1&&s.size>0&&s.size<=8192);const b=Buffer.alloc(s.size);requireFact(readSync(fd,b,0,b.length,null)===b.length&&fstatSync(fd).size===b.length);return parseReleaseConfig(JSON.parse(b.toString('utf8')));}
+  finally{closeSync(fd);}
+}
+// All URLs are constructed in this module using strict config values. No auth, redirects, proxy or raw output.
+function githubGet(path){
+  return new Promise((resolveResponse,reject)=>{
+    let completed=false,timer;
+    const finish=(error,value)=>{if(completed)return;completed=true;clearTimeout(timer);if(error)reject(bad());else resolveResponse(value);};
+    const req=get({hostname:'api.github.com',port:443,path,agent:false,headers:{accept:'application/vnd.github+json','user-agent':'Developer-Intelligence-Release','x-github-api-version':'2022-11-28'}},res=>{
+      if(res.statusCode!==200||/rel="next"/.test(String(res.headers.link??''))){finish(true);res.destroy();return;}
+      let size=0;const chunks=[];
+      res.on('data',chunk=>{size+=chunk.length;if(size>MAX){finish(true);res.destroy();}else chunks.push(chunk);});
+      res.on('end',()=>{try{finish(false,JSON.parse(Buffer.concat(chunks).toString('utf8')));}catch{finish(true);}});res.on('error',()=>finish(true));res.on('aborted',()=>finish(true));
+    });
+    timer=setTimeout(()=>{finish(true);req.destroy();},TIMEOUT);req.on('error',()=>finish(true));
+  });
+}
+const time=v=>{requireFact(typeof v==='string'&&Number.isFinite(Date.parse(v)));return new Date(v).toISOString();};
+function validateRepo(r,c){requireFact(obj(r)&&numberId(r.id)&&String(r.id)===c.repositoryId&&r.full_name===c.repository&&r.clone_url===c.origin&&r.private===false&&r.visibility==='public'&&r.archived===false&&r.disabled===false&&Number.isSafeInteger(r.size)&&r.size>=0&&r.size<=100000);return r.size;}
+function validateRef(r,c){requireFact(obj(r)&&r.ref===`refs/heads/${c.branch}`&&obj(r.object)&&r.object.type==='commit'&&sha(r.object.sha));return r.object.sha;}
+function validateWorkflow(w,c){requireFact(obj(w)&&numberId(w.id)&&String(w.id)===c.workflowId&&w.path===WORKFLOW&&w.name==='CI'&&w.state==='active');}
+function validateRun(r,c,head){
+  requireFact(obj(r)&&numberId(r.id)&&numberId(r.workflow_id)&&String(r.workflow_id)===c.workflowId&&r.path===WORKFLOW&&r.head_branch===c.branch&&r.head_sha===head&&r.event==='push'&&r.status==='completed'&&r.conclusion==='success'&&numberId(r.run_attempt)&&r.run_attempt<=100&&obj(r.repository)&&numberId(r.repository.id)&&String(r.repository.id)===c.repositoryId&&r.repository.full_name===c.repository&&obj(r.head_repository)&&numberId(r.head_repository.id)&&String(r.head_repository.id)===c.repositoryId&&r.head_repository.full_name===c.repository);
+  return {runId:String(r.id),attempt:r.run_attempt,completedAt:time(r.updated_at)};
+}
+function validateJobs(v,head,run,c){
+  requireFact(obj(v)&&v.total_count===3&&Array.isArray(v.jobs)&&v.jobs.length===3);
+  const seen=new Set(),result=[];
+  for(const j of v.jobs){
+    requireFact(obj(j)&&numberId(j.id)&&numberId(j.run_id)&&String(j.run_id)===run.runId&&j.head_sha===head&&j.status==='completed'&&j.conclusion==='success'&&(j.run_attempt===undefined||j.run_attempt===run.attempt)&&(j.head_branch===undefined||j.head_branch===c.branch)&&(j.workflow_name===undefined||j.workflow_name==='CI')&&typeof j.name==='string');
+    const runtime=runtimes.find(x=>j.name===`verify (${x})`);requireFact(runtime&&!seen.has(runtime)&&Array.isArray(j.steps)&&j.steps.length<=100);seen.add(runtime);
+    // Explicit runtime and frozen installation plus all eight CI gates; no skipped/nullable steps.
+    for(const name of ['Verify runtime versions','Install dependencies',...Object.values(gates)]){const rows=j.steps.filter(s=>obj(s)&&s.name===name);requireFact(rows.length===1&&rows[0].status==='completed'&&rows[0].conclusion==='success');}
+    result.push({runtime,outcome:'pass',checks:Object.fromEntries(Object.keys(gates).map(k=>[k,'pass']))});
+  }
+  return result.sort((a,b)=>runtimes.indexOf(a.runtime)-runtimes.indexOf(b.runtime));
+}
+async function inspect(input,reader,clock,mode){
+  const c=parseReleaseConfig(input),base=`/repos/${c.repository}`;const start=clock();requireFact(start instanceof Date&&Number.isFinite(+start));
+  const size=validateRepo(await reader(base),c);const refPath=`${base}/git/ref/heads/${c.branch}`,head=validateRef(await reader(refPath),c);
+  validateWorkflow(await reader(`${base}/actions/workflows/${c.workflowId}`),c);
+  const runs=await reader(`${base}/actions/workflows/${c.workflowId}/runs?branch=develop&event=push&head_sha=${head}&per_page=20&page=1`);
+  requireFact(obj(runs)&&runs.total_count===1&&Array.isArray(runs.workflow_runs)&&runs.workflow_runs.length===1);
+  const run=validateRun(runs.workflow_runs[0],c,head);
+  const jobs=validateJobs(await reader(`${base}/actions/runs/${run.runId}/attempts/${run.attempt}/jobs?per_page=100&page=1`),head,run,c);
+  // Ref and run attempt can advance while inspecting. Recheck both; future staging must still pin SHA.
+  const freshRun=validateRun(await reader(`${base}/actions/runs/${run.runId}`),c,head);requireFact(freshRun.attempt===run.attempt&&freshRun.completedAt===run.completedAt);
+  requireFact(validateRef(await reader(refPath),c)===head);
+  const now=clock();requireFact(now instanceof Date&&Number.isFinite(+now)&&+now>=+start&&+now-+start<=120000&&Date.parse(run.completedAt)<=+now);
+  const result=freeze({schemaVersion:1,mode,repository:c.repository,repositoryId:c.repositoryId,origin:c.origin,branch:c.branch,sha:head,observedAt:now.toISOString(),repositorySizeKiB:size,ci:{repository:c.repository,repositoryId:c.repositoryId,head,branch:c.branch,event:'push',workflowPath:WORKFLOW,workflowId:c.workflowId,runId:run.runId,attempt:run.attempt,completedAt:run.completedAt,outcome:'pass',jobs},providerIdentityVerified:mode==='public-github-read',executionAuthorized:false,automaticMutation:false});
+  if(mode==='public-github-read')verified.add(result);return result;
+}
+export const inspectReleaseFixture=(input,reader,clock)=>inspect(input,reader,clock,'synthetic-only');
+export const attestPublicRelease=input=>inspect(input,githubGet,()=>new Date(),'public-github-read');
+// For future staging use only a fresh result from the actual transport in the same process, never saved JSON or fixtures.
+export function requireFreshPublicRelease(result,config,now=new Date()){
+  const c=parseReleaseConfig(config);requireFact(verified.has(result)&&result.repository===c.repository&&result.repositoryId===c.repositoryId&&result.origin===c.origin&&result.branch===c.branch&&result.ci.workflowId===c.workflowId&&Number.isFinite(+now)&&+now>=Date.parse(result.observedAt)&&+now-Date.parse(result.observedAt)<=120000);return result;
+}
+if(process.argv[1]&&pathToFileURL(process.argv[1]).href===import.meta.url){
+  const args=process.argv.slice(2);if(!args.length||(args.length===1&&args[0]==='--help'))console.log(JSON.stringify({mode:'preview',usage:'node .github/scripts/di-release-attestation.mjs --config /absolute/private/release.json --execute',executionAuthorized:false,network:false}));
+  else if(args.length===3&&args[0]==='--config'&&args[2]==='--execute')Promise.resolve().then(()=>attestPublicRelease(readReleaseConfig(args[1]))).then(v=>console.log(JSON.stringify(v,null,2))).catch(()=>{console.error('DI release evidence unavailable or unverified.');process.exitCode=1;});
+  else {console.error('DI release check requires explicit read-only configuration.');process.exitCode=1;}
+}

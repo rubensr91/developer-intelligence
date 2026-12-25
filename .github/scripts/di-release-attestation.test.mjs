@@ -1,0 +1,32 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtempSync, realpathSync, writeFileSync, chmodSync, symlinkSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { spawnSync } from 'node:child_process';
+import { parseReleaseConfig, readReleaseConfig, inspectReleaseFixture, requireFreshPublicRelease } from './di-release-attestation.mjs';
+const config={schemaVersion:1,repository:'fixture/di',repositoryId:'101',origin:'https://github.com/fixture/di.git',branch:'develop',workflowId:'200'};
+const head='a'.repeat(40),other='b'.repeat(40),now='2026-01-01T10:00:00.000Z',base='/repos/fixture/di';
+const refs=()=>({ref:'refs/heads/develop',object:{type:'commit',sha:head}});
+const repository={id:101,full_name:'fixture/di',clone_url:config.origin,private:false,visibility:'public',archived:false,disabled:false,size:1000};
+const run={id:300,workflow_id:200,path:'.github/workflows/ci.yml',head_branch:'develop',head_sha:head,event:'push',status:'completed',conclusion:'success',run_attempt:1,repository:{id:101,full_name:'fixture/di'},head_repository:{id:101,full_name:'fixture/di'},updated_at:now};
+const gateNames=['Verify runtime versions','Install dependencies','DI self-check on exact materialized revision','Secret scan tree and commit range','Lint','Test','Build','Validate Compose PostgreSQL and run database tests','Smoke API and web','Web E2E tests'];
+const jobs=()=>['22.22.3','24.24.0','26.15.1'].map((runtime,i)=>({id:900+i,run_id:300,run_attempt:1,head_sha:head,head_branch:'develop',workflow_name:'CI',name:`verify (${runtime})`,status:'completed',conclusion:'success',steps:gateNames.map(name=>({name,status:'completed',conclusion:'success'}))}));
+function fixture(change=(v)=>v){const paths=[];return {paths,reader:async path=>{paths.push(path);let v;if(path===base)v=repository;else if(path===`${base}/git/ref/heads/develop`)v=refs();else if(path===`${base}/actions/workflows/200`)v={id:200,path:'.github/workflows/ci.yml',name:'CI',state:'active'};else if(path===`${base}/actions/workflows/200/runs?branch=develop&event=push&head_sha=${head}&per_page=20&page=1`)v={total_count:1,workflow_runs:[run]};else if(path===`${base}/actions/runs/300/attempts/1/jobs?per_page=100&page=1`)v={total_count:3,jobs:jobs()};else if(path===`${base}/actions/runs/300`)v=run;else throw Error('unexpected GET');return change(structuredClone(v),path,paths);}};}
+const inspect=f=>inspectReleaseFixture(config,f.reader,()=>new Date(now));
+test('closed config identity and explicit CLI read-only activation; private paths only, no raw error',()=>{
+ assert.deepEqual(parseReleaseConfig(config),config);for(const v of [{...config,origin:'https://example.invalid/a'},{...config,repository:'fixture/../x'},{...config,branch:'main'},{...config,apiKey:'example-private'},{...config,repositoryId:'0'},{...config,workflowId:'9007199254740999'}])assert.throws(()=>parseReleaseConfig(v));
+ const d=mkdtempSync(join(realpathSync(tmpdir()),'di-release-'));try{const p=join(d,'config.json');writeFileSync(p,JSON.stringify(config),{mode:0o600});assert.deepEqual(readReleaseConfig(p),config);chmodSync(p,0o644);assert.throws(()=>readReleaseConfig(p));chmodSync(p,0o600);symlinkSync(p,join(d,'alias.json'));assert.throws(()=>readReleaseConfig(join(d,'alias.json')));
+ const script=new URL('./di-release-attestation.mjs',import.meta.url).pathname;const call=args=>spawnSync(process.execPath,[script,...args],{encoding:'utf8'});assert.equal(JSON.parse(call([]).stdout).network,false);assert.notEqual(call(['--config',p]).status,0);const r=call(['--config',join(d,'missing-private'),'--execute']);assert.notEqual(r.status,0);assert.doesNotMatch(r.stderr,/missing-private/);
+ }finally{rmSync(d,{recursive:true,force:true});}
+});
+test('synthetic official API shape, exact successful attempt and all matrix gates, never a trusted permit',async()=>{
+ const f=fixture(),v=await inspect(f);assert.equal(v.sha,head);assert.equal(v.ci.runId,'300');assert.equal(v.ci.jobs.length,3);assert.equal(v.executionAuthorized,false);assert.equal(v.providerIdentityVerified,false);assert.equal(f.paths.filter(x=>x.endsWith('/git/ref/heads/develop')).length,2);assert.equal(f.paths.length,7);assert.throws(()=>requireFreshPublicRelease(v,config,new Date(now)));assert.ok(Object.isFrozen(v.ci.jobs[0].checks));
+});
+test('deny public repository mismatch, private/archive/size, wrong ref/workflow, ambiguous or mismatched CI and rerun during inspection',async()=>{
+ const failures=[v=>{if(v.full_name)v.id=99;return v;},v=>{if(v.private===false)v.private=true;return v;},v=>{if(v.archived===false)v.archived=true;return v;},v=>{if(v.size)v.size=100001;return v;},v=>{if(v.object)v.object.sha=other;return v;},v=>{if(v.state==='active')v.id=201;return v;},v=>{if(v.workflow_runs)v.total_count=2;return v;},v=>{if(v.workflow_runs)v.workflow_runs[0].event='pull_request';return v;},v=>{if(v.workflow_runs)v.workflow_runs[0].head_sha=other;return v;},v=>{if(v.workflow_runs)v.workflow_runs[0].conclusion='failure';return v;},v=>{if(v.workflow_runs)v.workflow_runs[0].head_repository.id=99;return v;},(v,path)=>{if(path===`${base}/actions/runs/300`)v.run_attempt=2;return v;},(v,path,paths)=>{if(v.object&&paths.filter(x=>x===path).length===2)v.object.sha=other;return v;}];
+ for(const f of failures)await assert.rejects(inspect(fixture(f)));
+});
+test('reject missing/skipped/duplicate gate or runtime and wrong attempt, SHA or paginated count',async()=>{
+ for(const mutate of [v=>{v.total_count=4;},v=>{v.jobs.pop();},v=>{v.jobs[1].name=v.jobs[0].name;},v=>{v.jobs[0].steps.pop();},v=>{v.jobs[0].steps[0].conclusion='skipped';},v=>{v.jobs[0].steps.push(v.jobs[0].steps[0]);},v=>{v.jobs[0].run_attempt=2;},v=>{v.jobs[0].head_sha=other;},v=>{v.jobs[0].conclusion=null;}])await assert.rejects(inspect(fixture(v=>{if(v.jobs)mutate(v);return v;})));
+});
