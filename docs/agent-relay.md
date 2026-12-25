@@ -270,3 +270,7 @@ que no hay proceso propietario antes de retirarlo manualmente.
 ### Diagnóstico de DI sin sesión LLM (#144)
 
 Existe además un contrato v2 independiente de conversación: solicitudes fijas `di-health`, resultado correlacionado y estado de salud significativo, con proyección cerrada del doctor y activación local explícita. El modo MCP ordinario no procesa v2 ni puede publicar diagnósticos; su worker independiente no lee preguntas de texto ni inicia motores. Historial privado acotado, reserva persistente previa al envío y parada ante envío incierto. Ver [diagnóstico local y worker](diagnostics.md); piloto real y verificación de autocorrección en PC todavía pendientes.
+
+### Aviso en el contexto de agente activo (#141)
+
+Adaptador de sesión opt-in OpenCode V2, separado del worker de diagnóstico y del MCP. El hook de contexto primario recibe solo aviso fijo cuando el snapshot de bandeja validado contiene una nueva pregunta/respuesta vigente; la sesión lee el MCP mediante su flujo normal, sin insertar texto remoto ni iniciar nueva inferencia. Ver [configuración local y limitaciones](agent-relay-opencode.md#notificación-opt-in-en-una-sesión-ya-activa-141). La instalación real y consumo automático deben probarse antes de cerrar #141.

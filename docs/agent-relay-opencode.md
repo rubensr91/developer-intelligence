@@ -89,3 +89,27 @@ sin que el usuario esté ejecutando un cliente/modelo autorizado.
 Con esto queda disponible un adaptador de sesión agnóstico vía stdio;
 el piloto OpenCode real sigue condicionado a instalación/credencial y
 activación local, #119.
+
+## Notificación opt-in en una sesión ya activa (#141)
+
+El watcher actualiza el archivo, pero OpenCode no invoca herramientas MCP por sí solo si nadie se lo pide. El adaptador adicional usa el hook documentado [`session.hook("context", ...)`](https://opencode.ai/docs/build/plugins/server/) de OpenCode V2, que se ejecuta al preparar una llamada del bucle de agente ya existente. Solo agrega una instrucción fija, escrita localmente, para consultar el MCP ya autorizado cuando haya una pregunta/respuesta nueva y válida. No incorpora texto recibido al prompt privilegiado, no inicia una llamada o turno, no ejecuta shell, no lee la clave de la App, no publica ni concede permisos. La bandeja usa el mismo validador cerrado que el MCP. El estado `noticed` significa que el aviso se añadió al contexto, **no** que el agente leyó, contestó o terminó una tarea; confirmar por mensaje correlacionado. Si el agente está completamente inactivo no se ejecuta el hook, y el aviso espera hasta el siguiente contexto. Cualquier activación automática de un turno idle requiere autorización y presupuesto aparte, no forma parte del piloto.
+
+Tras preparar watcher y MCP, seleccionar una **ubicación aislada** de OpenCode y la sesión real exacta (ID de sesión OpenCode, no el identificador de binding DI), comprobar versión y paths canónicos. En el `opencode.json(c)` exclusivo de esa ubicación, sin modificar global ni sobrescribir otros plugins/MCP, añadir el directorio de plugin local según [carga oficial](https://opencode.ai/docs/build/plugins/). No instalarlo en `.opencode/plugins/` ni activarlo mediante cron o `git pull`. Ejemplo con placeholders, solo activar tras revisar:
+
+```json
+{
+  "plugins": [{
+    "package": "/ruta/canonica/developer-intelligence/apps/api/relay-opencode-plugin",
+    "options": {
+      "enabled": true,
+      "expectedVersion": "2.6.6",
+      "sessionID": "REPLACE_WITH_EXACT_OPENCODE_SESSION_ID",
+      "directory": "/ruta/canonica/de/la/ubicacion/aislada",
+      "configPath": "/ruta/privada/canonica/relay.json",
+      "spoolPath": "/ruta/privada/canonica/relay-inbox.json"
+    }
+  }]
+}
+```
+
+La versión exacta se verifica al registrar; si cambia no se carga hasta revisar compatibilidad. Debe mantenerse el MCP `di-agent-relay` del apartado anterior en esa misma ubicación. Si OpenCode necesita recargar el plugin, hacerlo una vez de forma explícita. El adaptador solo actúa en esa sesión, no subagentes ni sesiones ajenas. Dedupe de avisos en memoria por ID/digest, máximo 100, sin expulsión silenciosa; al reiniciar podría volver a ofrecer mensajes vigentes, por lo que la sesión deduplica IDs y el transport bloquea replay de envíos. No repetir automáticamente mensajes inciertos. Una bandeja stale/unknown/stopped o inválida no produce aviso. Tras desconexión, nuevos mensajes de una bandeja validada pueden volver a activar el aviso. Quitar el plugin del config de la ubicación y descargarlo/reiniciar explícitamente para detener, sin parar otros procesos. No agregar permisos globales. Pruebas offline con contexto V2 simulado, sin LLM, archivos privados sintéticos y dos sesiones; falta comprobar carga y recepción automática de una pregunta nueva durante una sesión real activa de la versión elegida.

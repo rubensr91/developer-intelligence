@@ -2,7 +2,7 @@ import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod/v4';
 import { parseRelayBinding, parseRelayEnvelope } from './relay';
 import { relayEnvelopeConfirmation } from './relay-github';
-import { readRelaySpool } from './relay-watch';
+import { readValidatedRelayInbox } from './relay-inbox';
 const digest=z.string().regex(/^[a-f0-9]{64}$/);
 const readOnly={readOnlyHint:true,destructiveHint:false,idempotentHint:true,openWorldHint:false};
 const response=(data:Record<string,unknown>)=>({structuredContent:data,content:[{type:'text' as const,text:JSON.stringify(data)}]});
@@ -17,7 +17,7 @@ export function createLocalRelayMcp(options:{spool:string;binding:unknown;send?:
     m.taskId===binding.taskId&&m.runId===binding.runId&&m.attempt===binding.attempt;
   const parseForSend=(body:string)=>{
     const m=parseRelayEnvelope(body);
-    if(!correlated(m)||m.sender!=='agent'||m.receiver!=='dot'||m.createdAt>clock().toISOString()||m.expiresAt<=clock().toISOString())
+    if(m.schemaVersion!==1||!correlated(m)||m.sender!=='agent'||m.receiver!=='dot'||m.createdAt>clock().toISOString()||m.expiresAt<=clock().toISOString())
       throw new Error('Uncorrelated relay envelope');
     return m;
   };
@@ -26,19 +26,10 @@ export function createLocalRelayMcp(options:{spool:string;binding:unknown;send?:
     inputSchema:z.strictObject({limit:z.number().int().min(1).max(50).default(20)}),annotations:readOnly,
   },({limit})=>{
     try{
-      const local=readRelaySpool(options.spool,clock());
-      if(local.stale||local.currentSnapshot===null)return response({state:local.state,stale:true,messages:[],executionAuthorized:false});
-      const snapshot=z.object({mode:z.enum(['github-provider-observation','synthetic-http-fixture']),privateMailboxVerified:z.literal(true),
-        executionAuthorized:z.literal(false),messages:z.array(z.object({messageId:z.string(),commentId:z.string().regex(/^[1-9][0-9]{0,20}$/),digest,envelope:z.unknown()})).max(100)}).parse(local.currentSnapshot);
-      const ids=new Set<string>(),messages=[];
-      for(const row of snapshot.messages){
-        const body=JSON.stringify(row.envelope),m=parseRelayEnvelope(body);
-        if(!correlated(m)||m.receiver!=='agent'||m.sender!=='dot'||m.messageId!==row.messageId||
-          row.digest!==relayEnvelopeConfirmation(body)||ids.has(m.messageId))return failure();
-        ids.add(m.messageId);
-        if(m.expiresAt>clock().toISOString())messages.push({messageId:m.messageId,commentId:row.commentId,envelope:m});
-      }
-      return response({state:'observed',stale:false,mode:snapshot.mode,checkedAt:local.checkedAt,untrustedData:true,
+      const local=readValidatedRelayInbox(options.spool,binding,clock());
+      if(local.stale)return response({state:local.state,stale:true,messages:[],executionAuthorized:false});
+      const messages=local.messages.map(({messageId,commentId,envelope})=>({messageId,commentId,envelope}));
+      return response({state:'observed',stale:false,mode:local.mode,checkedAt:local.checkedAt,untrustedData:true,
         messages:messages.slice(0,limit),remaining:Math.max(0,messages.length-limit),executionAuthorized:false});
     }catch{return failure();}
   });

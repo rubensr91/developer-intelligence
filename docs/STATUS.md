@@ -323,3 +323,7 @@ MVP autohospedable, sin credenciales en Git, catálogo de fuentes cerrado y conf
 ### Transporte de diagnóstico (#144, implementación offline)
 
 - Contrato v2 con petición `di-health`, resultado/estado cerrados y actor vinculados; worker opt-in independiente de LLM, rate/ledger, no reintento POST incierto ni comandos remotos. Pruebas sintéticas y documentación; piloto y verificación local posterior a corrección pendientes. No implica control de PC.
+
+### Notificación a sesión activa (#141, implementación offline)
+
+- Validador de bandeja compartido con MCP; hook V2 de contexto primario opt-in para ubicación, versión y sesión exactas, aviso fijo deduplicado, sin nueva inferencia ni texto del mensaje en instrucciones privilegiadas. Pruebas con contexto simulado; piloto activo local aún pendiente y sesión idle no se despierta.
