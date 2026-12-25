@@ -1,32 +1,33 @@
 {
   "schemaVersion": 1,
-  "taskId": "TASK-DI-150",
+  "taskId": "TASK-DI-151",
   "base": {
     "algorithm": "sha1",
-    "hash": "d4f7ed419e36bb11bf7a64b871db9ba198580737"
+    "hash": "65f6d1484ebb13fad5687ca585d631ecb48f6c29"
   },
   "allowedPrefixes": [
     ".github/di-change-scope.json",
-    "apps/api/src/delivery/reconcile-policy.ts",
-    "apps/api/src/delivery-reconcile-policy.test.ts",
+    ".github/scripts/di-release-attestation.mjs",
+    ".github/scripts/di-release-attestation.test.mjs",
+    ".github/workflows/ci.yml",
     "docs/reconcile.md",
     "docs/STATUS.md"
   ],
   "sensitivePrefixes": [
     ".github",
-    "apps/api/src/delivery-reconcile-policy.test.ts"
+    ".github/scripts/di-release-attestation.test.mjs"
   ],
   "trace": {
     "revision": 1,
-    "objective": "Fail-closed offline update and rollback decision planner; no execution or authority from declared facts.",
+    "objective": "Read-only public GitHub release evidence via fixed operator-selected repo, ref and workflow; exact CI push and all gates, no launch or install.",
     "requirements": [
       {
-        "id": "REQ-CANDIDATE",
-        "statement": "Closed evidence for repository, branch, exact candidate, runtime and full CI push gates, clean checkout and ancestry.",
+        "id": "REQ-PROVIDER",
+        "statement": "Validate public repository identity, canonical origin, develop reference, exact workflow and candidate SHA with bounded official GitHub GETs, no credentials.",
         "criteria": [
           {
-            "id": "AC-CANDIDATE",
-            "expected": "Reject wrong origin, mutable/mismatched ref, stale CI, missing matrices/gates, dirty/divergent checkout, unsupported runtime and foreign ports.",
+            "id": "AC-PROVIDER",
+            "expected": "Reject wrong origin, changed branch, private repo, stale/mismatched run, PR event or unknown workflow and malformed/paginated results.",
             "checks": [
               "scope",
               "test",
@@ -35,19 +36,19 @@
             ],
             "paths": [
               ".github/di-change-scope.json",
-              "apps/api/src/delivery/reconcile-policy.ts",
-              "apps/api/src/delivery-reconcile-policy.test.ts"
+              ".github/scripts/di-release-attestation.mjs",
+              ".github/scripts/di-release-attestation.test.mjs"
             ]
           }
         ]
       },
       {
-        "id": "REQ-RECONCILE",
-        "statement": "Deterministic bounded staging, owned stop, activation, verification, rollback and unknown states without side effects.",
+        "id": "REQ-GATES",
+        "statement": "Validate run attempt, all three runtimes and eight explicit completed successful gates, fail closed.",
         "criteria": [
           {
-            "id": "AC-RECONCILE",
-            "expected": "Synthetic cases of healthy exact candidate, failed staging, wrong candidate, unknown stop, retry/rollback limits and cancellation; always no execution.",
+            "id": "AC-GATES",
+            "expected": "Standalone synthetic tests with actual shape, duplicate/skipped/missing gates and no authorization. CI executes tests before install.",
             "checks": [
               "test",
               "secrets",
@@ -55,19 +56,20 @@
               "postgres"
             ],
             "paths": [
-              "apps/api/src/delivery/reconcile-policy.ts",
-              "apps/api/src/delivery-reconcile-policy.test.ts"
+              ".github/scripts/di-release-attestation.mjs",
+              ".github/scripts/di-release-attestation.test.mjs",
+              ".github/workflows/ci.yml"
             ]
           }
         ]
       },
       {
         "id": "REQ-DOC",
-        "statement": "Document fixture-only authority boundary and future runtime adapter/approval.",
+        "statement": "Document private operator config, read-only mode and pending staging/supervisor.",
         "criteria": [
           {
             "id": "AC-DOC",
-            "expected": "No real updater or process starts; regression UI and CI pass.",
+            "expected": "No clone, install, process, model, updater or rollback from network facts. Full CI regression.",
             "checks": [
               "browser",
               "test"
