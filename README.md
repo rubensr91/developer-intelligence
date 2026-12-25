@@ -259,3 +259,5 @@ El catálogo local opt-in incluye los feeds RSS provinciales de Tecnoempleo y la
 ### Mi perfil / CV
 
 Importación de PDF con texto y edición manual sin transferir archivos a modelos o portales. La proyección requiere confirmación explícita. [Uso y guardado privado opcional](docs/cv-profile.md).
+
+Tras confirmar tu CV, «Mi perfil / CV» muestra compatibilidad explicable, ofertas filtrables y un plan de aprendizaje local con ejercicios y evidencia. Puedes desactivar personalización o borrar la sesión. Las fuentes reales mantienen su propia activación explícita.

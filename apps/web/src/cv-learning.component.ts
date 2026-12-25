@@ -38,6 +38,7 @@ import { isHttpsUrl, panelStyles } from './panel-ui';
          </ol>
        }
        <p class="meta">Plan calculado aquí, sin enviar ni exportar tu CV. Las ofertas sin requisitos no prueban ausencia de demanda.</p>
+       <p><a href="#radar">Consultar novedades en AI Radar</a></p>
      </section>
    }
  `,

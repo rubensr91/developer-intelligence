@@ -303,3 +303,7 @@ MVP autohospedable, sin credenciales en Git, catálogo de fuentes cerrado y conf
 ### Plan aprendizaje CV (#92)
 
 - Muestra de ofertas seleccionadas deduplicada, frecuencia con denominador publicado, carencias confirmadas y desconocidos separados. Objetivo editable, ejercicios concretos y evidencias; local sin exportaciones ni llamadas a modelos.
+
+### Espacio profesional integrado (#93)
+
+- Recorrido integrado CV confirmado, ofertas filtradas y compatibles, plan de aprendizaje, link al radar y guardado privado opcional. Diseño responsive y foco accesible; sin consultas de ofertas desde perfil antes de confirmar ni CV en peticiones.

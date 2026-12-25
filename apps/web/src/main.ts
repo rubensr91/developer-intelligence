@@ -6,6 +6,7 @@ import { AiRadar } from './ai-radar.component';
 import { AgentConsole } from './agent-console.component';
 import { SkillGap } from './skill-gap.component';
 import { CvProfilePanel } from './cv-profile.component';
+import { CvSession } from './cv-session';
 import { dashboardTheme } from './dashboard-theme';
 import { defaultPublicConfig, validPublicConfig, languageLabel, roleLabel } from './deployment-preferences';
 
@@ -85,7 +86,29 @@ import { defaultPublicConfig, validPublicConfig, languageLabel, roleLabel } from
           } @else {
             @if (configuration.error() || invalidConfiguration()) { <p class="configuration" role="status">No se pudo cargar la configuración. Se usan las opciones locales por defecto.</p> }
             @if (active('perfil')) {
-              <app-cv-profile />
+              <div class="profile-workspace">
+                <div class="profile-overview">
+                  <div><p class="eyebrow">Espacio profesional privado</p><h2>Tu perfil, tus oportunidades</h2>
+                    <p class="meta">1. Revisa y confirma el CV · 2. Explora ofertas · 3. Define qué aprender.</p>
+                  </div>
+                  @if (cv.confirmed(); as profile) {
+                    <div class="profile-overview-actions">
+                      <span class="profile-badge">Perfil confirmado · {{profile.skills.length}} habilidades declaradas</span>
+                      <button type="button" class="theme-toggle" (click)="showPersonalizedJobs()">Ver ofertas y aprendizaje</button>
+                    </div>
+                  } @else { <span class="profile-badge">Sin perfil confirmado</span> }
+                </div>
+                <app-cv-profile />
+                @if (cv.confirmed()) {
+                  <app-job-intelligence [regions]="preferences().regions" [profileMode]="true" />
+                } @else {
+                  <section class="profile-empty" aria-labelledby="profile-empty-heading">
+                    <h2 id="profile-empty-heading">Tus oportunidades</h2>
+                    <p>Confirma tu perfil para ver ofertas compatibles y un plan de aprendizaje basado en requisitos publicados.</p>
+                    <p class="meta">No se consultan ofertas desde esta pantalla hasta confirmar. Sin CV enviado ni solicitudes automáticas.</p>
+                  </section>
+                }
+              </div>
             } @else if (active('agentes')) {
               <section class="agent-section" id="agentes" tabindex="-1" aria-labelledby="agents-heading">
                 <h2 id="agents-heading">Centro de control de agentes</h2>
@@ -133,6 +156,7 @@ import { defaultPublicConfig, validPublicConfig, languageLabel, roleLabel } from
 
 })
 class App {
+  readonly cv = inject(CvSession);
   readonly health = httpResource<{status: string}>(() => '/api/health');
   readonly configuration = httpResource<unknown>(() => !this.health.isLoading() && !this.health.error() && this.health.value()?.status === 'ok' ? '/api/config' : undefined);
   readonly invalidConfiguration = computed(() => !this.configuration.error() && !this.configuration.isLoading() && this.configuration.value() !== undefined && !validPublicConfig(this.configuration.value()));
@@ -170,6 +194,7 @@ class App {
       afterNextRender(()=>document.getElementById(next)?.focus(),{injector:this.injector});
     }
   }
+  showPersonalizedJobs(): void { document.getElementById('perfil-ofertas')?.focus(); }
   private loadTheme(): boolean {
     try { return localStorage.getItem('di.theme.v1') === 'light'; } catch { return false; }
   }

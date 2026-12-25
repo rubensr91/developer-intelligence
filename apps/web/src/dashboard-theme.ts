@@ -77,6 +77,15 @@ export const dashboardTheme = `
   .stat-icon svg { width: 19px; height: 19px; }
   .stat-value { display: block; font-size: 2rem; font-weight: 700; letter-spacing: -.045em; margin: 7px 0 0; line-height: 1.2; }
   .stat-note { display: block; color: var(--muted); font-size: .76rem; margin-top: 5px; }
+  .profile-workspace { display:grid; grid-template-columns:minmax(0,1fr); gap:18px; align-items:start; }
+  .profile-workspace > * { min-width:0; }
+  .profile-overview { display:flex; flex-wrap:wrap; gap:12px; align-items:center; justify-content:space-between; grid-column:1/-1; background:var(--panel); border:1px solid var(--line); padding:clamp(16px,2vw,24px); border-radius:var(--radius); }
+  .profile-overview h2,.profile-empty h2 { margin:4px 0; font-size:1.2rem; }
+  .profile-overview .meta,.profile-empty .meta { color:var(--muted); font-size:.85rem; margin:4px 0; overflow-wrap:anywhere; }
+  .profile-overview-actions { display:flex; flex-wrap:wrap; align-items:center; gap:8px; }
+  .profile-badge { border:1px solid var(--line); background:var(--raised); border-radius:999px; padding:7px 10px; font-size:.8rem; color:var(--text); overflow-wrap:anywhere; }
+  .profile-empty { border:1px solid var(--line); background:var(--panel); padding:clamp(16px,2vw,24px); border-radius:var(--radius); }
+  @media(min-width:1240px) { .profile-workspace { grid-template-columns:minmax(0,0.9fr) minmax(0,1.1fr); } .profile-workspace > app-job-intelligence { grid-column:auto; } }
   .agent-section { border:1px solid var(--line); background:var(--panel); border-radius:var(--radius); padding:clamp(16px,2vw,24px); min-width:0; }
   .agent-section h2 { font-size:1.4rem; margin:0 0 10px; }
   .configuration, .access { border: 1px solid var(--line); background: var(--panel); border-radius: var(--radius); padding: 16px; margin: 0 0 20px; }

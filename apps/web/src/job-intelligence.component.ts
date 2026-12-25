@@ -1,4 +1,4 @@
-import { ChangeDetectionStrategy, Component, computed, inject, input, signal } from '@angular/core';
+import { ChangeDetectionStrategy, Component, computed, inject, input, linkedSignal, signal } from '@angular/core';
 import { httpResource } from '@angular/common/http';
 import { isHttpsUrl, panelStyles, type SummaryMetric } from './panel-ui';
 import { DEFAULT_REGIONS, regionLabel } from './deployment-preferences';
@@ -51,13 +51,13 @@ type AppliedFilters = {
   imports: [CvLearning],
   template: `
     <section
-      id="ofertas"
+      [id]="profileMode() ? 'perfil-ofertas' : 'ofertas'"
       tabindex="-1"
       class="jobs"
       aria-labelledby="job-intelligence-heading"
       [attr.aria-busy]="jobs.isLoading() ? 'true' : null"
     >
-      <h2 id="job-intelligence-heading">Job Intelligence</h2>
+      <h2 id="job-intelligence-heading">{{profileMode() ? 'Ofertas y compatibilidad' : 'Job Intelligence'}}</h2>
       <p class="module-description">Ofertas de empleo de las fuentes habilitadas. Filtra por ubicación y modalidad.</p>
       <form (submit)="applyFilters($event)" (reset)="resetFilters()">
         <div class="field">
@@ -219,7 +219,8 @@ type AppliedFilters = {
 })
 export class JobIntelligence {
   readonly cv = inject(CvSession);
-  readonly personalized = signal(false);
+  readonly profileMode = input(false);
+  readonly personalized = linkedSignal(() => this.profileMode());
   readonly ranking = signal<RankingMode>('matches');
   readonly regions = input<readonly string[]>(DEFAULT_REGIONS);
   readonly regionLabel = regionLabel;
