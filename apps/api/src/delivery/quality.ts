@@ -180,3 +180,17 @@ export function evaluateTraceability(input:Context,reported:readonly unknown[],
     linkDigest:links?.digest??null,independent:[...trusted.values()].map(x=>x.digest).sort(),
     reported:[...reports.values()].map(e=>deliveryDigest('evidence',e)).sort()})});
 }
+
+// In-process independent provenance check for the audit layer. No serialized
+// attestation can recover this authority; re-corroboration must occur in a
+// trusted boundary before a persistent observation can be used again.
+export function checkCorroboratedEvidence(input:Context,item:IndependentEvidenceV1):EvidenceRefV1{
+  const c=context(input);
+  if(!attestedEvidence.has(item)||item.manifestDigest!==c.manifest.manifestDigest)return invalid();
+  return checkedEvidence(c,item.evidence).e;
+}
+export function corroboratedSlotOutcome(input:Context,item:IndependentEvidenceV1):Outcome {
+  const c=context(input),e=checkCorroboratedEvidence(input,item);
+  const {slot}=checkedEvidence(c,e);
+  return slotResult(e,slot.caseIds);
+}

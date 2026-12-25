@@ -402,3 +402,45 @@ y restantes gates no medidos quedan not-run, no piloto ni aceptación.
 La QA de privacidad prueba proyección/error de esta fixture, no reemplaza
 auditoría independiente (#79). Prueba:
 `node --import tsx --test src/delivery-backend-fixture.test.ts` desde apps/api.
+
+## B1.4: auditoría de arquitectura, seguridad y privacidad
+
+`audit.ts` registra catálogo cerrado de controles por perfil y riesgo:
+alcance, arquitectura/capas, seguridad, privacidad/renders, supply chain,
+artefacto, contrato, persistencia y rendimiento cuando corresponden. Cada
+control seleccionable queda ligado al gate/slot/case IDs y versión de su
+catálogo; el digest del oracle de auditoría fija los controles exactos antes
+del candidato. Un catálogo incompatible, no seleccionado, cobertura
+incompleta o falta de autoridad no equivale a clean. Auditores usan las
+corroboraciones B1.1 en el canal local confiable, distintos del autor y QA;
+los tokens de confianza no son importables desde JSON.
+
+`AuditFindingV1` liga finding a control/caso, tarea/intento, revisión,
+manifest, evidenceId/digest, gravedad, confianza, potencial crítico e
+impacto; fingerprint SHA-256 de control/caso/ID sujeto opaco, nunca dato
+secreto ni hash de credencial. No transportar código/logs/diffs. Reportado
+no se convierte en confirmación por el mero número de hallazgos; corroborar
+condición exacta y evidencia negativa independiente.
+`evaluateIndependentAudit` devuelve estado por control/caso, cobertura,
+conteos por severidad/confianza/disposición, hallazgos bloqueantes y digest.
+Duplicados exactos se deduplican; alto/crítico/unknown potencial o falta de
+corroboración relevante bloquean; no combinar con métricas de tokens.
+
+`ratifyAuditDisposition` exige operador distinto de autor y auditor:
+falso positivo necesita refutación independiente exacta y slot completo
+que pasa; ante evidencia confirmada contradictoria se conserva el bloqueo.
+Riesgo residual solo si permitido en control advisory (no crítico/alto/unknown,
+sin potencial crítico), mitigación y responsable local, caducidad; no cambia
+fallo del control ni aprueba gate requerido. `historicalAuditFix` solo permite
+registrar relación histórica fixed ante nuevo candidato del mismo plan,
+todos gates requeridos y auditoría pasados; no muta hallazgo o aprobación
+anterior y no convierte un audit-pass parcial en aprobación de entrega.
+
+Pruebas defensivas: repos Git ficticios, manifest y OID exacto de fuente
+observada; muestra estática conocida con import no permitido y proyección
+de campo interno sintético, después otra revisión con esos controles
+corregidos. Caso advisory no funcional con aceptación explícita expirable.
+No ejecutar el código observado, no exploits, ni scanner de seguridad
+general, credenciales, datos reales o servicio externo. El scope actual
+no es un audit de producción ni certificación OWASP/NIST. Prueba:
+`node --import tsx --test src/delivery-audit.test.ts` desde apps/api.
