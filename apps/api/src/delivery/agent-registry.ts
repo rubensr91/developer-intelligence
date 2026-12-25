@@ -1,0 +1,130 @@
+import { type Stats, closeSync, constants, fstatSync, lstatSync, openSync, readSync, realpathSync } from 'node:fs';
+import { isAbsolute, join, resolve } from 'node:path';
+import { z } from 'zod';
+import { canonicalDeliveryJson, decodeDeliveryJson } from './snapshots';
+
+const id = (prefix: string) => z.string().regex(new RegExp('^'+prefix+'-[A-Z0-9][A-Z0-9_-]{0,62}$'));
+const label = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$/);
+const model = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}(?:\/[A-Za-z0-9][A-Za-z0-9._:-]{0,63})?$/);
+const utc = z.string().refine(v => /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/.test(v) && Number.isFinite(Date.parse(v)) && new Date(v).toISOString()===v);
+const sequence = z.number().int().min(1).max(Number.MAX_SAFE_INTEGER);
+const state = z.enum(['active','idle','waiting-for-human','stop-requested','stopped','failed','unknown']);
+const capability = z.enum(['observe','questions','pause','resume','cancel']);
+const registration = z.strictObject({instanceId:id('INSTANCE'), adapter:label, version:label, mode:z.enum(['external','fixture'])});
+const manifest = z.strictObject({schemaVersion:z.literal(1),sources:z.array(registration).max(16)});
+const binding = z.strictObject({projectId:id('PROJECT'),taskId:id('TASK'),runId:id('RUN'),attempt:sequence,roleId:id('ROLE')});
+const metric = z.strictObject({knownSubtotal:z.number().int().min(0).max(Number.MAX_SAFE_INTEGER).nullable(),missingObservations:z.number().int().min(0).max(1000000),knownObservations:z.number().int().min(0).max(1000000)})
+  .refine(m=>(m.knownObservations===0)===(m.knownSubtotal===null));
+const money = z.strictObject({knownSubtotal:z.string().regex(/^(0|[1-9]\d{0,14})(\.\d{1,12})?$/).nullable(),missingObservations:z.number().int().min(0).max(1000000),knownObservations:z.number().int().min(0).max(1000000)})
+  .refine(m=>(m.knownObservations===0)===(m.knownSubtotal===null));
+const stream = z.strictObject({id:label, tokens:metric, estimatedCostUsd:money, listPriceUsd:money, balanceChargeUsd:money, allowanceConsumptionUsd:money});
+// Only opaque IDs and typed metadata. No messages, arbitrary activity text, paths or prompts.
+const event = z.strictObject({revision:sequence,at:utc,state,kind:z.enum(['registered','heartbeat','state-changed','milestone','evidence']),referenceId:id('REF').nullable()});
+const session = z.strictObject({sessionId:id('SESSION'),agentId:id('AGENT'),binding:binding.nullable(),model:model.nullable(),
+  startedAt:utc,heartbeatAt:utc,lastActivityAt:utc,state,revision:sequence,declaredCapabilities:z.array(capability).max(5),probedCapabilities:z.array(z.literal('observe')).max(1),
+  usage:z.array(stream).max(16).nullable(),events:z.array(event).min(1).max(32)}).superRefine((s,ctx)=>{
+  const bad=()=>ctx.addIssue({code:'custom',message:'Invalid session observation'});
+  if(s.startedAt>s.lastActivityAt||s.lastActivityAt>s.heartbeatAt||new Set(s.declaredCapabilities).size!==s.declaredCapabilities.length||
+    s.probedCapabilities.some(c=>!s.declaredCapabilities.includes(c))||s.usage&&new Set(s.usage.map(u=>u.id)).size!==s.usage.length)bad();
+  if(s.events.some((e,i)=>e.at<s.startedAt||e.at>s.heartbeatAt||i>0&&(e.revision!==s.events[i-1].revision+1||e.at<s.events[i-1].at)))bad();
+  const last=s.events.at(-1)!;
+  if(last.revision!==s.revision||last.state!==s.state)bad();
+});
+const envelope = z.strictObject({schemaVersion:z.literal(1),instanceId:id('INSTANCE'),adapter:label,version:label,sequence,observedAt:utc,
+  kind:z.enum(['snapshot','delta']),sessions:z.array(session).max(64)});
+type Registration = z.infer<typeof registration>;
+type Session = z.infer<typeof session>;
+type Envelope = z.infer<typeof envelope>;
+const invalid = ():never=>{throw new Error('Invalid local agent registry observation');};
+const same=(a:unknown,b:unknown)=>canonicalDeliveryJson(a)===canonicalDeliveryJson(b);
+const ttl=120_000;
+const maxBytes=256*1024;
+type Root={path:string;dev:number;ino:number;uid:number};
+function privateRoot(path:string):Root {
+  if(!process.getuid||!isAbsolute(path)||resolve(path)!==path||realpathSync(path)!==path) return invalid();
+  const s=lstatSync(path);
+  if(!s.isDirectory()||s.uid!==process.getuid()||(s.mode&0o7777)!==0o700) return invalid();
+  return {path,dev:s.dev,ino:s.ino,uid:s.uid};
+}
+function rootCheck(root:Root){if(!same(privateRoot(root.path),root)) invalid();}
+function read(root:Root,name:string):unknown {
+  rootCheck(root);
+  const filename=join(root.path,name);
+  const safe=(s:Stats)=>s.isFile()&&s.uid===root.uid&&(s.mode&0o7777)===0o600&&s.nlink===1&&s.size>0&&s.size<=maxBytes;
+  const before=lstatSync(filename); if(!safe(before))return invalid();
+  const fd=openSync(filename,constants.O_RDONLY|constants.O_NOFOLLOW|constants.O_NONBLOCK);
+  try{
+    const a=fstatSync(fd);
+    if(!safe(a)||a.dev!==before.dev||a.ino!==before.ino||a.size!==before.size)return invalid();
+    const bytes=Buffer.alloc(a.size+1);let n=0;
+    while(n<bytes.length){const got=readSync(fd,bytes,n,bytes.length-n,n);if(!got)break;n+=got;}
+    const b=fstatSync(fd);
+    if(n!==a.size||!safe(b)||b.size!==a.size||b.ctimeMs!==a.ctimeMs||b.mtimeMs!==a.mtimeMs)return invalid();
+    rootCheck(root);
+    return decodeDeliveryJson(bytes.subarray(0,n));
+  }finally{closeSync(fd);}
+}
+function checkSessionChange(old:Session,next:Session){
+  if(old.agentId!==next.agentId||old.startedAt!==next.startedAt||!same(old.binding,next.binding)||next.revision<old.revision||next.heartbeatAt<old.heartbeatAt||next.lastActivityAt<old.lastActivityAt)return invalid();
+  if(next.revision===old.revision){if(!same(old,next))invalid();return;}
+  if(['stopped','failed'].includes(old.state)&&next.state!==old.state)return invalid();
+  // Any overlapping history must be immutable. A newer full snapshot can cover a retention gap.
+  for(const previous of old.events){const current=next.events.find(e=>e.revision===previous.revision);if(current&&!same(previous,current))invalid();}
+}
+type SourceState={last:Envelope; sessions:Map<string,Session>;present:Set<string>};
+function apply(reg:Registration,previous:SourceState|undefined,input:unknown,now:Date):SourceState {
+  const e=envelope.parse(input);
+  if(e.instanceId!==reg.instanceId||e.adapter!==reg.adapter||e.version!==reg.version||Date.parse(e.observedAt)>now.getTime()||new Set(e.sessions.map(s=>s.sessionId)).size!==e.sessions.length||e.sessions.some(s=>s.heartbeatAt>e.observedAt))return invalid();
+  if(previous){
+    if(e.sequence===previous.last.sequence){if(!same(e,previous.last))return invalid();return previous;}
+    if(e.sequence<previous.last.sequence||e.observedAt<previous.last.observedAt)return invalid();
+    if(e.kind==='delta'&&e.sequence!==previous.last.sequence+1)return invalid();
+  }else if(e.kind!=='snapshot')return invalid();
+  const sessions=new Map(previous?.sessions);
+  for(const s of e.sessions){const old=sessions.get(s.sessionId);if(old)checkSessionChange(old,s);sessions.set(s.sessionId,s);}
+  if(sessions.size>64)return invalid();
+  // A full snapshot can omit ended sessions but cannot mark them active again.
+  // Keep history/identity until a new explicit instance is registered.
+  const present=e.kind==='snapshot'?new Set(e.sessions.map(s=>s.sessionId)):new Set([...previous!.present,...e.sessions.map(s=>s.sessionId)]);
+  return {last:e,sessions,present};
+}
+export class AgentRegistry {
+  private root:Root|undefined;
+  private readonly sources:Registration[]=[];
+  private readonly cache=new Map<string,SourceState>();
+  private configured=false;
+  private invalidConfig=false;
+  constructor(directory:string|undefined,private readonly clock:()=>Date=()=>new Date()){
+    if(directory===undefined)return;
+    this.configured=true;
+    try{
+      this.root=privateRoot(directory);
+      const m=manifest.parse(read(this.root,'registry.json'));
+      if(new Set(m.sources.map(s=>s.instanceId)).size!==m.sources.length)return invalid();
+      this.sources=m.sources;
+    }catch{this.invalidConfig=true;}
+  }
+  snapshot(){
+    const now=this.clock(), checkedAt=now.toISOString();
+    if(!this.configured||this.invalidConfig||!this.root)return {schemaVersion:1,checkedAt,status:this.configured?'unavailable':'not-configured',sources:[],sessions:[],readOnly:true};
+    const sources=[],sessions=[];
+    for(const reg of this.sources){
+      let sourceStatus:'observed'|'unknown'|'stale'='unknown';
+      try{
+        const next=apply(reg,this.cache.get(reg.instanceId),read(this.root,reg.instanceId+'.json'),now);
+        this.cache.set(reg.instanceId,next);
+        sourceStatus=now.getTime()-Date.parse(next.last.observedAt)>ttl?'stale':'observed';
+      }catch{ /* Fail closed; do not expose error details or paths. */ }
+      const cached=this.cache.get(reg.instanceId);
+      sources.push({...reg,status:sourceStatus,observedAt:cached?.last.observedAt??null});
+      for(const s of cached?.sessions.values()??[]){
+        const omitted=!cached?.present.has(s.sessionId);
+        const terminal=s.state==='stopped'||s.state==='failed';
+        const effectiveState=terminal?s.state:sourceStatus==='unknown'?'unknown':sourceStatus==='stale'||omitted||now.getTime()-Date.parse(s.heartbeatAt)>ttl?'stale':s.state;
+        sessions.push({...s,instanceId:reg.instanceId,adapter:reg.adapter,adapterVersion:reg.version,mode:reg.mode,effectiveState,readOnly:true});
+      }
+    }
+    const status=sources.some(s=>s.status!=='observed')?(sources.some(s=>s.status==='observed')?'partial':'unavailable'):'ok';
+    return {schemaVersion:1,checkedAt,status,sources,sessions,readOnly:true};
+  }
+}

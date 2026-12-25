@@ -9,6 +9,7 @@ import { AppDatabasePool, resolveAppDatabasePool } from './db/app-pool';
 import { APP_GUARD } from '@nestjs/core';
 import { ApiSecurityGuard, securityConfig } from './security';
 import { loadDeploymentConfig, type PublicConfig } from './deployment-config';
+import { AgentRegistry } from './delivery/agent-registry';
 const PUBLIC_CONFIG = Symbol('public-config');
 
 @Controller('api')
@@ -18,8 +19,12 @@ export class IntelligenceController {
     @Inject(JobsService) private readonly jobsService: JobsService,
     @Inject(SkillsService) private readonly skillsService: SkillsService,
     @Inject(PUBLIC_CONFIG) private readonly publicConfig: PublicConfig,
+    @Inject(AgentRegistry) private readonly agentRegistry: AgentRegistry,
   ) {}
   @Get('health') health() { return { status: 'ok' }; }
+  @Get('agents')
+  @Header('Cache-Control', 'no-store')
+  agents() { return this.agentRegistry.snapshot(); }
   @Get('config') config() { return this.publicConfig; }
   @Get('radar') radar(@Query() query: Record<string, unknown>) {
     let filters: RadarFilters;
@@ -69,6 +74,7 @@ export class AppModule {
       providers: [
         { provide: APP_GUARD, useValue: new ApiSecurityGuard(config) },
         { provide: PUBLIC_CONFIG, useValue: deployment.public },
+        { provide: AgentRegistry, useFactory: () => new AgentRegistry(env.DI_AGENT_REGISTRY_DIR) },
         {
           provide: AppDatabasePool,
           useFactory: () => resolveAppDatabasePool({ ...options, env }),

@@ -95,3 +95,44 @@ requiere modelo/gasto, revisar C/D y presupuesto por separado. Sin
 autorización, no-run y mocks siguen operativos. La decisión de si se
 empieza antes o después de CV/fuentes de empleo reales se mantiene en
 backlog; no se ha iniciado implementación de #110–114.
+
+## Registro local v1 (#110)
+
+La API GET `/api/agents` usa el guard existente y no devuelve rutas ni
+credenciales. Sin `DI_AGENT_REGISTRY_DIR` devuelve `not-configured`.
+El operador crea un directorio dedicado absoluto, canónico, 0700,
+propiedad de su UID, fuera del repositorio. Dentro, `registry.json`
+(0600) enumera explícitamente hasta 16 instancias. Ejemplo sintético:
+
+```json
+{"schemaVersion":1,"sources":[{"instanceId":"INSTANCE-DEMO","adapter":"fixture","version":"1","mode":"fixture"}]}
+```
+
+Cada productor autorizado del mismo UID escribe únicamente su archivo
+`INSTANCE-DEMO.json` (0600, JSON estricto, máximo 256 KiB),
+mediante reemplazo atómico. La autenticación de productores es la
+frontera del UID local, no una identidad criptográfica por proceso:
+no protege contra otro proceso que ya controla el mismo usuario.
+No se inspeccionan otras carpetas ni procesos. La configuración se
+carga al iniciar la API, por lo que cambiar el registro exige reinicio.
+La primera observación debe ser un snapshot completo. Después se
+aceptan deltas consecutivos y snapshots completos de revisión mayor;
+duplicados exactos son idempotentes, un hueco requiere snapshot.
+Las revisiones y bindings no retroceden dentro del proceso API.
+No persistimos un ledger de recepción: tras reiniciar, solo un nuevo
+snapshot válido puede volver a poblarlo. La fuente y el heartbeat
+caducan en 120 s; fallo de lectura => unknown, no stopped.
+Una observación sintética se etiqueta fixture, nunca un agente real.
+Las capacidades declaradas no habilitan control, únicamente se admite
+observation probada por el productor. El campo usage es opcional, por
+stream, con cobertura y estimación/list price/cargo/allowance separados,
+siguiendo la semántica de #80: no se agregan streams ni se atribuyen
+por coincidencia temporal. El adaptador debe enlazar explícitamente
+proyecto/tarea/run/attempt/rol o usar binding null. Un adaptador real
+OpenCode/ACP se verifica por separado en #114. No se conectan motores,
+no se inspecciona el buzón relay como señal de agente activo y no se
+envían comandos ni prompts.
+
+Para construir un ejemplo de evento/snapshot, ver
+`apps/api/src/delivery-agent-registry.test.ts`; los tests no usan
+procesos ni modelos externos.
