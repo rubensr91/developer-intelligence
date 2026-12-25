@@ -1,75 +1,77 @@
 {
   "schemaVersion": 1,
-  "taskId": "TASK-DI-91",
+  "taskId": "TASK-DI-92",
   "base": {
     "algorithm": "sha1",
-    "hash": "9d92015ae172fa3f9b8914a6ae174ccc6fe30a86"
+    "hash": "c39e145410fee0a24fef11cee067a8459b7fd82b"
   },
   "allowedPrefixes": [
     ".github/di-change-scope.json",
-    "apps/api/src/cv-matching.ts",
-    "apps/api/src/cv-matching.test.ts",
+    "apps/api/src/cv-learning.ts",
+    "apps/api/src/cv-learning.test.ts",
+    "apps/web/src/cv-learning.component.ts",
     "apps/web/src/job-intelligence.component.ts",
-    "apps/web/e2e/cv-matching.spec.ts",
+    "apps/web/e2e/cv-learning.spec.ts",
     "docs/cv-profile.md",
     "docs/STATUS.md"
   ],
   "sensitivePrefixes": [
     ".github",
-    "apps/api/src/cv-matching.test.ts",
-    "apps/web/e2e/cv-matching.spec.ts"
+    "apps/api/src/cv-learning.test.ts",
+    "apps/web/e2e/cv-learning.spec.ts"
   ],
   "trace": {
     "revision": 1,
-    "objective": "Explain and optionally rank published job requirement mentions using only the explicitly confirmed local CV projection.",
+    "objective": "Compute local learning recommendations from confirmed CV and deduplicated selected job requirements, retaining demand evidence and uncertainty.",
     "requirements": [
       {
-        "id": "REQ-MATCH",
-        "statement": "Separate matching skills, confirmed gaps, unknown and insufficient evidence; no inferred requirements or employability.",
+        "id": "REQ-DEMAND",
+        "statement": "Count unique observed jobs with explicit requirements and separate confirmed, missing, unknown skills.",
         "criteria": [
           {
-            "id": "AC-MATCH",
-            "expected": "Synthetic frontend/backend, missing skills and optional fields; deterministic comparison and no title inference.",
+            "id": "AC-DEMAND",
+            "expected": "Synthetic FE/BE, absent requirements, duplicates, partial data and no profile; bounded evidence.",
             "checks": [
               "scope",
               "test",
               "lint"
             ],
             "paths": [
-              "apps/api/src/cv-matching.ts",
-              "apps/api/src/cv-matching.test.ts"
+              "apps/api/src/cv-learning.ts",
+              "apps/api/src/cv-learning.test.ts"
             ]
           }
         ]
       },
       {
-        "id": "REQ-RANK",
-        "statement": "User-opt-in local ranking, two modes and explicit preference signals, existing filters intact.",
+        "id": "REQ-PLAN",
+        "statement": "Prioritize concrete exercises by observed demand, explicit editable goal and proximity without inferring competence.",
         "criteria": [
           {
-            "id": "AC-RANK",
-            "expected": "Browser toggles personalization and ranking, sees reasons and provider status, preserves filter semantics.",
+            "id": "AC-PLAN",
+            "expected": "Browser displays sample denominator, skill states, goal selection and permitted evidence links.",
             "checks": [
               "test",
               "build",
               "browser"
             ],
             "paths": [
+              "apps/api/src/cv-learning.ts",
+              "apps/api/src/cv-learning.test.ts",
+              "apps/web/src/cv-learning.component.ts",
               "apps/web/src/job-intelligence.component.ts",
-              "apps/web/e2e/cv-matching.spec.ts",
-              "apps/api/src/cv-matching.ts",
-              "apps/api/src/cv-matching.test.ts"
+              "apps/web/e2e/cv-learning.spec.ts"
             ]
           }
         ]
       },
       {
         "id": "REQ-PRIVACY",
-        "statement": "No profile query, provider request or automatic application; status and coverage remain visible.",
+        "statement": "Local-only plan, no CV export or provider query; preserve legacy analysis and explicit coverage.",
         "criteria": [
           {
             "id": "AC-PRIVACY",
-            "expected": "Inspect network in synthetic E2E and maintain no-CV fallback, document limits.",
+            "expected": "No outbound request or sensitive profile transfer, explain limits and no auto export.",
             "checks": [
               "secrets",
               "test",
@@ -79,10 +81,11 @@
             ],
             "paths": [
               ".github/di-change-scope.json",
-              "apps/api/src/cv-matching.ts",
-              "apps/api/src/cv-matching.test.ts",
+              "apps/api/src/cv-learning.ts",
+              "apps/api/src/cv-learning.test.ts",
+              "apps/web/src/cv-learning.component.ts",
               "apps/web/src/job-intelligence.component.ts",
-              "apps/web/e2e/cv-matching.spec.ts",
+              "apps/web/e2e/cv-learning.spec.ts",
               "docs/cv-profile.md",
               "docs/STATUS.md"
             ]

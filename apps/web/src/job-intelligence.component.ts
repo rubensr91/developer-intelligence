@@ -3,6 +3,7 @@ import { httpResource } from '@angular/common/http';
 import { isHttpsUrl, panelStyles, type SummaryMetric } from './panel-ui';
 import { DEFAULT_REGIONS, regionLabel } from './deployment-preferences';
 import { CvSession } from './cv-session';
+import { CvLearning } from './cv-learning.component';
 import { rankCvJobs, type RankingMode, type PreferenceMatch } from '../../api/src/cv-matching';
 import { SKILL_TAXONOMY, type SkillId } from '../../api/src/skill-taxonomy';
 
@@ -47,6 +48,7 @@ type AppliedFilters = {
 @Component({
   selector: 'app-job-intelligence',
   changeDetection: ChangeDetectionStrategy.OnPush,
+  imports: [CvLearning],
   template: `
     <section
       id="ofertas"
@@ -193,6 +195,7 @@ type AppliedFilters = {
               }
             }
           }
+          @if (cv.confirmed(); as profile) { <app-cv-learning [jobs]="response.items" [coverageStatus]="response.status" [profile]="profile" /> }
         }
       }
     </section>
