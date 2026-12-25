@@ -307,3 +307,7 @@ MVP autohospedable, sin credenciales en Git, catálogo de fuentes cerrado y conf
 ### Espacio profesional integrado (#93)
 
 - Recorrido integrado CV confirmado, ofertas filtradas y compatibles, plan de aprendizaje, link al radar y guardado privado opcional. Diseño responsive y foco accesible; sin consultas de ofertas desde perfil antes de confirmar ni CV en peticiones.
+
+### C.1 prueba ACP local (#83)
+
+- Operador verificó manualmente OpenCode 2.6.6 ACP v1, identidad declarada, sin sesión/prompt y salida 0. Prueba benigna de aislamiento parcial superada. CLI reproducible opt-in con hash, sandbox y lifecycle descartable opcional; sin inferencia, sin autorización de ejecución de tareas. Ver [preparación y prueba ACP](delivery-pilot-readiness.md). #84 y pilotos reales siguen condicionados.

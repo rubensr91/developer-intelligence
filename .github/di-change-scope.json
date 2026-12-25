@@ -1,98 +1,84 @@
 {
   "schemaVersion": 1,
-  "taskId": "TASK-DI-93",
+  "taskId": "TASK-DI-83",
   "base": {
     "algorithm": "sha1",
-    "hash": "26e2c7de34097a43e82213844cb6f3b0c3a9d631"
+    "hash": "9534043d8023ed9a3e395a0c94740fbf71dd3f9c"
   },
   "allowedPrefixes": [
     ".github/di-change-scope.json",
-    "apps/web/src/main.ts",
-    "apps/web/src/dashboard-theme.ts",
-    "apps/web/src/job-intelligence.component.ts",
-    "apps/web/src/cv-learning.component.ts",
-    "apps/web/e2e/cv-workspace.spec.ts",
-    "docs/cv-profile.md",
-    "docs/STATUS.md",
-    "README.md"
+    ".github/scripts/local-acp-probe.mjs",
+    ".github/scripts/local-agent-check.test.mjs",
+    "docs/delivery-pilot-readiness.md",
+    "docs/STATUS.md"
   ],
   "sensitivePrefixes": [
     ".github",
-    "apps/web/e2e/cv-workspace.spec.ts"
+    ".github/scripts/local-agent-check.test.mjs"
   ],
   "trace": {
     "revision": 1,
-    "objective": "Unify private CV editing, confirmed matching and actionable learning recommendations in a responsive workspace without exposing the profile.",
+    "objective": "Make the already observed local ACP v1 initialize proof reproducible, with an explicit pinned executable, a bounded isolated transport, optional disposable session lifecycle, and declared-only capabilities.",
     "requirements": [
       {
-        "id": "REQ-WORKSPACE",
-        "statement": "One profile screen with explicit confirmation, existing source filters and integrated results/learning.",
+        "id": "REQ-WIRE",
+        "statement": "Fixed ACP v1 requests with bounded exact response correlation; no prompt, authentication or arbitrary tools.",
         "criteria": [
           {
-            "id": "AC-WORKSPACE",
-            "expected": "Unconfirmed profile no personalized requests; confirm, edit, disable and clear update same-screen matching; navigation unaffected.",
+            "id": "AC-WIRE",
+            "expected": "Offline wire tests cover real-shaped capability/auth advertisement, invalid JSON/version/identity, session correlation and no fallback.",
             "checks": [
               "scope",
               "test",
-              "build",
-              "browser"
+              "lint"
             ],
             "paths": [
-              ".github/di-change-scope.json",
-              "apps/web/src/main.ts",
-              "apps/web/src/dashboard-theme.ts",
-              "apps/web/src/job-intelligence.component.ts",
-              "apps/web/src/cv-learning.component.ts",
-              "apps/web/e2e/cv-workspace.spec.ts"
+              ".github/scripts/local-acp-probe.mjs",
+              ".github/scripts/local-agent-check.test.mjs"
             ]
           }
         ]
       },
       {
-        "id": "REQ-UX",
-        "statement": "Responsive and accessible workflow including partial/unavailable and empty results.",
+        "id": "REQ-LOCAL",
+        "statement": "Explicit operator invocation only, matching executable hash and isolated temporary workspace.",
         "criteria": [
           {
-            "id": "AC-UX",
-            "expected": "Desktop and mobile browser fixtures, keyboard/focus, no overflow, axe, screenshot and radar link.",
+            "id": "AC-LOCAL",
+            "expected": "Help/preview no launch; validate binary, resource bounds, fixed bwrap args and no private paths or raw output. No actual engine launched in CI.",
             "checks": [
-              "lint",
-              "browser",
+              "secrets",
+              "test",
               "build"
             ],
             "paths": [
-              "apps/web/src/main.ts",
-              "apps/web/src/dashboard-theme.ts",
-              "apps/web/src/job-intelligence.component.ts",
-              "apps/web/src/cv-learning.component.ts",
-              "apps/web/e2e/cv-workspace.spec.ts"
+              ".github/di-change-scope.json",
+              ".github/scripts/local-acp-probe.mjs",
+              ".github/scripts/local-agent-check.test.mjs",
+              "docs/delivery-pilot-readiness.md",
+              "docs/STATUS.md"
             ]
           }
         ]
       },
       {
-        "id": "REQ-PRIVACY",
-        "statement": "No raw CV or profile in provider queries, explicit optional private save; document setup and pilot limits.",
+        "id": "REQ-EVIDENCE",
+        "statement": "Keep observation separate from full sandbox, cancellation, cost and execution authorization.",
         "criteria": [
           {
-            "id": "AC-PRIVACY",
-            "expected": "Synthetic browser checks no external calls or POST unless explicit store, existing auth and API tests green.",
+            "id": "AC-EVIDENCE",
+            "expected": "Document operator-reported initialize/exit proof and reproducible commands, no-go for later gates.",
             "checks": [
-              "secrets",
               "test",
               "postgres",
               "smoke",
               "browser"
             ],
             "paths": [
-              "apps/web/src/main.ts",
-              "apps/web/src/dashboard-theme.ts",
-              "apps/web/src/job-intelligence.component.ts",
-              "apps/web/src/cv-learning.component.ts",
-              "apps/web/e2e/cv-workspace.spec.ts",
-              "docs/cv-profile.md",
-              "docs/STATUS.md",
-              "README.md"
+              ".github/scripts/local-acp-probe.mjs",
+              ".github/scripts/local-agent-check.test.mjs",
+              "docs/delivery-pilot-readiness.md",
+              "docs/STATUS.md"
             ]
           }
         ]
