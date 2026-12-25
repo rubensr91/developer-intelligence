@@ -1,6 +1,6 @@
 import AxeBuilder from '@axe-core/playwright';
 import { expect, test, type Page } from '@playwright/test';
-import { CHECKED_AT, DEMO_SOURCE, installApiMocks, type RadarResponseFixture, type SkillsResponseFixture, type SkillFixture } from './support/api-mocks';
+import { CHECKED_AT, DEMO_SOURCE, installApiMocks, demoJob, jobsResponse, type RadarResponseFixture, type SkillsResponseFixture, type SkillFixture } from './support/api-mocks';
 
 const radar = (page: Page) => page.getByRole('region', { name: 'AI Radar' });
 const skills = (page: Page) => page.getByRole('region', { name: 'Skill Gap Analyzer' });
@@ -28,12 +28,17 @@ test('navegación por teclado mediante enlaces profundos entre los tres módulos
   // Wait for the authenticated configuration request before testing keyboard order.
   await expect(nav).toBeVisible();
   await page.keyboard.press('Tab');
+  await expect(page.getByRole('link', { name: 'Saltar al contenido' })).toBeFocused();
+  await page.keyboard.press('Tab');
+  await expect(nav.getByRole('link', { name: 'Resumen' })).toBeFocused();
+  await page.keyboard.press('Tab');
   await expect(nav.getByRole('link', { name: 'Job Intelligence' })).toBeFocused();
   await page.keyboard.press('Tab');
   await expect(nav.getByRole('link', { name: 'AI Radar' })).toBeFocused();
   await page.keyboard.press('Enter');
   await expect(page).toHaveURL(/#radar$/);
   await expect(radar(page)).toBeFocused();
+  await expect(nav.getByRole('link', { name: 'AI Radar' })).toHaveAttribute('aria-current','location');
   await nav.getByRole('link', { name: 'Skill Gap Analyzer' }).click();
   await expect(page).toHaveURL(/#habilidades$/);
   await expect(skills(page)).toBeFocused();
@@ -253,4 +258,48 @@ test('fallo de configuración usa opciones locales y avisa sin romper el dashboa
   await page.goto('/');
   await expect(page.getByText(/No se pudo cargar la configuración/)).toBeVisible();
   await expect(page.getByRole('region', { name: 'Job Intelligence' }).getByRole('combobox', { name: 'Ubicación' }).locator('option[value="ES"]')).toHaveCount(1);
+});
+
+test('resumen no duplica peticiones ni inventa cifras y diferencia parcial, vacío y desconocido', async ({page})=>{
+  const mock=await installApiMocks(page,{
+    jobs: url=>url.search?jobsResponse([]):jobsResponse([demoJob()],{status:'partial',failedSources:['fixture-source']}),
+    radar: radarResult({status:'unavailable',items:[],failedSources:['fixture-source']}),
+    skills: skillResult({items:[docker,ts]})
+  });
+  await page.goto('/');
+  const summary=page.getByRole('region',{name:'Resumen'});
+  const job=summary.locator('[data-metric="ofertas"]'),news=summary.locator('[data-metric="radar"]'),gap=summary.locator('[data-metric="habilidades"]');
+  await expect(job.locator('.stat-value')).toHaveText('1');
+  await expect(job).toContainText('Cobertura parcial');
+  await expect(news.locator('.stat-value')).toHaveText('—');
+  await expect(news).toContainText('Datos no disponibles');
+  await expect(gap.locator('.stat-value')).toHaveText('1');
+  await expect(gap).toContainText('Menciones en ofertas');
+  expect(mock.jobsRequests).toHaveLength(1);expect(mock.radarRequests).toHaveLength(1);expect(mock.skillsRequests).toHaveLength(1);
+  const jobs=page.getByRole('region',{name:'Job Intelligence'});
+  await jobs.getByRole('combobox',{name:'Ubicación'}).selectOption('ES');
+  await waitRequest(page,'/api/jobs',()=>jobs.getByRole('button',{name:'Aplicar filtros'}).click());
+  await expect(job.locator('.stat-value')).toHaveText('0');
+  await expect(job).toContainText('Resultados de la consulta');
+  await waitRequest(page,'/api/jobs',()=>jobs.getByRole('button',{name:'Limpiar'}).click());
+  await expect(job.locator('.stat-value')).toHaveText('1');
+  expect(mock.unexpectedApiRequests).toEqual([]);expect(mock.externalRequests).toEqual([]);
+});
+
+test('tema claro persistente, contraste y navegación móvil sin overflow', async ({page})=>{
+  await page.setViewportSize({width:320,height:680});
+  await installApiMocks(page,{jobs:jobsResponse([demoJob()]),radar:radarResult(),skills:skillResult()});
+  await page.goto('/');
+  const toggle=page.getByRole('button',{name:'Tema claro'});
+  await expect(toggle).toHaveAttribute('aria-pressed','false');
+  await toggle.click();
+  await expect(toggle).toHaveAttribute('aria-pressed','true');
+  await expect(page.locator('.workspace')).toHaveClass(/light/);
+  await page.reload();
+  await expect(toggle).toHaveAttribute('aria-pressed','true');
+  await expect(skills(page).getByRole('heading',{name:'Docker'})).toBeVisible();
+  await checkAxe(page);
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(320);
+  await toggle.click();
+  await expect(toggle).toHaveAttribute('aria-pressed','false');
 });

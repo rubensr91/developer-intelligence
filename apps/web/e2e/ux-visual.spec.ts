@@ -27,3 +27,13 @@ for(const [name,width,height] of [['desktop',1440,1000],['tablet',800,1024],['mo
     expect(mock.externalRequests).toEqual([]);expect(mock.unexpectedApiRequests).toEqual([]);
   });
 }
+test('visual capture light from synthetic API only',async({page},info)=>{
+  await page.setViewportSize({width:1440,height:1000});
+  const mock=await installApiMocks(page,{jobs,radar,skills});
+  await page.goto('/');
+  await expect(page.getByRole('region',{name:'Skill Gap Analyzer'}).getByRole('heading',{name:'Docker'})).toBeVisible();
+  await page.getByRole('button',{name:'Tema claro'}).click();
+  await expect(page.getByRole('button',{name:'Tema claro'})).toHaveAttribute('aria-pressed','true');
+  await page.screenshot({path:info.outputPath('dashboard-light.png'),fullPage:true,animations:'disabled',caret:'hide'});
+  expect(mock.externalRequests).toEqual([]);expect(mock.unexpectedApiRequests).toEqual([]);
+});

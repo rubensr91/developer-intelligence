@@ -348,9 +348,17 @@ test('permite operar filtros y enlaces originales con teclado', async ({ page })
   await expect(region.getByRole('link', { name: initialJob.title })).toBeVisible();
 
   const nav = page.getByRole('navigation', { name: 'Módulos del dashboard' });
-  for (const name of ['Job Intelligence', 'AI Radar', 'Skill Gap Analyzer']) {
+  await page.keyboard.press('Tab');
+  await expect(page.getByRole('link', { name: 'Saltar al contenido' })).toBeFocused();
+  for (const name of ['Resumen','Job Intelligence', 'AI Radar', 'Skill Gap Analyzer']) {
     await page.keyboard.press('Tab');
     await expect(nav.getByRole('link', { name })).toBeFocused();
+  }
+  await page.keyboard.press('Tab');
+  await expect(page.getByRole('button', { name: 'Tema claro' })).toBeFocused();
+  for (const id of ['ofertas','radar','habilidades']) {
+    await page.keyboard.press('Tab');
+    await expect(page.locator('[data-metric='+id+']')).toBeFocused();
   }
   await page.keyboard.press('Tab');
   await expect(location).toBeFocused();
@@ -372,6 +380,8 @@ test('permite operar filtros y enlaces originales con teclado', async ({ page })
 
   const filteredLink = region.getByRole('link', { name: filteredJob.title });
   await expect(filteredLink).toBeVisible();
+  await page.keyboard.press('Tab');
+  await expect(region.getByRole('button', { name: 'Limpiar' })).toBeFocused();
   await page.keyboard.press('Tab');
   await expect(filteredLink).toBeFocused();
   await expect(filteredLink).toHaveAttribute('href', filteredJob.url);
