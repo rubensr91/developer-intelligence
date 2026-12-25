@@ -107,3 +107,37 @@ node --import tsx --test src/delivery-acp-spike.test.ts
 ```
 Sin ninguna instalación de ACP ni motor. Estas fixtures no tienen
 capacidad para abrir procesos o ejecutar un modelo.
+
+## Diagnóstico manual en el PC del operador (sin conectar el dispositivo)
+
+Si el operador actualiza el repo mediante cron, ese mecanismo **solo
+descarga el código**: no concede acceso remoto ni ejecuta pruebas.
+Tras revisar la revisión nueva, ejecutar manualmente desde la raíz:
+
+```bash
+node .github/scripts/local-agent-check.mjs
+```
+
+El comando no necesita pnpm, instalar paquetes, aceptar permisos ni
+conectar una cuenta. Solo comprueba si nombres conocidos de ejecutables
+(`opencode`, `bwrap`, `unshare`, `timeout`, `systemd-run`) están en
+entradas absolutas de PATH mediante metadata/acceso de archivo; ignora
+aliases, funciones y rutas relativas. En Linux recoge las señales
+numéricas de namespaces de usuario y presencia de cgroup v2; estas
+son **pistas**, no demostraciones de aislamiento. No lee contenido de binarios ni
+configuración, no recorre HOME (solo metadata de nombres concretos en PATH),
+no lanza procesos, no usa APIs de red, no usa
+credenciales y no ejecuta modelos. La salida JSON omite rutas, usuario,
+hostname y variables de entorno. Se puede compartir con quien realiza
+la revisión.
+
+El resultado sigue siendo no-go aunque se detecten todos los
+ejecutables. No obtiene una versión real ni prueba ACP, permisos,
+egress, descendientes o cancelación. Con el resultado, elegir un mecanismo
+de aislamiento efectivo y preparar la prueba benigna explícita
+antes de iniciar el cliente en un entorno limpio. No añadir el script,
+el cliente ni el piloto como ejecución automática del cron; no
+subir logs ni datos privados a Git.
+
+Prueba sintética del diagnóstico (no ejecuta OpenCode):
+`node --test .github/scripts/local-agent-check.test.mjs`.
