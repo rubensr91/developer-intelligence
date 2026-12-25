@@ -339,3 +339,7 @@ MVP autohospedable, sin credenciales en Git, catálogo de fuentes cerrado y conf
 ### Evidencia de release de GitHub (#151, primer corte)
 
 - Inspector opt-in de repo/ref/workflow/CI push exactos, tres runtimes y gates verificables por GET acotados, sin credenciales ni datos de comentarios. Pruebas sintéticas y comando read-only independiente; no autoriza stage/ejecución. Staging y supervisor siguen pendientes.
+
+### Staging de releases (#151, segundo corte)
+
+- Stage local explícito y verificado por CI/commit, release privado separado, instalación congelada sin hooks/scripts de instalación, build fijo, recuento/tiempo/límites y journal previo; no activa procesos ni borra versiones ajenas. Recheck de release preparado para supervisor; tests offline y piloto real aún pendiente.
