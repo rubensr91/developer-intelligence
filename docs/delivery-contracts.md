@@ -229,3 +229,55 @@ internos, no API de importación de eventos del motor. El reducer no hace I/O,
 ejecuciones, enforcement de cuotas ni cambios de Git; esto no acredita un
 piloto. Tests: `node --import tsx --test src/delivery-execution.test.ts`
 desde apps/api.
+
+## A2.2: ledger de reservas y journal duradero
+
+`ledger.ts` combina el reducer de estados con reservas y conciliación
+de recursos a nivel de tarea. `PrivateDeliveryStore.initExecution`,
+`readExecution` y `commitExecution` registran en el root privado de
+autoridad un journal inmutable de inicio + eventos. Los eventos y cada
+reserva/conciliación forman **una sola entrada** bajo lock exclusivo y
+escritura durable de A1.4. No hay lanzamiento al iniciar, importar o
+reconstruir el journal. Hasta 512 registros por ejecución; huecos, conflictos,
+cambio de digest y duplicado de ID con operación diferente se rechazan.
+Repetir exactamente un comando ya registrado devuelve el estado actual
+sin crear otro intento/reserva. Los contadores se acumulan por taskId,
+no se reinician al cambiar plan o al reabrir el store.
+
+- Reserva antes de despacho/validación/auditoría, una sola activa, refs
+  de intento/operación y generación de lease; la generación esperada
+  impide un escritor obsoleto. Despacho solo explícito en lease vigente,
+  sin ejecutar nada. Los máximos de solicitudes, tokens, microUSD y tiempo
+  se expresan enteros seguros; se compara committed + reservas retenidas
+  + peor caso nuevo contra el límite del plan. Si un techo es desconocido
+  se deniega una reserva finita; no se sustituye por cero. Fixture A/B
+  puede fijar cero tokens/requests/coste real. Cuotas del host y enforcement
+  activo no están implementados. Límite de tiempo por intento y de tarea
+  acumulado/UTC, reloj monotónico lógico: un lease vencido impide nuevo
+  despacho pero no acredita parada.
+- La liquidación de cada operación exige referencia exacta a generación,
+  reserva y comprobación de parada/resultado. Si observación es parcial o
+  no hay terminación confirmada, registrar unknown; la reserva queda
+  retenida. Observaciones parciales son snapshots máximos, no doble suma;
+  observado desconocido sigue nulo. Overrun impide transición normal:
+  registrar evento mark-unknown con la observación, no reducir/ocultar
+  importe; reconciliar posteriormente con cota observada y estado blocked.
+  No se relanza, no se libera por expiración o reinicio. Un overrun ya
+  conciliado sigue bloqueando reservas nuevas en esa tarea.
+- El canal de autoridad se comprueba por catálogo/roster digest-pinned,
+  permisos de actor, aprobación vigente para acciones nuevas y recibo
+  realmente importado. Se añadió rol supervisor lógico (registro de parada),
+  distinto de implementador y operador/QA/auditor según autoridad; no es
+  un proceso supervisor real. El consumidor de este API debe acreditar
+  hechos y origen de las decisiones, no confiar en JSON del motor.
+- `readExecution` reconstruye estado/reservas sin efectos, no prueba que
+  proceso remoto haya terminado. `commitExecution` no permite la
+  preparación de efectos externos; A/B es manual. Los campos de coste
+  son reservas y observaciones locales explícitas, no factura ni métricas
+  de modelos; #80 integra telemetría por separado.
+
+Modelo de amenaza A1.4, sin secretos/hostile same UID. Lock abandonado o
+registro incompleto requiere intervención tras verificar el proceso;
+no eliminar journal ni reconstruir automáticamente una operación perdida.
+Pruebas con fixtures y dos procesos competidores reales en roots desechables:
+`node --import tsx --test src/delivery-ledger.test.ts` desde apps/api.

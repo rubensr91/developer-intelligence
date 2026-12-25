@@ -16,10 +16,10 @@ const gateKinds = ['integrity', 'build', 'lint', 'typecheck', 'unit', 'integrati
   'security', 'architecture', 'accessibility', 'visual', 'performance', 'privacy', 'review'] as const;
 type GateKind = typeof gateKinds[number];
 export const roleKinds = ['coordinator', 'frontend', 'backend', 'full-stack', 'mobile', 'data', 'platform', 'devops',
-  'design', 'qa', 'auditor', 'operator'] as const;
+  'design', 'qa', 'auditor', 'supervisor', 'operator'] as const;
 type RoleKind = typeof roleKinds[number];
 const actionIds = ['read-plan', 'propose-plan', 'propose-design', 'prepare-candidate', 'report-receipt',
-  'inspect-candidate', 'record-qa', 'record-audit', 'record-local-decision'] as const;
+  'inspect-candidate', 'record-qa', 'record-audit', 'record-stop', 'record-local-decision'] as const;
 export type ManualAction = typeof actionIds[number];
 const implementation: readonly ManualAction[] = ['read-plan', 'prepare-candidate', 'report-receipt'];
 // Maximum logical responsibility. Even a trusted catalogue cannot make the
@@ -31,6 +31,7 @@ const actionCeiling: Record<RoleKind, readonly ManualAction[]> = {
   design: ['read-plan', 'propose-design'],
   qa: ['read-plan', 'inspect-candidate', 'record-qa'],
   auditor: ['read-plan', 'inspect-candidate', 'record-audit'],
+  supervisor: ['read-plan', 'inspect-candidate', 'record-stop'],
   operator: ['read-plan', 'inspect-candidate', 'record-local-decision'],
 };
 const profileKinds = ['frontend', 'backend', 'full-stack', 'mobile', 'data', 'platform', 'devops', 'documentation'] as const;
@@ -88,7 +89,7 @@ export const DeliveryCatalogV1Schema = z.strictObject({
     const required = p.requiredRoleIds.map((id) => roleMap.get(id));
     if (roles.some((r) => !r) || p.requiredRoleIds.some((id) => !p.roleIds.includes(id)) ||
         !required.some((r) => r?.kind === 'qa') || !required.some((r) => r?.kind === 'auditor') ||
-        !required.some((r) => r?.kind === 'operator') ||
+        !required.some((r) => r?.kind === 'operator') || !required.some((r) => r?.kind === 'supervisor') ||
         !matches(p.kind, required))
       ctx.addIssue({ code: 'custom', message: 'Profile needs valid distinct responsibilities' });
   }
@@ -197,9 +198,9 @@ export function assertManualRole(
   for (const member of roster.data) {
     if (member.roleIds.some((id) => !bundle.plan.roleIds.includes(id))) fail();
     const actions = catalog.roles.filter((r) => member.roleIds.includes(r.id)).flatMap((r) => r.actions);
-    if (actions.includes('prepare-candidate') && actions.some((a) => a === 'record-qa' || a === 'record-audit' || a === 'record-local-decision')) fail();
+    if (actions.includes('prepare-candidate') && actions.some((a) => a === 'record-qa' || a === 'record-audit' || a === 'record-stop' || a === 'record-local-decision')) fail();
     if (actions.includes('record-qa') && actions.includes('record-audit')) fail();
-    if (actions.includes('record-local-decision') && actions.some((a) => ['propose-plan', 'propose-design', 'prepare-candidate', 'record-qa', 'record-audit'].includes(a))) fail();
+    if (actions.includes('record-local-decision') && actions.some((a) => ['propose-plan', 'propose-design', 'prepare-candidate', 'record-qa', 'record-audit', 'record-stop'].includes(a))) fail();
   }
   if (bundle.plan.roleIds.some((id) => !roster.data.some((r) => r.roleIds.includes(id)))) fail();
   if (request.path !== undefined) {
@@ -238,4 +239,35 @@ export function requireCataloguedPlanApproval(
   if (!operator) throw new Error('Manual role or scope denied');
   assertManualRole(bundle, trustedCatalog, trustedRoster, { actorId: approval.actorId, roleId: operator, action: 'record-local-decision' });
   return approval;
+}
+
+export function assertTrustedActorAction(
+  bundle: VerifiedPlanBundleV1, trustedCatalog: unknown, trustedRoster: unknown,
+  actorId: string, action: ManualAction,
+): void {
+  const roster = rosterSchema.safeParse(decodeDeliveryJson(Buffer.from(canonicalDeliveryJson(trustedRoster), 'utf8')));
+  if (!roster.success || actorRosterDigest(roster.data) !== bundle.policy.actorRosterDigest)
+    throw new Error('Manual role or scope denied');
+  const catalogue = parseCatalog(trustedCatalog);
+  const role = roster.data.find((r) => r.id === actorId)?.roleIds.find((id) =>
+    catalogue.roles.some((r) => r.id === id && r.actions.includes(action)));
+  if (!role) throw new Error('Manual role or scope denied');
+  assertManualRole(bundle, trustedCatalog, trustedRoster, { actorId, roleId: role, action });
+}
+
+// Selection only: a roster actor must have an implementation role with a
+// nonempty write scope intersecting the plan, but no actual write is granted.
+export function assertTrustedImplementer(
+  bundle: VerifiedPlanBundleV1, trustedCatalog: unknown, trustedRoster: unknown, actorId: string,
+): void {
+  const roster = rosterSchema.safeParse(decodeDeliveryJson(Buffer.from(canonicalDeliveryJson(trustedRoster), 'utf8')));
+  if (!roster.success || actorRosterDigest(roster.data) !== bundle.policy.actorRosterDigest)
+    throw new Error('Manual role or scope denied');
+  const catalogue = parseCatalog(trustedCatalog);
+  const role = roster.data.find((r) => r.id === actorId)?.roleIds.find((id) =>
+    catalogue.roles.some((r) => r.id === id && r.actions.includes('prepare-candidate') && r.actions.includes('report-receipt')) &&
+    bundle.policy.roleScopes.some((s) => s.roleId === id && s.writePrefixes.some((p) =>
+      bundle.plan.scope.allowedPrefixes.some((allowed) => withinPrefix(p, allowed) || withinPrefix(allowed, p)))));
+  if (!role) throw new Error('Manual role or scope denied');
+  assertManualRole(bundle, trustedCatalog, trustedRoster, { actorId, roleId: role, action: 'report-receipt' });
 }
