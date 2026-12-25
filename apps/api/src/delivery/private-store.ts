@@ -9,14 +9,23 @@ import {
   specificationSnapshot, validateSpecSuccessor, verifyPlanBundle,
   type ApprovalRecordV1, type VerifiedPlanBundleV1,
 } from './snapshots';
-import { assertCatalogAdmission, recordCataloguedPlanDecision, requireCataloguedPlanApproval } from './catalog';
+import { assertCatalogAdmission, assertTrustedActorAction, assertTrustedImplementer, recordCataloguedPlanDecision, requireCataloguedPlanApproval } from './catalog';
 
+import { executionBinding, parseExecutionEvent, type ExecutionEventV1 } from './execution';
+import { applyLedgerTransition, parseLedgerOperation, startLedger, type ExecutionLedgerV1, type LedgerOperationV1 } from './ledger';
+
+const MAX_EXECUTION_ENTRIES = 512;
 const MAX_FILES = 4096;
 const MAX_APPROVALS = 128;
 const MAX_BYTES = DELIVERY_MAX_BYTES;
 const taskSchema = z.string().regex(/^TASK-[A-Z0-9][A-Z0-9_-]{0,62}$/);
 const runSchema = z.string().regex(/^RUN-[A-Z0-9][A-Z0-9_-]{0,62}$/);
 const evSchema = z.string().regex(/^EV-[A-Z0-9][A-Z0-9_-]{0,62}$/);
+const executionStartEnvelope = z.strictObject({ schemaVersion: z.literal(1), kind: z.literal('start'),
+  taskId: taskSchema, sequence: z.literal(0), initialPlanDigest: sha256, digest: sha256 });
+const executionTransitionEnvelope = z.strictObject({ schemaVersion: z.literal(1), kind: z.literal('transition'),
+  taskId: taskSchema, sequence: z.number().int().min(1).max(MAX_EXECUTION_ENTRIES), previous: sha256,
+  event: z.unknown(), operation: z.unknown(), digest: sha256 });
 const planEnvelope = z.strictObject({ schemaVersion: z.literal(1), kind: z.literal('plan'),
   specification: z.unknown(), policy: z.unknown(), plan: z.unknown() });
 const journalEnvelope = z.strictObject({ schemaVersion: z.literal(1), taskId: taskSchema,
@@ -175,6 +184,9 @@ function planFile(task: string, digest: string): string {
 }
 function receiptFile(task: string, run: string): string { return 'receipt.' + task + '.' + run + '.json'; }
 function evidenceFile(task: string, ev: string): string { return 'evidence.' + task + '.' + ev + '.json'; }
+function executionFile(task: string, seq: number): string {
+  return 'execution.' + task + '.' + String(seq).padStart(8, '0') + '.json';
+}
 function authorityFile(task: string, seq: number): string {
   return 'decision.' + task + '.' + String(seq).padStart(8, '0') + '.json';
 }
@@ -357,6 +369,108 @@ export class PrivateDeliveryStore {
   }
   readPlan(taskInput: string, digestInput: string): VerifiedPlanBundleV1 {
     return this.exclusive(() => this.bundle(checkedId(taskSchema, taskInput), checkedId(sha256, digestInput)));
+  }
+  private executionJournal(task: string): { ledger: ExecutionLedgerV1; tail: string;
+    entries: Array<{ event: ExecutionEventV1; operation: LedgerOperationV1 }> } {
+    const prefix = 'execution.' + task + '.';
+    const names = fileNames(this.authority).filter((n) => n.startsWith(prefix)).sort();
+    if (!names.length) throw new Error('No local execution journal');
+    if (names.length > MAX_EXECUTION_ENTRIES || names[0] !== executionFile(task, 0)) throw conflict();
+    const first = executionStartEnvelope.safeParse(readCanonical(this.authority, names[0]));
+    if (!first.success) throw conflict();
+    const { digest: startDigest, ...start } = first.data;
+    if (start.taskId !== task || deliveryDigest('event', { executionJournal: start }) !== startDigest) throw conflict();
+    let bundle = this.bundle(task, start.initialPlanDigest);
+    let ledger = startLedger(bundle);
+    let tail = startDigest;
+    const entries: Array<{ event: ExecutionEventV1; operation: LedgerOperationV1 }> = [];
+    for (let i=1; i<names.length; i++) {
+      if (names[i] !== executionFile(task, i)) throw conflict();
+      const check = executionTransitionEnvelope.safeParse(readCanonical(this.authority, names[i]));
+      if (!check.success) throw conflict();
+      const { digest: actual, ...payload } = check.data;
+      if (payload.taskId !== task || payload.sequence !== i || payload.previous !== tail ||
+          actual !== deliveryDigest('event', { executionJournal: payload })) throw conflict();
+      const e = parseExecutionEvent(payload.event), op = parseLedgerOperation(payload.operation);
+      const next = e.kind === 'replace-plan' ? this.bundle(task, e.next.planDigest) : undefined;
+      ledger = applyLedgerTransition(ledger, e, op, bundle, next);
+      if (next) bundle = next;
+      entries.push({ event: e, operation: op }); tail = actual;
+    }
+    return { ledger, tail, entries };
+  }
+  initExecution(taskInput: string, digestInput: string): ExecutionLedgerV1 {
+    const task = checkedId(taskSchema, taskInput), digest = checkedId(sha256, digestInput);
+    return this.exclusive(() => {
+      const bundle = this.bundle(task, digest);
+      const name = executionFile(task, 0);
+      const old = readCanonical(this.authority, name);
+      if (old !== null) {
+        const first = executionStartEnvelope.safeParse(old);
+        if (!first.success || first.data.initialPlanDigest !== digest) throw conflict();
+        return this.executionJournal(task).ledger;
+      }
+      if (fileNames(this.authority).some((n) => n.startsWith('execution.' + task + '.'))) throw conflict();
+      const start = { schemaVersion: 1, kind: 'start', sequence: 0, taskId: task, initialPlanDigest: digest };
+      writeImmutable(this.authority, name, { ...start, digest: deliveryDigest('event', { executionJournal: start }) });
+      return startLedger(bundle);
+    });
+  }
+  readExecution(taskInput: string): ExecutionLedgerV1 {
+    const task = checkedId(taskSchema, taskInput);
+    return this.exclusive(() => this.executionJournal(task).ledger);
+  }
+  // Protected local journal entry point. The caller must establish that an
+  // explicit operator/verifier/supervisor action actually occurred. Never
+  // call this function from receipt import or untrusted runtime events.
+  commitExecution(eventInput: unknown, operationInput: unknown, trusted: TrustedPlanContext): ExecutionLedgerV1 {
+    const event = parseExecutionEvent(eventInput), operation = parseLedgerOperation(operationInput);
+    return this.exclusive(() => {
+      const journal = this.executionJournal(event.taskId);
+      const old = journal.entries.find((r) => r.event.id === event.id);
+      if (old) {
+        if (!same(old.event, event) || !same(old.operation, operation)) throw conflict();
+        return journal.ledger;
+      }
+      if (journal.entries.length >= MAX_EXECUTION_ENTRIES - 1) throw conflict();
+      const current = this.bundle(event.taskId, journal.ledger.execution.binding.planDigest);
+      const action = event.channel === 'local-operator' ? 'record-local-decision' : event.channel === 'local-verifier' ?
+        'record-qa' : event.channel === 'local-auditor' ? 'record-audit' : 'record-stop';
+      assertTrustedActorAction(current, trusted.catalog, trusted.roster, event.actorId, action);
+      if (['approve-plan','reserve-attempt','dispatch-manual','begin-validation','begin-audit','approve-review',
+        'propose-correction'].includes(event.kind)) {
+        this.currentApproval(event.taskId, current.plan.planDigest, trusted, event.at);
+      }
+      if (event.kind === 'approve-plan') {
+        const approval = this.journal(event.taskId).at(-1)?.approval;
+        if (!approval || approval.id !== event.approvalId || approval.approvalDigest !== event.approvalDigest ||
+          approval.actorId !== event.actorId) throw conflict();
+      }
+      if (event.kind === 'reserve-attempt') {
+        // The roster is digest-pinned; logical role selection does not grant
+        // access to files or start the external implementer.
+        const catalog = trusted.catalog;
+        const roster = trusted.roster;
+        // A specific candidate writer must be present in approved roster.
+        // Checking a receipt/report action avoids inventing a write path.
+        assertTrustedImplementer(current, catalog, roster, event.implementerActorId);
+      }
+      if (event.kind === 'record-receipt') {
+        const raw = readCanonical(this.data, receiptFile(event.taskId, event.receipt.runId));
+        if (raw === null || !same(raw, event.receipt)) throw conflict();
+        this.correlate(event.receipt, current);
+      }
+      const next = event.kind === 'replace-plan' ? this.bundle(event.taskId, event.next.planDigest) : undefined;
+      if (next && !same(executionBinding(next), event.kind === 'replace-plan' ? event.next : null)) throw conflict();
+      const ledger = applyLedgerTransition(journal.ledger, event, operation, current, next);
+      const payload = { schemaVersion: 1, kind: 'transition', taskId: event.taskId, sequence: journal.entries.length+1,
+        previous: journal.tail, event, operation };
+      // One immutable durable write: transition and reservation/settlement are
+      // part of the same record; never dispatch merely because a write started.
+      writeImmutable(this.authority, executionFile(event.taskId, payload.sequence),
+        { ...payload, digest: deliveryDigest('event', { executionJournal: payload }) });
+      return ledger;
+    });
   }
   private correlate(r: RunReceiptV1 | EvidenceRefV1, bundle: VerifiedPlanBundleV1): void {
     const plan = bundle.plan;

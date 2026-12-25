@@ -18,7 +18,7 @@ export function catalogFixture(profile: 'frontend' | 'backend') {
       oracle: { id: 'ORACLE-' + letter, revision: 1, digest: '4'.repeat(64) },
     });
   }
-  const roleIds = ['ROLE-IMPLEMENTER', 'ROLE-QA', 'ROLE-AUDITOR', 'ROLE-OPERATOR'];
+  const roleIds = ['ROLE-IMPLEMENTER', 'ROLE-QA', 'ROLE-AUDITOR', 'ROLE-OPERATOR', 'ROLE-SUPERVISOR'];
   const catalog: DeliveryCatalogV1 = {
     schemaVersion: 1, id: 'CATALOG-FIXTURE', revision: 1,
     roles: [
@@ -26,6 +26,7 @@ export function catalogFixture(profile: 'frontend' | 'backend') {
       { id: roleIds[1], kind: 'qa', actions: ['read-plan', 'record-qa', 'inspect-candidate'], requiredCapabilities: [] },
       { id: roleIds[2], kind: 'auditor', actions: ['read-plan', 'record-audit', 'inspect-candidate'], requiredCapabilities: [] },
       { id: roleIds[3], kind: 'operator', actions: ['read-plan', 'record-local-decision'], requiredCapabilities: [] },
+      { id: roleIds[4], kind: 'supervisor', actions: ['read-plan', 'inspect-candidate', 'record-stop'], requiredCapabilities: [] },
     ],
     profiles: [{ id: plan.profileId, kind: profile, technologies: profile === 'frontend' ? ['Vue', 'TypeScript'] : ['Elixir'],
       roleIds: [...roleIds], requiredRoleIds: [...roleIds], extraGateKinds: [] }],
