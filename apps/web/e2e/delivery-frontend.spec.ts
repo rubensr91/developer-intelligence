@@ -54,29 +54,61 @@ async function browserContext(browser:Browser):Promise<BrowserContext>{
     serviceWorkers:'block',reducedMotion:'reduce'});
 }
 interface Baseline { environmentDigest:string; referenceDigest:string; images:Buffer[]; digests:string[]; approval:'synthetic-fixture-only' }
+async function stableScreenshot(page:Page,viewport:{width:number;height:number}):Promise<Buffer>{
+  await page.setViewportSize(viewport);
+  await page.mouse.move(0,0);
+  await page.evaluate(async()=>{
+    (document.activeElement as HTMLElement|null)?.blur();
+    window.scrollTo(0,0);
+    await document.fonts.ready;
+    await new Promise<void>(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve())));
+  });
+  return page.screenshot({animations:'disabled',caret:'hide'});
+}
+// Compare decoded pixels, not PNG container bytes. No tolerance/masks are
+// introduced; encoding metadata/compression alone cannot fail a visual gate.
+async function pixelDifference(page:Page,before:Buffer,after:Buffer){
+  return page.evaluate(async pair=>{
+    const images=await Promise.all(pair.map(async data=>{
+      const bytes=Uint8Array.from(atob(data),c=>c.charCodeAt(0));
+      return createImageBitmap(new Blob([bytes],{type:'image/png'}));
+    }));
+    const [a,b]=images;
+    if(a.width!==b.width||a.height!==b.height){a.close();b.close();return {changed:-1,bounds:null};}
+    const canvas=document.createElement('canvas');canvas.width=a.width;canvas.height=a.height;
+    const ctx=canvas.getContext('2d',{willReadFrequently:true})!;
+    ctx.drawImage(a,0,0);const x=ctx.getImageData(0,0,a.width,a.height).data;
+    ctx.clearRect(0,0,a.width,a.height);ctx.drawImage(b,0,0);const y=ctx.getImageData(0,0,a.width,a.height).data;
+    let changed=0,minX=a.width,minY=a.height,maxX=-1,maxY=-1;
+    for(let i=0;i<x.length;i+=4)if(x[i]!==y[i]||x[i+1]!==y[i+1]||x[i+2]!==y[i+2]||x[i+3]!==y[i+3]){
+      changed++;const col=i/4%a.width,row=Math.floor(i/4/a.width);
+      minX=Math.min(minX,col);minY=Math.min(minY,row);maxX=Math.max(maxX,col);maxY=Math.max(maxY,row);
+    }
+    a.close();b.close();return {changed,bounds:changed?[minX,minY,maxX,maxY]:null};
+  },[before.toString('base64'),after.toString('base64')]);
+}
 async function referenceBaseline(browser:Browser,reference:string,environmentDigest:string):Promise<Baseline>{
   const ctx=await browserContext(browser);
   try{
     await ctx.route('**/*',route=>route.request().url()===origin+'/'?route.fulfill({contentType:'text/html',body:reference}):route.abort());
     const page=await ctx.newPage();await page.goto(origin+'/');
     const images:Buffer[]=[];
-    for(const viewport of viewports){await page.setViewportSize(viewport);images.push(await page.screenshot({animations:'disabled',caret:'hide'}));}
+    for(const viewport of viewports)images.push(await stableScreenshot(page,viewport));
     return {environmentDigest,referenceDigest:sha(reference),images,digests:images.map(sha),approval:'synthetic-fixture-only'};
   }finally{await ctx.close();}
 }
-async function visualCases(page:Page,baseline:Baseline|undefined,environmentDigest:string,referenceDigest:string):Promise<{results:CaseResult[];imageDigests:string[]}>{
+async function visualCases(page:Page,baseline:Baseline|undefined,environmentDigest:string,referenceDigest:string):Promise<{results:CaseResult[];imageDigests:string[];diagnostics:Array<{changed:number;bounds:number[]|null}>}>{
   if(!baseline||baseline.approval!=='synthetic-fixture-only'||baseline.environmentDigest!==environmentDigest||baseline.referenceDigest!==referenceDigest)
-    return {results:cases.visual.map(id=>({id,outcome:'not-run'})),imageDigests:[]};
-  const results:CaseResult[]=[],imageDigests:string[]=[];
-  await page.evaluate(()=>{(document.activeElement as HTMLElement|null)?.blur();window.scrollTo(0,0);});
+    return {results:cases.visual.map(id=>({id,outcome:'not-run'})),imageDigests:[],diagnostics:[]};
+  const results:CaseResult[]=[],imageDigests:string[]=[],diagnostics:Array<{changed:number;bounds:number[]|null}>=[];
   for(const [i,viewport] of viewports.entries()){
     if(sha(baseline.images[i])!==baseline.digests[i]) throw new Error('Invalid independent fixture reference');
-    await page.setViewportSize(viewport);
-    const actual=await page.screenshot({animations:'disabled',caret:'hide'});
+    const actual=await stableScreenshot(page,viewport);
     imageDigests.push(sha(actual));
-    results.push({id:cases.visual[i],outcome:actual.equals(baseline.images[i])?'pass':'fail'});
+    const difference=await pixelDifference(page,baseline.images[i],actual);diagnostics.push(difference);
+    results.push({id:cases.visual[i],outcome:difference.changed===0?'pass':'fail'});
   }
-  return {results,imageDigests};
+  return {results,imageDigests,diagnostics};
 }
 async function observe(browser:Browser,html:string,baseline:Baseline,environment:string,referenceDigest:string){
   const startedAt=new Date().toISOString(),started=performance.now();
@@ -133,7 +165,7 @@ async function observe(browser:Browser,html:string,baseline:Baseline,environment
     expect(absent.results.every(x=>x.outcome==='not-run')).toBe(true);
     const visual=await visualCases(page,baseline,environment,referenceDigest);
     expect(externalRequests).toEqual([]);
-    return {results:{e2e:functional,accessibility:a11y,visual:visual.results},imageDigests:visual.imageDigests,
+    return {results:{e2e:functional,accessibility:a11y,visual:visual.results},imageDigests:visual.imageDigests,visualDiagnostics:visual.diagnostics,
       startedAt,finishedAt:new Date().toISOString(),durationMs:Math.round(performance.now()-started)};
   }finally{release();await ctx.close();}
 }
@@ -203,7 +235,7 @@ test('independent frontend fixture detects retry defect then re-runs functional,
       const results=Object.fromEntries(gates.map(g=>[g.kind,matrix.gateResults.find(x=>x.id===g.id)?.outcome]));
       expect(observed.results.e2e.filter(c=>c.id!=='CASE-RETRY').map(c=>c.outcome)).toEqual(Array(5).fill('pass'));
       expect(observed.results.e2e.find(c=>c.id==='CASE-RETRY')?.outcome).toBe(fixed?'pass':'fail');
-      expect(results).toEqual({e2e:fixed?'pass':'fail',accessibility:'pass',visual:fixed?'pass':'fail'});
+      expect(results,JSON.stringify(observed.visualDiagnostics)).toEqual({e2e:fixed?'pass':'fail',accessibility:'pass',visual:fixed?'pass':'fail'});
       // Other base/profile gates were not run by this frontend harness.
       expect(matrix.requiredOutcome).toBe(fixed?'not-run':'fail');
       assessments.push(matrix);
