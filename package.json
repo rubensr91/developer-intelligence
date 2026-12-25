@@ -20,7 +20,8 @@
     "setup:check": "pnpm --filter @di/api setup:check",
     "delivery": "pnpm --filter @di/api delivery",
     "relay:local": "pnpm --filter @di/api relay:local",
-    "relay:mcp": "pnpm --filter @di/api relay:mcp"
+    "relay:mcp": "pnpm --filter @di/api relay:mcp",
+    "doctor": "node .github/scripts/di-doctor.mjs"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.0",

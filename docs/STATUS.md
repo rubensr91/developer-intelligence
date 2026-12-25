@@ -315,3 +315,7 @@ MVP autohospedable, sin credenciales en Git, catálogo de fuentes cerrado y conf
 ### Cobertura de ofertas y requisitos CV (#139)
 
 - Muestra filtrada/deduplicada con recuentos totales y por fuente de descubrimiento, elegibilidad remota explícita desde España, requisitos y habilidades reconocidas; estados de evidencia vacía diferenciados. No cambia fuentes habilitadas ni usa CV para consultas. Pruebas sintéticas; piloto real #133 sigue pendiente.
+
+### Diagnóstico local de DI (#143)
+
+- Doctor sin dependencias, comprobaciones acotadas de instalación/health loopback, supervisor opt-in de API/web con categorías privadas y sin logs brutos persistidos. Arranque de API sin IPC de CLI tsx. #144 transporte de evidencia y autocorrección verificable pendiente; no acceso remoto automático. Ver [diagnóstico local](diagnostics.md).
