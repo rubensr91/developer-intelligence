@@ -58,10 +58,11 @@ export const GitRevisionV1Schema = z.discriminatedUnion('algorithm', [
   object({ algorithm: z.literal('sha256'), hash: sha256.refine((s) => /[1-9a-f]/.test(s)) }),
 ]);
 const gitRevision = GitRevisionV1Schema;
-const relativePrefix = z.string().min(1).max(240).refine((path) =>
+export const RelativePrefixV1Schema = z.string().min(1).max(240).refine((path) =>
   path.split('/').every((part) => /^[A-Za-z0-9_.-]+$/.test(part)
     && part !== '.' && part !== '..' && part.toLowerCase() !== '.git'),
 'Expected a literal relative prefix; no globs, traversal or Git internals');
+const relativePrefix = RelativePrefixV1Schema;
 
 export const RequirementV1Schema = object({
   id: reqId, kind: z.enum(['functional', 'contract', 'security', 'privacy', 'accessibility',

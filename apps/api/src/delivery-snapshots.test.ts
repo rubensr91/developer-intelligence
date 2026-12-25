@@ -15,8 +15,10 @@ const cmd = { actorId: 'ACTOR-LOCAL', id: 'APPROVAL-01', at: beforeExpiry, decis
 function bundleFixture() {
   const { spec, plan } = deliveryFixture('backend');
   const policy = {
-    schemaVersion: 1, id: plan.policy.id, revision: 1, mode: 'manual',
-    catalogDigest: 'f'.repeat(64), allowedProfileIds: [plan.profileId], allowedRoleIds: [...plan.roleIds],
+    schemaVersion: 1, id: plan.policy.id, revision: 1, mode: 'manual', projectId: plan.projectId,
+    scope: { allowedPrefixes: ['src'], excludedPrefixes: [], sensitivePrefixes: [], approvedSensitivePrefixes: [] }, risks: [],
+    catalogDigest: 'f'.repeat(64), actorRosterDigest: 'e'.repeat(64), allowedProfileIds: [plan.profileId], allowedRoleIds: [...plan.roleIds],
+    roleScopes: plan.roleIds.map((roleId) => ({ roleId, readPrefixes: ['src'], writePrefixes: [] })),
     gates: structuredClone(plan.gates), mandatoryGateIds: ['GT-01'], budget: { ...plan.budget },
   };
   const { planDigest: unused, ...preimage } = plan;

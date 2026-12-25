@@ -4,6 +4,7 @@ import {
   assertPlanReferences, BudgetLimitsV1Schema, DELIVERY_MAX_BYTES, GateDefinitionV1Schema,
   GitRevisionV1Schema, parseDeliveryDocument, sha256, type SpecificationV1, type TaskPlanV1,
 } from './contracts';
+import { assertScopeNarrowing, PolicyScopeV1Schema, RiskListV1Schema, RelativePrefixListV1Schema, withinPrefix } from './policy-scope';
 
 // A bounded JSON subset for versioned delivery documents. All numbers are
 // safe integer literals; no floats/exponents, -0, lone surrogates or duplicate
@@ -179,14 +180,23 @@ const ids = <T extends z.ZodType<string>>(item: T) => z.array(item).max(MAX_ENTR
 // profile/risk-specific gate selection and effective scope enforcement.
 export const PolicySnapshotV1Schema = z.strictObject({
   schemaVersion: z.literal(1), id: safeId('POLICY'), revision,
-  mode: z.literal('manual'),
-  catalogDigest: sha256,
+  mode: z.literal('manual'), projectId: safeId('PROJECT'),
+  scope: PolicyScopeV1Schema, risks: RiskListV1Schema,
+  catalogDigest: sha256, actorRosterDigest: sha256,
   allowedProfileIds: ids(safeId('PROFILE')), allowedRoleIds: ids(safeId('ROLE')),
+  roleScopes: z.array(z.strictObject({ roleId: safeId('ROLE'), readPrefixes: RelativePrefixListV1Schema,
+    writePrefixes: RelativePrefixListV1Schema })).max(MAX_ENTRIES),
   gates: z.array(GateDefinitionV1Schema).min(1).max(MAX_ENTRIES),
   mandatoryGateIds: ids(safeId('GT')),
   budget: BudgetLimitsV1Schema,
 }).superRefine((p, ctx) => {
   const all = new Map(p.gates.map((g) => [g.id, g]));
+  const scoped = new Set(p.roleScopes.map((r) => r.roleId));
+  if (scoped.size !== p.roleScopes.length || scoped.size !== p.allowedRoleIds.length ||
+      p.allowedRoleIds.some((id) => !scoped.has(id)) ||
+      p.roleScopes.some((r) => [...r.readPrefixes, ...r.writePrefixes].some((prefix) =>
+        !p.scope.allowedPrefixes.some((allowed) => withinPrefix(prefix, allowed)))))
+    ctx.addIssue({ code: 'custom', message: 'Invalid role scope references' });
   if (all.size !== p.gates.length || p.mandatoryGateIds.some((id) => all.get(id)?.priority !== 'required'))
     ctx.addIssue({ code: 'custom', message: 'Invalid policy gate references' });
   if (p.gates.some((g) => g.global && g.priority === 'required' && !p.mandatoryGateIds.includes(g.id)))
@@ -246,6 +256,8 @@ export function verifyPlanBundle(specInput: unknown, policyInput: unknown, planI
     plan.policy.id !== policy.policy.id || plan.policy.revision !== policy.policy.revision ||
     plan.planDigest !== deliveryDigest('plan', planPreimage(plan))) fail();
   assertPlanReferences(spec.specification, plan);
+  if (policy.policy.projectId !== plan.projectId) fail();
+  assertScopeNarrowing(policy.policy.scope, plan.scope);
   if (!policy.policy.allowedProfileIds.includes(plan.profileId) ||
       plan.roleIds.some((r) => !policy.policy.allowedRoleIds.includes(r))) fail();
   const gates = new Map(policy.policy.gates.map((g) => [g.id, g]));
