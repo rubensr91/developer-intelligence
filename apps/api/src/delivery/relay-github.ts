@@ -1,0 +1,178 @@
+import { createPrivateKey, sign } from 'node:crypto';
+import { z } from 'zod';
+import { deliveryDigest } from './snapshots';
+import { parseRelayBinding, parseRelayEnvelope, receiveRelayFixture, startRelayFixture, type RelayEnvelopeV1 } from './relay';
+
+// The only production origin. No arbitrary URLs, redirects, shell, or retry
+// on a possibly-sent POST. Tests inject a fake wire, not real credentials.
+const origin = 'https://api.github.com';
+const maxResponse = 512 * 1024;
+const timeoutMs = 10_000;
+const providerId = z.string().regex(/^[1-9][0-9]{0,20}$/).refine(s => Number.isSafeInteger(Number(s)));
+const configSchema = z.strictObject({
+  schemaVersion: z.literal(1), repository: z.string().regex(/^[A-Za-z0-9_.-]{1,39}\/[A-Za-z0-9_.-]{1,100}$/),
+  appId: providerId, appSlug: z.string().regex(/^[a-z0-9][a-z0-9-]{0,78}$/),
+  installationId: providerId, binding: z.unknown(),
+}).refine(c => c.repository.split('/').every(x=>x!=='.'&&x!=='..'));
+const invalid = (): never => { throw new Error('GitHub relay: invalid or unverified configuration/response'); };
+export function parseGitHubRelayConfig(input:unknown) {
+  const c=configSchema.parse(input);
+  const binding=parseRelayBinding(c.binding);
+  providerId.parse(binding.repositoryId);
+  providerId.parse(binding.agentPrincipalId);
+  providerId.parse(binding.dotPrincipalId);
+  return {...c,binding};
+}
+export type GitHubRelayConfig = ReturnType<typeof parseGitHubRelayConfig>;
+
+type WireRequest={path:string;auth:string;method:'GET'|'POST';body?:unknown};
+type WireResponse={body:unknown;hasMore:boolean};
+export type GitHubRelayWire=(request:WireRequest)=>Promise<WireResponse>;
+const numericId = z.number().int().positive().max(Number.MAX_SAFE_INTEGER);
+const repoSchema=z.object({id:numericId,private:z.boolean(),visibility:z.string().optional(),full_name:z.string()});
+const prSchema=z.object({number:numericId,state:z.string(),merged:z.boolean(),base:z.object({repo:repoSchema}),head:z.object({repo:repoSchema})});
+const commentSchema=z.object({id:numericId,user:z.object({id:numericId}),created_at:z.string(),updated_at:z.string(),body:z.string().max(4096)});
+function date(value:string):string {
+  const n=Date.parse(value); if(!Number.isFinite(n))return invalid();return new Date(n).toISOString();
+}
+function safeAuth(value:string):string{
+  if(typeof value!=='string'||value.length<1||value.length>16384||!/^[A-Za-z0-9_.-]+$/.test(value))return invalid();
+  return value;
+}
+export async function fetchGitHubRelayJson(input:WireRequest):Promise<WireResponse>{
+  if(!input.path.startsWith('/')||input.path.includes('\\')||input.path.startsWith('//'))return invalid();
+  const url=new URL(input.path,origin);if(url.origin!==origin||url.username||url.password||url.hash)return invalid();
+  const response=await fetch(url,{method:input.method,redirect:'error',signal:AbortSignal.timeout(timeoutMs),headers:{
+    Accept:'application/vnd.github+json','X-GitHub-Api-Version':'2026-03-10',
+    Authorization:'Bearer '+safeAuth(input.auth),'User-Agent':'Developer-Intelligence-Relay',
+    ...(input.method==='POST'?{'Content-Type':'application/json'}:{}),
+  },...(input.method==='POST'?{body:JSON.stringify(input.body)}:{})});
+  if(!response.ok||!response.body)throw new Error('GitHub relay: request denied or unavailable');
+  const reader=response.body.getReader(), chunks:Uint8Array[]=[];let total=0;
+  try{
+    while(true){const x=await reader.read();if(x.done)break;total+=x.value.length;
+      if(total>maxResponse){await reader.cancel();return invalid();}chunks.push(x.value);}
+  }finally{reader.releaseLock();}
+  const raw=new TextDecoder('utf-8',{fatal:true}).decode(Buffer.concat(chunks));
+  return {body:JSON.parse(raw) as unknown,hasMore:/rel="next"/.test(response.headers.get('link')??'')};
+}
+export function signRelayAppJwt(appId:string,pem:Uint8Array,now:Date):string{
+  providerId.parse(appId);if(!Number.isFinite(now.getTime())||pem.length>32768)return invalid();
+  const key=createPrivateKey(Buffer.from(pem));
+  if(key.asymmetricKeyType!=='rsa'||(key.asymmetricKeyDetails?.modulusLength??0)<2048)return invalid();
+  const encode=(x:unknown)=>Buffer.from(JSON.stringify(x)).toString('base64url');
+  const t=Math.floor(now.getTime()/1000);
+  const unsigned=encode({alg:'RS256',typ:'JWT'})+'.'+encode({iat:t-60,exp:t+300,iss:appId});
+  return unsigned+'.'+sign('RSA-SHA256',Buffer.from(unsigned),key).toString('base64url');
+}
+export function relayEnvelopeConfirmation(body:string):string {
+  return deliveryDigest('evidence',{relay:parseRelayEnvelope(body)});
+}
+
+export function createGitHubRelayTransport(input:unknown, pem:Uint8Array,
+  options:{wire?:GitHubRelayWire;clock?:()=>Date}={}){
+  const c=parseGitHubRelayConfig(input),b=c.binding,wire=options.wire??fetchGitHubRelayJson,clock=options.clock??(()=>new Date());
+  const paths=c.repository.split('/').map(encodeURIComponent).join('/');
+  const root='/repos/'+paths,prPath=root+'/pulls/'+b.pullRequestNumber,commentsPath=root+'/issues/'+b.pullRequestNumber+'/comments';
+  const ask=async (path:string,auth:string,method:'GET'|'POST'='GET',body?:unknown)=>{
+    const r=await wire({path,auth,method,body});if(r.hasMore)return invalid();return r.body;
+  };
+  const expectedRepo=(r:unknown, requireVisibility=false)=>{
+    const v=repoSchema.parse(r);
+    if(String(v.id)!==b.repositoryId||!v.private||(requireVisibility?v.visibility!=='private':v.visibility!==undefined&&v.visibility!=='private')||v.full_name.toLowerCase()!==c.repository.toLowerCase())return invalid();
+  };
+  async function checkMailbox(credential:string){
+    expectedRepo(await ask(root,credential),true);
+    const pr=prSchema.parse(await ask(prPath,credential));
+    if(pr.number!==b.pullRequestNumber||pr.state!=='open'||pr.merged)return invalid();
+    expectedRepo(pr.base.repo);expectedRepo(pr.head.repo);
+  }
+  async function connect(){
+    const jwt=signRelayAppJwt(c.appId,pem,clock());
+    const app=z.object({id:numericId,slug:z.string()}).parse(await ask('/app',jwt));
+    if(String(app.id)!==c.appId||app.slug!==c.appSlug)return invalid();
+    // Scope the installation credential to only the declared repository and
+    // PR comment permission. Deny unexpected broader write permissions.
+    const issued=z.object({expires_at:z.string(),permissions:z.record(z.string(),z.string())}).passthrough()
+      .parse(await ask('/app/installations/'+c.installationId+'/access_tokens',jwt,'POST',
+        {repository_ids:[Number(b.repositoryId)],permissions:{pull_requests:'write'}}));
+    const end=Date.parse(issued.expires_at);
+    if(!Number.isFinite(end)||end<=clock().getTime()+60_000||end>clock().getTime()+65*60_000||issued.permissions.pull_requests!=='write'||
+      Object.entries(issued.permissions).some(([k,v])=>k!=='pull_requests'&&(k==='metadata'?v!=='read'&&v!=='none':v!=='none')))return invalid();
+    const credential=safeAuth(z.string().parse(issued['token']));
+    const repositories=z.object({total_count:numericId,repositories:z.array(repoSchema).max(100)})
+      .parse(await ask('/installation/repositories?per_page=100&page=1',credential));
+    if(repositories.total_count!==1||repositories.repositories.length!==1)return invalid();
+    expectedRepo(repositories.repositories[0]);
+    const bot=z.object({id:numericId,type:z.string(),login:z.string()}).parse(await ask('/users/'+encodeURIComponent(c.appSlug+'[bot]'),credential));
+    if(bot.type!=='Bot'||String(bot.id)!==b.agentPrincipalId||bot.login!==c.appSlug+'[bot]')return invalid();
+    await checkMailbox(credential);
+    return credential;
+  }
+  function observation(raw:unknown) {
+    const x=commentSchema.parse(raw);return {source:'synthetic-fixture' as const,repositoryId:b.repositoryId,visibility:'private' as const,
+      pullRequestNumber:b.pullRequestNumber,pullRequestState:'open' as const,commentId:String(x.id),principalId:String(x.user.id),
+      createdAt:date(x.created_at),updatedAt:date(x.updated_at),body:x.body};
+  }
+  // Reuse the offline message validator solely for its deterministic rules.
+  // Provider evidence is separately obtained above. Neither gives authority
+  // to perform the requested action, invoke a model or manipulate a process.
+  async function history(credential:string){
+    const comments=z.array(z.unknown()).max(100).parse(await ask(commentsPath+'?per_page=100&page=1',credential));
+    let ledger=startRelayFixture(b);let ignored=0;const now=clock().toISOString();
+    const observed=comments.flatMap(raw=>{try{return [observation(raw)];}catch{ignored++;return [];}});
+    observed.sort((x,y)=>x.createdAt.localeCompare(y.createdAt)||(BigInt(x.commentId)<BigInt(y.commentId)?-1:BigInt(x.commentId)>BigInt(y.commentId)?1:0));
+    for(const o of observed){
+      try{
+        if(o.createdAt>now) return invalid();
+        // Historical replay uses the authenticated creation time. No expired
+        // message is delivered or accepted as a fresh response at send time.
+        const m=parseRelayEnvelope(o.body);
+        // GitHub timestamps have second precision; envelope timestamps use
+        // milliseconds. Use the later timestamp only if not in the future;
+        // the contract still bounds provider/envelope skew.
+        if(m.createdAt>now)return invalid();
+        const assessedAt=o.createdAt>m.createdAt?o.createdAt:m.createdAt;
+        ledger=receiveRelayFixture(ledger,o,assessedAt).state;
+      }catch{ignored++;}
+    }
+    return {ledger,observed,ignored,now,rawCount:comments.length};
+  }
+  const mode=options.wire?'synthetic-http-fixture':'github-provider-observation';
+  return {
+    async check(){await connect();return {mode,privateMailboxVerified:true,localPrincipalId:b.agentPrincipalId,
+      repositoryId:b.repositoryId,pullRequestNumber:b.pullRequestNumber,executionAuthorized:false};},
+    async inbox(){
+      const credential=await connect(), h=await history(credential);
+      await checkMailbox(credential);
+      return {mode,privateMailboxVerified:true,ignored:h.ignored,mailboxLimit:100,executionAuthorized:false,
+        // Poll is read-only. Caller must consume IDs idempotently; no agent
+        // prompt injection and no claim that a message was executed.
+        messages:h.ledger.records.filter(x=>x.envelope.receiver==='agent'&&x.envelope.expiresAt>h.now)
+          .map(x=>({messageId:x.envelope.messageId,commentId:x.commentId,digest:x.digest,envelope:x.envelope}))};
+    },
+    async send(body:string,confirm:string){
+      const m:RelayEnvelopeV1=parseRelayEnvelope(body);
+      if(m.sender!=='agent'||relayEnvelopeConfirmation(body)!==confirm)return invalid();
+      const credential=await connect(),h=await history(credential);
+      const old=h.ledger.records.find(r=>r.envelope.messageId===m.messageId);
+      // A rejected existing comment bearing the same ID may be an
+      // uncertain prior POST. Conflicting/duplicate IDs fail closed.
+      const matches=h.observed.filter(o=>{try{return parseRelayEnvelope(o.body).messageId===m.messageId;}catch{return false;}});
+      if(matches.length>1)return invalid();
+      if(old){if(old.digest!==confirm||matches.length!==1)return invalid();return {mode,outcome:'already-recorded',messageId:m.messageId,commentId:old.commentId,executionAuthorized:false};}
+      if(matches.length)return invalid();
+      if(h.rawCount>=100||m.expiresAt<=h.now||m.createdAt>h.now)return invalid();
+      receiveRelayFixture(h.ledger,{source:'synthetic-fixture',visibility:'private',repositoryId:b.repositoryId,
+        pullRequestNumber:b.pullRequestNumber,pullRequestState:'open',commentId:'999999999999999999999',
+        principalId:b.agentPrincipalId,createdAt:h.now,updatedAt:h.now,body},h.now);
+      await checkMailbox(credential);
+      let posted:unknown;
+      try{posted=await ask(commentsPath,credential,'POST',{body});}catch{throw new Error('GitHub relay: POST outcome unknown; reconcile inbox before retry');}
+      const o=observation(posted);
+      if(o.principalId!==b.agentPrincipalId||o.body!==body||o.createdAt!==o.updatedAt)throw new Error('GitHub relay: posted comment identity/body mismatch; stop');
+      await checkMailbox(credential);
+      return {mode,outcome:'posted-awaiting-ack',messageId:m.messageId,commentId:o.commentId,executionAuthorized:false};
+    },
+  };
+}

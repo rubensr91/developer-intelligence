@@ -60,8 +60,9 @@ function freeze<T>(value: T): T {
 function makeState(binding: Readonly<RelayBindingV1>, records: readonly RecordV1[]): RelayFixtureStateV1 {
   const snapshot = freeze({ binding, records }); trustedFixtureStates.add(snapshot); return snapshot;
 }
+export function parseRelayBinding(input: unknown): RelayBindingV1 { return bindingSchema.parse(input); }
 export function startRelayFixture(input: unknown): RelayFixtureStateV1 {
-  return makeState(bindingSchema.parse(input), []);
+  return makeState(parseRelayBinding(input), []);
 }
 export function parseRelayEnvelope(body: string): RelayEnvelopeV1 {
   if (typeof body !== 'string' || Buffer.byteLength(body, 'utf8') > maxBodyBytes) return invalid();

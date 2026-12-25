@@ -1,0 +1,103 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { generateKeyPairSync, verify } from 'node:crypto';
+import { spawnSync } from 'node:child_process';
+import { createGitHubRelayTransport, relayEnvelopeConfirmation, signRelayAppJwt, fetchGitHubRelayJson, type GitHubRelayWire } from './delivery/relay-github';
+const {privateKey,publicKey}=generateKeyPairSync('rsa',{modulusLength:2048});
+const pem=Buffer.from(privateKey.export({format:'pem',type:'pkcs8'}));
+const now='2026-01-01T10:00:00.000Z',expires='2026-01-01T11:00:00.000Z';
+const clock=()=>new Date(now);
+const binding={schemaVersion:1,mailboxId:'MAILBOX-TEST',repositoryId:'101',pullRequestNumber:2,dotPrincipalId:'11',agentPrincipalId:'22',
+  sessionId:'SESSION-TEST',taskId:'TASK-TEST',runId:'RUN-TEST',attempt:1};
+const cfg={schemaVersion:1,repository:'fixture/private-mailbox',appId:'55',appSlug:'fixture-agent',installationId:'77',binding};
+const base={schemaVersion:1,mailboxId:binding.mailboxId,sessionId:binding.sessionId,taskId:binding.taskId,runId:binding.runId,attempt:1,createdAt:now,expiresAt:expires};
+const q={...base,kind:'question',messageId:'MSG-Q',sender:'dot',receiver:'agent',text:'¿Está lista la revisión?'};
+const a={...base,kind:'response',messageId:'MSG-A',sender:'agent',receiver:'dot',replyTo:'MSG-Q',text:'Lista.'};
+function harness(overrides:{publicRepo?:boolean;wrongBot?:boolean;broaderToken?:boolean;morePages?:boolean;failPost?:boolean}={}){
+  const repo={id:101,private:!overrides.publicRepo,visibility:overrides.publicRepo?'public':'private',full_name:'fixture/private-mailbox'};
+  const comments=[{id:1,user:{id:11},created_at:now,updated_at:now,body:JSON.stringify(q)}];
+  const calls:string[]=[];let posts=0;
+  const wire:GitHubRelayWire=async req=>{
+    calls.push(req.method+' '+req.path);
+    let response:unknown;
+    if(req.path==='/app')response={id:55,slug:'fixture-agent'};
+    else if(req.path==='/app/installations/77/access_tokens'){
+      assert.deepEqual(req.body,{repository_ids:[101],permissions:{pull_requests:'write'}});
+      response={token:['synthetic','installation','credential'].join('-'),expires_at:expires,
+        permissions:{pull_requests:'write',metadata:'read',...(overrides.broaderToken?{contents:'write'}:{})}};
+    }else if(req.path==='/installation/repositories?per_page=100&page=1')response={total_count:1,repositories:[repo]};
+    else if(req.path==='/users/fixture-agent%5Bbot%5D')response={id:overrides.wrongBot?11:22,type:'Bot',login:'fixture-agent[bot]'};
+    else if(req.path==='/repos/fixture/private-mailbox')response=repo;
+    else if(req.path==='/repos/fixture/private-mailbox/pulls/2')response={number:2,state:'open',merged:false,base:{repo},head:{repo}};
+    else if(req.path==='/repos/fixture/private-mailbox/issues/2/comments?per_page=100&page=1')return{body:[...comments],hasMore:!!overrides.morePages};
+    else if(req.path==='/repos/fixture/private-mailbox/issues/2/comments'&&req.method==='POST'){
+      posts++;if(overrides.failPost)throw Error('fake lost response');
+      const body=(req.body as {body:string}).body;
+      const item={id:posts+1,user:{id:22},created_at:now,updated_at:now,body};
+      comments.push(item);response=item;
+    }else throw Error('unexpected fixture request');
+    return {body:response,hasMore:false};
+  };
+  return{transport:createGitHubRelayTransport(cfg,pem,{wire,clock}),calls,comments,postCount:()=>posts};
+}
+test('app JWT uses RSA-SHA256 short expiry and exact app issuer',()=>{
+  const jwt=signRelayAppJwt('55',pem,clock());
+  const [header,payload,signature]=jwt.split('.');
+  assert.deepEqual(JSON.parse(Buffer.from(header,'base64url').toString()),{alg:'RS256',typ:'JWT'});
+  const data=JSON.parse(Buffer.from(payload,'base64url').toString());
+  assert.equal(data.iss,'55');assert.equal(data.exp-data.iat,360);
+  assert.ok(verify('RSA-SHA256',Buffer.from(header+'.'+payload),publicKey,Buffer.from(signature,'base64url')));
+});
+test('synthetic HTTP provider passes scoped token, private mailbox, inbox, send and duplicate reconciliation',async()=>{
+  const h=harness(), checked=await h.transport.check();
+  assert.equal(checked.mode,'synthetic-http-fixture');assert.equal(checked.privateMailboxVerified,true);
+  const inbox=await h.transport.inbox();
+  assert.equal(inbox.messages.length,1);assert.equal(inbox.messages[0].envelope.kind,'question');
+  const body=JSON.stringify(a),confirmation=relayEnvelopeConfirmation(body);
+  const sent=await h.transport.send(body,confirmation);
+  assert.equal(sent.outcome,'posted-awaiting-ack');assert.equal(h.postCount(),1);
+  assert.equal((await h.transport.send(body,confirmation)).outcome,'already-recorded');assert.equal(h.postCount(),1);
+  await assert.rejects(h.transport.send(JSON.stringify({...a,text:'Conflicting response'}),relayEnvelopeConfirmation(JSON.stringify({...a,text:'Conflicting response'}))));
+  assert.equal(h.postCount(),1);
+  h.comments.push({id:3,user:{id:11},created_at:now,updated_at:now,body:JSON.stringify({...base,kind:'ack',messageId:'MSG-ACK',sender:'dot',receiver:'agent',replyTo:'MSG-A'})});
+  assert.equal((await h.transport.inbox()).messages.at(-1)?.envelope.kind,'ack');
+  h.comments.push({id:4,user:{id:22},created_at:now,updated_at:now,body:JSON.stringify(a)});
+  await assert.rejects(h.transport.send(body,confirmation));
+  assert.equal(h.postCount(),1);
+});
+test('deny public repo, wrong bot, broad credential, unread mailbox and uncertain POST, no automatic retry',async()=>{
+  for(const flags of [{publicRepo:true},{wrongBot:true},{broaderToken:true},{morePages:true}]){
+    const h=harness(flags);await assert.rejects(h.transport.send(JSON.stringify(a),relayEnvelopeConfirmation(JSON.stringify(a))));
+    assert.equal(h.postCount(),0);
+  }
+  const h=harness({failPost:true});
+  await assert.rejects(h.transport.send(JSON.stringify(a),relayEnvelopeConfirmation(JSON.stringify(a))),/outcome unknown/);
+  assert.equal(h.postCount(),1);
+});
+test('local CLI preview has no network and actual operations require explicit execute and private config',()=>{
+  const cli=(args:string[],input?:string)=>spawnSync(process.execPath,['--import','tsx','src/relay-local-cli.ts',...args],{cwd:process.cwd(),input,encoding:'utf8'});
+  const help=cli([]);assert.equal(help.status,0);assert.equal(JSON.parse(help.stdout).network,false);
+  const preview=cli(['preview'],JSON.stringify(a));assert.equal(preview.status,0);assert.equal(JSON.parse(preview.stdout).digest,relayEnvelopeConfirmation(JSON.stringify(a)));
+  assert.equal(cli(['check','--config','/not-present']).status,1);
+  assert.equal(cli(['hello','--config','/not-present']).status,1);
+  assert.equal(cli(['send','--config','/not-present','--execute'],JSON.stringify(a)).status,1);
+});
+
+test('wire rejects off-origin URLs and redirects, enforces bounded response without using network',async()=>{
+  const original=globalThis.fetch;
+  let calls=0;
+  try{
+    globalThis.fetch=async (input,init)=>{
+      calls++;assert.equal(new URL(String(input)).origin,'https://api.github.com');
+      assert.equal(init?.redirect,'error');
+      assert.equal(init?.method,'GET');
+      return new Response(JSON.stringify({ok:true}),{status:200});
+    };
+    await assert.rejects(fetchGitHubRelayJson({path:'//evil.example/fixture',auth:'synthetic-fixture',method:'GET'}));
+    assert.equal(calls,0);
+    const ok=await fetchGitHubRelayJson({path:'/app',auth:'synthetic-fixture',method:'GET'});
+    assert.deepEqual(ok.body,{ok:true});assert.equal(calls,1);
+    globalThis.fetch=async()=>new Response('x'.repeat(513*1024),{status:200});
+    await assert.rejects(fetchGitHubRelayJson({path:'/app',auth:'synthetic-fixture',method:'GET'}));
+  }finally{globalThis.fetch=original;}
+});
