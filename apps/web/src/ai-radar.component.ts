@@ -1,6 +1,6 @@
 import { ChangeDetectionStrategy, Component, computed, input, signal } from '@angular/core';
 import { httpResource } from '@angular/common/http';
-import { isHttpsUrl, panelStyles } from './panel-ui';
+import { isHttpsUrl, panelStyles, type SummaryMetric } from './panel-ui';
 import { DEFAULT_RADAR_SOURCES } from './deployment-preferences';
 
 type RadarItem = { title: string; url: string; source: string; publishedAt?: string; categories?: string[] };
@@ -17,7 +17,7 @@ const SOURCES = [
   template: `
     <section id="radar" tabindex="-1" aria-labelledby="radar-heading" [attr.aria-busy]="radar.isLoading() ? 'true' : null">
       <h2 id="radar-heading">AI Radar</h2>
-      <p class="meta">Novedades de las fuentes tecnológicas configuradas.</p>
+      <p class="module-description">Novedades de las fuentes tecnológicas configuradas.</p>
       <form (submit)="applyFilters($event)" (reset)="resetFilters()">
         <div class="field">
           <label for="radar-source">Fuente</label>
@@ -83,6 +83,13 @@ export class AiRadar {
   readonly isHttpsUrl = isHttpsUrl;
   private readonly applied = signal<Record<string, string>>({});
   readonly radar = httpResource<RadarResponse>(() => ({ url: '/api/radar', params: this.applied() }));
+  readonly summaryMetric = computed<SummaryMetric>(() => {
+    if (this.radar.isLoading()) return { count: null, note: 'Consultando datos' };
+    if (this.radar.error()) return { count: null, note: 'Datos no disponibles' };
+    const r = this.radar.value();
+    if (!r || r.status === 'unavailable') return { count: null, note: 'Datos no disponibles' };
+    return { count: r.items.length, note: r.status === 'partial' ? 'Cobertura parcial' : 'Resultados de la consulta' };
+  });
   readonly statusMessage = computed(() => {
     if (this.radar.isLoading()) return 'Cargando novedades';
     if (this.radar.error()) return 'Radar no disponible';

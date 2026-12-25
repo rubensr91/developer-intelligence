@@ -1,6 +1,6 @@
 import { ChangeDetectionStrategy, Component, computed, input, signal } from '@angular/core';
 import { httpResource } from '@angular/common/http';
-import { isHttpsUrl, panelStyles } from './panel-ui';
+import { isHttpsUrl, panelStyles, type SummaryMetric } from './panel-ui';
 import { DEFAULT_REGIONS, regionLabel } from './deployment-preferences';
 
 type Evidence = { id: string; title: string; url: string; source: string };
@@ -16,7 +16,7 @@ const percentFormatter = new Intl.NumberFormat('es-ES', { style: 'percent', maxi
   template: `
     <section id="habilidades" tabindex="-1" aria-labelledby="skills-heading" [attr.aria-busy]="skills.isLoading() ? 'true' : null">
       <h2 id="skills-heading">Skill Gap Analyzer</h2>
-      <p class="meta">Compara las menciones de habilidades en ofertas con tu perfil local. Filtros independientes del listado de ofertas.</p>
+      <p class="module-description">Compara las menciones de habilidades en ofertas con tu perfil local. Filtros independientes del listado de ofertas.</p>
       <form (submit)="applyFilters($event)" (reset)="resetFilters()">
         <div class="field">
           <label for="skills-location">Ubicación</label>
@@ -87,14 +87,14 @@ const percentFormatter = new Intl.NumberFormat('es-ES', { style: 'percent', maxi
   `,
   styles: [panelStyles, `
     .coverage { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 112px), 1fr)); gap: 8px; margin: 12px 0; }
-    .coverage div { padding: 10px; border: 1px solid #475569; border-radius: 8px; }
-    dt { color: #cbd5e1; font-size: .85rem; } dd { margin: 4px 0 0; font-size: 1.4rem; font-weight: 700; }
+    .coverage div { padding: 10px; background: var(--raised); border: 1px solid var(--line); border-radius: 8px; }
+    dt { color: var(--muted); font-size: .85rem; } dd { margin: 4px 0 0; font-size: 1.4rem; font-weight: 700; }
     .view-filter { margin-top: 12px; }
     .skill-title { display: flex; align-items: start; gap: 8px; flex-wrap: wrap; justify-content: space-between; }
-    .tag { border: 1px solid #6ee7b7; color: #a7f3d0; padding: 3px 8px; border-radius: 999px; font-size: .8rem; font-weight: 600; }
-    .tag.review { border-color: #fde68a; color: #fde68a; }
-    .frequency-track { height: 6px; border-radius: 4px; background: #475569; margin: 8px 0; overflow: hidden; }
-    .frequency-track div { height: 100%; background: #93c5fd; }
+    .tag { background: var(--success-bg); border: 1px solid var(--success); color: var(--success); padding: 3px 8px; border-radius: 999px; font-size: .8rem; font-weight: 600; }
+    .tag.review { background: var(--warning-bg); border-color: var(--warning); color: var(--warning); }
+    .frequency-track { height: 6px; border-radius: 4px; background: var(--line); margin: 8px 0; overflow: hidden; }
+    .frequency-track div { height: 100%; background: var(--accent); }
     h4 { margin: 12px 0 6px; font-size: .925rem; } .evidence { margin: 0; padding-left: 20px; } .evidence li { margin: 6px 0; }
   `],
 })
@@ -111,6 +111,16 @@ export class SkillGap {
     if (!response || response.status === 'not-configured' || response.status === 'unavailable') return [];
     const view = this.view();
     return view === 'all' ? response.items : response.items.filter(item => item.recommendation === view);
+  });
+  readonly summaryMetric = computed<SummaryMetric>(() => {
+    if (this.skills.isLoading()) return { count: null, note: 'Analizando datos' };
+    if (this.skills.error()) return { count: null, note: 'Datos no disponibles' };
+    const r = this.skills.value();
+    if (!r || r.status === 'not-configured') return { count: null, note: 'Perfil sin configurar' };
+    if (r.status === 'unavailable') return { count: null, note: 'Datos no disponibles' };
+    if (!r.jobsWithRequirements || !r.jobsWithRecognizedSkills) return { count: null, note: 'Sin evidencia suficiente' };
+    return { count: r.items.filter(item => item.recommendation === 'review').length,
+      note: r.status === 'partial' ? 'Cobertura parcial' : 'Menciones en ofertas' };
   });
   readonly statusMessage = computed(() => {
     if (this.skills.isLoading()) return 'Analizando habilidades';

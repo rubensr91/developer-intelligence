@@ -1,6 +1,6 @@
 import { ChangeDetectionStrategy, Component, computed, input, signal } from '@angular/core';
 import { httpResource } from '@angular/common/http';
-import { isHttpsUrl } from './panel-ui';
+import { isHttpsUrl, panelStyles, type SummaryMetric } from './panel-ui';
 import { DEFAULT_REGIONS, regionLabel } from './deployment-preferences';
 
 type JobWorkplaceType = 'on-site' | 'remote' | 'hybrid';
@@ -49,6 +49,7 @@ type AppliedFilters = {
       [attr.aria-busy]="jobs.isLoading() ? 'true' : null"
     >
       <h2 id="job-intelligence-heading">Job Intelligence</h2>
+      <p class="module-description">Ofertas de empleo de las fuentes habilitadas. Filtra por ubicación y modalidad.</p>
       <form (submit)="applyFilters($event)" (reset)="resetFilters()">
         <div class="field">
           <label for="jobs-location">Ubicación</label>
@@ -61,7 +62,7 @@ type AppliedFilters = {
           <input id="jobs-remote" type="checkbox" name="remote" />
           Solo remoto
         </label>
-        <button type="submit">Aplicar filtros</button>
+        <div class="actions"><button type="submit">Aplicar filtros</button><button type="reset" class="secondary">Limpiar</button></div>
       </form>
 
       <p class="status" role="status" aria-live="polite">{{ statusMessage() }}</p>
@@ -115,15 +116,11 @@ type AppliedFilters = {
                         }
                       </h3>
                       <p class="meta">Procedencia: {{ job.source }}</p>
-                      @if (job.country) {
-                        <p class="meta">País: {{ job.country }}</p>
-                      }
-                      @if (job.workplaceType) {
-                        <p class="meta">Modalidad: {{ job.workplaceType }}</p>
-                      }
-                      @if (salaryText(job.salary); as salary) {
-                        <p class="meta">Salario: {{ salary }}</p>
-                      }
+                      <div class="job-facts">
+                        @if (job.country) { <span class="fact">País: {{ job.country }}</span> }
+                        @if (job.workplaceType) { <span class="fact">Modalidad: {{ job.workplaceType }}</span> }
+                        @if (salaryText(job.salary); as salary) { <span class="fact salary">Salario: {{ salary }}</span> }
+                      </div>
                       @if (job.requirements; as requirements) {
                         @if (requirements.length > 0) {
                           <p class="meta">Requisitos:</p>
@@ -144,154 +141,18 @@ type AppliedFilters = {
       }
     </section>
   `,
-  styles: `
-    :host {
-      display: block;
-      min-width: 0;
-      padding: 20px;
-      border: 1px solid #475569;
-      border-radius: 12px;
-    }
-    :host * {
-      box-sizing: border-box;
-    }
-    section { scroll-margin-top: 16px; }
-    section:focus-visible { outline: 2px solid #f8fafc; outline-offset: 2px; }
-    h2 {
-      margin: 0 0 16px;
-      font-size: 1.25rem;
-    }
-    form {
-      display: flex;
-      flex-wrap: wrap;
-      gap: 12px;
-      align-items: flex-end;
-      margin: 0 0 16px;
-    }
-    .field {
-      display: flex;
-      flex-direction: column;
-      gap: 4px;
-      flex: 1 1 200px;
-      min-width: 0;
-    }
-    label {
-      color: #cbd5e1;
-      font-weight: 600;
-    }
-    select {
-      width: 100%;
-      max-width: 100%;
-      padding: 8px 10px;
-      border: 1px solid #64748b;
-      border-radius: 6px;
-      background: #0f172a;
-      color: #e2e8f0;
-      font: inherit;
-    }
-    select option {
-      background: #0f172a;
-      color: #e2e8f0;
-    }
-    .check {
-      display: flex;
-      align-items: center;
-      gap: 8px;
-      min-height: 40px;
-      flex: 0 1 auto;
-      cursor: pointer;
-    }
-    .check input {
-      width: 18px;
-      height: 18px;
-      margin: 0;
-      accent-color: #93c5fd;
-    }
-    button {
-      padding: 9px 14px;
-      border: 1px solid #93c5fd;
-      border-radius: 6px;
-      background: #93c5fd;
-      color: #111827;
-      font: inherit;
-      font-weight: 600;
-      cursor: pointer;
-    }
-    button:hover {
-      background: #bfdbfe;
-      border-color: #bfdbfe;
-    }
-    button.secondary {
-      background: transparent;
-      color: #93c5fd;
-    }
-    button.secondary:hover {
-      background: #1e293b;
-      color: #bfdbfe;
-      border-color: #bfdbfe;
-    }
-    button:focus-visible,
-    select:focus-visible,
-    input:focus-visible,
-    a:focus-visible {
-      outline: 2px solid #f8fafc;
-      outline-offset: 2px;
-    }
-    .status {
-      margin: 0 0 12px;
-      color: #cbd5e1;
-    }
-    .job-list {
-      display: grid;
-      gap: 12px;
-      margin: 0;
-      padding: 0;
-      list-style: none;
-    }
-    .job {
-      min-width: 0;
-      padding: 12px;
-      border: 1px solid #475569;
-      border-radius: 8px;
-      overflow-wrap: anywhere;
-    }
-    .job-title {
-      margin: 0 0 6px;
-      font-size: 1rem;
-      line-height: 1.4;
-      font-weight: 600;
-    }
-    a {
-      color: #93c5fd;
-      text-decoration: underline;
-      text-underline-offset: 2px;
-    }
-    a:hover {
-      color: #bfdbfe;
-    }
-    .meta {
-      margin: 2px 0;
-      color: #cbd5e1;
-      font-size: 0.925rem;
-    }
-    .requirements {
-      margin: 6px 0 0;
-      padding-left: 20px;
-      color: #e2e8f0;
-    }
-    .requirements li {
-      margin: 2px 0;
-    }
-    .state-actions {
-      display: flex;
-      flex-wrap: wrap;
-      gap: 12px;
-      align-items: center;
-    }
-    .state-actions p {
-      margin: 0;
-    }
-  `,
+  styles: [panelStyles, `
+    .job-title { margin: 0 0 5px; font-size: 1.04rem; letter-spacing: -.015em; }
+    .job-title a { color: var(--text); text-decoration-color: var(--accent); }
+    .job-title a:hover { color: var(--accent); }
+    .job-facts { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; margin: 10px 0; }
+    .job-facts:empty { display: none; }
+    .fact { display: inline-block; color: var(--muted); background: var(--raised); padding: 3px 8px; font-size: .76rem; border-radius: 6px; }
+    .fact.salary { color: var(--success); background: var(--success-bg); }
+    .requirements { margin: 5px 0 0; padding-left: 20px; font-size: .83rem; color: var(--text); }
+    .requirements li { margin: 3px 0; }
+    @media (min-width: 1120px) { .job-list { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+  `],
 })
 export class JobIntelligence {
   readonly regions = input<readonly string[]>(DEFAULT_REGIONS);
@@ -306,6 +167,15 @@ export class JobIntelligence {
     if (filters.location === 'EU') params['region'] = 'EU';
     if (filters.remote) params['workplaceType'] = 'remote';
     return { url: '/api/jobs', params };
+  });
+
+  readonly summaryMetric = computed<SummaryMetric>(() => {
+    if (this.jobs.isLoading()) return { count: null, note: 'Consultando datos' };
+    if (this.jobs.error()) return { count: null, note: 'Datos no disponibles' };
+    const r = this.jobs.value();
+    if (!r || r.status === 'not-configured') return { count: null, note: 'Fuentes sin configurar' };
+    if (r.status === 'unavailable') return { count: null, note: 'Datos no disponibles' };
+    return { count: r.items.length, note: r.status === 'partial' ? 'Cobertura parcial' : 'Resultados de la consulta' };
   });
 
   readonly statusMessage = computed(() => {
