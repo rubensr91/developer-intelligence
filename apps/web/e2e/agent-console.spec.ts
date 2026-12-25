@@ -24,7 +24,7 @@ test('agent console handles filters, detail, coverage and read-only state',async
   await panel.getByRole('button',{name:'Detalle de AGENT-ONE'}).click();
   await expect(panel.getByText('120 · 1 observadas, 1 sin datos')).toBeVisible();
   await expect(panel.getByText('Referencia REF-DEMO')).toBeVisible();
-  await expect(panel.getByText('Desconocido',{exact:true}).first()).toBeVisible();
+  await expect(panel.locator('dd').filter({hasText:/^Desconocido$/}).first()).toBeVisible();
   await expect(panel.getByRole('button',{name:/pausar|cancelar|continuar|enviar/i})).toHaveCount(0);
   const axe=await new AxeBuilder({page}).withTags(['wcag2a','wcag2aa','wcag21a','wcag21aa','wcag22aa']).analyze();
   expect(axe.violations).toEqual([]);
@@ -46,10 +46,10 @@ test('agent console reconnects via full snapshots, degrades cached active state,
   await expect(panel.getByRole('heading',{name:'AGENT-ONE'})).toBeVisible();
   await page.clock.fastForward(15_000);
   await expect(panel.getByRole('status')).toHaveText('No se pudo actualizar; conexión desconocida');
-  await expect(panel.getByText('Desconocido',{exact:true})).toBeVisible();
+  await expect(panel.getByRole('listitem').getByText('Desconocido',{exact:true})).toBeVisible();
   await page.clock.fastForward(30_000);
   await expect(panel.getByRole('status')).toHaveText('Registro conectado');
-  await expect(panel.getByText('Requiere atención',{exact:true})).toBeVisible();
+  await expect(panel.getByRole('listitem').getByText('Requiere atención',{exact:true})).toBeVisible();
   const before=mock.agentsRequests.length;
   await page.getByRole('link',{name:'Resumen'}).click();
   await expect(panel).toHaveCount(0);

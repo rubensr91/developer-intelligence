@@ -350,7 +350,7 @@ test('permite operar filtros y enlaces originales con teclado', async ({ page })
   const nav = page.getByRole('navigation', { name: 'Módulos del dashboard' });
   await page.keyboard.press('Tab');
   await expect(page.getByRole('link', { name: 'Saltar al contenido' })).toBeFocused();
-  for (const name of ['Resumen','Job Intelligence', 'AI Radar', 'Skill Gap Analyzer']) {
+  for (const name of ['Resumen','Job Intelligence', 'AI Radar', 'Skill Gap Analyzer', 'Centro de control de agentes']) {
     await page.keyboard.press('Tab');
     await expect(nav.getByRole('link', { name })).toBeFocused();
   }
