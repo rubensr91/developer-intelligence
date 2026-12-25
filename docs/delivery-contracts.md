@@ -343,3 +343,36 @@ desde apps/api: repos Git ficticios y commits reales descartables, manifest y
 casos de ámbito, revisión, inventario, fallo/unknown y separación de origen.
 Las observaciones de QA de estas pruebas son sintéticas y no un runner
 independiente real.
+
+## B1.2: fixture frontend y QA funcional/visual
+
+`fixtures/delivery/frontend/` contiene HTML pequeño y genérico (no es el
+dashboard DI) y referencia visual estática separada. El harness de Playwright
+`apps/web/e2e/delivery-frontend.spec.ts` materializa base, candidato con
+defecto de retry y candidato corregido en Git descartable, captura manifest
+exacto antes/después, ejecuta el HTML del candidato sobre navegador real
+con API sintética interceptada y bloquea otros destinos. Oracles, datos, receta
+y casos están en el harness externo al candidato. Verifica loading, filtros,
+empty, error/retry conservando selección, teclado/foco y 320px, y axe en
+loaded/empty/error. No se afirma certificación WCAG.
+
+Captura referencia independiente antes del candidato en Chromium, desktop y
+móvil, mismo entorno/viewport/tipografía/localidad; aprobación de referencia
+**sintética de fixture** (no aprobación humana de diseño del producto).
+El instrumento sintético v2 usa bordes cuadrados alineados (rasterizado de esquinas redondeadas no reproducible en CI), autocontrol de dos referencias independientes antes de ejecutar candidatos; no es diseño de DI. El test estabiliza foco/hover y fuentes, abre cada viewport en contexto nuevo de tamaño final (sin redimensionar referencia ni candidato durante captura), y compara exactamente los píxeles decodificados (sin tolerancias ni máscaras) del escenario esperado, referencia y entorno
+pinned; no reemplaza baseline a partir de captura candidata. Sin aprobación,
+visual queda not-run. Imágenes solo en memoria de prueba, sin datos reales.
+Digests del artefacto, recipe/oracle/entorno/fixture e inventario, resultados
+medidos por caso, se ligan a candidato y evaluación local B1.1.
+
+El defecto se espera como fail en retry y visual; candidato corregido debe
+repetir los gates del harness y pasar funcional, visual y accesibilidad.
+Los otros gates de base/perfil no realizados quedan not-run en la matriz
+completa; no se declara piloto ni certificación/aislamiento de producción.
+La observación local es corroboración del harness sobre fixture de código
+conocido y entorno controlado, no runner seguro para código no confiable.
+No ejecutar un candidato arbitrario de un agente con este harness.
+
+Ejecutar tras instalar Chromium: `pnpm --filter @di/web exec playwright test e2e/delivery-frontend.spec.ts`.
+En cloud local la descarga oficial de Chromium devuelve 403; la matriz CI
+completa ejecuta el navegador real en tres versiones Node.
