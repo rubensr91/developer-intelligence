@@ -10,7 +10,7 @@ const label = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$/);
 const model = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}(?:\/[A-Za-z0-9][A-Za-z0-9._:-]{0,63})?$/);
 const utc = z.string().refine(v => /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/.test(v) && Number.isFinite(Date.parse(v)) && new Date(v).toISOString()===v);
 const sequence = z.number().int().min(1).max(Number.MAX_SAFE_INTEGER);
-const state = z.enum(['active','idle','waiting-for-human','stop-requested','stopped','failed','unknown']);
+const state = z.enum(['active','idle','waiting-for-human','paused','stop-requested','stopped','failed','unknown']);
 const capability = z.enum(['observe','questions','pause','resume','cancel']);
 const registration = z.strictObject({instanceId:id('INSTANCE'), adapter:label, version:label, mode:z.enum(['external','fixture'])});
 const manifest = z.strictObject({schemaVersion:z.literal(1),sources:z.array(registration).max(16)});

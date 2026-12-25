@@ -51,7 +51,7 @@ function allowedOrigin(origin: string, host: string, config: SecurityConfig): bo
   } catch { return false; }
 }
 
-function sameOriginRequest(req: IncomingMessage, config: SecurityConfig, fixtureActions: boolean): boolean {
+function sameOriginRequest(req: IncomingMessage, config: SecurityConfig, fixtureActions: {questions:boolean;control:boolean}): boolean {
   if (!loopback(req.socket.remoteAddress) || headerCount(req, 'host') !== 1 || typeof req.headers.host !== 'string') return false;
   const host = req.headers.host.toLowerCase();
   const configuredAuthority = config.mode === 'single-user' && config.origin ? new URL(config.origin).host : null;
@@ -72,7 +72,8 @@ function sameOriginRequest(req: IncomingMessage, config: SecurityConfig, fixture
   // Only the explicit, local authenticated fixture action route is writable.
   // No cross-origin, URL parameters, proxy headers, chunking or simple-form CSRF.
   const length=req.headers['content-length'];
-  return fixtureActions&&config.mode==='single-user'&&config.origin===null&&req.method==='POST'&&req.url==='/api/agents/questions/respond'&&
+  const route=fixtureActions.questions&&req.url==='/api/agents/questions/respond'||fixtureActions.control&&req.url==='/api/agents/control/request';
+  return route&&config.mode==='single-user'&&config.origin===null&&req.method==='POST'&&
     localAuthority(host)&&typeof origin==='string'&&allowedOrigin(origin,host,config)&&site==='same-origin'&&
     !FORWARDED.some(name=>req.headers[name]!==undefined)&&req.headers['x-di-operator-action']==='1'&&headerCount(req,'x-di-operator-action')===1&&
     req.headers['content-type']==='application/json'&&headerCount(req,'content-type')===1&&
@@ -105,7 +106,7 @@ export class ApiSecurityGuard implements CanActivate {
   private failedSince = 0;
   private failed = 0;
 
-  constructor(private readonly config: SecurityConfig, private readonly clock: () => number = Date.now, private readonly fixtureActions=false) {}
+  constructor(private readonly config: SecurityConfig, private readonly clock: () => number = Date.now, private readonly fixtureActions={questions:false,control:false}) {}
 
   canActivate(context: ExecutionContext): boolean {
     const http = context.switchToHttp();

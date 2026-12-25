@@ -10,6 +10,7 @@ import { APP_GUARD } from '@nestjs/core';
 import { ApiSecurityGuard, securityConfig } from './security';
 import { loadDeploymentConfig, type PublicConfig } from './deployment-config';
 import type { IncomingMessage } from 'node:http';
+import { AgentControl, ControlFixture } from './delivery/agent-control';
 import { AgentInteraction, QuestionFixture, readAgentAction } from './delivery/agent-interaction';
 import { AgentRegistry } from './delivery/agent-registry';
 const PUBLIC_CONFIG = Symbol('public-config');
@@ -23,6 +24,7 @@ export class IntelligenceController {
     @Inject(PUBLIC_CONFIG) private readonly publicConfig: PublicConfig,
     @Inject(AgentRegistry) private readonly agentRegistry: AgentRegistry,
     @Inject(AgentInteraction) private readonly agentInteraction: AgentInteraction,
+    @Inject(AgentControl) private readonly agentControl: AgentControl,
   ) {}
   @Get('health') health() { return { status: 'ok' }; }
   @Get('agents')
@@ -35,6 +37,14 @@ export class IntelligenceController {
   async respond(@Req() req:IncomingMessage) {
     let value:unknown;try{value=await readAgentAction(req);}catch{throw new BadRequestException('Invalid operator action');}
     try{return this.agentInteraction.respond(value);}catch{throw new ConflictException('Question action rejected');}
+  }
+  @Get('agents/control')
+  control() { return this.agentControl.snapshot(); }
+  @Post('agents/control/request')
+  @HttpCode(200)
+  async requestControl(@Req() req:IncomingMessage) {
+    let value:unknown;try{value=await readAgentAction(req);}catch{throw new BadRequestException('Invalid operator action');}
+    try{return this.agentControl.request(value);}catch{throw new ConflictException('Agent control action rejected');}
   }
   @Get('config') config() { return this.publicConfig; }
   @Get('radar') radar(@Query() query: Record<string, unknown>) {
@@ -80,15 +90,18 @@ export class AppModule {
     const env = deployment.env;
     const config = securityConfig(env);
     const questionFixture=env.DI_AGENT_INTERACTION_FIXTURE==='1';
-    const writable=questionFixture&&config.mode==='single-user'&&config.origin===null;
+    const controlFixture=env.DI_AGENT_CONTROL_FIXTURE==='1';
+    const authenticated=config.mode==='single-user'&&config.origin===null;
+    const writable=questionFixture&&authenticated, controlWritable=controlFixture&&authenticated;
     return {
       module: AppModule,
       controllers: [IntelligenceController],
       providers: [
-        { provide: APP_GUARD, useValue: new ApiSecurityGuard(config,Date.now,writable) },
+        { provide: APP_GUARD, useValue: new ApiSecurityGuard(config,Date.now,{questions:writable,control:controlWritable}) },
         { provide: PUBLIC_CONFIG, useValue: deployment.public },
         { provide: AgentRegistry, useFactory: () => new AgentRegistry(env.DI_AGENT_REGISTRY_DIR) },
         { provide: AgentInteraction, inject:[AgentRegistry], useFactory:(registry:AgentRegistry)=>new AgentInteraction(registry,questionFixture?new QuestionFixture():null,writable) },
+        { provide: AgentControl, useFactory:()=>new AgentControl(controlFixture?new ControlFixture():null,controlWritable) },
         {
           provide: AppDatabasePool,
           useFactory: () => resolveAppDatabasePool({ ...options, env }),

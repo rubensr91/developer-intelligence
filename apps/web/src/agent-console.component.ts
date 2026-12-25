@@ -1,10 +1,11 @@
 import { ChangeDetectionStrategy, Component, DestroyRef, computed, inject, signal } from '@angular/core';
 import { HttpClient } from '@angular/common/http';
 import { timeout, type Subscription } from 'rxjs';
+import { AgentControlPanel } from './agent-control-panel.component';
 import { AgentQuestionInbox } from './agent-question-inbox.component';
 import { panelStyles } from './panel-ui';
 
-export const agentStates = {active:'Activo',idle:'En espera', 'waiting-for-human':'Requiere atención',
+export const agentStates = {active:'Activo',idle:'En espera', 'waiting-for-human':'Requiere atención',paused:'Pausado',
   'stop-requested':'Parada solicitada',stopped:'Terminado',failed:'Fallido',unknown:'Desconocido',stale:'Desconectado'} as const;
 type State = keyof typeof agentStates;
 type Metric<T>={knownSubtotal:T|null;knownObservations:number;missingObservations:number};
@@ -42,12 +43,12 @@ function validFeed(v:unknown):v is AgentFeed{
   return f.sessions.every(s=>{const src=sources.get(s.instanceId);return src?.mode===s.mode&&src.adapter===s.adapter&&src.version===s.adapterVersion;});
 }
 const eventNames={registered:'Registro',heartbeat:'Heartbeat','state-changed':'Cambio de estado',milestone:'Hito',evidence:'Evidencia'};
-const groups=[{title:'Requieren atención',states:['waiting-for-human','stop-requested']},{title:'En curso',states:['active','idle']},
+const groups=[{title:'Requieren atención',states:['waiting-for-human','stop-requested']},{title:'En curso',states:['active','idle','paused']},
   {title:'Terminados',states:['stopped','failed']},{title:'Sin conexión fiable',states:['stale','unknown']}];
 const key=(r:AgentRow)=>r.instanceId+':'+r.sessionId;
 
 @Component({
-  selector:'app-agent-console',imports:[AgentQuestionInbox],changeDetection:ChangeDetectionStrategy.OnPush,
+  selector:'app-agent-console',imports:[AgentQuestionInbox,AgentControlPanel],changeDetection:ChangeDetectionStrategy.OnPush,
   template:`
     <div class="agent-toolbar">
       <div><p class="eyebrow">Operaciones locales</p><p class="module-description">Sesiones conectadas explícitamente. Control real no habilitado; la bandeja de preguntas admite simulación supervisada.</p></div>
@@ -122,6 +123,7 @@ const key=(r:AgentRow)=>r.instanceId+':'+r.sessionId;
       } @else if (data.status==='ok') { <p>No hay sesiones registradas.</p> }
     }
     <app-agent-question-inbox />
+    <app-agent-control-panel />
   `,
   styles:[panelStyles,`
     .agent-toolbar{display:flex;align-items:flex-start;justify-content:space-between;gap:12px;flex-wrap:wrap}
