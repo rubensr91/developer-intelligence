@@ -39,15 +39,28 @@ function safeAuth(value:string):string{
   if(typeof value!=='string'||value.length<1||value.length>16384||!/^[A-Za-z0-9_.-]+$/.test(value))return invalid();
   return value;
 }
+export class GitHubRelayTransientError extends Error {
+  constructor(readonly retryAfterMs=0){super('GitHub relay: temporary provider unavailability');}
+}
+function retryAfterMs(value:string|null):number {
+  if(!value)return 0;
+  if(/^\d{1,8}$/.test(value))return Number(value)*1000;
+  const t=Date.parse(value);return Number.isFinite(t)?Math.max(0,t-Date.now()):0;
+}
 export async function fetchGitHubRelayJson(input:WireRequest):Promise<WireResponse>{
   if(!input.path.startsWith('/')||input.path.includes('\\')||input.path.startsWith('//'))return invalid();
   const url=new URL(input.path,origin);if(url.origin!==origin||url.username||url.password||url.hash)return invalid();
-  const response=await fetch(url,{method:input.method,redirect:'error',signal:AbortSignal.timeout(timeoutMs),headers:{
+  let response:Response;try{response=await fetch(url,{method:input.method,redirect:'error',signal:AbortSignal.timeout(timeoutMs),headers:{
     Accept:'application/vnd.github+json','X-GitHub-Api-Version':'2026-03-10',
     Authorization:'Bearer '+safeAuth(input.auth),'User-Agent':'Developer-Intelligence-Relay',
     ...(input.method==='POST'?{'Content-Type':'application/json'}:{}),
-  },...(input.method==='POST'?{body:JSON.stringify(input.body)}:{})});
-  if(!response.ok||!response.body)throw new Error('GitHub relay: request denied or unavailable');
+  },...(input.method==='POST'?{body:JSON.stringify(input.body)}:{})});}
+  catch(e){if(e instanceof Error&&e.name==='TimeoutError')throw new GitHubRelayTransientError();throw e;}
+  if(!response.ok||!response.body){
+    await response.body?.cancel();
+    if(response.status===429||response.status>=500)throw new GitHubRelayTransientError(retryAfterMs(response.headers.get('retry-after')));
+    throw new Error('GitHub relay: request denied or unavailable');
+  }
   const reader=response.body.getReader(), chunks:Uint8Array[]=[];let total=0;
   try{
     while(true){const x=await reader.read();if(x.done)break;total+=x.value.length;
