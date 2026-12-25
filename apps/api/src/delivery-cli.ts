@@ -1,0 +1,279 @@
+import { randomUUID } from 'node:crypto';
+import { readSync } from 'node:fs';
+import { DELIVERY_MAX_BYTES } from './delivery/contracts';
+import { catalogFixture } from './delivery/catalog-fixtures';
+import { executionBinding, type ExecutionEventV1, type ExecutionStateV1 } from './delivery/execution';
+import type { ExecutionLedgerV1, LedgerOperationV1, ObservedAmountsV1, ResourceAmountsV1 } from './delivery/ledger';
+import { encodeDraftPlanExchange, PrivateDeliveryStore, validateDraftPlanExchange, type TrustedPlanContext } from './delivery/private-store';
+import { policySnapshot, sealPlan } from './delivery/snapshots';
+
+const help = {
+  status: 'preview', mode: 'manual-only', execution: false,
+  commands: {
+    fixture: 'fixture --profile frontend|backend (synthetic JSON to stdout)',
+    'validate-plan': 'validate-plan < draft.json',
+    'import-plan': 'import-plan --execute < draft.json',
+    init: 'init --task TASK-ID --plan DIGEST --execute',
+    'approve-plan': 'approve-plan --task TASK-ID --plan DIGEST --actor ACTOR-ID --confirm DIGEST --execute',
+    'export-plan': 'export-plan --task TASK-ID --plan DIGEST (private stdout)',
+    'reserve-attempt': 'reserve-attempt --task TASK-ID --actor ACTOR-ID --implementer ACTOR-ID --run RUN-ID --requests N --tokens N --cost-microusd N --wall-ms N --confirm DIGEST --execute',
+    'record-dispatch': 'record-dispatch --task TASK-ID --actor ACTOR-ID --confirm DIGEST --execute',
+    'import-receipt': 'import-receipt --execute < receipt.json',
+    'record-receipt': 'record-receipt --task TASK-ID --actor ACTOR-ID --run RUN-ID --confirm DIGEST --execute',
+    'import-evidence': 'import-evidence --execute < evidence.json (reported only)',
+    'record-candidate': 'record-candidate --task TASK-ID --actor ACTOR-ID --manifest-digest DIGEST --termination-ref REF-ID --settlement-ref REF-ID --requests N --tokens N --cost-microusd N --wall-ms N --confirm DIGEST --execute',
+    'request-cancel': 'request-cancel --task TASK-ID --actor ACTOR-ID --confirm DIGEST --execute',
+    'mark-unknown': 'mark-unknown --task TASK-ID --actor ACTOR-ID [--requests N|unknown --tokens N|unknown --cost-microusd N|unknown --wall-ms N|unknown] --confirm DIGEST --execute',
+    'confirm-stop': 'confirm-stop --task TASK-ID --actor ACTOR-ID --termination-ref REF-ID --settlement-ref REF-ID [actual amounts when reserved] --confirm DIGEST --execute',
+    'reconcile-unknown': 'reconcile-unknown --task TASK-ID --actor ACTOR-ID --termination-ref REF-ID --settlement-ref REF-ID [actual amounts when reserved] --confirm DIGEST --execute',
+    'revoke-plan': 'revoke-plan --task TASK-ID --plan DIGEST --actor ACTOR-ID --confirm DIGEST --execute',
+    'replace-plan': 'replace-plan --task TASK-ID --plan NEW-DIGEST --actor ACTOR-ID --confirm NEW-DIGEST --execute',
+    status: 'status --task TASK-ID',
+  },
+  note: 'No command launches a process, contacts a model, approves QA/audit, publishes or merges. Reserve and settle only local observations.',
+};
+const fail = (): never => { throw new Error('Invalid delivery command arguments'); };
+type Flags = Map<string, string>;
+const amounts = ['requests', 'tokens', 'cost-microusd', 'wall-ms'];
+const common = ['task', 'actor', 'confirm'];
+const commands: Record<string, { required: string[]; optional?: string[]; write?: true }> = {
+  fixture: { required: ['profile'] },
+  'validate-plan': { required: [] },
+  'import-plan': { required: [], write: true },
+  init: { required: ['task','plan'], write: true },
+  'approve-plan': { required: [...common,'plan'], write: true },
+  'export-plan': { required: ['task','plan'] },
+  'reserve-attempt': { required: [...common,'implementer','run',...amounts], write: true },
+  'record-dispatch': { required: common, write: true },
+  'import-receipt': { required: [], write: true },
+  'record-receipt': { required: [...common,'run'], write: true },
+  'import-evidence': { required: [], write: true },
+  'record-candidate': { required: [...common,'manifest-digest','termination-ref','settlement-ref',...amounts], write: true },
+  'request-cancel': { required: common, write: true },
+  'mark-unknown': { required: common, optional: amounts, write: true },
+  'confirm-stop': { required: [...common,'termination-ref','settlement-ref'], optional: amounts, write: true },
+  'reconcile-unknown': { required: [...common,'termination-ref','settlement-ref'], optional: amounts, write: true },
+  'revoke-plan': { required: [...common,'plan'], write: true },
+  'replace-plan': { required: [...common,'plan'], write: true },
+  status: { required: ['task'] },
+};
+function parseArgs(raw: string[]): { command: string; flags: Flags } {
+  const args = raw[0] === '--' ? raw.slice(1) : raw;
+  if (!args.length || (args.length === 1 && ['-h', '--help', 'help', 'preview'].includes(args[0]))) return { command: 'help', flags: new Map() };
+  const command = args[0];
+  if (!Object.hasOwn(commands, command)) return fail();
+  const shape = commands[command], flags = new Map<string,string>();
+  for (let i=1; i<args.length; i++) {
+    const name = args[i].slice(2);
+    if (!args[i].startsWith('--') || flags.has(name)) return fail();
+    if (name === 'execute') {
+      if (!shape.write) return fail();
+      flags.set(name, 'true'); continue;
+    }
+    if (!shape.required.includes(name) && !shape.optional?.includes(name)) return fail();
+    const value = args[++i];
+    if (!value || value.startsWith('--') || value.length > 256) return fail();
+    flags.set(name, value);
+  }
+  if (shape.required.some((name) => !flags.has(name)) || (shape.write && !flags.has('execute'))) return fail();
+  return { command, flags };
+}
+function stdin(): Buffer {
+  if (process.stdin.isTTY) throw new Error('Expected explicit JSON on stdin');
+  const bytes = Buffer.alloc(DELIVERY_MAX_BYTES + 1);
+  let length = 0;
+  while (length < bytes.length) {
+    const n = readSync(0, bytes, length, bytes.length-length, null);
+    if (!n) break;
+    length += n;
+  }
+  if (!length || length > DELIVERY_MAX_BYTES) throw new Error('Invalid delivery JSON');
+  return bytes.subarray(0, length);
+}
+function get(flags: Flags, key: string): string { return flags.get(key) ?? fail(); }
+function confirm(flags: Flags, digest: string): void {
+  if (get(flags, 'confirm') !== digest) throw new Error('Explicit confirmation does not match plan digest');
+}
+function numberFlag(flags: Flags, key: string): number {
+  const raw = get(flags, key);
+  if (!/^(0|[1-9][0-9]*)$/.test(raw)) return fail();
+  const n = Number(raw);
+  if (!Number.isSafeInteger(n)) return fail();
+  return n;
+}
+function actual(flags: Flags): ResourceAmountsV1 {
+  return { requests: numberFlag(flags,'requests'), tokens: numberFlag(flags,'tokens'),
+    costMicroUsd: numberFlag(flags,'cost-microusd'), wallMs: numberFlag(flags,'wall-ms') };
+}
+function observations(flags: Flags): ObservedAmountsV1 {
+  const observe = (key: string) => !flags.has(key) || flags.get(key) === 'unknown' ? null : numberFlag(flags,key);
+  return { requests: observe('requests'), tokens: observe('tokens'), costMicroUsd: observe('cost-microusd'), wallMs: observe('wall-ms') };
+}
+const opaque = (prefix: string) => prefix + '-' + randomUUID().replace(/-/g,'').toUpperCase();
+const now = () => new Date().toISOString();
+function makeEvent(state: ExecutionStateV1, actorId: string, kind: string, channel: string, fields: Record<string,unknown>, time = now()): ExecutionEventV1 {
+  const b = state.binding;
+  return { schemaVersion: 1, id: opaque('EVENT'), taskId: b.taskId, projectId: b.projectId, specDigest: b.specDigest,
+    planDigest: b.planDigest, policyDigest: b.policyDigest, sequence: state.stateVersion+1,
+    expectedStateVersion: state.stateVersion, previousEventDigest: state.lastEventDigest, at: time, actorId, kind, channel, ...fields } as ExecutionEventV1;
+}
+const preview = (value: unknown) => process.stdout.write(JSON.stringify(value) + '\n');
+function summary(ledger: ExecutionLedgerV1) {
+  const state = ledger.execution;
+  const lease = ledger.reservations.find((r) => r.ref === ledger.activeReservationRef);
+  return { status: 'ok', mode: 'manual-only', taskId: state.binding.taskId, planDigest: state.binding.planDigest,
+    phase: state.phase, attempts: state.attempts.length, stateVersion: state.stateVersion, activeRunId: state.activeRunId,
+    reason: state.reason, cancellationReason: state.cancellationReason, committed: ledger.committed, retained: ledger.retained,
+    overrun: ledger.overrun, activeLease: lease ? { ref: lease.ref, generation: lease.generation,
+      operation: lease.operation, status: lease.status, expiresAt: lease.expiresAt, expired: now() >= lease.expiresAt,
+      maximum: lease.maximum, observed: lease.observed } : null,
+    verification: 'not-certified-by-cli', noAutomaticExecution: true };
+}
+function fixture(profile: string) {
+  if (profile !== 'frontend' && profile !== 'backend') return fail();
+  const f = catalogFixture(profile);
+  const expiresAt = new Date(Date.now() + 60*60*1000).toISOString();
+  const budget = { ...f.policy.budget, expiresAt };
+  const policy = { ...f.policy, budget };
+  const bundle = sealPlan(f.spec, policy, { ...f.preimage, budget,
+    policy: { ...f.preimage.policy, digest: policySnapshot(policy).digest } });
+  // Fully fictitious placeholders, not actual materialized Git candidates.
+  return { status: 'synthetic-only', catalog: f.catalog, roster: f.roster,
+    draftPlan: JSON.parse(encodeDraftPlanExchange(bundle).toString('utf8')) };
+}
+const noOp: LedgerOperationV1 = { kind: 'none' };
+function doDecision(store: PrivateDeliveryStore, trusted: TrustedPlanContext, flags: Flags, command: string) {
+  const task = get(flags,'task'), digest = get(flags,'plan'), actorId = get(flags,'actor');
+  confirm(flags, digest);
+  const ledger = store.readExecution(task);
+  if (ledger.execution.binding.planDigest !== digest) fail();
+  const role = trusted.roster as Array<{ id: string; roleIds: string[] }>;
+  const catalogue = trusted.catalog as { roles: Array<{ id: string; actions: string[] }> };
+  const roleId = role.find((r) => r.id === actorId)?.roleIds.find((id) =>
+    catalogue.roles.some((r) => r.id === id && r.actions.includes('record-local-decision')));
+  if (!roleId) throw new Error('Manual role or scope denied');
+  const time = now();
+  const previous = store.latestPlanDecision(task, digest);
+  if (command === 'approve-plan') {
+    // Restore only the explicitly repeated decision after an interruption
+    // between the protected approval record and the execution journal.
+    if (!['draft','plan_approved'].includes(ledger.execution.phase)) fail();
+    const approval = previous?.decision === 'approved' ?
+      store.readCurrentPlanApproval(task, digest, trusted, time) :
+      store.decide(task, digest, trusted, { actorId, roleId, id: opaque('APPROVAL'), at: time, decision: 'approved' });
+    if (approval.actorId !== actorId) fail();
+    if (ledger.execution.phase === 'plan_approved') {
+      if (ledger.execution.planApproval?.digest !== approval.approvalDigest) fail();
+      return ledger;
+    }
+    return store.commitExecution(makeEvent(ledger.execution, actorId, 'approve-plan', 'local-operator',
+      { approvalId: approval.id, approvalDigest: approval.approvalDigest }, time), noOp, trusted);
+  }
+  if (previous?.decision === 'revoked') {
+    if (previous.actorId !== actorId) fail();
+  } else store.decide(task, digest, trusted, { actorId, roleId, id: opaque('APPROVAL'), at: time, decision: 'revoked' });
+  if (ledger.execution.planApproval === null) return ledger;
+  const settled = ledger.reservations.filter((r) => r.runId === ledger.execution.activeRunId && r.status === 'settled').at(-1);
+  return store.commitExecution(makeEvent(ledger.execution, actorId, 'invalidate', 'local-operator',
+    { reason: 'revoked', settlementRef: settled?.settlementRef ?? null }, time), noOp, trusted);
+}
+function main() {
+  const { command, flags } = parseArgs(process.argv.slice(2));
+  if (command === 'help') return preview(help);
+  if (command === 'fixture') return preview(fixture(get(flags,'profile')));
+  const store = new PrivateDeliveryStore({
+    dataRoot: process.env.DI_DELIVERY_DATA_DIR ?? '', authorityRoot: process.env.DI_DELIVERY_AUTHORITY_DIR ?? '',
+    projectRoot: process.env.DI_DELIVERY_PROJECT_ROOT,
+  });
+  const trusted = store.loadTrustedContext();
+  if (command === 'validate-plan') {
+    const b = validateDraftPlanExchange(stdin(), trusted.catalog);
+    return preview({ status: 'valid-draft', taskId: b.plan.taskId, planDigest: b.plan.planDigest, approved: false });
+  }
+  if (command === 'import-plan') return preview(store.importPlan(stdin(), trusted.catalog));
+  if (command === 'import-receipt') return preview(store.importReceipt(stdin()));
+  if (command === 'import-evidence') return preview(store.importEvidence(stdin()));
+  const task = get(flags,'task');
+  if (command === 'export-plan') return process.stdout.write(store.exportApprovedPlan(task, get(flags,'plan'), trusted, now()));
+  if (command === 'init') return preview(summary(store.initExecution(task, get(flags,'plan'))));
+  if (command === 'approve-plan' || command === 'revoke-plan') return preview(summary(doDecision(store, trusted, flags, command)));
+  const ledger = store.readExecution(task), state = ledger.execution;
+  if (command === 'status') return preview(summary(ledger));
+  const actorId = get(flags,'actor');
+  const active = ledger.reservations.find((r) => r.ref === ledger.activeReservationRef);
+  let fields: Record<string, unknown>, operation: LedgerOperationV1 = noOp;
+  let kind: string = command, channel: string = 'local-operator';
+  if (command === 'replace-plan') {
+    const digest = get(flags,'plan'); confirm(flags, digest);
+    fields = { next: executionBinding(store.readPlan(task, digest)) };
+  } else {
+    confirm(flags, state.binding.planDigest);
+    switch (command) {
+      case 'reserve-attempt': {
+        const reservationRef = opaque('REF');
+        fields = { runId: get(flags,'run'), attempt: state.attempts.length+1, reservationRef,
+          implementerActorId: get(flags,'implementer'), dispatchAuthorizationRef: opaque('REF') };
+        operation = { kind: 'reserve', reservationRef, expectedGeneration: ledger.generation, maximum: actual(flags) };
+        break;
+      }
+      case 'record-dispatch':
+        if (!active) return fail();
+        kind = 'dispatch-manual'; fields = { runId: active.runId, reservationRef: active.ref };
+        operation = { kind: 'dispatch', reservationRef: active.ref, generation: active.generation }; break;
+      case 'record-receipt': {
+        const receipt = store.readReceipt(task, get(flags,'run'));
+        fields = { receipt };
+        if (receipt.status === 'unknown' && active) operation = { kind: 'observe-unknown',
+          reservationRef: active.ref, generation: active.generation,
+          observed: { requests: null, tokens: null, costMicroUsd: null, wallMs: null } };
+        break;
+      }
+      case 'record-candidate': {
+        if (!active) return fail();
+        const receipt = store.readReceipt(task, active.runId);
+        if (!receipt.candidate) return fail();
+        channel = 'local-supervisor'; kind = 'freeze-candidate';
+        fields = { runId: active.runId, candidate: receipt.candidate,
+          manifestDigest: get(flags,'manifest-digest'), terminationRef: get(flags,'termination-ref'), settlementRef: get(flags,'settlement-ref') };
+        operation = { kind: 'settle', reservationRef: active.ref, generation: active.generation,
+          settlementRef: get(flags,'settlement-ref'), actual: actual(flags) }; break;
+      }
+      case 'request-cancel':
+        fields = { reason: 'operator-stop' }; break;
+      case 'mark-unknown':
+        if (!state.activeRunId) return fail();
+        channel = 'local-supervisor'; fields = { runId: state.activeRunId, reason: 'uncertain' };
+        if (active) operation = { kind: 'observe-unknown', reservationRef: active.ref, generation: active.generation, observed: observations(flags) };
+        else if (amounts.some((key) => flags.has(key))) return fail();
+        break;
+      case 'confirm-stop': case 'reconcile-unknown':
+        if (!state.activeRunId) return fail();
+        channel = 'local-supervisor';
+        fields = { runId: state.activeRunId, terminationRef: get(flags,'termination-ref'), settlementRef: get(flags,'settlement-ref') };
+        if (active) operation = { kind: 'settle', reservationRef: active.ref, generation: active.generation,
+          settlementRef: get(flags,'settlement-ref'), actual: actual(flags) };
+        else if (amounts.some((key) => flags.has(key))) return fail();
+        break;
+      default: return fail();
+    }
+  }
+  const result = store.commitExecution(makeEvent(state, actorId, kind, channel, fields), operation, trusted);
+  return preview(summary(result));
+}
+const safeErrors = new Set([
+  'Invalid delivery command arguments', 'Explicit confirmation does not match plan digest',
+  'Expected explicit JSON on stdin', 'Invalid delivery JSON', 'Unsafe or unavailable private delivery storage',
+  'Missing local catalogue or roster', 'Invalid trusted delivery catalogue', 'Invalid trusted actor roster',
+  'Delivery store busy or requires operator recovery', 'Invalid delivery plan exchange', 'Invalid delivery document',
+  'Delivery snapshot or binding mismatch', 'Delivery catalogue or profile policy mismatch', 'Invalid delivery identity',
+  'No local execution journal', 'Unknown stored delivery plan', 'No current local plan approval',
+  'Plan not ready for local approval', 'Invalid execution transition', 'Ledger admission or correlation denied',
+  'Private delivery record conflict', 'Unknown reported receipt', 'Missing reported receipt', 'Manual role or scope denied',
+  'Cannot approve an obsolete specification or policy', 'Invalid protected approval record', 'Approval chain mismatch',
+]);
+try { main(); }
+catch (e) {
+  const message = e instanceof Error && safeErrors.has(e.message) ? e.message : 'Delivery command rejected';
+  process.stderr.write(JSON.stringify({ status: 'error', message, noAutomaticExecution: true }) + '\n');
+  process.exitCode = 1;
+}

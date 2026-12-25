@@ -17,7 +17,8 @@
     "ai:radar": "pnpm --filter @di/api ai:radar",
     "obsidian:export": "pnpm --filter @di/api obsidian:export",
     "reports:tick": "pnpm --filter @di/api reports:tick",
-    "setup:check": "pnpm --filter @di/api setup:check"
+    "setup:check": "pnpm --filter @di/api setup:check",
+    "delivery": "pnpm --filter @di/api delivery"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.0",

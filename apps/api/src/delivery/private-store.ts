@@ -9,7 +9,7 @@ import {
   specificationSnapshot, validateSpecSuccessor, verifyPlanBundle,
   type ApprovalRecordV1, type VerifiedPlanBundleV1,
 } from './snapshots';
-import { assertCatalogAdmission, assertTrustedActorAction, assertTrustedImplementer, recordCataloguedPlanDecision, requireCataloguedPlanApproval } from './catalog';
+import { actorRosterDigest, parseCatalog, assertCatalogAdmission, assertTrustedActorAction, assertTrustedImplementer, recordCataloguedPlanDecision, requireCataloguedPlanApproval } from './catalog';
 
 import { executionBinding, parseExecutionEvent, type ExecutionEventV1 } from './execution';
 import { applyLedgerTransition, parseLedgerOperation, startLedger, type ExecutionLedgerV1, type LedgerOperationV1 } from './ledger';
@@ -198,6 +198,9 @@ function parseEnvelope(input: unknown): VerifiedPlanBundleV1 {
   if (!check.success) throw new Error('Invalid delivery plan exchange');
   return verifyPlanBundle(check.data.specification, check.data.policy, check.data.plan);
 }
+export function validateDraftPlanExchange(bytes: Uint8Array, trustedCatalog: unknown): VerifiedPlanBundleV1 {
+  return assertCatalogAdmission(parseEnvelope(decodeDeliveryJson(bytes)), trustedCatalog);
+}
 export function encodeDraftPlanExchange(bundle: VerifiedPlanBundleV1): Buffer {
   return canonicalBytes(envelope(verifyPlanBundle(bundle.specification, bundle.policy, bundle.plan)));
 }
@@ -222,6 +225,29 @@ export class PrivateDeliveryStore {
     const project = options.projectRoot === undefined ? install : this.projectRoot(options.projectRoot);
     if (overlap(this.data.path, this.authority.path) || [install, project].some((repo) =>
       overlap(repo, this.data.path) || overlap(repo, this.authority.path))) throw fsError();
+  }
+  // The trusted inputs have fixed names in the private authority root, never
+  // a caller-supplied path from a plan/receipt. JSON need not be canonical;
+  // the schemas and its digest pin the parsed content.
+  loadTrustedContext(): TrustedPlanContext {
+    const catalogBytes = readPrivate(this.authority, 'catalog.json');
+    const rosterBytes = readPrivate(this.authority, 'roster.json');
+    if (!catalogBytes || !rosterBytes) throw new Error('Missing local catalogue or roster');
+    const catalog = parseCatalog(decodeDeliveryJson(catalogBytes));
+    const roster = decodeDeliveryJson(rosterBytes);
+    actorRosterDigest(roster);
+    return { catalog, roster };
+  }
+  latestPlanDecision(taskInput: string, digestInput: string): ApprovalRecordV1 | null {
+    const task = checkedId(taskSchema, taskInput), digest = checkedId(sha256, digestInput);
+    return this.exclusive(() => this.journal(task).filter((r) => r.entry.planDigest === digest).at(-1)?.approval ?? null);
+  }
+  readCurrentPlanApproval(taskInput: string, digestInput: string, trusted: TrustedPlanContext, at: string): ApprovalRecordV1 {
+    const task = checkedId(taskSchema, taskInput), digest = checkedId(sha256, digestInput);
+    return this.exclusive(() => {
+      this.currentApproval(task, digest, trusted, at);
+      return this.journal(task).at(-1)!.approval;
+    });
   }
   private projectRoot(path: string): string {
     try {
@@ -308,7 +334,7 @@ export class PrivateDeliveryStore {
     return journal;
   }
   importPlan(bytes: Uint8Array, trustedCatalog: unknown): ImportedPlan {
-    const bundle = assertCatalogAdmission(parseEnvelope(decodeDeliveryJson(bytes)), trustedCatalog);
+    const bundle = validateDraftPlanExchange(bytes, trustedCatalog);
     return this.exclusive(() => {
       const task = bundle.plan.taskId;
       const latest = this.latestSpecVersion(task);

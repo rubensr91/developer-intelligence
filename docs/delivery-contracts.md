@@ -209,7 +209,7 @@ fuera de orden se rechaza. Solo acepta modo manual: no motor activo.
   independiente, resultado obligatorio, revisión exacta y referencias de
   terminación y saldo; el estado final **no** publica, mergea ni deploya.
   El reducer no determina si los gates pasaron: A/B posterior aportará
-  evaluación verificable (B1). A2.3 solo ofrecerá despacho/recibo manual hasta
+  evaluación verificable (B1). A2.3 solo ofrece despacho/recibo manual hasta
   validación pendiente, sin poder fabricar aprobaciones de QA.
 - Un fallo no arranca corrección. La propuesta explícita referencia hallazgo,
   evaluación y progreso; no acepta desconocido, bloqueo crítico, actor autor
@@ -281,3 +281,7 @@ registro incompleto requiere intervención tras verificar el proceso;
 no eliminar journal ni reconstruir automáticamente una operación perdida.
 Pruebas con fixtures y dos procesos competidores reales en roots desechables:
 `node --import tsx --test src/delivery-ledger.test.ts` desde apps/api.
+
+## A2.3: CLI de operador
+
+[Guía de uso y ejercicio offline FE/BE](delivery-cli.md). La CLI carga únicamente catálogo/roster del root de autoridad y planes/recibos de stdin, exige ejecución explícita y confirmación de digest para decisiones. No ejecuta motor ni permite aprobar los gates de QA/auditoría todavía.
