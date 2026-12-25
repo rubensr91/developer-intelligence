@@ -1,105 +1,112 @@
 {
   "schemaVersion": 1,
-  "taskId": "TASK-DI-113",
+  "taskId": "TASK-DI-95",
   "base": {
     "algorithm": "sha1",
-    "hash": "5e5451870929d3677c05510b985fabd44c3b93c8"
+    "hash": "43ffa0fd269cfd6ab98aa966c72bc6f8f6c0ea66"
   },
   "allowedPrefixes": [
     ".github/di-change-scope.json",
-    "apps/api/src/delivery/agent-control.ts",
-    "apps/api/src/delivery/agent-registry.ts",
-    "apps/api/src/agent-control.test.ts",
-    "apps/api/src/app.ts",
-    "apps/api/src/security.ts",
-    "apps/web/src/agent-control-panel.component.ts",
-    "apps/web/src/agent-console.component.ts",
-    "apps/web/e2e/agent-control.spec.ts",
+    "apps/api/src/job-sources.ts",
+    "apps/api/src/jobs.ts",
+    "apps/api/src/jobs-service.ts",
+    "apps/api/src/jobs-filters.ts",
+    "apps/api/src/deployment-config.ts",
+    "apps/api/src/setup-check.ts",
+    "apps/api/src/job-sources.test.ts",
+    "apps/web/src/job-intelligence.component.ts",
+    "apps/web/e2e/job-intelligence.spec.ts",
     "apps/web/e2e/support/api-mocks.ts",
-    "docs/agent-console.md",
-    "docs/STATUS.md"
+    "docs/job-sources.md",
+    "docs/STATUS.md",
+    "docs/onboarding.md",
+    "README.md",
+    "templates/config/developer-intelligence.example.json"
   ],
   "sensitivePrefixes": [
     ".github",
-    "apps/api/src/agent-control.test.ts",
-    "apps/web/e2e/agent-control.spec.ts"
+    "apps/api/src/job-sources.test.ts",
+    "apps/web/e2e/job-intelligence.spec.ts"
   ],
   "trace": {
     "revision": 1,
-    "objective": "Provide supervised pause, resume and cancel requests only for a proven opt-in local fixture; distinguish ACK, process observation and reservation settlement.",
+    "objective": "Add opt-in authorized public job-source adapters and explain source coverage and remote eligibility without inventing fields.",
     "requirements": [
       {
-        "id": "REQ-CONTROL",
-        "statement": "Only exact authenticated local owner actions are admitted for a demonstrated fixture capability and current session, run, attempt, plan and revision.",
+        "id": "REQ-SOURCES",
+        "statement": "Add two opt-in official independent source adapters with bounded reads, source attribution and no invented metadata.",
         "criteria": [
           {
-            "id": "AC-CONTROL",
-            "expected": "Reject unsupported, stale, unauthorized, duplicate/conflicting and invalid state actions; pause/resume do not create attempts or reserve again.",
+            "id": "AC-SOURCES",
+            "expected": "Reject invalid selection, redirects, hostile XML, unsafe URLs and malformed JSON; distinguish candidate restrictions and posting location.",
             "checks": [
               "scope",
               "test",
-              "lint",
-              "browser"
+              "lint"
             ],
             "paths": [
-              ".github/di-change-scope.json",
-              "apps/api/src/delivery/agent-control.ts",
-              "apps/api/src/agent-control.test.ts",
-              "apps/api/src/app.ts",
-              "apps/api/src/security.ts",
-              "apps/web/src/agent-control-panel.component.ts",
-              "apps/web/src/agent-console.component.ts",
-              "apps/web/e2e/agent-control.spec.ts",
-              "apps/web/e2e/support/api-mocks.ts"
+              "apps/api/src/job-sources.ts",
+              "apps/api/src/jobs.ts",
+              "apps/api/src/jobs-service.ts",
+              "apps/api/src/jobs-filters.ts",
+              "apps/api/src/deployment-config.ts",
+              "apps/api/src/setup-check.ts",
+              "apps/api/src/job-sources.test.ts"
             ]
           }
         ]
       },
       {
-        "id": "REQ-STOP",
-        "statement": "A cancellation request or ACK is not termination; reservations remain until verified root and descendant stop in the simulated adapter.",
+        "id": "REQ-COVERAGE",
+        "statement": "Expose configured coverage, per-source outcome and remote eligibility without equating it with country.",
         "criteria": [
           {
-            "id": "AC-STOP",
-            "expected": "Separate request, receipt and observed state; lost connection/ACK, partial stop or timeout yield unknown and retain reservation; synthetic confirmed stop alone settles.",
+            "id": "AC-COVERAGE",
+            "expected": "Offline browser exercises source provenance, elapsed observation, remote restrictions, and existing location filters.",
             "checks": [
               "test",
               "build",
-              "smoke",
-              "browser"
+              "browser",
+              "postgres"
             ],
             "paths": [
-              "apps/api/src/delivery/agent-control.ts",
-              "apps/api/src/agent-control.test.ts",
-              "apps/web/src/agent-control-panel.component.ts",
-              "apps/web/e2e/agent-control.spec.ts"
+              "apps/web/src/job-intelligence.component.ts",
+              "apps/web/e2e/job-intelligence.spec.ts",
+              "apps/web/e2e/support/api-mocks.ts",
+              "apps/api/src/job-sources.ts",
+              "apps/api/src/jobs.ts",
+              "apps/api/src/jobs-service.ts",
+              "apps/api/src/jobs-filters.ts"
             ]
           }
         ]
       },
       {
         "id": "REQ-SAFETY",
-        "statement": "No actual engine, arbitrary shell, signals, model, cost or execution; real registered sessions remain read-only and observed paused state is distinct.",
+        "statement": "Defaults disabled, no real network in CI and respect source terms; document setup and pilot limits.",
         "criteria": [
           {
             "id": "AC-SAFETY",
-            "expected": "Fixture disabled by default, explicit confirmation especially cancel, bounded narrow same-origin route and no grant to external-adapter controls; document pilot limitations.",
+            "expected": "Conservative cooldown including errors, no user CV or credentials; document opt-in, coverage and limitations.",
             "checks": [
               "secrets",
               "test",
-              "postgres",
-              "browser"
+              "smoke"
             ],
             "paths": [
-              "apps/api/src/delivery/agent-control.ts",
-              "apps/api/src/delivery/agent-registry.ts",
-              "apps/api/src/agent-control.test.ts",
-              "apps/api/src/security.ts",
-              "apps/api/src/app.ts",
-              "apps/web/src/agent-console.component.ts",
-              "apps/web/src/agent-control-panel.component.ts",
-              "docs/agent-console.md",
-              "docs/STATUS.md"
+              ".github/di-change-scope.json",
+              "apps/api/src/job-sources.ts",
+              "apps/api/src/jobs.ts",
+              "apps/api/src/jobs-service.ts",
+              "apps/api/src/jobs-filters.ts",
+              "apps/api/src/deployment-config.ts",
+              "apps/api/src/setup-check.ts",
+              "apps/api/src/job-sources.test.ts",
+              "docs/job-sources.md",
+              "docs/STATUS.md",
+              "docs/onboarding.md",
+              "README.md",
+              "templates/config/developer-intelligence.example.json"
             ]
           }
         ]

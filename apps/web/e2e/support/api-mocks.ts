@@ -25,6 +25,7 @@ export type JobFixture = {
   workplaceType?: JobWorkplaceType;
   salary?: JobSalaryFixture;
   requirements?: string[];
+  remoteEligibility?: { kind: string; label: string };
 };
 
 export type JobsStatus = 'not-configured' | 'ok' | 'partial' | 'unavailable';
@@ -34,6 +35,7 @@ export type JobsResponseFixture = {
   status: JobsStatus;
   failedSources?: string[];
   checkedAt?: string;
+  coverage?: Array<{ source: string; label: string; checkedAt: string; ok: boolean; count: number; limit: number; error?: string }>;
 };
 
 export type RadarItemFixture = {

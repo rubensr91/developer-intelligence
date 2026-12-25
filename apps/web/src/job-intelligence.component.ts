@@ -21,6 +21,7 @@ type JobItem = {
   workplaceType?: JobWorkplaceType;
   salary?: JobSalary;
   requirements?: string[];
+  remoteEligibility?: { kind: string; label: string };
 };
 
 type JobsStatus = 'not-configured' | 'ok' | 'partial' | 'unavailable';
@@ -30,11 +31,14 @@ type JobsResponse = {
   status: JobsStatus;
   failedSources?: string[];
   checkedAt?: string;
+  coverage?: Array<{ source: string; label: string; checkedAt: string; ok: boolean; count: number; limit: number; error?: string }>;
 };
 
 type AppliedFilters = {
   location?: string;
   remote?: boolean;
+  source?: string;
+  eligibleFromSpain?: boolean;
 };
 
 @Component({
@@ -62,6 +66,18 @@ type AppliedFilters = {
           <input id="jobs-remote" type="checkbox" name="remote" />
           Solo remoto
         </label>
+        @if (jobs.hasValue() ? jobs.value()?.coverage : undefined; as sources) {
+          <div class="field">
+            <label for="jobs-source">Fuente</label>
+            <select id="jobs-source" name="source" [value]="sourceFilter()">
+              <option value="">Todas</option>
+              @for (source of sources; track source.source) { <option [value]="source.source">{{ source.source }}</option> }
+            </select>
+          </div>
+          <label class="check" for="jobs-eligible">
+            <input id="jobs-eligible" type="checkbox" name="eligible" [checked]="eligibleFilter()" /> Remoto con elegibilidad explícita desde España
+          </label>
+        }
         <div class="actions"><button type="submit">Aplicar filtros</button><button type="reset" class="secondary">Limpiar</button></div>
       </form>
 
@@ -76,6 +92,15 @@ type AppliedFilters = {
         </div>
       } @else {
         @if (jobs.value(); as response) {
+          @if (response.coverage; as sources) {
+            <div class="source-coverage" aria-label="Cobertura de fuentes">
+              <h3>Cobertura de fuentes</h3>
+              <p class="meta">La cobertura del feed no confirma el país de una oferta. El filtro España usa el país publicado; la elegibilidad remota es independiente.</p>
+              @for (source of sources; track source.source) {
+                <p class="meta"><strong>{{ source.source }}</strong> · {{ source.label }} · {{ source.ok ? source.count + ' ofertas observadas' : 'No disponible' }} @if (source.ok && source.count >= source.limit) { (límite alcanzado) } · Consulta: <time [attr.datetime]="source.checkedAt">{{ source.checkedAt }}</time></p>
+              }
+            </div>
+          }
           @switch (response.status) {
             @case ('not-configured') {
               <p class="meta">La instalación no tiene fuentes de ofertas habilitadas.</p>
@@ -118,6 +143,7 @@ type AppliedFilters = {
                       <p class="meta">Procedencia: {{ job.source }}</p>
                       <div class="job-facts">
                         @if (job.country) { <span class="fact">País: {{ job.country }}</span> }
+                        @if (job.remoteEligibility; as eligibility) { <span class="fact">Elegibilidad remota: {{ eligibility.label }}</span> }
                         @if (job.workplaceType) { <span class="fact">Modalidad: {{ job.workplaceType }}</span> }
                         @if (salaryText(job.salary); as salary) { <span class="fact salary">Salario: {{ salary }}</span> }
                       </div>
@@ -142,6 +168,8 @@ type AppliedFilters = {
     </section>
   `,
   styles: [panelStyles, `
+    .source-coverage { border: 1px solid var(--border); padding: 10px 12px; border-radius: 8px; overflow-wrap: anywhere; }
+    .source-coverage h3 { margin: 0 0 6px; font-size: .9rem; }
     .job-title { margin: 0 0 5px; font-size: 1.04rem; letter-spacing: -.015em; }
     .job-title a { color: var(--text); text-decoration-color: var(--accent); }
     .job-title a:hover { color: var(--accent); }
@@ -160,12 +188,17 @@ export class JobIntelligence {
   readonly isHttpsUrl = isHttpsUrl;
   private readonly applied = signal<AppliedFilters>({});
 
+  readonly sourceFilter = computed(() => this.applied().source ?? '');
+  readonly eligibleFilter = computed(() => this.applied().eligibleFromSpain === true);
+
   readonly jobs = httpResource<JobsResponse>(() => {
     const filters = this.applied();
     const params: Record<string, string> = {};
     if (filters.location && filters.location !== 'EU') params['country'] = filters.location;
     if (filters.location === 'EU') params['region'] = 'EU';
     if (filters.remote) params['workplaceType'] = 'remote';
+    if (filters.source) params['source'] = filters.source;
+    if (filters.eligibleFromSpain) params['eligibleFrom'] = 'ES';
     return { url: '/api/jobs', params };
   });
 
@@ -206,6 +239,9 @@ export class JobIntelligence {
     const next: AppliedFilters = {};
     if (typeof location === 'string' && this.regions().includes(location)) next.location = location;
     if (data.get('remote') !== null) next.remote = true;
+    const source = data.get('source');
+    if (typeof source === 'string' && this.jobs.hasValue() && this.jobs.value()?.coverage?.some(value => value.source === source)) next.source = source;
+    if (data.get('eligible') !== null) next.eligibleFromSpain = true;
     this.applied.set(next);
   }
 

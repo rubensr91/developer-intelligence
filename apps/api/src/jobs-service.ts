@@ -3,17 +3,15 @@ import { getDatabaseConfig } from './db/config';
 import { createPool } from './db/pool';
 import { JobRepository } from './db/repositories';
 import {
-  collectJobs,
   collectJobsDetailed,
+  dedupeJobItems,
+  type JobSourceCoverage,
   type JobsApiResponse,
   type JobsStatus,
   type NotConfiguredJobsResponse,
 } from './jobs';
 import { applyJobsFilters, hasJobsFilters, type JobsFilters } from './jobs-filters';
-import {
-  parseLeverSourceSelection,
-  type LeverSourceDefinition,
-} from './lever-sources';
+import { parseJobSources, PublicJobsCollector, type JobSourceDefinition } from './job-sources';
 
 export type JobsServiceOptions = {
   env?: NodeJS.ProcessEnv;
@@ -27,7 +25,8 @@ export class JobsService {
   private readonly pool: Pool | null;
   private readonly ownsPool: boolean;
   private readonly repository: JobRepository | null;
-  private readonly definitions: readonly LeverSourceDefinition[];
+  private readonly definitions: readonly JobSourceDefinition[];
+  private readonly publicJobs: PublicJobsCollector;
   private cache: { expires: number; value: JobsApiResponse } | undefined;
   private pending: Promise<JobsApiResponse> | undefined;
   private closed = false;
@@ -36,7 +35,8 @@ export class JobsService {
     this.fetcher = options.fetcher ?? fetch;
     this.ownsPool = options.ownsPool ?? true;
     const env = options.env ?? process.env;
-    this.definitions = parseLeverSourceSelection(env.JOBS_LEVER_SOURCES);
+    this.definitions = parseJobSources(env);
+    this.publicJobs = new PublicJobsCollector(this.fetcher);
     if (Object.prototype.hasOwnProperty.call(options, 'pool')) {
       this.pool = options.pool ?? null;
     } else {
@@ -46,7 +46,7 @@ export class JobsService {
     this.repository = this.pool ? new JobRepository(this.pool) : null;
   }
 
-  get sourceDefinitions(): readonly LeverSourceDefinition[] {
+  get sourceDefinitions(): readonly JobSourceDefinition[] {
     return this.definitions;
   }
 
@@ -83,24 +83,40 @@ export class JobsService {
   }
 
   private async load(): Promise<JobsApiResponse> {
-    if (!this.repository) return collectJobs(this.fetcher, this.definitions);
+    const lever = this.definitions.filter(d => d.kind === 'lever');
+    const external = this.definitions.filter(d => d.kind !== 'lever');
+    const [leverCollection, publicObservations] = await Promise.all([
+      collectJobsDetailed(this.fetcher, lever),
+      Promise.all(external.map(d => this.publicJobs.collect(d))),
+    ]);
+    const results = [...leverCollection.sources, ...publicObservations.map(o => o.outcome)];
+    const items = dedupeJobItems(results.flatMap(result => result.ok ? result.items : []));
+    const status: JobsStatus = results.every(r => r.ok) ? 'ok' : results.some(r => r.ok) ? 'partial' : 'unavailable';
+    const coverage: JobSourceCoverage[] = [
+      ...leverCollection.sources.map(source => ({
+        source: source.source, label: source.source.includes('leverdemo@') ? 'Demo Lever (no representa el mercado)' : 'Tablero Lever autorizado; ubicación según cada oferta',
+        checkedAt: leverCollection.checkedAt, ok: source.ok, count: source.items.length, limit: 300, ...(source.error ? { error: source.error } : {}),
+      })),
+      ...publicObservations.map(o => o.coverage),
+    ];
+    const detailed = { items, status, failedSources: results.filter(r => !r.ok).map(r => r.source), checkedAt: leverCollection.checkedAt, sources: results };
+    const response = { items, status, failedSources: detailed.failedSources, checkedAt: detailed.checkedAt, coverage };
+    if (!this.repository) return response;
 
-    const detailed = await collectJobsDetailed(this.fetcher, this.definitions);
     const sourceStatus = Object.fromEntries(
       detailed.sources.map((source) => [source.source, source.ok ? 'ok' : 'failed']),
     ) as Record<string, 'ok' | 'failed'>;
 
     try {
-      const sourceStates = await this.repository.persistCollection(detailed);
+      const sourceStates = lever.length ? await this.repository.persistCollection(leverCollection) : [];
       return {
-        items: detailed.items,
-        status: detailed.status,
+        ...response,
         sourceStatus,
         failedSources: detailed.failedSources,
         checkedAt: detailed.checkedAt,
-        persisted: true,
+        persisted: lever.length > 0,
         storage: 'postgres',
-        sources: sourceStates,
+        sources: [...sourceStates, ...publicObservations.map(({ coverage: c }) => ({ source: c.source, state: c.ok ? 'ok' : 'failed', lastCheckedAt: c.checkedAt, lastSuccessAt: c.ok ? c.checkedAt : null }))],
       };
     } catch {
       return {
@@ -112,6 +128,7 @@ export class JobsService {
         persisted: false,
         storage: 'error',
         sources: [],
+        coverage,
       };
     }
   }

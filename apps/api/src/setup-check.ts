@@ -4,7 +4,7 @@ import { loadDeploymentConfig } from './deployment-config';
 import { securityConfig } from './security';
 import { loadSkillsProfile } from './skills-profile';
 import { getDatabaseConfig } from './db/config';
-import { parseLeverSourceSelection } from './lever-sources';
+import { parseJobSources } from './job-sources';
 import { loadAiConfig } from './ai/config';
 import { schedulerConfig } from './report-scheduler';
 
@@ -35,7 +35,7 @@ export function setupCheck(input: NodeJS.ProcessEnv = process.env): CheckResult 
   validate('access', () => ({ status: 'ready', mode: securityConfig(env).mode }));
   validate('radar', () => ({ status: config.public.radarSourceIds.length ? 'ready' : 'disabled', count: config.public.radarSourceIds.length }));
   validate('jobs', () => {
-    const count = parseLeverSourceSelection(env.JOBS_LEVER_SOURCES).length;
+    const count = parseJobSources(env).length;
     return { status: count ? 'ready' : 'disabled', count };
   });
   validate('profile', () => ({ status: loadSkillsProfile(env.SKILLS_PROFILE_PATH) !== null ? 'ready' : 'disabled' }));

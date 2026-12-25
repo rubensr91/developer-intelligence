@@ -38,13 +38,14 @@ export type JobItem = {
   workplaceType?: JobWorkplaceType;
   salary?: JobSalary;
   requirements?: string[];
+  remoteEligibility?: { kind: 'worldwide' | 'countries' | 'eu' | 'restricted'; label: string; countries?: string[] };
 };
 
 export type JobsStatus = 'ok' | 'partial' | 'unavailable';
 
 export type JobsSourceOutcome = {
   source: string;
-  kind: 'lever';
+  kind: 'lever' | 'tecnoempleo' | 'remotive';
   apiUrl: string;
   items: JobItem[];
   ok: boolean;
@@ -59,7 +60,10 @@ export type JobsCollection = {
   sources: JobsSourceOutcome[];
 };
 
+export type JobSourceCoverage = { source: string; label: string; checkedAt: string; ok: boolean; count: number; limit: number; error?: string };
+
 export type JobsResponse = {
+  coverage?: JobSourceCoverage[];
   items: JobItem[];
   status: JobsStatus;
   failedSources: string[];
@@ -296,7 +300,7 @@ function assertLeverSourceDefinition(definition: LeverSourceDefinition): void {
   }
 }
 
-async function readLimitedText(response: Response, maxBytes: number): Promise<string> {
+export async function readLimitedText(response: Response, maxBytes: number): Promise<string> {
   if (!response.body) {
     const text = await response.text();
     if (Buffer.byteLength(text, 'utf8') > maxBytes) {
