@@ -32,3 +32,24 @@ Solo repositorio público, origen HTTPS derivado exactamente del repo, ID establ
 El resultado real solo autoriza **observación** y no se toma del contenido de un mensaje. Un resultado guardado o un fixture no puede ser admitido por el control de frescura/identidad en memoria del mismo proceso; la futura fase de staging deberá obtener una evidencia nueva directamente del adaptador, verificar el checkout por SHA/ancestry y comprobar la política/permiso local. Las pruebas standalone no acceden a red ni ejecutan candidatos. Aún no se incluye aquí instalación, build, lanzamiento, stop ni rollback; #151 sigue abierta para esos cortes y el piloto.
 
 La prueba cloud del cliente HTTPS directo no pudo completar la resolución DNS (`EAI_AGAIN` en este entorno); se contrastaron campos públicos de repo, ref, workflow y run por una lectura separada, pero **no se verificó un resultado real del inspector de extremo a extremo**. En el piloto del operador se debe ejecutar el comando read-only y comprobar la evidencia real antes de cualquier stage. El adaptador falla cerrado si DNS/HTTPS, permisos o cuota impiden comprobarlo.
+
+### Staging privado opt-in (#151, segundo corte)
+
+Preparación exclusivamente local de un release; **no arranca DI, no cambia el clone original ni cron**. Debe haber un fichero de configuración verificado con el comando de evidencia anterior. Se requiere decisión explícita de permitir red/dependencias/build del código del repo propio que acaba de pasar CI:
+
+```bash
+mkdir -p "$HOME/.local/state/di-releases"
+chmod 700 "$HOME/.local/state/di-releases"
+R=$(realpath "$HOME/.local/state/di-releases")
+C=/ruta/privada/canonica/release.json
+P=$(realpath "$(command -v pnpm)")
+node .github/scripts/di-release-stage.mjs --config "$C" --state-dir "$R" --pnpm "$P" --allow-network-install --execute
+```
+
+Sin flags muestra preview; stage exige Git y pnpm fijado 10.28.0 realmente instalado, Node compatible y directorio dedicado privado, fuera del checkout. No descargar automáticamente otra versión del gestor (si el shim Corepack necesita una descarga/cache externa, bloquea). Revalida el ref y CI push por HTTPS antes de reservar; clona en `release-<sha>/repo`, sin checkout inicial, hooks, submódulos, credenciales ni config Git global, verifica ref local, SHA, árbol y ancestry desde último stage disponible si existe. Rechaza symlinks, submódulos y configuración local de hooks/registro; manifiestos de layout actual de DI, dependencias de versiones de registro y lockfile congelado. Una evolución de layout/config necesita revisión explícita del adaptador, no una excepción automática.
+
+Instalación `pnpm install --frozen-lockfile --ignore-scripts --ignore-pnpmfile` con store, HOME y configuración aislados en el release, registro npm fijo, concurrencia de red/reintentos limitados y sin variables privadas heredadas. Según [pnpm 10 install](https://pnpm.io/10.x/cli/install), los scripts de instalación se deshabilitan; esto no es una política del SO que impida que un build ya autorizado use red o ejecute código de dependencias. Se invocan únicamente los puntos de entrada de build conocidos de TypeScript y Angular, con entorno limpio. El operador autoriza el código del repo/lockfile aprobado, no comandos de mensajes. Se verifica gestor instalado y lock en node_modules, árbol, SHA y limpieza tras build. El script no actualiza la rama ni ejecuta `pnpm dev`.
+
+Reserva privada atómica y lock exclusivo antes de clonar, máximo cuatro candidatos por directorio, sin reintentar un SHA fallido ni sobrescribir un release anterior; si el estado es `preparing` o `unknown`, bloquea nuevo stage hasta reconciliar. Tiempo máximo por subproceso, tamaño de salida máximo, comprobación de espacio libre (≥2 GiB) y cuota lógica de 3 GiB/200 000 entradas tras cada fase. No es un límite duro de disco o sandbox de descendientes durante una instalación; un timeout/stop desconocido bloquea y conserva directorio/evidencia para revisión. No matar otros procesos ni borrar directorios ajenos. El informe de éxito `staged` no prueba aplicación arrancada ni habilita transición automática; `verifyPreparedRelease` vuelve a verificar registro, SHA, árbol, lock, dependencias y checkout antes de futura propuesta de activación. La verificación de CI debe repetirse si va a arrancarse una versión nueva; el SHA no se cambia a mitad de una preparación.
+
+El supervisor de la fase siguiente deberá gestionar los dos procesos que él mismo crea y verificar su parada/health/release, no reaprovechar puertos de procesos ajenos. No hay un supervisor de releases en este corte; la prueba de usuario sigue pendiente. Pruebas offline sintéticas de comandos fijos y diario sin network ni dependencias. Se conserva el bloqueo de DNS cloud del primer corte, por lo que un stage real no se ha ejecutado desde este entorno. No modificar cron ni abrir este comando a mensajes remotos.

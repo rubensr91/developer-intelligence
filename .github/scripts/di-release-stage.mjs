@@ -1,0 +1,104 @@
+import { createHash } from 'node:crypto';
+import { spawn } from 'node:child_process';
+import { accessSync, constants, lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, statfsSync } from 'node:fs';
+import { dirname, isAbsolute, join, resolve } from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import { attestPublicRelease, readReleaseConfig, requireFreshPublicRelease } from './di-release-attestation.mjs';
+import { compatibleNode, dependencyEvidence } from './di-doctor.mjs';
+import { openStageJournal, releaseSha, verifyReleaseDirectory, withStageLock, within, stageReasons } from './di-release-state.mjs';
+
+const ROOT=resolve(dirname(fileURLToPath(import.meta.url)),'../..'), GIT='/usr/bin/git', PIN='10.28.0';
+const MAX=2_000_000, SIZE_LIMIT=3*1024**3, FILE_LIMIT=200000, FREE_MIN=2*1024**3;
+class StageFailure extends Error {constructor(reason,unknown=false){super('DI stage blocked');this.reason=reason;this.unknown=unknown;}}
+const need=(ok,reason)=>{if(!ok)throw new StageFailure(reason);};
+const hash=b=>createHash('sha256').update(b).digest('hex');
+function regular(root,file,max=MAX){const p=join(root,file),s=lstatSync(p);need(s.isFile()&&s.size>0&&s.size<=max&&realpathSync(p)===p&&within(root,p),'project-policy');return readFileSync(p);}
+export function validateReleaseTree(output){
+  const rows=output.split('\0');need(rows.pop()===''&&rows.length>0&&rows.length<=10000,'tree-policy');
+  for(const row of rows){const m=/^(100644|100755) blob [a-f0-9]{40}\t(.+)$/.exec(row);need(m,'tree-policy');const name=m[2],parts=name.split('/');need(![...name].some(c=>c.charCodeAt(0)<32||c.charCodeAt(0)===127)&&!isAbsolute(name)&&!name.includes('\\')&&parts.every(p=>p&&p!=='.'&&p!=='..'&&!/^(?:\.git|\.gitmodules|\.gitattributes|\.npmrc|\.pnpmfile\.(?:cjs|mjs|js)|pnpmfile\.(?:cjs|mjs))$/i.test(p)),'tree-policy');}
+  return rows.length;
+}
+export function validateProject(root){
+  const manifest=p=>JSON.parse(regular(root,p,65536));const main=manifest('package.json'),api=manifest('apps/api/package.json'),web=manifest('apps/web/package.json');
+  need(main.name==='developer-intelligence'&&main.packageManager===`pnpm@${PIN}`&&main.scripts?.build==='pnpm -r build'&&api.name==='@di/api'&&api.scripts?.build==='tsc'&&web.name==='@di/web'&&web.scripts?.build==='ng build','project-policy');
+  const dirs=readdirSync(join(root,'apps')).sort();need(dirs.join(',')==='api,web','project-policy');need(regular(root,'pnpm-workspace.yaml',1024).toString().trim()==='packages:\n  - apps/*','project-policy');
+  for(const p of [main,api,web]){need(!p.pnpm&&!p.configDependencies&&!p.overrides&&!p.resolutions,'project-policy');for(const key of ['dependencies','devDependencies','optionalDependencies','peerDependencies']){if(p[key]===undefined)continue;need(p[key]&&typeof p[key]==='object'&&!Array.isArray(p[key])&&Object.values(p[key]).every(v=>typeof v==='string'&&/^[~^]?\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/.test(v)),'project-policy');}}
+  const lock=regular(root,'pnpm-lock.yaml');const s=lock.toString('utf8');need(/^lockfileVersion: '9\.0'\s*$/m.test(s)&&!/\b(?:tarball|directory|repo|commit|git|patchedDependencies|pnpmfileChecksum):\s*|(?:specifier|version):\s*['"]?(?:file:|link:|git\+|git:|https?:|workspace:|patch:)/im.test(s),'project-policy');
+  return hash(lock);
+}
+function checkDisk(dir){const s=statfsSync(dir);need(s.bavail*s.bsize>=FREE_MIN,'disk-limit');}
+function checkSize(dir){let total=0,count=0;const stack=[dir];while(stack.length){const p=stack.pop();const s=lstatSync(p);count++;if(s.isDirectory()){for(const n of readdirSync(p))stack.push(join(p,n));}else if(s.isFile())total+=s.size;need(count<=FILE_LIMIT&&total<=SIZE_LIMIT,'disk-limit');}}
+function executable(path){need(typeof path==='string'&&isAbsolute(path)&&realpathSync(path)===path,'runtime');const s=lstatSync(path);need(s.isFile()&&(s.mode&0o022)===0&&(s.uid===0||s.uid===process.getuid()),'runtime');accessSync(path,constants.X_OK);return path;}
+function cleanEnv(home){return {PATH:`${dirname(process.execPath)}:/usr/bin:/bin`,HOME:home,XDG_CONFIG_HOME:join(home,'config'),XDG_CACHE_HOME:join(home,'cache'),LC_ALL:'C',CI:'true',GIT_CONFIG_NOSYSTEM:'1',GIT_CONFIG_GLOBAL:'/dev/null',GIT_TERMINAL_PROMPT:'0',GIT_ASKPASS:'/bin/false',GIT_ALLOW_PROTOCOL:'https',GIT_OPTIONAL_LOCKS:'0',GIT_NO_REPLACE_OBJECTS:'1',COREPACK_ENABLE_NETWORK:'0',npm_config_userconfig:'/dev/null',npm_config_globalconfig:'/dev/null',npm_config_manage_package_manager_versions:'false',npm_config_ignore_scripts:'true',npm_config_ignore_pnpmfile:'true',NG_CLI_ANALYTICS:'false',NG_BUILD_MAX_WORKERS:'2'};}
+const gitArgs=['--no-pager','-c','core.hooksPath=/dev/null','-c','core.fsmonitor=false','-c','credential.helper=','-c','http.followRedirects=false'];
+function runBounded(command,args,cwd,env,ms,reason,signal){
+  return new Promise((ok,fail)=>{
+    if(signal?.aborted){fail(new StageFailure('cancelled'));return;}
+    let child,done=false,stopping=false,total=0,chunks=[],timer,kill,force;const finish=(error,value)=>{if(done)return;done=true;clearTimeout(timer);clearTimeout(kill);clearTimeout(force);signal?.removeEventListener('abort',cancel);if(error)fail(error);else ok(value);};
+    const group=s=>{if(child?.pid&&child.exitCode===null&&child.signalCode===null)try{process.kill(-child.pid,s);}catch{/* unconfirmed */}};
+    const stop=()=>{if(stopping)return;stopping=true;group('SIGTERM');kill=setTimeout(()=>group('SIGKILL'),1500);force=setTimeout(()=>{child?.stdout?.destroy();child?.stderr?.destroy();child?.unref();finish(new StageFailure('unknown',true));},4000);};
+    const cancel=()=>stop();
+    try{child=spawn(command,args,{cwd,env,stdio:['ignore','pipe','pipe'],detached:true});}catch{finish(new StageFailure(reason));return;}
+    signal?.addEventListener('abort',cancel,{once:true});if(signal?.aborted)cancel();
+    timer=setTimeout(stop,ms);
+    child.stdout.on('data',b=>{total+=b.length;if(total>MAX)stop();else chunks.push(b);});child.stderr.on('data',b=>{total+=b.length;if(total>MAX)stop();});
+    child.once('error',()=>finish(new StageFailure(reason)));
+    child.once('close',(code)=>{if(stopping){finish(new StageFailure('unknown',true));return;}if(code!==0){finish(new StageFailure(reason));return;}finish(null,Buffer.concat(chunks).toString('utf8'));});
+  });
+}
+export function stageCommandPlan(proof,paths,pnpm,previous=null){
+  need(proof&&releaseSha(proof.sha)&&typeof proof.origin==='string'&&/^https:\/\/github\.com\/[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+\.git$/.test(proof.origin)&&proof.branch==='develop'&&(previous===null||releaseSha(previous)),'project-policy');
+  const {release,repo,home,store}=paths;
+  return Object.freeze({clone:{cmd:GIT,args:[...gitArgs,'clone','--quiet','--no-checkout','--no-tags','--no-recurse-submodules','--single-branch','--branch','develop','--',proof.origin,repo],cwd:release,ms:120000},install:{cmd:pnpm,args:['install','--frozen-lockfile','--ignore-scripts','--ignore-pnpmfile','--config.manage-package-manager-versions=false','--config.side-effects-cache=false','--network-concurrency=4','--fetch-retries=1','--fetch-timeout=20000','--registry=https://registry.npmjs.org','--reporter=append-only','--store-dir',store],cwd:repo,ms:300000},buildApi:{cmd:process.execPath,args:['--max-old-space-size=1536','node_modules/typescript/bin/tsc'],cwd:join(repo,'apps/api'),ms:120000},buildWeb:{cmd:process.execPath,args:['--max-old-space-size=1536','node_modules/@angular/cli/bin/ng.js','build'],cwd:join(repo,'apps/web'),ms:180000},environment:cleanEnv(home),previous});
+}
+async function verifyCheckout(repo,expected,git){const head=(await git(repo,['rev-parse','--verify','HEAD'],'source-changed')).trim();need(head===expected,'source-changed');const tree=(await git(repo,['rev-parse','--verify','HEAD^{tree}'],'source-changed')).trim();need(releaseSha(tree),'source-changed');need((await git(repo,['status','--porcelain=v1','-z','--untracked-files=normal'],'source-changed'))==='','source-changed');return tree;}
+/** Test-only runner receives only the fixed stage plan shape; never performs real filesystem/network work from fixture facts. */
+export async function stageFixture(steps,runner){const seen=[];for(const label of ['clone','ref','tree','ancestry','checkout','policy','manager','install','lock','buildApi','buildWeb','recheck']){const result=await runner(label,steps[label]);seen.push(label);if(result!==true)return {mode:'synthetic-only',state:'blocked',stage:label,seen,executionAuthorized:false};}return{mode:'synthetic-only',state:'staged-declared',seen,executionAuthorized:false};}
+export async function prepareRelease({configPath,stateDir,pnpmPath,execute,allowNetworkInstall,previousSha=null,signal}){
+  need(execute===true&&allowNetworkInstall===true,'project-policy');const root=realpathSync(ROOT),dir=verifyReleaseDirectory(stateDir,root),config=readReleaseConfig(configPath);need(compatibleNode(process.versions.node),'runtime');const pnpm=executable(pnpmPath);executable(GIT);checkDisk(dir);
+  return withStageLock(dir,root,async()=>{
+    const journal=openStageJournal(dir,root,config),old=journal.read();need(!old.records.some(r=>r.state==='preparing'||r.state==='unknown'),'unknown');if(signal?.aborted)throw new StageFailure('cancelled');
+    const proof=await attestPublicRelease(config);requireFreshPublicRelease(proof,config);const sha=proof.sha;
+    const existing=old.records.find(r=>r.sha===sha);need(!existing,'unknown');const previous=previousSha??old.records.filter(r=>r.state==='ready').at(-1)?.sha??null;need(previous===null||old.records.some(r=>r.sha===previous&&r.state==='ready'),'checkout');
+    const base={sha,previous,runId:proof.ci.runId,updatedAt:new Date().toISOString(),state:'preparing',reason:'reserved',tree:null,lockDigest:null};journal.reserve(base);
+    try{
+      const release=join(dir,`release-${sha}`),repo=join(release,'repo'),home=join(release,'home'),store=join(release,'store');mkdirSync(release,{mode:0o700});mkdirSync(home,{mode:0o700});mkdirSync(store,{mode:0o700});
+      const plan=stageCommandPlan(proof,{release,repo,home,store},pnpm,previous),env=plan.environment;
+      const run=(s,reason)=>runBounded(s.cmd,s.args,s.cwd,env,s.ms,reason,signal);
+      const git=(cwd,args,reason)=>runBounded(GIT,[...gitArgs,...args],cwd,env,10000,reason,signal);
+      requireFreshPublicRelease(proof,config);await run(plan.clone,'git-clone');checkSize(release);
+      const ref=(await git(repo,['rev-parse','--verify','refs/remotes/origin/develop'],'candidate-moved')).trim();need(ref===sha,'candidate-moved');
+      need((await git(repo,['config','--local','--get','remote.origin.url'],'candidate-moved')).trim()===proof.origin,'candidate-moved');
+      validateReleaseTree(await git(repo,['ls-tree','-r','-z',sha],'tree-policy'));
+      if(previous!==null){need(previous!==sha,'checkout');await git(repo,['merge-base','--is-ancestor',previous,sha],'checkout');}
+      await git(repo,['checkout','--detach',sha],'checkout');const originalTree=await verifyCheckout(repo,sha,git),lockDigest=validateProject(repo);
+      need((await runBounded(pnpm,['--version'],repo,env,10000,'runtime',signal)).trim()===PIN,'runtime');
+      checkDisk(release);await run(plan.install,'install');checkSize(release);
+      const deps=dependencyEvidence(repo);need(deps.managerExpected===PIN&&deps.managerInstalled===PIN&&deps.lock==='match'&&Object.values(deps.files).every(s=>s==='present'),'lock-or-dependency');
+      for(const s of [plan.buildApi,plan.buildWeb]){const p=realpathSync(join(s.cwd,s.args[1]));need(within(repo,p)&&lstatSync(p).isFile(),'build');await run(s,'build');checkSize(release);}
+      need(await verifyCheckout(repo,sha,git)===originalTree&&validateProject(repo)===lockDigest&&dependencyEvidence(repo).lock==='match','source-changed');
+      journal.finish(sha,{...base,state:'ready',reason:'ready',updatedAt:new Date().toISOString(),tree:originalTree,lockDigest});
+      return {schemaVersion:1,state:'staged',sha,tree:originalTree,lockDigest,runId:proof.ci.runId,activationAuthorized:false,processesStarted:false};
+    }catch(error){const reason=stageReasons.includes(error?.reason)&&error.reason!=='reserved'&&error.reason!=='ready'?error.reason:'unknown';journal.finish(sha,{...base,state:error?.unknown||reason==='unknown'?'unknown':'failed',reason,updatedAt:new Date().toISOString()});throw new StageFailure(reason,error?.unknown);}
+  });
+}
+// Future supervisor rechecks a privately staged release before any proposed start.
+// This is read-only and does not infer a process is active or healthy.
+export async function verifyPreparedRelease({configPath,stateDir,sha,signal}){
+  const root=realpathSync(ROOT),dir=verifyReleaseDirectory(stateDir,root),config=readReleaseConfig(configPath);
+  need(releaseSha(sha),'checkout');const records=openStageJournal(dir,root,config).read().records;need(!records.some(r=>r.state==='unknown'||r.state==='preparing'),'unknown');const record=records.find(r=>r.sha===sha&&r.state==='ready');need(record,'checkout');executable(GIT);
+  const release=join(dir,`release-${sha}`),repo=join(release,'repo'),home=join(release,'home');
+  for(const p of [release,repo,home]){const st=lstatSync(p);need(st.isDirectory()&&st.uid===process.getuid()&&realpathSync(p)===p,'checkout');}
+  const env=cleanEnv(home),git=(cwd,args,reason)=>runBounded(GIT,[...gitArgs,...args],cwd,env,10000,reason,signal);
+  need((await git(repo,['config','--local','--get','remote.origin.url'],'source-changed')).trim()===config.origin,'source-changed');
+  need(await verifyCheckout(repo,sha,git)===record.tree&&validateProject(repo)===record.lockDigest,'source-changed');
+  const deps=dependencyEvidence(repo);need(deps.managerExpected===PIN&&deps.managerInstalled===PIN&&deps.lock==='match'&&Object.values(deps.files).every(s=>s==='present'),'lock-or-dependency');
+  return Object.freeze({schemaVersion:1,sha,tree:record.tree,lockDigest:record.lockDigest,repo,stageVerified:true,activationAuthorized:false});
+}
+if(process.argv[1]&&pathToFileURL(process.argv[1]).href===import.meta.url){
+ const a=process.argv.slice(2);if(!a.length||(a.length===1&&a[0]==='--help'))console.log(JSON.stringify({mode:'preview',usage:'--config PATH --state-dir PATH --pnpm PATH --allow-network-install --execute',activationAuthorized:false,network:false}));
+ else {const flags=new Map();let invalid=false;for(let i=0;i<a.length;i++){const k=a[i];if(flags.has(k)){invalid=true;break;}if(['--execute','--allow-network-install'].includes(k)){flags.set(k,true);continue;}if(!['--config','--state-dir','--pnpm'].includes(k)||!a[i+1]||a[i+1].startsWith('--')){invalid=true;break;}flags.set(k,a[++i]);}
+  if(invalid||!['--execute','--allow-network-install','--config','--state-dir','--pnpm'].every(k=>flags.has(k))){console.error('DI stage requires explicit local opt-in.');process.exitCode=1;}
+  else{const stop=new AbortController(),cancel=()=>stop.abort();process.on('SIGINT',cancel);process.on('SIGTERM',cancel);prepareRelease({configPath:flags.get('--config'),stateDir:flags.get('--state-dir'),pnpmPath:flags.get('--pnpm'),execute:true,allowNetworkInstall:true,signal:stop.signal}).then(v=>console.log(JSON.stringify(v,null,2))).catch(e=>{console.error(JSON.stringify({state:'blocked',reason:stageReasons.includes(e?.reason)?e.reason:'unknown',activationAuthorized:false}));process.exitCode=1;}).finally(()=>{process.off('SIGINT',cancel);process.off('SIGTERM',cancel);});}
+ }
+}

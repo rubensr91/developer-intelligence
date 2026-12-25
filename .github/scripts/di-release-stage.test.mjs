@@ -1,0 +1,39 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join, dirname } from 'node:path';
+import { spawnSync } from 'node:child_process';
+import { openStageJournal, verifyReleaseDirectory, withStageLock } from './di-release-state.mjs';
+import { prepareRelease, stageCommandPlan, stageFixture, validateProject, validateReleaseTree, verifyPreparedRelease } from './di-release-stage.mjs';
+const config={schemaVersion:1,repository:'fixture/di',repositoryId:'101',origin:'https://github.com/fixture/di.git',branch:'develop',workflowId:'200'},a='a'.repeat(40),b='b'.repeat(40),now='2026-01-01T10:00:00.000Z';
+const temp=()=>mkdtempSync(join(realpathSync(tmpdir()),'di-stage-'));
+const record=(sha=a)=>({sha,previous:null,runId:'300',updatedAt:now,state:'preparing',reason:'reserved',tree:null,lockDigest:null});
+const write=(root,file,value)=>{const p=join(root,file);mkdirSync(dirname(p),{recursive:true});writeFileSync(p,typeof value==='string'?value:JSON.stringify(value));};
+function fixtureProject(root){write(root,'package.json',{name:'developer-intelligence',packageManager:'pnpm@10.28.0',scripts:{build:'pnpm -r build'},dependencies:{fixture:'^1.2.3'}});write(root,'apps/api/package.json',{name:'@di/api',scripts:{build:'tsc'}});write(root,'apps/web/package.json',{name:'@di/web',scripts:{build:'ng build'}});write(root,'pnpm-workspace.yaml','packages:\n  - apps/*\n');write(root,'pnpm-lock.yaml',"lockfileVersion: '9.0'\npackages:\n  example@1.2.3:\n    resolution: {integrity: sha512-example}\n");}
+test('closed Git tree and package policy, no hooks, symlinks, submodules, alternate dependencies',()=>{
+ const good=`100644 blob ${a}\tpackage.json\0`;assert.equal(validateReleaseTree(good),1);for(const row of [`120000 blob ${a}\tlink\0`,`160000 commit ${a}\tsub\0`,`100644 blob ${a}\tapps/web/.npmrc\0`,`100644 blob ${a}\t.gitmodules\0`,`100644 blob ${a}\t../escape\0`,`100644 blob ${a}\t.gitattributes\0`])assert.throws(()=>validateReleaseTree(row));
+ const d=temp();try{fixtureProject(d);assert.match(validateProject(d),/^[a-f0-9]{64}$/);write(d,'pnpm-lock.yaml',"lockfileVersion: '9.0'\nresolution: {tarball: https://example.invalid/a.tgz}\n");assert.throws(()=>validateProject(d));fixtureProject(d);write(d,'apps/api/package.json',{name:'@di/api',scripts:{build:'tsc'},dependencies:{fixture:'file:/outside'}});assert.throws(()=>validateProject(d));}finally{rmSync(d,{recursive:true,force:true});}
+});
+test('journal private, exact identity, bounded reserve, no retry after failure or unknown, no concurrent lock',async()=>{
+ const d=temp(),root=temp();try{const j=openStageJournal(d,root,config);j.reserve(record());assert.throws(()=>j.reserve(record(b)));j.finish(a,{...record(),state:'failed',reason:'install'});assert.throws(()=>j.reserve(record()));const j2=openStageJournal(d,root,config);assert.equal(j2.read().records[0].state,'failed');j2.reserve(record(b));j2.finish(b,{...record(b),state:'unknown',reason:'unknown'});assert.throws(()=>j2.reserve(record('c'.repeat(40))));assert.throws(()=>openStageJournal(d,root,{...config,repositoryId:'102'}));
+ await withStageLock(d,root,async()=>assert.rejects(withStageLock(d,root,async()=>{})));chmodSync(join(d,'di-release-stage.json'),0o644);assert.throws(()=>openStageJournal(d,root,config));assert.throws(()=>verifyReleaseDirectory(root,root));
+ }finally{rmSync(d,{recursive:true,force:true});rmSync(root,{recursive:true,force:true});}
+});
+test('ready evidence journal tied to candidate and one attempt only, prepared path cannot be forged from symlink',async()=>{
+ const d=temp(),root=temp();try{const j=openStageJournal(d,root,config);j.reserve(record());j.finish(a,{...record(),state:'ready',reason:'ready',tree:b,lockDigest:'a'.repeat(64)});assert.equal(openStageJournal(d,root,config).read().records[0].tree,b);assert.throws(()=>j.finish(a,{...record(),state:'failed',reason:'build'}));symlinkSync(root,join(d,'alias'));assert.throws(()=>verifyReleaseDirectory(join(d,'alias'),root));
+ await assert.rejects(verifyPreparedRelease({configPath:join(d,'absent'),stateDir:d,sha:a}));
+ }finally{rmSync(d,{recursive:true,force:true});rmSync(root,{recursive:true,force:true});}
+});
+test('fixed command plan uses exact HTTPS origin, frozen lock, scripts off, private store/home; fixture failure stops sequence',async()=>{
+ const p=stageCommandPlan({sha:a,origin:config.origin,branch:'develop'},{release:'/private/release',repo:'/private/release/repo',home:'/private/release/home',store:'/private/release/store'},'/trusted/pnpm');
+ assert.ok(p.clone.args.includes(config.origin));assert.ok(p.clone.args.includes('--no-checkout'));assert.ok(p.install.args.includes('--ignore-scripts'));assert.ok(p.install.args.includes('--ignore-pnpmfile'));assert.ok(p.install.args.includes('--frozen-lockfile'));assert.equal(p.environment.HOME,'/private/release/home');assert.equal(p.environment.GIT_ALLOW_PROTOCOL,'https');assert.equal(p.environment.COREPACK_ENABLE_NETWORK,'0');assert.ok(!Object.hasOwn(p.environment,'OPENAI_API_KEY'));assert.equal(p.buildApi.args.at(-1),'node_modules/typescript/bin/tsc');assert.equal(p.buildWeb.args.at(-1),'build');
+ assert.throws(()=>stageCommandPlan({sha:a,origin:'file:///etc',branch:'develop'},{},'/trusted/pnpm'));
+ const result=await stageFixture(p,async label=>label!=='install');assert.equal(result.state,'blocked');assert.equal(result.seen.at(-1),'install');assert.equal(result.executionAuthorized,false);assert.equal((await stageFixture(p,async()=>true)).state,'staged-declared');
+ await assert.rejects(prepareRelease({configPath:'/missing',stateDir:'/missing',pnpmPath:'/missing',execute:false,allowNetworkInstall:true}));
+});
+test('no default activation, no incomplete local command',()=>{const p=new URL('./di-release-stage.mjs',import.meta.url).pathname;const call=a=>spawnSync(process.execPath,[p,...a],{encoding:'utf8'});assert.equal(JSON.parse(call([]).stdout).network,false);assert.notEqual(call(['--config','/not-present','--execute']).status,0);});
+
+test('four-release bounded journal and previous release binding',()=>{
+ const d=temp(),root=temp();try{const j=openStageJournal(d,root,config);for(const [i,c] of ['a','b','c','d'].entries()){const sha=c.repeat(40),previous=i===0?null:['a','b','c'][i-1].repeat(40);const r={...record(sha),previous};j.reserve(r);j.finish(sha,{...r,state:'ready',reason:'ready',tree:sha,lockDigest:'a'.repeat(64)});}assert.throws(()=>j.reserve(record('e'.repeat(40))));assert.equal(j.read().records.length,4);}finally{rmSync(d,{recursive:true,force:true});rmSync(root,{recursive:true,force:true});}
+});

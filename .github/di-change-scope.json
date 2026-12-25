@@ -3,31 +3,32 @@
   "taskId": "TASK-DI-151",
   "base": {
     "algorithm": "sha1",
-    "hash": "65f6d1484ebb13fad5687ca585d631ecb48f6c29"
+    "hash": "c8d8c996c0a9e1778cfc2acbedebbd72ce03a597"
   },
   "allowedPrefixes": [
     ".github/di-change-scope.json",
-    ".github/scripts/di-release-attestation.mjs",
-    ".github/scripts/di-release-attestation.test.mjs",
+    ".github/scripts/di-release-state.mjs",
+    ".github/scripts/di-release-stage.mjs",
+    ".github/scripts/di-release-stage.test.mjs",
     ".github/workflows/ci.yml",
     "docs/reconcile.md",
     "docs/STATUS.md"
   ],
   "sensitivePrefixes": [
     ".github",
-    ".github/scripts/di-release-attestation.test.mjs"
+    ".github/scripts/di-release-stage.test.mjs"
   ],
   "trace": {
     "revision": 1,
-    "objective": "Read-only public GitHub release evidence via fixed operator-selected repo, ref and workflow; exact CI push and all gates, no launch or install.",
+    "objective": "Opt-in staging of a freshly attested DI release in a dedicated private directory, fixed Git and frozen build steps, fail-closed journal. No activation or restart.",
     "requirements": [
       {
-        "id": "REQ-PROVIDER",
-        "statement": "Validate public repository identity, canonical origin, develop reference, exact workflow and candidate SHA with bounded official GitHub GETs, no credentials.",
+        "id": "REQ-STAGE",
+        "statement": "Immutable candidate SHA, private separate checkout, bounded fixed Git/install/build, pinned runtime/manager, no remote commands or local config inheritance.",
         "criteria": [
           {
-            "id": "AC-PROVIDER",
-            "expected": "Reject wrong origin, changed branch, private repo, stale/mismatched run, PR event or unknown workflow and malformed/paginated results.",
+            "id": "AC-STAGE",
+            "expected": "Synthetic tree/manifest checks, exact sequence and fresh attestation gate; no fixture can stage real release.",
             "checks": [
               "scope",
               "test",
@@ -36,19 +37,20 @@
             ],
             "paths": [
               ".github/di-change-scope.json",
-              ".github/scripts/di-release-attestation.mjs",
-              ".github/scripts/di-release-attestation.test.mjs"
+              ".github/scripts/di-release-state.mjs",
+              ".github/scripts/di-release-stage.mjs",
+              ".github/scripts/di-release-stage.test.mjs"
             ]
           }
         ]
       },
       {
-        "id": "REQ-GATES",
-        "statement": "Validate run attempt, all three runtimes and eight explicit completed successful gates, fail closed.",
+        "id": "REQ-JOURNAL",
+        "statement": "Persistent private journal, no overwrite or retry of failed/unknown release, stage evidence recheck without activation.",
         "criteria": [
           {
-            "id": "AC-GATES",
-            "expected": "Standalone synthetic tests with actual shape, duplicate/skipped/missing gates and no authorization. CI executes tests before install.",
+            "id": "AC-JOURNAL",
+            "expected": "Synthetic private journal, collision/unsafe paths, failure/unknown and cancellation, cleanup limitations documented.",
             "checks": [
               "test",
               "secrets",
@@ -56,8 +58,9 @@
               "postgres"
             ],
             "paths": [
-              ".github/scripts/di-release-attestation.mjs",
-              ".github/scripts/di-release-attestation.test.mjs",
+              ".github/scripts/di-release-state.mjs",
+              ".github/scripts/di-release-stage.mjs",
+              ".github/scripts/di-release-stage.test.mjs",
               ".github/workflows/ci.yml"
             ]
           }
@@ -65,16 +68,17 @@
       },
       {
         "id": "REQ-DOC",
-        "statement": "Document private operator config, read-only mode and pending staging/supervisor.",
+        "statement": "Explicit network/install opt-in and limitations; no supervisor or claim real release prepared.",
         "criteria": [
           {
             "id": "AC-DOC",
-            "expected": "No clone, install, process, model, updater or rollback from network facts. Full CI regression.",
+            "expected": "CI includes standalone tests, UI regression green and docs clarify not changing user clone, services or cron.",
             "checks": [
               "browser",
               "test"
             ],
             "paths": [
+              ".github/workflows/ci.yml",
               "docs/reconcile.md",
               "docs/STATUS.md"
             ]
