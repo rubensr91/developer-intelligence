@@ -60,9 +60,9 @@ export const GitRevisionV1Schema = z.discriminatedUnion('algorithm', [
 ]);
 const gitRevision = GitRevisionV1Schema;
 export const RelativePrefixV1Schema = z.string().min(1).max(240).refine((path) =>
-  path.split('/').every((part) => /^[A-Za-z0-9_.-]+$/.test(part)
+  path.split('/').every((part) => /^[A-Za-z0-9_.-]+(?: +[A-Za-z0-9_.-]+)*$/.test(part)
     && part !== '.' && part !== '..' && part.toLowerCase() !== '.git'),
-'Expected a literal relative prefix; no globs, traversal or Git internals');
+'Expected a literal relative prefix; internal spaces allowed, no globs, traversal or Git internals');
 const relativePrefix = RelativePrefixV1Schema;
 
 export const RequirementV1Schema = object({

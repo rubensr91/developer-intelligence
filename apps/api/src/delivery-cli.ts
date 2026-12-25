@@ -1,3 +1,4 @@
+import { dogfoodCheck } from './delivery/dogfood';
 import { relayFixture } from './delivery/relay';
 import { randomUUID } from 'node:crypto';
 import { readSync } from 'node:fs';
@@ -35,6 +36,7 @@ const help = {
     report: 'report --task TASK-ID [--observations stdin < observations.json] (read-only)',
     'benchmark-fixture': 'benchmark-fixture (offline synthetic 2 × 2, no model)',
     'pilot-preparation': 'pilot-preparation (read-only no-go checklist, no model)',
+    'self-check': 'self-check --checkout ABS --base SHA --candidate SHA --head SHA (read-only real DI materialized Git)',
     'relay-fixture': 'relay-fixture (synthetic private-mailbox conversation, no connection or process)',
   },
   note: 'No command launches a process, contacts a model, approves QA/audit, publishes or merges. Reserve and settle only local observations.',
@@ -67,6 +69,7 @@ const commands: Record<string, { required: string[]; optional?: string[]; write?
   'benchmark-fixture': { required: [] },
   'pilot-preparation': { required: [] },
   'relay-fixture': { required: [] },
+  'self-check': { required: ['checkout','base','candidate','head'] },
 };
 function parseArgs(raw: string[]): { command: string; flags: Flags } {
   const args = raw[0] === '--' ? raw.slice(1) : raw;
@@ -194,6 +197,7 @@ function main() {
   if (command === 'fixture') return preview(fixture(get(flags,'profile')));
   if (command === 'benchmark-fixture') return preview(benchmarkFixture());
   if (command === 'pilot-preparation') return preview(pilotPreparation());
+  if (command === 'self-check') return preview(dogfoodCheck(get(flags,'checkout'),get(flags,'base'),get(flags,'candidate'),get(flags,'head')));
   if (command === 'relay-fixture') return preview(relayFixture());
   const store = new PrivateDeliveryStore({
     dataRoot: process.env.DI_DELIVERY_DATA_DIR ?? '', authorityRoot: process.env.DI_DELIVERY_AUTHORITY_DIR ?? '',
@@ -280,7 +284,7 @@ function main() {
   return preview(summary(result));
 }
 const safeErrors = new Set([
-  'Invalid delivery command arguments', 'Explicit confirmation does not match plan digest',
+  'Invalid DI dogfood declaration or candidate', 'Git manifest or scope verification failed', 'Invalid delivery command arguments', 'Explicit confirmation does not match plan digest',
   'Expected explicit JSON on stdin', 'Invalid delivery JSON', 'Unsafe or unavailable private delivery storage',
   'Missing local catalogue or roster', 'Invalid trusted delivery catalogue', 'Invalid trusted actor roster',
   'Delivery store busy or requires operator recovery', 'Invalid delivery plan exchange', 'Invalid delivery document',

@@ -1,0 +1,27 @@
+{
+  "schemaVersion": 1,
+  "taskId": "TASK-DI-126",
+  "base": {
+    "algorithm": "sha1",
+    "hash": "1eaf2c62da3cc921cb3d8be9fc1d663f10badbab"
+  },
+  "allowedPrefixes": [
+    ".github/di-change-scope.json",
+    ".github/workflows/ci.yml",
+    ".github/scripts/dogfood-evidence.mjs",
+    ".github/scripts/dogfood-evidence.test.mjs",
+    "apps/api/src/delivery-cli.ts",
+    "apps/api/src/delivery/git-manifest.ts",
+    "apps/api/src/delivery/dogfood.ts",
+    "apps/api/src/delivery-dogfood.test.ts",
+    "docs/dogfood.md",
+    "docs/STATUS.md",
+    "apps/api/src/delivery/contracts.ts",
+    "AGENTS.md"
+  ],
+  "sensitivePrefixes": [
+    ".github",
+    ".github/scripts/dogfood-evidence.test.mjs",
+    "apps/api/src/delivery-dogfood.test.ts"
+  ]
+}

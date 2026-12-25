@@ -181,3 +181,21 @@ export function verifyManifest(bundleInput:VerifiedPlanBundleV1,input:unknown):G
   }
   return freeze(m);
 }
+
+// Read the fixed DI dogfood declaration from the exact materialized commit.
+// No arbitrary path or ref syntax may be supplied. A PR merge candidate must
+// have precisely the declared base and head as parents; pushes use head=SHA.
+export function readDogfoodDeclaration(checkout:string,baseInput:unknown,candidateInput:unknown,headInput:unknown):unknown {
+  const base=GitRevisionV1Schema.parse(baseInput),candidate=GitRevisionV1Schema.parse(candidateInput),head=GitRevisionV1Schema.parse(headInput);
+  if(base.algorithm!==candidate.algorithm||head.algorithm!==candidate.algorithm||base.hash===candidate.hash)return invalid();
+  const repo=privateGitRoot(checkout);
+  clean(repo,candidate);regularTree(repo,candidate);
+  if(head.hash!==candidate.hash){
+    const parents=text(git(repo,['rev-list','--parents','-n','1',candidate.hash])).trim().split(' ');
+    if(!equal(parents,[candidate.hash,base.hash,head.hash]))return invalid();
+  }
+  git(repo,['merge-base','--is-ancestor',base.hash,candidate.hash]);
+  const bytes=git(repo,['cat-file','blob',candidate.hash+':.github/di-change-scope.json']);
+  if(bytes.length>32*1024)return invalid();
+  return decodeDeliveryJson(bytes);
+}
