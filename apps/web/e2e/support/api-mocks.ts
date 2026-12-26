@@ -66,6 +66,7 @@ export type ApiMock = {
   radarRequests: URL[];
   skillsRequests: URL[];
   agentsRequests: URL[];
+  historyRequests: URL[];
   questionRequests: URL[];
   questionActions: QuestionAction[];
   controlRequests: URL[];
@@ -114,7 +115,7 @@ async function fulfillJson(route: Route, status: number, body: unknown): Promise
 
 export async function installApiMocks(
   page: Page,
-  options: { configuration?: ApiResponseMock<PublicConfig>; health?: ApiResponseMock<{ status: string }>; jobs?: JobsMock; radarItems?: RadarItemFixture[]; radar?: ApiResponseMock<RadarResponseFixture>; skills?: ApiResponseMock<SkillsResponseFixture>; agents?: ApiResponseMock<AgentFeed>; questions?: ApiResponseMock<QuestionFeed>; respond?: (request:QuestionAction)=>ApiMockResult<QuestionReceipt>; control?: ApiResponseMock<ControlFeed>; controlAction?: (request:ControlAction)=>ApiMockResult<ControlReceipt>; profile?: ApiResponseMock<CvStoreState>; profileAction?: (request:unknown)=>ApiMockResult<CvStoreState> } = {},
+  options: { configuration?: ApiResponseMock<PublicConfig>; health?: ApiResponseMock<{ status: string }>; jobs?: JobsMock; radarItems?: RadarItemFixture[]; radar?: ApiResponseMock<RadarResponseFixture>; skills?: ApiResponseMock<SkillsResponseFixture>; agents?: ApiResponseMock<AgentFeed>; history?: ApiResponseMock<Record<string,unknown>>; questions?: ApiResponseMock<QuestionFeed>; respond?: (request:QuestionAction)=>ApiMockResult<QuestionReceipt>; control?: ApiResponseMock<ControlFeed>; controlAction?: (request:ControlAction)=>ApiMockResult<ControlReceipt>; profile?: ApiResponseMock<CvStoreState>; profileAction?: (request:unknown)=>ApiMockResult<CvStoreState> } = {},
 ): Promise<ApiMock> {
   const state: ApiMock = {
     jobsRequests: [],
@@ -123,6 +124,7 @@ export async function installApiMocks(
     radarRequests: [],
     skillsRequests: [],
     agentsRequests: [],
+    historyRequests: [],
     questionRequests: [],
     questionActions: [],
     controlRequests: [],
@@ -181,6 +183,12 @@ export async function installApiMocks(
     if (url.pathname === '/api/skills') {
       state.skillsRequests.push(url);
       await respond(route, skillsMock, url, state.skillsRequests.length);
+      return;
+    }
+
+    if (url.pathname === '/api/agents/relay-history') {
+      state.historyRequests.push(url);
+      await respond(route, options.history ?? {schemaVersion:1,checkedAt:CHECKED_AT,status:'not-configured',snapshot:null,readOnly:true,executionAuthorized:false},url,state.historyRequests.length);
       return;
     }
 

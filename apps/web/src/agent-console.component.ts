@@ -3,6 +3,7 @@ import { HttpClient } from '@angular/common/http';
 import { timeout, type Subscription } from 'rxjs';
 import { AgentControlPanel } from './agent-control-panel.component';
 import { AgentQuestionInbox } from './agent-question-inbox.component';
+import { RelayHistory } from './relay-history.component';
 import { panelStyles } from './panel-ui';
 
 export const agentStates = {active:'Activo',idle:'Inactivo', 'waiting-for-human':'Requiere atención',paused:'Pausado',
@@ -59,7 +60,7 @@ type InterruptTarget={key:string;agentId:string;taskId:string|null;ref:string};
 type InterruptReceipt=InterruptTarget&{state:'pending'|'confirmed'|'unconfirmed'|'rejected';message:string};
 
 @Component({
-  selector:'app-agent-console',imports:[AgentQuestionInbox,AgentControlPanel],changeDetection:ChangeDetectionStrategy.OnPush,
+  selector:'app-agent-console',imports:[AgentQuestionInbox,AgentControlPanel,RelayHistory],changeDetection:ChangeDetectionStrategy.OnPush,
   templateUrl:'./agent-console.component.html',
   styleUrl:'./agent-console.component.css',
   styles:[panelStyles]

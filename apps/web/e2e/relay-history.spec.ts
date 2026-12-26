@@ -1,0 +1,36 @@
+import {expect,test} from '@playwright/test';
+import {CHECKED_AT,installApiMocks} from './support/api-mocks';
+const time='2026-12-24T11:50:00.000Z',expiry='2026-12-24T11:55:00.000Z';
+const row=(messageId:string,direction:string,payload:Record<string,unknown>,correlation:Record<string,unknown>={})=>({messageId,direction,protocolVersion:1,sentAt:time,providerAt:time,expiresAt:expiry,freshness:'expired',acknowledgedBy:null,answeredBy:null,payload,...correlation});
+const data=(status='fresh')=>({schemaVersion:1,checkedAt:CHECKED_AT,status,readOnly:true,executionAuthorized:false,snapshot:{schemaVersion:1,kind:'relay-conversation-history-snapshot',state:status==='stopped'?'stopped':'observed',checkedAt:CHECKED_AT,readOnly:true,executionAuthorized:false,reportedSource:'synthetic-http-fixture',history:{schemaVersion:1,source:'validated-history-projection',checkedAt:CHECKED_AT,ignored:0,historyLimit:100,entries:[row('MSG-QUESTION','dot-to-agent',{kind:'question',text:'¿Qué tarea estás realizando?',textOmitted:false},{answeredBy:'MSG-ANSWER'}),row('MSG-ANSWER','agent-to-dot',{kind:'response',replyTo:'MSG-QUESTION',text:'Validando la tarea de ejemplo',textOmitted:false}),row('MSG-PRIVATE','agent-to-dot',{kind:'question',text:null,textOmitted:true})],readOnly:true,providerIdentityVerified:false,executionAuthorized:false}}});
+test('agent-first default, filtered history, no mutation and secondary views remain accessible',async({page},info)=>{
+ const mock=await installApiMocks(page,{history:data()});await page.goto('/');
+ const nav=page.getByRole('navigation',{name:'Módulos del dashboard'});
+ await expect(nav.getByRole('link').first()).toHaveText('Centro de control de agentes');
+ await expect(nav.getByRole('link').first()).toHaveAttribute('aria-current','location');
+ const history=page.getByRole('region',{name:'Historial de comunicación'});
+ await expect(history.getByText('Simulación · no son comunicaciones reales.')).toBeVisible();
+ await expect(history.getByText('¿Qué tarea estás realizando?')).toBeVisible();
+ await expect(history.getByText('Validando la tarea de ejemplo')).toBeVisible();
+ await expect(history.getByText('Texto omitido por privacidad.')).toBeVisible();
+ await history.getByRole('combobox',{name:'Dirección'}).selectOption('agent-to-dot');
+ await expect(history.getByText('¿Qué tarea estás realizando?')).toHaveCount(0);
+ await history.getByRole('combobox',{name:'Tipo de mensaje'}).selectOption('response');
+ await expect(history.getByText('Texto omitido por privacidad.')).toHaveCount(0);
+ await history.getByText('Correlación',{exact:true}).click();
+ await expect(history.getByText('Responde a: MSG-QUESTION')).toBeVisible();
+ await page.screenshot({path:info.outputPath('dashboard-relay-history.png'),fullPage:true,animations:'disabled'});
+ await nav.getByRole('link',{name:'Resumen'}).click();await expect(history).toHaveCount(0);
+ await expect(page.getByRole('region',{name:'Job Intelligence'})).toBeVisible();
+ expect(mock.unexpectedApiRequests).toEqual([]);expect(mock.externalRequests).toEqual([]);
+});
+test('history shows stale and error states and stops polling after navigation',async({page})=>{
+ await page.clock.install();const mock=await installApiMocks(page,{history:(_url,n)=>n===1?data('stale'):n===2?{httpStatus:503}:data('stopped')});await page.goto('/');
+ const history=page.getByRole('region',{name:'Historial de comunicación'});
+ await expect(history.getByText('Observación antigua; histórico no actual')).toBeVisible();
+ await page.clock.fastForward(30_000);await expect(history.getByText('No se pudo consultar el histórico')).toBeVisible();
+ await expect(history.getByText('Validando la tarea de ejemplo')).toHaveCount(0);
+ await history.getByRole('button',{name:'Actualizar histórico'}).click();await expect(history.getByText('Observador detenido; histórico no actual')).toBeVisible();
+ await page.getByRole('link',{name:'Resumen'}).click();await expect(history).toHaveCount(0);const before=mock.historyRequests.length;
+ await page.clock.fastForward(120_000);expect(mock.historyRequests.length).toBe(before);
+});

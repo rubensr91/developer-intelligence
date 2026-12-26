@@ -40,3 +40,20 @@ test('single-user HTTP still requires authentication; configured HTTPS origin di
  assert.equal(remote.snapshot().status,'not-configured');assert.equal(remote.snapshot().snapshot,null);
  const absent=createRelayHistoryReader({},root,clock);assert.equal(absent.snapshot().status,'not-configured');
 });
+
+test('application module exposes opt-in history on the actual API, with global authentication',async t=>{
+ const {AppModule}=await import('./app');
+ const dir=mkdtempSync(join(tmpdir(),'di-history-app-')); t.after(()=>rmSync(dir,{recursive:true,force:true}));
+ const current=new Date().toISOString();
+ writeRelayConversationHistory(dir,process.cwd(),{...snapshot,checkedAt:current,history:projectRelayConversationHistory(startRelayFixture(binding),current,0)});
+ const env={DI_RELAY_HISTORY_DIR:dir,DI_AUTH_MODE:'single-user',DI_AUTH_PASSWORD:exampleCredential,RADAR_SOURCES:'none',JOBS_LEVER_SOURCES:'none',JOBS_PUBLIC_SOURCES:'none',AI_PROVIDER:'none',DATABASE_URL:''};
+ const app=await NestFactory.create(AppModule.register({env}),{logger:false,bodyParser:false});
+ try{
+  await app.listen(0,'127.0.0.1');const url=await app.getUrl()+'/api/agents/relay-history';
+  assert.equal((await fetch(url)).status,401);const response=await fetch(url,{headers:{Authorization:auth}});
+  assert.equal(response.status,200);assert.equal(response.headers.get('cache-control'),'no-store');const result=await response.json();
+  assert.equal(result.status,'fresh');assert.equal(result.snapshot.reportedSource,'synthetic-http-fixture');assert.equal(result.executionAuthorized,false);assert(!JSON.stringify(result).includes(dir));
+ }finally{await app.close();}
+ const unconfigured=await NestFactory.create(AppModule.register({env:{RADAR_SOURCES:'none',JOBS_LEVER_SOURCES:'none',JOBS_PUBLIC_SOURCES:'none',AI_PROVIDER:'none',DATABASE_URL:''}}),{logger:false,bodyParser:false});
+ try{await unconfigured.listen(0,'127.0.0.1');const response=await fetch(await unconfigured.getUrl()+'/api/agents/relay-history');assert.equal(response.status,200);assert.equal((await response.json()).status,'not-configured');}finally{await unconfigured.close();}
+});

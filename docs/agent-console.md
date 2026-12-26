@@ -356,3 +356,7 @@ Validación: tests de ledger, pausa/reanudación sin nueva reserva, CAS,
 idempotencia, rechazo de permisos, cancelación ACK sin stop, confirmación
 sintética de ambos niveles, pérdida de conexión/timeout/desconocido y HTTP
 exacto; Playwright mock de confirmación y estado/ACK separado, accesibilidad.
+
+## Inicio y comunicación (#160–161)
+
+La pantalla inicial es el centro de agentes; Resumen, Job Intelligence, Radar, habilidades y CV se conservan en navegación secundaria. El histórico usa solo GET local de lectura, distingue fixtures de observaciones, permite filtrar dirección/tipo y se deja de consultar al salir. El supervisor puede recibir `--agent-registry-dir` y `--history-dir` explícitos; solo para API, sin credenciales ni control. Ver [contrato y activación](relay-conversation-history.md).

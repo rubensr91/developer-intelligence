@@ -44,7 +44,7 @@ test('mockea /api/health, /api/radar, /api/skills y /api/jobs en el navegador si
   page,
 }) => {
   const mock = await installApiMocks(page, { jobs: jobsResponse([demoJob()]) });
-  await page.goto('/');
+  await page.goto('/#resumen');
 
   await expect(page.getByText('API: conectada', { exact: true })).toBeVisible();
   await expect(page.getByText('Sin novedades', { exact: true })).toBeVisible();
@@ -66,7 +66,7 @@ test('mockea /api/health, /api/radar, /api/skills y /api/jobs en el navegador si
 
 test('muestra el contrato visible de filtros con roles accesibles', async ({ page }) => {
   await installApiMocks(page, { jobs: jobsResponse([demoJob()]) });
-  await page.goto('/');
+  await page.goto('/#resumen');
   const region = jobsRegion(page);
 
   await expect(region.getByRole('heading', { name: JOB_HEADING, level: 2 })).toBeVisible();
@@ -98,7 +98,7 @@ test('muestra carga accesible y después resuelve las ofertas', async ({ page })
     },
   });
 
-  await page.goto('/');
+  await page.goto('/#resumen');
   const region = jobsRegion(page);
   await expect(region.getByRole('status')).toHaveText('Cargando ofertas');
   await expect(region).toHaveAttribute('aria-busy', 'true');
@@ -120,7 +120,7 @@ test('muestra estado desconfigurado sin botón de reintento', async ({ page }) =
     jobs: { items: [], status: 'not-configured' },
   });
 
-  await page.goto('/');
+  await page.goto('/#resumen');
   const region = jobsRegion(page);
   await expect(region.getByRole('status')).toHaveText('Sin fuentes configuradas');
   await expect(
@@ -134,7 +134,7 @@ test('muestra estado desconfigurado sin botón de reintento', async ({ page }) =
 test('muestra sin resultados cuando la API responde ok sin ofertas', async ({ page }) => {
   await installApiMocks(page, { jobs: jobsResponse([]) });
 
-  await page.goto('/');
+  await page.goto('/#resumen');
   const region = jobsRegion(page);
   await expect(region.getByRole('status')).toHaveText('Sin resultados');
   await expect(
@@ -158,7 +158,7 @@ test('muestra estado parcial con fuentes fallidas y permite reintentar', async (
     jobs: (_url, requestNumber) => (requestNumber === 1 ? partial : jobsResponse([recovered])),
   });
 
-  await page.goto('/');
+  await page.goto('/#resumen');
   const region = jobsRegion(page);
   await expect(region.getByRole('status')).toHaveText(
     'Resultados parciales: algunas fuentes no respondieron',
@@ -190,7 +190,7 @@ test('muestra estado no disponible con fuentes fallidas y se recupera al reinten
       requestNumber === 1 ? unavailable : jobsResponse([demoJob()]),
   });
 
-  await page.goto('/');
+  await page.goto('/#resumen');
   const region = jobsRegion(page);
   await expect(region.getByRole('status')).toHaveText('Ofertas no disponibles');
   await expect(region.getByText(`Fuentes con error: ${DEMO_SOURCE}`, { exact: true })).toBeVisible();
@@ -218,7 +218,7 @@ test('muestra error HTTP y Reintentar recupera las ofertas', async ({ page }) =>
         : jobsResponse([demoJob()]),
   });
 
-  await page.goto('/');
+  await page.goto('/#resumen');
   const region = jobsRegion(page);
   await expect(region.getByRole('status')).toHaveText('No se pudieron cargar las ofertas');
   await expect(
@@ -257,7 +257,7 @@ test('aplica filtros España, Unión Europea y Solo remoto sin mezclar país y r
     },
   });
 
-  await page.goto('/');
+  await page.goto('/#resumen');
   const region = jobsRegion(page);
   const location = region.getByRole('combobox', { name: 'Ubicación' });
   const remote = region.getByRole('checkbox', { name: 'Solo remoto' });
@@ -340,7 +340,7 @@ test('permite operar filtros y enlaces originales con teclado', async ({ page })
     },
   });
 
-  await page.goto('/');
+  await page.goto('/#resumen');
   const region = jobsRegion(page);
   const location = region.getByRole('combobox', { name: 'Ubicación' });
   const remote = region.getByRole('checkbox', { name: 'Solo remoto' });
@@ -350,7 +350,7 @@ test('permite operar filtros y enlaces originales con teclado', async ({ page })
   const nav = page.getByRole('navigation', { name: 'Módulos del dashboard' });
   await page.keyboard.press('Tab');
   await expect(page.getByRole('link', { name: 'Saltar al contenido' })).toBeFocused();
-  for (const name of ['Resumen','Job Intelligence', 'AI Radar', 'Skill Gap Analyzer', 'Centro de control de agentes', 'Mi perfil / CV']) {
+  for (const name of ['Centro de control de agentes','Resumen','Job Intelligence', 'AI Radar', 'Skill Gap Analyzer', 'Mi perfil / CV']) {
     await page.keyboard.press('Tab');
     await expect(nav.getByRole('link', { name })).toBeFocused();
   }
@@ -423,7 +423,7 @@ test('muestra salario y requisitos solo si están publicados y enlaces originale
   ];
 
   await installApiMocks(page, { jobs: jobsResponse([full, minimal, ...unsafe]) });
-  await page.goto('/');
+  await page.goto('/#resumen');
   const region = jobsRegion(page);
 
   const fullCard = region
@@ -481,7 +481,7 @@ test('cumple WCAG AA con axe en estado con ofertas y sin resultados', async ({ p
     },
   });
 
-  await page.goto('/');
+  await page.goto('/#resumen');
   const region = jobsRegion(page);
   await expect(region.getByRole('link', { name: job.title })).toBeVisible();
   await expectNoWcagAaViolations(page);
@@ -508,7 +508,7 @@ test('a 320px de ancho no presenta desbordamiento horizontal', async ({ page }) 
   });
   await installApiMocks(page, { jobs: jobsResponse([longJob]) });
 
-  await page.goto('/');
+  await page.goto('/#resumen');
   const region = jobsRegion(page);
   await expect(region.getByRole('heading', { name: JOB_HEADING, level: 2 })).toBeVisible();
   await expect(region.getByRole('link', { name: longTitle })).toBeVisible();
@@ -543,7 +543,7 @@ test('distingue cobertura española de elegibilidad remota y mantiene atribució
   const seville: JobFixture = { id: 'feed-1', title: 'Backend de prueba', source: sources[0].source, url: 'https://www.tecnoempleo.com/oferta-ficticia' };
   const remote: JobFixture = { id: 'remote-1', title: 'Remote fixture', source: sources[1].source, url: 'https://remotive.com/remote-jobs/software-dev/fixture-1', workplaceType: 'remote', remoteEligibility: { kind: 'worldwide', label: 'Worldwide' } };
   const mock = await installApiMocks(page, { jobs: url => jobsResponse(url.searchParams.get('eligibleFrom') ? [remote] : [seville, remote], { coverage: sources }) });
-  await page.goto('/');
+  await page.goto('/#resumen');
   const region = jobsRegion(page);
   await expect(region.getByRole('heading', { name: 'Cobertura de fuentes' })).toBeVisible();
   await expect(region.getByText('Elegibilidad remota: Worldwide')).toBeVisible();

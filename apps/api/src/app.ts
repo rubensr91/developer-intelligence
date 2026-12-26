@@ -14,6 +14,7 @@ import { AgentControl, ControlFixture } from './delivery/agent-control';
 import { AgentInteraction, QuestionFixture, readAgentAction } from './delivery/agent-interaction';
 import { AgentRegistry } from './delivery/agent-registry';
 import { OpenCodeInterrupt } from './delivery/opencode-observer';
+import { RelayConversationHistoryModule } from './delivery/relay-conversation-history-http';
 import { CvStore } from './cv-store';
 const PUBLIC_CONFIG = Symbol('public-config');
 
@@ -119,6 +120,7 @@ export class AppModule {
       Number(env.DI_OPENCODE_INTERRUPT_PORT),env.OPENCODE_SERVER_PASSWORD);
     return {
       module: AppModule,
+      imports: [RelayConversationHistoryModule.register(env)],
       controllers: [IntelligenceController],
       providers: [
         { provide: APP_GUARD, useValue: new ApiSecurityGuard(config,Date.now,{questions:writable,control:controlWritable,profile:profileEnabled,interrupt:interruptTransport.enabled}) },

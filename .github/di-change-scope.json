@@ -3,149 +3,129 @@
   "taskId": "TASK-DI-160",
   "base": {
     "algorithm": "sha1",
-    "hash": "6e4ae205a2f2e01ee2a8da3e1493d8f885badda8"
+    "hash": "560a84bd0dea1edab5c15091fea156e800981dde"
   },
   "allowedPrefixes": [
     ".github/di-change-scope.json",
-    "apps/api/src/delivery/relay-conversation-history.ts",
-    "apps/api/src/delivery-relay-conversation-history.test.ts",
-    "docs/relay-conversation-history.md",
-    "apps/api/src/delivery/relay-conversation-history-store.ts",
-    "apps/api/src/delivery-relay-conversation-history-store.test.ts",
-    "apps/api/src/delivery/relay-conversation-history-observer.ts",
-    "apps/api/src/delivery-relay-conversation-history-observer.test.ts",
-    "apps/api/src/relay-conversation-history-cli.ts",
+    "apps/api/src/app.ts",
+    "package.json",
+    "apps/api/package.json",
     "apps/api/src/delivery/relay-conversation-history-http.ts",
-    "apps/api/src/delivery-relay-conversation-history-http.test.ts"
+    "apps/api/src/delivery-relay-conversation-history-http.test.ts",
+    "docs/relay-conversation-history.md",
+    ".github/scripts/di-release-supervisor.mjs",
+    ".github/scripts/di-release-supervisor.test.mjs",
+    "docs/reconcile.md",
+    "docs/agent-console.md",
+    "apps/web/src/relay-history.component.ts",
+    "apps/web/src/agent-console.component.ts",
+    "apps/web/src/agent-console.component.html",
+    "apps/web/src/main.ts",
+    "apps/web/e2e/support/api-mocks.ts",
+    "apps/web/e2e/relay-history.spec.ts",
+    "apps/web/e2e/agent-console.spec.ts",
+    "apps/web/e2e/dashboard.spec.ts",
+    "apps/web/e2e/job-intelligence.spec.ts",
+    "apps/web/e2e/ux-visual.spec.ts"
   ],
   "sensitivePrefixes": [
     ".github",
-    "apps/api/src/delivery-relay-conversation-history.test.ts",
-    "apps/api/src/delivery-relay-conversation-history-store.test.ts",
-    "apps/api/src/delivery-relay-conversation-history-observer.test.ts",
-    "apps/api/src/delivery-relay-conversation-history-http.test.ts"
+    "apps/api/src/delivery-relay-conversation-history-http.test.ts",
+    "apps/api/src/app.ts",
+    "package.json",
+    "apps/api/package.json",
+    ".github/scripts/di-release-supervisor.mjs",
+    ".github/scripts/di-release-supervisor.test.mjs",
+    "apps/web/e2e/support/api-mocks.ts",
+    "apps/web/e2e/relay-history.spec.ts",
+    "apps/web/e2e/agent-console.spec.ts",
+    "apps/web/e2e/dashboard.spec.ts",
+    "apps/web/e2e/job-intelligence.spec.ts",
+    "apps/web/e2e/ux-visual.spec.ts"
   ],
   "trace": {
     "revision": 1,
-    "objective": "Isolated conversation history projection contract for validated historical relay records, with safe text and closed diagnostic summaries; no transport/API/UI integration until coordination.",
+    "objective": "Integrate private bounded relay conversation history in DI API and agent-first UI, with opt-in read-only local supervisor directories and no execution authority.",
     "requirements": [
       {
-        "id": "REQ-HISTORY",
-        "statement": "Ordered, bounded historical projection from binding/record validation, correlation, explicit expiry, no execution authority.",
+        "id": "REQ-INTEGRATE",
+        "statement": "Guarded history endpoint is registered by the real AppModule and CLI invocation is explicit; no remote reads or write authority.",
         "criteria": [
           {
-            "id": "AC-HISTORY",
-            "expected": "Synthetic records replay through existing strict validator; duplicate, digest, scope and timestamp failures.",
+            "id": "AC-INTEGRATE",
+            "expected": "AppModule HTTP test proves not-configured and private fixture, no network/credential disclosure; pnpm CLI help.",
             "checks": [
               "scope",
               "test",
               "lint",
-              "build"
+              "build",
+              "smoke",
+              "secrets"
             ],
             "paths": [
               ".github/di-change-scope.json",
-              "apps/api/src/delivery/relay-conversation-history.ts",
-              "apps/api/src/delivery-relay-conversation-history.test.ts"
-            ]
-          }
-        ]
-      },
-      {
-        "id": "REQ-PRIVATE",
-        "statement": "Only safe local conversation fields; suspicious v1 text omitted, v2 diagnostics summarized without raw logs, secrets or provider IDs.",
-        "criteria": [
-          {
-            "id": "AC-PRIVATE",
-            "expected": "Fixture tests for text/diagnostic projection and no private paths, raw records or metadata.",
-            "checks": [
-              "test",
-              "secrets",
-              "smoke",
-              "postgres"
-            ],
-            "paths": [
-              "apps/api/src/delivery/relay-conversation-history.ts",
-              "apps/api/src/delivery-relay-conversation-history.test.ts"
-            ]
-          }
-        ]
-      },
-      {
-        "id": "REQ-CONTRACT",
-        "statement": "Document projection-only UI contract with no real provider or deployment authority; no shared files touched.",
-        "criteria": [
-          {
-            "id": "AC-CONTRACT",
-            "expected": "Schema and documentation, standard CI regression.",
-            "checks": [
-              "test",
-              "browser"
-            ],
-            "paths": [
+              "apps/api/src/app.ts",
+              "package.json",
+              "apps/api/package.json",
+              "apps/api/src/delivery/relay-conversation-history-http.ts",
+              "apps/api/src/delivery-relay-conversation-history-http.test.ts",
               "docs/relay-conversation-history.md"
             ]
           }
         ]
       },
       {
-        "id": "REQ-STORE",
-        "statement": "Bounded local owner-only snapshot and writer lock, atomic write and stale/unavailable states; no network or API integration.",
+        "id": "REQ-SUPERVISOR",
+        "statement": "Optional distinct owner-private history and agent registry directories are passed exclusively to owned API, not web or provider/control env.",
         "criteria": [
           {
-            "id": "AC-STORE",
-            "expected": "Temp private fixture tests, no-follow/mode/hardlink/duplicate JSON/invalid snapshot fail closed and prior stale clearly marked.",
+            "id": "AC-SUPERVISOR",
+            "expected": "Optional args preserve existing mode; overlap/symlink/unsafe mode rejected; no credentials leaked; lifecycle pilot.",
             "checks": [
               "scope",
               "test",
-              "secrets",
-              "lint"
+              "lint",
+              "build",
+              "smoke",
+              "secrets"
             ],
             "paths": [
-              "apps/api/src/delivery/relay-conversation-history-store.ts",
-              "apps/api/src/delivery-relay-conversation-history-store.test.ts"
+              ".github/di-change-scope.json",
+              ".github/scripts/di-release-supervisor.mjs",
+              ".github/scripts/di-release-supervisor.test.mjs",
+              "docs/reconcile.md",
+              "docs/agent-console.md"
             ]
           }
         ]
       },
       {
-        "id": "REQ-OBSERVER",
-        "statement": "Separate read-only GitHub observer with exact draft/ref/repo/principal, downscoped token, historical replay and opt-in bounded polling; no shared transport, API or UI edits.",
+        "id": "REQ-VISOR",
+        "statement": "Agent-first home and read-only bounded private history UI labels origin/age, links correlations, supports filters; secondary modules remain accessible.",
         "criteria": [
           {
-            "id": "AC-OBSERVER",
-            "expected": "Synthetic wire verifies read scope/no mailbox POST, privacy/ref/pagination/duplicate/edited/expiry rejection and bounded stop; CLI opt-in and private snapshot.",
+            "id": "AC-VISOR",
+            "expected": "Playwright new default/nav history fixture, stale and unavailable rendering, polling stops on navigation; old tests explicitly request summary.",
             "checks": [
               "scope",
               "test",
-              "secrets",
               "lint",
-              "build"
+              "build",
+              "browser",
+              "smoke"
             ],
             "paths": [
-              "apps/api/src/delivery/relay-conversation-history-observer.ts",
-              "apps/api/src/delivery-relay-conversation-history-observer.test.ts",
-              "apps/api/src/relay-conversation-history-cli.ts"
-            ]
-          }
-        ]
-      },
-      {
-        "id": "REQ-HTTP",
-        "statement": "Isolated guarded read-only HTTP module, no-store, explicit local config, never remote or arbitrary file request.",
-        "criteria": [
-          {
-            "id": "AC-HTTP",
-            "expected": "Real loopback HTTP fixture tests, authentication / no mutation / cross-site / disabled remote mode, no leaked path. Standalone module pending app integration.",
-            "checks": [
-              "scope",
-              "test",
-              "secrets",
-              "lint",
-              "build"
-            ],
-            "paths": [
-              "apps/api/src/delivery/relay-conversation-history-http.ts",
-              "apps/api/src/delivery-relay-conversation-history-http.test.ts"
+              ".github/di-change-scope.json",
+              "apps/web/src/relay-history.component.ts",
+              "apps/web/src/agent-console.component.ts",
+              "apps/web/src/agent-console.component.html",
+              "apps/web/src/main.ts",
+              "apps/web/e2e/support/api-mocks.ts",
+              "apps/web/e2e/relay-history.spec.ts",
+              "apps/web/e2e/agent-console.spec.ts",
+              "apps/web/e2e/dashboard.spec.ts",
+              "apps/web/e2e/job-intelligence.spec.ts",
+              "apps/web/e2e/ux-visual.spec.ts"
             ]
           }
         ]

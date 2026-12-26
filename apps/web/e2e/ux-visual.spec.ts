@@ -18,7 +18,7 @@ for(const [name,width,height] of [['desktop',1440,1000],['tablet',800,1024],['mo
   test('visual capture '+name+' from synthetic API only',async({page},info)=>{
     await page.setViewportSize({width,height});
     const mock=await installApiMocks(page,{jobs,radar,skills});
-    await page.goto('/');
+    await page.goto('/#resumen');
     await expect(page.getByRole('region',{name:'Job Intelligence'}).getByRole('link',{name:jobs.items[0].title})).toBeVisible();
     await expect(page.getByRole('region',{name:'AI Radar'}).getByRole('link',{name:radar.items[0].title})).toBeVisible();
     await expect(page.getByRole('region',{name:'Skill Gap Analyzer'}).getByRole('heading',{name:'Docker'})).toBeVisible();
@@ -30,7 +30,7 @@ for(const [name,width,height] of [['desktop',1440,1000],['tablet',800,1024],['mo
 test('visual capture light from synthetic API only',async({page},info)=>{
   await page.setViewportSize({width:1440,height:1000});
   const mock=await installApiMocks(page,{jobs,radar,skills});
-  await page.goto('/');
+  await page.goto('/#resumen');
   await expect(page.getByRole('region',{name:'Skill Gap Analyzer'}).getByRole('heading',{name:'Docker'})).toBeVisible();
   await page.getByRole('button',{name:'Tema claro'}).click();
   await expect(page.getByRole('button',{name:'Tema claro'})).toHaveAttribute('aria-pressed','true');

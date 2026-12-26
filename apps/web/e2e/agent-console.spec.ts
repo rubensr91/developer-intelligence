@@ -14,7 +14,7 @@ const stale:AgentRow={...waiting,sessionId:'SESSION-TWO',agentId:'AGENT-TWO',bin
 const feed=(sessions:AgentRow[]=[waiting,stale]):AgentFeed=>({schemaVersion:1,checkedAt:CHECKED_AT,status:'ok',sources:[source],sessions,readOnly:true});
 
 test('agent console handles filters, detail, coverage and read-only state',async({page},info)=>{
-  const mock=await installApiMocks(page,{agents:feed()});await page.goto('/');
+  const mock=await installApiMocks(page,{agents:feed()});await page.goto('/#resumen');
   expect(mock.agentsRequests).toHaveLength(0);
   await page.getByRole('link',{name:'Centro de control de agentes'}).click();
   const panel=page.getByRole('region',{name:'Centro de control de agentes'});
