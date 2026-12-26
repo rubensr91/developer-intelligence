@@ -1,34 +1,32 @@
 {
   "schemaVersion": 1,
-  "taskId": "TASK-DI-169",
+  "taskId": "TASK-DI-171",
   "base": {
     "algorithm": "sha1",
-    "hash": "39fbcd501a62a394aeb4f6a3972250ab036a426a"
+    "hash": "556a342a991b30934077053b908bdf6eb960bcf3"
   },
   "allowedPrefixes": [
     ".github/di-change-scope.json",
-    ".github/scripts/di-diagnostic-relay.mjs",
-    ".github/scripts/di-diagnostic-relay.test.mjs",
-    "apps/api/src/delivery/relay-github.ts",
-    "apps/api/src/delivery-relay-github.test.ts",
-    "docs/diagnostics.md"
+    "apps/api/src/delivery/budget-observation.ts",
+    "apps/api/src/budget-observation-cli.ts",
+    "apps/api/src/delivery-budget-observation.test.ts",
+    "docs/budget-observation.md"
   ],
   "sensitivePrefixes": [
     ".github",
-    ".github/scripts/di-diagnostic-relay.test.mjs",
-    "apps/api/src/delivery-relay-github.test.ts"
+    "apps/api/src/delivery-budget-observation.test.ts"
   ],
   "trace": {
     "revision": 1,
-    "objective": "Remove the arbitrary twenty-report pilot ceiling while retaining private mailbox capacity, cooldown, idempotency and durable reservation; report capacity without exposing private data.",
+    "objective": "Provide budget threshold observations over explicitly attributed existing usage snapshots; never claim spend enforcement, complete telemetry, billing or remaining allowance.",
     "requirements": [
       {
-        "id": "REQ-CAPACITY",
-        "statement": "Reuse the existing journal without reset; report against verified bounded provider capacity, retain replay protection, stop when the mailbox is full and alert before saturation.",
+        "id": "REQ-BUDGET",
+        "statement": "Select exactly one explicit source, scope, stream and token/cost dimension; compute exact thresholds on bounded current observations, preserve missing, partial and stale semantics.",
         "criteria": [
           {
-            "id": "AC-CAPACITY",
-            "expected": "Existing journal with twenty reservations can post the twenty-first and reopen without replay; mailbox count includes ignored comments, full or unverified mailbox blocks before collection or send, cooldown and uncertain reservation still hold; capacity warning and procedure documented.",
+            "id": "AC-BUDGET",
+            "expected": "Unit and CLI tests verify closed config and selected source/scope/stream, 70/90/100 exact threshold boundaries, missing and actual zero, partial lower bound, stale/conflicted or replaced snapshots, separate money dimensions, overflow, and no inferred aggregate or execution.",
             "checks": [
               "scope",
               "test",
@@ -39,11 +37,10 @@
             ],
             "paths": [
               ".github/di-change-scope.json",
-              ".github/scripts/di-diagnostic-relay.mjs",
-              ".github/scripts/di-diagnostic-relay.test.mjs",
-              "apps/api/src/delivery/relay-github.ts",
-              "apps/api/src/delivery-relay-github.test.ts",
-              "docs/diagnostics.md"
+              "apps/api/src/delivery/budget-observation.ts",
+              "apps/api/src/budget-observation-cli.ts",
+              "apps/api/src/delivery-budget-observation.test.ts",
+              "docs/budget-observation.md"
             ]
           }
         ]
