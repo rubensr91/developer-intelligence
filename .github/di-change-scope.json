@@ -1,35 +1,34 @@
 {
   "schemaVersion": 1,
-  "taskId": "TASK-DI-167",
+  "taskId": "TASK-DI-169",
   "base": {
     "algorithm": "sha1",
-    "hash": "d9eef6d904494564b91241fd3d9f818c811054f4"
+    "hash": "39fbcd501a62a394aeb4f6a3972250ab036a426a"
   },
   "allowedPrefixes": [
     ".github/di-change-scope.json",
-    ".github/scripts/di-release-state.mjs",
-    ".github/scripts/di-release-stage.mjs",
-    ".github/scripts/di-release-supervisor.mjs",
-    ".github/scripts/di-release-stage.test.mjs",
-    ".github/scripts/di-release-supervisor.test.mjs",
-    "docs/reconcile.md"
+    ".github/scripts/di-diagnostic-relay.mjs",
+    ".github/scripts/di-diagnostic-relay.test.mjs",
+    "apps/api/src/delivery/relay-github.ts",
+    "apps/api/src/delivery-relay-github.test.ts",
+    "docs/diagnostics.md"
   ],
   "sensitivePrefixes": [
     ".github",
-    ".github/scripts/di-release-stage.test.mjs",
-    ".github/scripts/di-release-supervisor.test.mjs"
+    ".github/scripts/di-diagnostic-relay.test.mjs",
+    "apps/api/src/delivery-relay-github.test.ts"
   ],
   "trace": {
     "revision": 1,
-    "objective": "Recover bounded release staging safely at capacity, preserve historical evidence and rollback, and expose explicit blocked status without executing foreign processes or deleting builds.",
+    "objective": "Remove the arbitrary twenty-report pilot ceiling while retaining private mailbox capacity, cooldown, idempotency and durable reservation; report capacity without exposing private data.",
     "requirements": [
       {
-        "id": "REQ-ROTATION",
-        "statement": "The opt-in supervisor rotates only verified terminal ready records that are not active, previous, or failed, preserves decisions atomically and refuses replay or unknown state.",
+        "id": "REQ-CAPACITY",
+        "statement": "Reuse the existing journal without reset; report against verified bounded provider capacity, retain replay protection, stop when the mailbox is full and alert before saturation.",
         "criteria": [
           {
-            "id": "AC-ROTATION",
-            "expected": "Fifth candidate can be reserved after journal rotation, active/previous records remain, archived SHA cannot be retried, legacy journal migrates, unknown/unsafe/exhaustion fail closed, locks and installed release files are preserved. Status and local recovery documented.",
+            "id": "AC-CAPACITY",
+            "expected": "Existing journal with twenty reservations can post the twenty-first and reopen without replay; mailbox count includes ignored comments, full or unverified mailbox blocks before collection or send, cooldown and uncertain reservation still hold; capacity warning and procedure documented.",
             "checks": [
               "scope",
               "test",
@@ -40,12 +39,11 @@
             ],
             "paths": [
               ".github/di-change-scope.json",
-              ".github/scripts/di-release-state.mjs",
-              ".github/scripts/di-release-stage.mjs",
-              ".github/scripts/di-release-supervisor.mjs",
-              ".github/scripts/di-release-stage.test.mjs",
-              ".github/scripts/di-release-supervisor.test.mjs",
-              "docs/reconcile.md"
+              ".github/scripts/di-diagnostic-relay.mjs",
+              ".github/scripts/di-diagnostic-relay.test.mjs",
+              "apps/api/src/delivery/relay-github.ts",
+              "apps/api/src/delivery-relay-github.test.ts",
+              "docs/diagnostics.md"
             ]
           }
         ]
