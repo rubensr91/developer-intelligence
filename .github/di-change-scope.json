@@ -1,114 +1,151 @@
 {
   "schemaVersion": 1,
-  "taskId": "TASK-DI-114",
+  "taskId": "TASK-DI-160",
   "base": {
     "algorithm": "sha1",
-    "hash": "d418b3e7318bcf6ff9e0da1293ea70a38ceef074"
+    "hash": "6e4ae205a2f2e01ee2a8da3e1493d8f885badda8"
   },
   "allowedPrefixes": [
     ".github/di-change-scope.json",
-    "apps/api/src/app.ts",
-    "apps/api/src/security.ts",
-    "apps/api/src/delivery/agent-registry.ts",
-    "apps/api/src/delivery/opencode-observer.ts",
-    "apps/api/src/opencode-observer-cli.ts",
-    "apps/api/src/delivery-opencode-observer.test.ts",
-    "docs/agent-console.md",
-    "apps/web/src/agent-console.component.ts",
-    "apps/web/src/agent-console.component.html",
-    "apps/web/src/agent-console.component.css",
-    "apps/web/src/agent-control-panel.component.ts",
-    "apps/web/src/agent-question-inbox.component.ts",
-    "apps/web/src/main.ts",
-    "apps/web/src/dashboard-theme.ts",
-    "apps/web/e2e/agent-console.spec.ts"
+    "apps/api/src/delivery/relay-conversation-history.ts",
+    "apps/api/src/delivery-relay-conversation-history.test.ts",
+    "docs/relay-conversation-history.md",
+    "apps/api/src/delivery/relay-conversation-history-store.ts",
+    "apps/api/src/delivery-relay-conversation-history-store.test.ts",
+    "apps/api/src/delivery/relay-conversation-history-observer.ts",
+    "apps/api/src/delivery-relay-conversation-history-observer.test.ts",
+    "apps/api/src/relay-conversation-history-cli.ts",
+    "apps/api/src/delivery/relay-conversation-history-http.ts",
+    "apps/api/src/delivery-relay-conversation-history-http.test.ts"
   ],
   "sensitivePrefixes": [
     ".github",
-    "apps/api/src/app.ts",
-    "apps/api/src/security.ts",
-    "apps/api/src/delivery/agent-registry.ts",
-    "apps/api/src/delivery/opencode-observer.ts",
-    "apps/api/src/opencode-observer-cli.ts",
-    "apps/api/src/delivery-opencode-observer.test.ts",
-    "apps/web/e2e/agent-console.spec.ts"
+    "apps/api/src/delivery-relay-conversation-history.test.ts",
+    "apps/api/src/delivery-relay-conversation-history-store.test.ts",
+    "apps/api/src/delivery-relay-conversation-history-observer.test.ts",
+    "apps/api/src/delivery-relay-conversation-history-http.test.ts"
   ],
   "trace": {
     "revision": 1,
-    "objective": "Observe explicitly selected local OpenCode sessions, distinguish idle and prolonged inactivity, and interrupt exact active sessions in a dedicated local pilot.",
+    "objective": "Isolated conversation history projection contract for validated historical relay records, with safe text and closed diagnostic summaries; no transport/API/UI integration until coordination.",
     "requirements": [
       {
-        "id": "REQ-OBSERVE",
-        "statement": "An opt-in local producer projects selected OpenCode v2 sessions with explicit DI identity, selected model and attributed usage.",
+        "id": "REQ-HISTORY",
+        "statement": "Ordered, bounded historical projection from binding/record validation, correlation, explicit expiry, no execution authority.",
         "criteria": [
           {
-            "id": "AC-OBSERVE",
-            "expected": "Two selected sessions are accepted by the registry with their own binding, state and available metrics; foreign sessions and raw fields are not published.",
-            "checks": ["scope", "test", "lint", "build", "browser"],
+            "id": "AC-HISTORY",
+            "expected": "Synthetic records replay through existing strict validator; duplicate, digest, scope and timestamp failures.",
+            "checks": [
+              "scope",
+              "test",
+              "lint",
+              "build"
+            ],
             "paths": [
               ".github/di-change-scope.json",
-              "apps/api/src/delivery/agent-registry.ts",
-              "apps/api/src/delivery/opencode-observer.ts",
-              "apps/api/src/opencode-observer-cli.ts",
-              "apps/api/src/delivery-opencode-observer.test.ts"
-            ]
-          },
-          {
-            "id": "AC-PRIVATE",
-            "expected": "Fixed loopback GETs, private atomic snapshots, unchanged observation on failure, and a documented read-only pilot.",
-            "checks": ["test", "secrets", "smoke", "postgres"],
-            "paths": [
-              "apps/api/src/delivery/opencode-observer.ts",
-              "apps/api/src/opencode-observer-cli.ts",
-              "apps/api/src/delivery-opencode-observer.test.ts",
-              "docs/agent-console.md"
+              "apps/api/src/delivery/relay-conversation-history.ts",
+              "apps/api/src/delivery-relay-conversation-history.test.ts"
             ]
           }
         ]
       },
       {
-        "id": "REQ-INTERRUPT",
-        "statement": "Only authenticated local operators can request native interruption of the exact selected active session; status remains evidence-based.",
+        "id": "REQ-PRIVATE",
+        "statement": "Only safe local conversation fields; suspicious v1 text omitted, v2 diagnostics summarized without raw logs, secrets or provider IDs.",
         "criteria": [
           {
-            "id": "AC-INTERRUPT",
-            "expected": "Inactive, stale, unauthorized, duplicate, and foreign targets are rejected or not resent. A successful response needs a follow-up live check; other sessions remain untouched.",
-            "checks": ["scope", "test", "lint", "build", "secrets"],
+            "id": "AC-PRIVATE",
+            "expected": "Fixture tests for text/diagnostic projection and no private paths, raw records or metadata.",
+            "checks": [
+              "test",
+              "secrets",
+              "smoke",
+              "postgres"
+            ],
             "paths": [
-              ".github/di-change-scope.json",
-              "apps/api/src/app.ts",
-              "apps/api/src/security.ts",
-              "apps/api/src/delivery/agent-registry.ts",
-              "apps/api/src/delivery/opencode-observer.ts",
-              "apps/api/src/delivery-opencode-observer.test.ts"
+              "apps/api/src/delivery/relay-conversation-history.ts",
+              "apps/api/src/delivery-relay-conversation-history.test.ts"
             ]
-          },
+          }
+        ]
+      },
+      {
+        "id": "REQ-CONTRACT",
+        "statement": "Document projection-only UI contract with no real provider or deployment authority; no shared files touched.",
+        "criteria": [
           {
-            "id": "AC-STATUS",
-            "expected": "The operations list exposes task, role, model, observed tokens and active status at a glance. Idle and paused sessions remain separate.",
-            "checks": ["browser", "test", "build", "smoke"],
+            "id": "AC-CONTRACT",
+            "expected": "Schema and documentation, standard CI regression.",
+            "checks": [
+              "test",
+              "browser"
+            ],
             "paths": [
-              "apps/web/src/agent-console.component.ts",
-              "apps/web/src/agent-console.component.html",
-              "apps/web/src/agent-console.component.css",
-              "apps/web/src/agent-control-panel.component.ts",
-              "apps/web/src/agent-question-inbox.component.ts",
-              "apps/web/src/main.ts",
-              "apps/web/src/dashboard-theme.ts",
-              "apps/web/e2e/agent-console.spec.ts",
-              "docs/agent-console.md"
+              "docs/relay-conversation-history.md"
             ]
-          },
+          }
+        ]
+      },
+      {
+        "id": "REQ-STORE",
+        "statement": "Bounded local owner-only snapshot and writer lock, atomic write and stale/unavailable states; no network or API integration.",
+        "criteria": [
           {
-            "id": "AC-OPERATE",
-            "expected": "An eligible session can be interrupted from its row with an accessible confirmation pinned to the observed execution. Escape, changed targets and non-confirmation never dispatch.",
-            "checks": ["browser", "test", "lint", "build"],
+            "id": "AC-STORE",
+            "expected": "Temp private fixture tests, no-follow/mode/hardlink/duplicate JSON/invalid snapshot fail closed and prior stale clearly marked.",
+            "checks": [
+              "scope",
+              "test",
+              "secrets",
+              "lint"
+            ],
             "paths": [
-              "apps/web/src/agent-console.component.ts",
-              "apps/web/src/agent-console.component.html",
-              "apps/web/src/agent-console.component.css",
-              "apps/web/e2e/agent-console.spec.ts",
-              "docs/agent-console.md"
+              "apps/api/src/delivery/relay-conversation-history-store.ts",
+              "apps/api/src/delivery-relay-conversation-history-store.test.ts"
+            ]
+          }
+        ]
+      },
+      {
+        "id": "REQ-OBSERVER",
+        "statement": "Separate read-only GitHub observer with exact draft/ref/repo/principal, downscoped token, historical replay and opt-in bounded polling; no shared transport, API or UI edits.",
+        "criteria": [
+          {
+            "id": "AC-OBSERVER",
+            "expected": "Synthetic wire verifies read scope/no mailbox POST, privacy/ref/pagination/duplicate/edited/expiry rejection and bounded stop; CLI opt-in and private snapshot.",
+            "checks": [
+              "scope",
+              "test",
+              "secrets",
+              "lint",
+              "build"
+            ],
+            "paths": [
+              "apps/api/src/delivery/relay-conversation-history-observer.ts",
+              "apps/api/src/delivery-relay-conversation-history-observer.test.ts",
+              "apps/api/src/relay-conversation-history-cli.ts"
+            ]
+          }
+        ]
+      },
+      {
+        "id": "REQ-HTTP",
+        "statement": "Isolated guarded read-only HTTP module, no-store, explicit local config, never remote or arbitrary file request.",
+        "criteria": [
+          {
+            "id": "AC-HTTP",
+            "expected": "Real loopback HTTP fixture tests, authentication / no mutation / cross-site / disabled remote mode, no leaked path. Standalone module pending app integration.",
+            "checks": [
+              "scope",
+              "test",
+              "secrets",
+              "lint",
+              "build"
+            ],
+            "paths": [
+              "apps/api/src/delivery/relay-conversation-history-http.ts",
+              "apps/api/src/delivery-relay-conversation-history-http.test.ts"
             ]
           }
         ]
