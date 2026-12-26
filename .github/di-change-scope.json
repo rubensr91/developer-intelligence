@@ -11,12 +11,19 @@
     "apps/api/src/delivery-relay-conversation-history.test.ts",
     "docs/relay-conversation-history.md",
     "apps/api/src/delivery/relay-conversation-history-store.ts",
-    "apps/api/src/delivery-relay-conversation-history-store.test.ts"
+    "apps/api/src/delivery-relay-conversation-history-store.test.ts",
+    "apps/api/src/delivery/relay-conversation-history-observer.ts",
+    "apps/api/src/delivery-relay-conversation-history-observer.test.ts",
+    "apps/api/src/relay-conversation-history-cli.ts",
+    "apps/api/src/delivery/relay-conversation-history-http.ts",
+    "apps/api/src/delivery-relay-conversation-history-http.test.ts"
   ],
   "sensitivePrefixes": [
     ".github",
     "apps/api/src/delivery-relay-conversation-history.test.ts",
-    "apps/api/src/delivery-relay-conversation-history-store.test.ts"
+    "apps/api/src/delivery-relay-conversation-history-store.test.ts",
+    "apps/api/src/delivery-relay-conversation-history-observer.test.ts",
+    "apps/api/src/delivery-relay-conversation-history-http.test.ts"
   ],
   "trace": {
     "revision": 1,
@@ -96,6 +103,49 @@
             "paths": [
               "apps/api/src/delivery/relay-conversation-history-store.ts",
               "apps/api/src/delivery-relay-conversation-history-store.test.ts"
+            ]
+          }
+        ]
+      },
+      {
+        "id": "REQ-OBSERVER",
+        "statement": "Separate read-only GitHub observer with exact draft/ref/repo/principal, downscoped token, historical replay and opt-in bounded polling; no shared transport, API or UI edits.",
+        "criteria": [
+          {
+            "id": "AC-OBSERVER",
+            "expected": "Synthetic wire verifies read scope/no mailbox POST, privacy/ref/pagination/duplicate/edited/expiry rejection and bounded stop; CLI opt-in and private snapshot.",
+            "checks": [
+              "scope",
+              "test",
+              "secrets",
+              "lint",
+              "build"
+            ],
+            "paths": [
+              "apps/api/src/delivery/relay-conversation-history-observer.ts",
+              "apps/api/src/delivery-relay-conversation-history-observer.test.ts",
+              "apps/api/src/relay-conversation-history-cli.ts"
+            ]
+          }
+        ]
+      },
+      {
+        "id": "REQ-HTTP",
+        "statement": "Isolated guarded read-only HTTP module, no-store, explicit local config, never remote or arbitrary file request.",
+        "criteria": [
+          {
+            "id": "AC-HTTP",
+            "expected": "Real loopback HTTP fixture tests, authentication / no mutation / cross-site / disabled remote mode, no leaked path. Standalone module pending app integration.",
+            "checks": [
+              "scope",
+              "test",
+              "secrets",
+              "lint",
+              "build"
+            ],
+            "paths": [
+              "apps/api/src/delivery/relay-conversation-history-http.ts",
+              "apps/api/src/delivery-relay-conversation-history-http.test.ts"
             ]
           }
         ]
