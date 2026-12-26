@@ -16,6 +16,7 @@ import { AgentRegistry } from './delivery/agent-registry';
 import { OpenCodeInterrupt } from './delivery/opencode-observer';
 import { HISTORY_READER, RelayConversationHistoryModule, type RelayHistoryReader } from './delivery/relay-conversation-history-http';
 import { AgentConsoleHealth } from './delivery/agent-console-health';
+import { TaskUsageModule } from './metrics/task-usage-http';
 import { CvStore } from './cv-store';
 const PUBLIC_CONFIG = Symbol('public-config');
 
@@ -125,7 +126,7 @@ export class AppModule {
       Number(env.DI_OPENCODE_INTERRUPT_PORT),env.OPENCODE_SERVER_PASSWORD);
     return {
       module: AppModule,
-      imports: [RelayConversationHistoryModule.register(env)],
+      imports: [RelayConversationHistoryModule.register(env),TaskUsageModule.register(env)],
       controllers: [IntelligenceController],
       providers: [
         { provide: APP_GUARD, useValue: new ApiSecurityGuard(config,Date.now,{questions:writable,control:controlWritable,profile:profileEnabled,interrupt:interruptTransport.enabled}) },
