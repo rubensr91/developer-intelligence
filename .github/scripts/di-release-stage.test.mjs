@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { openStageJournal, verifyReleaseDirectory, withStageLock } from './di-release-state.mjs';
-import { prepareRelease, stageCommandPlan, stageFixture, validateProject, validateReleaseTree, verifyPreparedRelease } from './di-release-stage.mjs';
+import { prepareRelease, requirePinnedPnpmVersion, stageCommandPlan, stageFailureReport, stageFixture, validateProject, validateReleaseTree, verifyPreparedRelease, verifyRuntimeExecutable } from './di-release-stage.mjs';
 const config={schemaVersion:1,repository:'fixture/di',repositoryId:'101',origin:'https://github.com/fixture/di.git',branch:'develop',workflowId:'200'},a='a'.repeat(40),b='b'.repeat(40),now='2026-01-01T10:00:00.000Z';
 const temp=()=>mkdtempSync(join(realpathSync(tmpdir()),'di-stage-'));
 const record=(sha=a)=>({sha,previous:null,runId:'300',updatedAt:now,state:'preparing',reason:'reserved',tree:null,lockDigest:null});
@@ -36,4 +36,27 @@ test('no default activation, no incomplete local command',()=>{const p=new URL('
 
 test('four-release bounded journal and previous release binding',()=>{
  const d=temp(),root=temp();try{const j=openStageJournal(d,root,config);for(const [i,c] of ['a','b','c','d'].entries()){const sha=c.repeat(40),previous=i===0?null:['a','b','c'][i-1].repeat(40);const r={...record(sha),previous};j.reserve(r);j.finish(sha,{...r,state:'ready',reason:'ready',tree:sha,lockDigest:'a'.repeat(64)});}assert.throws(()=>j.reserve(record('e'.repeat(40))));assert.equal(j.read().records.length,4);}finally{rmSync(d,{recursive:true,force:true});rmSync(root,{recursive:true,force:true});}
+});
+
+test('real executable metadata yields only closed runtime detail, mode 775 blocks before network/reservation',async()=>{
+ const root=temp(),control=temp(),state=temp(),file=join(root,'private-executable'),alias=join(root,'private-alias');
+ try{
+  writeFileSync(file,'placeholder',{mode:0o755});
+  const failure=(p,kind,detail)=>assert.throws(()=>verifyRuntimeExecutable(p,kind),e=>{assert.deepEqual(stageFailureReport(e),{state:'blocked',reason:'runtime',detail,activationAuthorized:false});assert.doesNotMatch(JSON.stringify(stageFailureReport(e)),/private-executable|private-alias/);return true;});
+  assert.equal(verifyRuntimeExecutable(file,'pnpm'),file);
+  chmodSync(file,0o775);failure(file,'pnpm','pnpm-writable-by-group-or-others');
+  writeFileSync(join(control,'release.json'),JSON.stringify(config),{mode:0o600});
+  await assert.rejects(prepareRelease({configPath:join(control,'release.json'),stateDir:state,pnpmPath:file,execute:true,allowNetworkInstall:true}),e=>stageFailureReport(e).detail==='pnpm-writable-by-group-or-others');
+  assert.equal(openStageJournal(state,new URL('../..',import.meta.url).pathname,config).read().records.length,0);
+  chmodSync(file,0o755);assert.equal(verifyRuntimeExecutable(file,'pnpm'),file);
+  chmodSync(file,0o644);failure(file,'pnpm','pnpm-not-executable');
+  symlinkSync(file,alias);failure(alias,'pnpm','pnpm-not-canonical');
+  failure(root,'git','git-not-regular');failure(join(root,'missing'),'git','git-unavailable');failure('relative','pnpm','pnpm-not-canonical');
+ }finally{for(const d of [root,control,state])rmSync(d,{recursive:true,force:true});}
+});
+test('pinned version mismatch and unknown exception never expose subprocess text',()=>{
+ assert.equal(requirePinnedPnpmVersion('10.28.0\n'),'10.28.0');
+ assert.throws(()=>requirePinnedPnpmVersion('arbitrary private output'),e=>{assert.deepEqual(stageFailureReport(e),{state:'blocked',reason:'runtime',detail:'pnpm-version-mismatch',activationAuthorized:false});return true;});
+ assert.deepEqual(stageFailureReport(new Error('private message')), {state:'blocked',reason:'unknown',activationAuthorized:false});
+ assert.deepEqual(stageFailureReport({reason:'runtime',detail:'private message'}),{state:'blocked',reason:'unknown',activationAuthorized:false});
 });

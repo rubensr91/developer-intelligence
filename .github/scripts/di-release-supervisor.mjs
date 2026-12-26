@@ -6,19 +6,25 @@ import { fileURLToPath,pathToFileURL } from 'node:url';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { attestPublicRelease, readReleaseConfig, requireFreshPublicRelease } from './di-release-attestation.mjs';
 import { openStageJournal, openSupervisorJournal, verifyReleaseDirectory, withSupervisorLock, within } from './di-release-state.mjs';
-import { prepareRelease, verifyPreparedRelease } from './di-release-stage.mjs';
+import { prepareRelease, stageFailureReport, verifyPreparedRelease } from './di-release-stage.mjs';
 import { loopbackProbe, readDiagnosticRecord } from './di-doctor.mjs';
 
 const ROOT=realpathSync(fileURLToPath(new URL('../..',import.meta.url)));
 const SERVICES=['api','web'], PORTS=[3000,4200], POLL=15*60*1000, HEALTH=10000, START=120000, STOP=12000;
 const bad=()=>new Error('DI release supervisor blocked');
 const need=v=>{if(!v)throw bad();};
-const status=(state,sha=null)=>console.log(JSON.stringify({schemaVersion:1,mode:'local-release-supervisor',state,sha}));
+const cliReasons=Object.freeze(['invalid-arguments','missing-opt-in-or-argument']);
+class SupervisorArgumentFailure extends Error{constructor(reason){super('DI supervisor arguments rejected');this.reason=reason;}}
+const cliNeed=(ok,reason='invalid-arguments')=>{if(!ok)throw new SupervisorArgumentFailure(reason);};
+export function supervisorFailureReport(error){
+  return {schemaVersion:1,mode:'local-release-supervisor',state:'blocked',reason:error instanceof SupervisorArgumentFailure&&cliReasons.includes(error.reason)?error.reason:'state-or-configuration-unverified',activationAuthorized:false};
+}
+const status=(state,sha=null,error=null)=>{const d=error?stageFailureReport(error):null;console.log(JSON.stringify({schemaVersion:1,mode:'local-release-supervisor',state,sha,...(d?{reason:d.reason,...(d.detail?{detail:d.detail}:{})}:{})}));};
 export function parseSupervisorArgs(args){
   if(!args.length||(args.length===1&&args[0]==='--help'))return null;
   const values=new Map(),val=['--config','--state-dir','--diagnostic-dir','--pnpm'],flags=['--allow-network-install','--allow-start','--execute'];
-  for(let i=0;i<args.length;i++){const k=args[i];need(!values.has(k));if(flags.includes(k)){values.set(k,true);continue;}need(val.includes(k)&&args[i+1]&&!args[i+1].startsWith('--'));values.set(k,args[++i]);}
-  need([...val,...flags].every(k=>values.has(k)));
+  for(let i=0;i<args.length;i++){const k=args[i];cliNeed(!values.has(k));if(flags.includes(k)){values.set(k,true);continue;}cliNeed(val.includes(k));cliNeed(args[i+1]&&!args[i+1].startsWith('--'),'missing-opt-in-or-argument');values.set(k,args[++i]);}
+  cliNeed([...val,...flags].every(k=>values.has(k)),'missing-opt-in-or-argument');
   return {configPath:values.get('--config'),stateDir:values.get('--state-dir'),diagnosticDir:values.get('--diagnostic-dir'),pnpmPath:values.get('--pnpm')};
 }
 // The first pilot deliberately uses no user application data, providers or credentials.
@@ -149,10 +155,10 @@ async function supervise(opts,signal){
       if(!await portsFree()){status('foreign-or-unknown-port');return 1;}
       const initial=journal.read();
       if(initial.active){
-        let previous;try{previous=await verify(initial.active);}catch{status('release-unverified',initial.active);return 1;}
+        let previous;try{previous=await verify(initial.active);}catch(e){status('release-unverified',initial.active,e);return 1;}
         if(!await activate(previous,initial.active))return 1;
       }else{
-        let first;try{first=await newRelease();if(first)requireFreshPublicRelease(first.proof,config);}catch{status('update-unverified');return 1;}
+        let first;try{first=await newRelease();if(first)requireFreshPublicRelease(first.proof,config);}catch(e){status('update-unverified',null,e);return 1;}
         if(!first||!await activate(first.release,null))return 1;
       }
       let next=Date.now()+POLL,failures=0;
@@ -170,12 +176,12 @@ async function supervise(opts,signal){
         if(Date.now()<next)continue;
         next=Date.now()+POLL;
         let release;
-        try{release=await newRelease();}catch{status('update-unverified',j.active);continue;}
+        try{release=await newRelease();}catch(e){status('update-unverified',j.active,e);continue;}
         if(!release||signal.aborted)continue;
         // Recheck the old release and health before switching. Unknown means keep old alive.
-        try{await verify(j.active);}catch{status('update-unverified',j.active);continue;}
+        try{await verify(j.active);}catch(e){status('update-unverified',j.active,e);continue;}
         if(!await healthy(pair))continue;
-        try{requireFreshPublicRelease(release.proof,config);}catch{status('update-unverified',j.active);continue;}
+        try{requireFreshPublicRelease(release.proof,config);}catch(e){status('update-unverified',j.active,e);continue;}
         journal.set('stopping','switch',{candidate:release.release.sha});
         if(!await stop()){block('stop-unknown');return 1;}
         if(signal.aborted){journal.set('stopped','operator-stop',{candidate:null});return 0;}
@@ -194,5 +200,5 @@ if(process.argv[1]&&pathToFileURL(process.argv[1]).href===import.meta.url){
     const opts=parseSupervisorArgs(process.argv.slice(2));
     if(!opts)console.log(JSON.stringify({mode:'preview',usage:'--config PATH --state-dir PATH --diagnostic-dir PATH --pnpm PATH --allow-network-install --allow-start --execute',executionAuthorized:false}));
     else{const stop=new AbortController(),cancel=()=>stop.abort();process.on('SIGINT',cancel);process.on('SIGTERM',cancel);try{process.exitCode=await supervise(opts,stop.signal);}finally{process.off('SIGINT',cancel);process.off('SIGTERM',cancel);}}
-  }catch{console.error('DI release supervisor unavailable or blocked; no foreign process was targeted.');process.exitCode=1;}
+  }catch(e){console.error(JSON.stringify(supervisorFailureReport(e)));process.exitCode=1;}
 }

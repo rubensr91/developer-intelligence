@@ -351,3 +351,7 @@ MVP autohospedable, sin credenciales en Git, catálogo de fuentes cerrado y conf
 ### Piloto de release en CI desechable (#156)
 
 - Harness de integración: inspector público del SHA base con CI push verde, rechazo de puerto ocupado, stage y supervisor reales, verificación de salud/identidad y stop. Step limitado a PR propia y cambios en lifecycle; artefacto sin logs privados. [Guía](reconcile.md). No acredita rollback real ni PC del operador.
+
+### Preflight con diagnóstico preciso (#158)
+
+- Códigos cerrados para Node, propiedad/canonicalización/modo/ejecución de Git y pnpm, disponibilidad y versión fijada; el bloqueo conserva política y diario. Supervisor diferencia flags inválidos/incompletos y proyecta causas de stage sin argumentos ni detalles privados. [Guía](reconcile.md). Nueva versión legítima para verificar actualización automática del piloto local; no introduce fallo artificial.

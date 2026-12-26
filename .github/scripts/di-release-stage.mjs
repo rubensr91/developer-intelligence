@@ -9,8 +9,15 @@ import { openStageJournal, releaseSha, verifyReleaseDirectory, withStageLock, wi
 
 const ROOT=resolve(dirname(fileURLToPath(import.meta.url)),'../..'), GIT='/usr/bin/git', PIN='10.28.0';
 const MAX=2_000_000, SIZE_LIMIT=3*1024**3, FILE_LIMIT=200000, FREE_MIN=2*1024**3;
-class StageFailure extends Error {constructor(reason,unknown=false){super('DI stage blocked');this.reason=reason;this.unknown=unknown;}}
-const need=(ok,reason)=>{if(!ok)throw new StageFailure(reason);};
+const executableKinds=Object.freeze(['pnpm','git']);
+const runtimeDetails=Object.freeze(['unsupported-node','pnpm-version-unavailable','pnpm-version-mismatch',...executableKinds.flatMap(kind=>['not-canonical','unavailable','not-regular','untrusted-owner','writable-by-group-or-others','not-executable'].map(code=>kind+'-'+code))]);
+class StageFailure extends Error {constructor(reason,unknown=false,detail=null){super('DI stage blocked');this.reason=reason;this.unknown=unknown;this.detail=reason==='runtime'&&runtimeDetails.includes(detail)?detail:null;}}
+const need=(ok,reason,detail)=>{if(!ok)throw new StageFailure(reason,false,detail);};
+export function stageFailureReport(error){
+  const reason=error instanceof StageFailure&&stageReasons.includes(error.reason)&&!['reserved','ready'].includes(error.reason)?error.reason:'unknown';
+  const detail=reason==='runtime'&&runtimeDetails.includes(error.detail)?error.detail:null;
+  return {state:'blocked',reason,...(detail?{detail}:{}),activationAuthorized:false};
+}
 const hash=b=>createHash('sha256').update(b).digest('hex');
 function regular(root,file,max=MAX){const p=join(root,file),s=lstatSync(p);need(s.isFile()&&s.size>0&&s.size<=max&&realpathSync(p)===p&&within(root,p),'project-policy');return readFileSync(p);}
 export function validateReleaseTree(output){
@@ -28,7 +35,24 @@ export function validateProject(root){
 }
 function checkDisk(dir){const s=statfsSync(dir);need(s.bavail*s.bsize>=FREE_MIN,'disk-limit');}
 function checkSize(dir){let total=0,count=0;const stack=[dir];while(stack.length){const p=stack.pop();const s=lstatSync(p);count++;if(s.isDirectory()){for(const n of readdirSync(p))stack.push(join(p,n));}else if(s.isFile())total+=s.size;need(count<=FILE_LIMIT&&total<=SIZE_LIMIT,'disk-limit');}}
-function executable(path){need(typeof path==='string'&&isAbsolute(path)&&realpathSync(path)===path,'runtime');const s=lstatSync(path);need(s.isFile()&&(s.mode&0o022)===0&&(s.uid===0||s.uid===process.getuid()),'runtime');accessSync(path,constants.X_OK);return path;}
+// The diagnostic detail is a closed enumeration, not an exception message,
+// executable path, UID or permission value supplied by an outside process.
+export function verifyRuntimeExecutable(path,kind){
+  need(executableKinds.includes(kind),'runtime');
+  const deny=code=>{throw new StageFailure('runtime',false,kind+'-'+code);};
+  if(typeof path!=='string'||!isAbsolute(path)||resolve(path)!==path)deny('not-canonical');
+  let real,info;try{real=realpathSync(path);info=lstatSync(path);}catch{deny('unavailable');}
+  if(real!==path)deny('not-canonical');
+  if(!info.isFile())deny('not-regular');
+  if(process.getuid===undefined||(info.uid!==0&&info.uid!==process.getuid()))deny('untrusted-owner');
+  if((info.mode&0o022)!==0)deny('writable-by-group-or-others');
+  try{accessSync(path,constants.X_OK);}catch{deny('not-executable');}
+  return path;
+}
+export function requirePinnedPnpmVersion(output){
+  need(typeof output==='string'&&output.trim()===PIN,'runtime','pnpm-version-mismatch');
+  return PIN;
+}
 function cleanEnv(home){return {PATH:`${dirname(process.execPath)}:/usr/bin:/bin`,HOME:home,XDG_CONFIG_HOME:join(home,'config'),XDG_CACHE_HOME:join(home,'cache'),LC_ALL:'C',CI:'true',GIT_CONFIG_NOSYSTEM:'1',GIT_CONFIG_GLOBAL:'/dev/null',GIT_TERMINAL_PROMPT:'0',GIT_ASKPASS:'/bin/false',GIT_ALLOW_PROTOCOL:'https',GIT_OPTIONAL_LOCKS:'0',GIT_NO_REPLACE_OBJECTS:'1',COREPACK_ENABLE_NETWORK:'0',npm_config_userconfig:'/dev/null',npm_config_globalconfig:'/dev/null',npm_config_manage_package_manager_versions:'false',npm_config_ignore_scripts:'true',npm_config_ignore_pnpmfile:'true',NG_CLI_ANALYTICS:'false',NG_BUILD_MAX_WORKERS:'2'};}
 const gitArgs=['--no-pager','-c','core.hooksPath=/dev/null','-c','core.fsmonitor=false','-c','credential.helper=','-c','http.followRedirects=false'];
 function runBounded(command,args,cwd,env,ms,reason,signal){
@@ -55,7 +79,7 @@ async function verifyCheckout(repo,expected,git){const head=(await git(repo,['re
 /** Test-only runner receives only the fixed stage plan shape; never performs real filesystem/network work from fixture facts. */
 export async function stageFixture(steps,runner){const seen=[];for(const label of ['clone','ref','tree','ancestry','checkout','policy','manager','install','lock','buildApi','buildWeb','recheck']){const result=await runner(label,steps[label]);seen.push(label);if(result!==true)return {mode:'synthetic-only',state:'blocked',stage:label,seen,executionAuthorized:false};}return{mode:'synthetic-only',state:'staged-declared',seen,executionAuthorized:false};}
 export async function prepareRelease({configPath,stateDir,pnpmPath,execute,allowNetworkInstall,previousSha=null,signal}){
-  need(execute===true&&allowNetworkInstall===true,'project-policy');const root=realpathSync(ROOT),dir=verifyReleaseDirectory(stateDir,root),config=readReleaseConfig(configPath);need(compatibleNode(process.versions.node),'runtime');const pnpm=executable(pnpmPath);executable(GIT);checkDisk(dir);
+  need(execute===true&&allowNetworkInstall===true,'project-policy');const root=realpathSync(ROOT),dir=verifyReleaseDirectory(stateDir,root),config=readReleaseConfig(configPath);need(compatibleNode(process.versions.node),'runtime','unsupported-node');const pnpm=verifyRuntimeExecutable(pnpmPath,'pnpm');verifyRuntimeExecutable(GIT,'git');checkDisk(dir);
   return withStageLock(dir,root,async()=>{
     const journal=openStageJournal(dir,root,config),old=journal.read();need(!old.records.some(r=>r.state==='preparing'||r.state==='unknown'),'unknown');if(signal?.aborted)throw new StageFailure('cancelled');
     const proof=await attestPublicRelease(config);requireFreshPublicRelease(proof,config);const sha=proof.sha;
@@ -72,21 +96,22 @@ export async function prepareRelease({configPath,stateDir,pnpmPath,execute,allow
       validateReleaseTree(await git(repo,['ls-tree','-r','-z',sha],'tree-policy'));
       if(previous!==null){need(previous!==sha,'checkout');await git(repo,['merge-base','--is-ancestor',previous,sha],'checkout');}
       await git(repo,['checkout','--detach',sha],'checkout');const originalTree=await verifyCheckout(repo,sha,git),lockDigest=validateProject(repo);
-      need((await runBounded(pnpm,['--version'],repo,env,10000,'runtime',signal)).trim()===PIN,'runtime');
+      let managerVersion;try{managerVersion=await runBounded(pnpm,['--version'],repo,env,10000,'runtime',signal);}catch(e){if(e instanceof StageFailure&&e.reason==='runtime')throw new StageFailure('runtime',false,'pnpm-version-unavailable');throw e;}
+      requirePinnedPnpmVersion(managerVersion);
       checkDisk(release);await run(plan.install,'install');checkSize(release);
       const deps=dependencyEvidence(repo);need(deps.managerExpected===PIN&&deps.managerInstalled===PIN&&deps.lock==='match'&&Object.values(deps.files).every(s=>s==='present'),'lock-or-dependency');
       for(const s of [plan.buildApi,plan.buildWeb]){const p=realpathSync(join(s.cwd,s.args[1]));need(within(repo,p)&&lstatSync(p).isFile(),'build');await run(s,'build');checkSize(release);}
       need(await verifyCheckout(repo,sha,git)===originalTree&&validateProject(repo)===lockDigest&&dependencyEvidence(repo).lock==='match','source-changed');
       journal.finish(sha,{...base,state:'ready',reason:'ready',updatedAt:new Date().toISOString(),tree:originalTree,lockDigest});
       return {schemaVersion:1,state:'staged',sha,tree:originalTree,lockDigest,runId:proof.ci.runId,activationAuthorized:false,processesStarted:false};
-    }catch(error){const reason=stageReasons.includes(error?.reason)&&error.reason!=='reserved'&&error.reason!=='ready'?error.reason:'unknown';journal.finish(sha,{...base,state:error?.unknown||reason==='unknown'?'unknown':'failed',reason,updatedAt:new Date().toISOString()});throw new StageFailure(reason,error?.unknown);}
+    }catch(error){const reason=stageReasons.includes(error?.reason)&&error.reason!=='reserved'&&error.reason!=='ready'?error.reason:'unknown';journal.finish(sha,{...base,state:error?.unknown||reason==='unknown'?'unknown':'failed',reason,updatedAt:new Date().toISOString()});throw new StageFailure(reason,error?.unknown,error instanceof StageFailure?error.detail:null);}
   });
 }
 // Future supervisor rechecks a privately staged release before any proposed start.
 // This is read-only and does not infer a process is active or healthy.
 export async function verifyPreparedRelease({configPath,stateDir,sha,signal}){
   const root=realpathSync(ROOT),dir=verifyReleaseDirectory(stateDir,root),config=readReleaseConfig(configPath);
-  need(releaseSha(sha),'checkout');const records=openStageJournal(dir,root,config).read().records;need(!records.some(r=>r.state==='unknown'||r.state==='preparing'),'unknown');const record=records.find(r=>r.sha===sha&&r.state==='ready');need(record,'checkout');executable(GIT);
+  need(releaseSha(sha),'checkout');const records=openStageJournal(dir,root,config).read().records;need(!records.some(r=>r.state==='unknown'||r.state==='preparing'),'unknown');const record=records.find(r=>r.sha===sha&&r.state==='ready');need(record,'checkout');verifyRuntimeExecutable(GIT,'git');
   const release=join(dir,`release-${sha}`),repo=join(release,'repo'),home=join(release,'home');
   for(const p of [release,repo,home]){const st=lstatSync(p);need(st.isDirectory()&&st.uid===process.getuid()&&realpathSync(p)===p,'checkout');}
   const env=cleanEnv(home),git=(cwd,args,reason)=>runBounded(GIT,[...gitArgs,...args],cwd,env,10000,reason,signal);
@@ -99,6 +124,6 @@ if(process.argv[1]&&pathToFileURL(process.argv[1]).href===import.meta.url){
  const a=process.argv.slice(2);if(!a.length||(a.length===1&&a[0]==='--help'))console.log(JSON.stringify({mode:'preview',usage:'--config PATH --state-dir PATH --pnpm PATH --allow-network-install --execute',activationAuthorized:false,network:false}));
  else {const flags=new Map();let invalid=false;for(let i=0;i<a.length;i++){const k=a[i];if(flags.has(k)){invalid=true;break;}if(['--execute','--allow-network-install'].includes(k)){flags.set(k,true);continue;}if(!['--config','--state-dir','--pnpm'].includes(k)||!a[i+1]||a[i+1].startsWith('--')){invalid=true;break;}flags.set(k,a[++i]);}
   if(invalid||!['--execute','--allow-network-install','--config','--state-dir','--pnpm'].every(k=>flags.has(k))){console.error('DI stage requires explicit local opt-in.');process.exitCode=1;}
-  else{const stop=new AbortController(),cancel=()=>stop.abort();process.on('SIGINT',cancel);process.on('SIGTERM',cancel);prepareRelease({configPath:flags.get('--config'),stateDir:flags.get('--state-dir'),pnpmPath:flags.get('--pnpm'),execute:true,allowNetworkInstall:true,signal:stop.signal}).then(v=>console.log(JSON.stringify(v,null,2))).catch(e=>{console.error(JSON.stringify({state:'blocked',reason:stageReasons.includes(e?.reason)?e.reason:'unknown',activationAuthorized:false}));process.exitCode=1;}).finally(()=>{process.off('SIGINT',cancel);process.off('SIGTERM',cancel);});}
+  else{const stop=new AbortController(),cancel=()=>stop.abort();process.on('SIGINT',cancel);process.on('SIGTERM',cancel);prepareRelease({configPath:flags.get('--config'),stateDir:flags.get('--state-dir'),pnpmPath:flags.get('--pnpm'),execute:true,allowNetworkInstall:true,signal:stop.signal}).then(v=>console.log(JSON.stringify(v,null,2))).catch(e=>{console.error(JSON.stringify(stageFailureReport(e)));process.exitCode=1;}).finally(()=>{process.off('SIGINT',cancel);process.off('SIGTERM',cancel);});}
  }
 }

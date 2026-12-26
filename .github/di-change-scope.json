@@ -1,82 +1,83 @@
 {
   "schemaVersion": 1,
-  "taskId": "TASK-DI-156",
+  "taskId": "TASK-DI-158",
   "base": {
     "algorithm": "sha1",
-    "hash": "807d9c1d22d8593bdc9e6c756c81ce10b1dc8f97"
+    "hash": "fe2b081b773f295358e586555ab8f8f42c00df53"
   },
   "allowedPrefixes": [
     ".github/di-change-scope.json",
-    ".github/scripts/di-release-pilot.mjs",
-    ".github/scripts/di-release-pilot.test.mjs",
-    ".github/workflows/ci.yml",
+    ".github/scripts/di-release-stage.mjs",
+    ".github/scripts/di-release-stage.test.mjs",
+    ".github/scripts/di-release-supervisor.mjs",
+    ".github/scripts/di-release-supervisor.test.mjs",
     "docs/reconcile.md",
     "docs/STATUS.md"
   ],
   "sensitivePrefixes": [
     ".github",
-    ".github/scripts/di-release-pilot.test.mjs"
+    ".github/scripts/di-release-stage.test.mjs",
+    ".github/scripts/di-release-supervisor.test.mjs"
   ],
   "trace": {
     "revision": 1,
-    "objective": "Real public CI integration pilot of pinned staged DI release, owned process health and clean stop, no user PC or secrets.",
+    "objective": "Give precise closed preflight and CLI block reasons without paths, secrets or weakening guards; validated release for real supervised update.",
     "requirements": [
       {
-        "id": "REQ-PILOT",
-        "statement": "CI tests exact prior develop SHA through real attestation, stage and owned supervisor in disposable runner.",
+        "id": "REQ-RUNTIME",
+        "statement": "Runtime preflight classifies node, executable canonical/owner/mode/access and pinned manager version; keeps existing journal reason.",
         "criteria": [
           {
-            "id": "AC-PILOT",
-            "expected": "Fixed local CLI args, 3 healthy endpoints and journal/attempt/SHA proof; real CI integration step plus unit tests.",
+            "id": "AC-RUNTIME",
+            "expected": "Negative fixtures including actual group-writable file and symlink; no raw paths or errors; existing CI stage guards retained.",
             "checks": [
               "scope",
               "test",
               "lint",
-              "build",
-              "smoke"
+              "build"
             ],
             "paths": [
               ".github/di-change-scope.json",
-              ".github/scripts/di-release-pilot.mjs",
-              ".github/scripts/di-release-pilot.test.mjs",
-              ".github/workflows/ci.yml"
+              ".github/scripts/di-release-stage.mjs",
+              ".github/scripts/di-release-stage.test.mjs"
             ]
           }
         ]
       },
       {
-        "id": "REQ-STOP",
-        "statement": "Verify occupied port rejection and signal own exact supervisor child, confirm terminal records and ports; never adopt foreign process.",
+        "id": "REQ-CLI",
+        "statement": "Supervisor rejects malformed or incomplete opt-in flags with closed code and propagates sanitized stage failure on blocked update.",
         "criteria": [
           {
-            "id": "AC-STOP",
-            "expected": "Benign occupied-port probe, bounded lifecycle and explicit stop evidence.",
+            "id": "AC-CLI",
+            "expected": "CLI tests and real disposable CI pilot; existing own-process constraints and bounded rollback unchanged.",
             "checks": [
               "test",
+              "smoke",
               "secrets",
               "postgres"
             ],
             "paths": [
-              ".github/scripts/di-release-pilot.mjs",
-              ".github/scripts/di-release-pilot.test.mjs",
-              ".github/workflows/ci.yml"
+              ".github/scripts/di-release-stage.mjs",
+              ".github/scripts/di-release-stage.test.mjs",
+              ".github/scripts/di-release-supervisor.mjs",
+              ".github/scripts/di-release-supervisor.test.mjs"
             ]
           }
         ]
       },
       {
         "id": "REQ-DOC",
-        "statement": "Scope pilot to release-critical trusted same-repo PR changes and document real limit, no activation on PC or proven rollback.",
+        "statement": "Explain how to correct safe permissions and distinguish stage runtime vs CLI; no auto chmod, user PC release monitor separate evidence.",
         "criteria": [
           {
             "id": "AC-DOC",
-            "expected": "Docs and CI gating avoid unrelated PR/network or fork execution.",
+            "expected": "Docs cover non-retry after reserved failure, real update limits, and CI regression.",
             "checks": [
               "test",
               "browser"
             ],
             "paths": [
-              ".github/workflows/ci.yml",
               "docs/reconcile.md",
               "docs/STATUS.md"
             ]
