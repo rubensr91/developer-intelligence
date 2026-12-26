@@ -1,35 +1,34 @@
 {
   "schemaVersion": 1,
-  "taskId": "TASK-DI-158",
+  "taskId": "TASK-DI-160",
   "base": {
     "algorithm": "sha1",
-    "hash": "fe2b081b773f295358e586555ab8f8f42c00df53"
+    "hash": "d418b3e7318bcf6ff9e0da1293ea70a38ceef074"
   },
   "allowedPrefixes": [
     ".github/di-change-scope.json",
-    ".github/scripts/di-release-stage.mjs",
-    ".github/scripts/di-release-stage.test.mjs",
-    ".github/scripts/di-release-supervisor.mjs",
-    ".github/scripts/di-release-supervisor.test.mjs",
-    "docs/reconcile.md",
-    "docs/STATUS.md"
+    "apps/api/src/delivery/relay-conversation-history.ts",
+    "apps/api/src/delivery-relay-conversation-history.test.ts",
+    "docs/relay-conversation-history.md",
+    "apps/api/src/delivery/relay-conversation-history-store.ts",
+    "apps/api/src/delivery-relay-conversation-history-store.test.ts"
   ],
   "sensitivePrefixes": [
     ".github",
-    ".github/scripts/di-release-stage.test.mjs",
-    ".github/scripts/di-release-supervisor.test.mjs"
+    "apps/api/src/delivery-relay-conversation-history.test.ts",
+    "apps/api/src/delivery-relay-conversation-history-store.test.ts"
   ],
   "trace": {
     "revision": 1,
-    "objective": "Give precise closed preflight and CLI block reasons without paths, secrets or weakening guards; validated release for real supervised update.",
+    "objective": "Isolated conversation history projection contract for validated historical relay records, with safe text and closed diagnostic summaries; no transport/API/UI integration until coordination.",
     "requirements": [
       {
-        "id": "REQ-RUNTIME",
-        "statement": "Runtime preflight classifies node, executable canonical/owner/mode/access and pinned manager version; keeps existing journal reason.",
+        "id": "REQ-HISTORY",
+        "statement": "Ordered, bounded historical projection from binding/record validation, correlation, explicit expiry, no execution authority.",
         "criteria": [
           {
-            "id": "AC-RUNTIME",
-            "expected": "Negative fixtures including actual group-writable file and symlink; no raw paths or errors; existing CI stage guards retained.",
+            "id": "AC-HISTORY",
+            "expected": "Synthetic records replay through existing strict validator; duplicate, digest, scope and timestamp failures.",
             "checks": [
               "scope",
               "test",
@@ -38,48 +37,65 @@
             ],
             "paths": [
               ".github/di-change-scope.json",
-              ".github/scripts/di-release-stage.mjs",
-              ".github/scripts/di-release-stage.test.mjs"
+              "apps/api/src/delivery/relay-conversation-history.ts",
+              "apps/api/src/delivery-relay-conversation-history.test.ts"
             ]
           }
         ]
       },
       {
-        "id": "REQ-CLI",
-        "statement": "Supervisor rejects malformed or incomplete opt-in flags with closed code and propagates sanitized stage failure on blocked update.",
+        "id": "REQ-PRIVATE",
+        "statement": "Only safe local conversation fields; suspicious v1 text omitted, v2 diagnostics summarized without raw logs, secrets or provider IDs.",
         "criteria": [
           {
-            "id": "AC-CLI",
-            "expected": "CLI tests and real disposable CI pilot; existing own-process constraints and bounded rollback unchanged.",
+            "id": "AC-PRIVATE",
+            "expected": "Fixture tests for text/diagnostic projection and no private paths, raw records or metadata.",
             "checks": [
               "test",
-              "smoke",
               "secrets",
+              "smoke",
               "postgres"
             ],
             "paths": [
-              ".github/scripts/di-release-stage.mjs",
-              ".github/scripts/di-release-stage.test.mjs",
-              ".github/scripts/di-release-supervisor.mjs",
-              ".github/scripts/di-release-supervisor.test.mjs"
+              "apps/api/src/delivery/relay-conversation-history.ts",
+              "apps/api/src/delivery-relay-conversation-history.test.ts"
             ]
           }
         ]
       },
       {
-        "id": "REQ-DOC",
-        "statement": "Explain how to correct safe permissions and distinguish stage runtime vs CLI; no auto chmod, user PC release monitor separate evidence.",
+        "id": "REQ-CONTRACT",
+        "statement": "Document projection-only UI contract with no real provider or deployment authority; no shared files touched.",
         "criteria": [
           {
-            "id": "AC-DOC",
-            "expected": "Docs cover non-retry after reserved failure, real update limits, and CI regression.",
+            "id": "AC-CONTRACT",
+            "expected": "Schema and documentation, standard CI regression.",
             "checks": [
               "test",
               "browser"
             ],
             "paths": [
-              "docs/reconcile.md",
-              "docs/STATUS.md"
+              "docs/relay-conversation-history.md"
+            ]
+          }
+        ]
+      },
+      {
+        "id": "REQ-STORE",
+        "statement": "Bounded local owner-only snapshot and writer lock, atomic write and stale/unavailable states; no network or API integration.",
+        "criteria": [
+          {
+            "id": "AC-STORE",
+            "expected": "Temp private fixture tests, no-follow/mode/hardlink/duplicate JSON/invalid snapshot fail closed and prior stale clearly marked.",
+            "checks": [
+              "scope",
+              "test",
+              "secrets",
+              "lint"
+            ],
+            "paths": [
+              "apps/api/src/delivery/relay-conversation-history-store.ts",
+              "apps/api/src/delivery-relay-conversation-history-store.test.ts"
             ]
           }
         ]
