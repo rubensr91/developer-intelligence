@@ -1,0 +1,102 @@
+import 'reflect-metadata';
+import { BadRequestException, Controller, DynamicModule, Get, Header, Inject, Injectable, Module, Req, UseGuards, type CanActivate, type ExecutionContext } from '@nestjs/common';
+import type { IncomingMessage } from 'node:http';
+import { realpathSync } from 'node:fs';
+import { isAbsolute, relative, resolve, sep } from 'node:path';
+import { ApiSecurityGuard, securityConfig } from '../security';
+import type { MetricsAdapterV1, MetricsImportV1, ObservedMetricV1, TaskMetricsV1, UsageStreamV1 } from './contract';
+import { opencodeMetricsAdapter } from './opencode';
+
+const READER=Symbol('task-usage-reader');
+const GUARD=Symbol('task-usage-guard');
+const MAX_TASKS=100;
+const CACHE_MS=60_000;
+
+@Injectable()
+class TaskUsageGuard implements CanActivate {
+  constructor(@Inject(GUARD) private readonly delegate:ApiSecurityGuard){}
+  canActivate(ctx:ExecutionContext){return this.delegate.canActivate(ctx);}
+}
+
+function metric(m:ObservedMetricV1) {
+  return {knownSubtotal:m.knownSubtotal,observedValue:m.observedValue,knownObservations:m.knownObservations,missingObservations:m.missingObservations};
+}
+function stream(s:UsageStreamV1) {
+  // No model labels, raw adapter fields, or cross-stream sums are exported.
+  return {id:s.id,observations:s.observations,tokens:{
+    uncachedInput:metric(s.tokens.uncachedInput),outputIncludingReasoning:metric(s.tokens.outputIncludingReasoning),
+    reasoningIncludedInOutput:metric(s.tokens.reasoningIncludedInOutput),cacheRead:metric(s.tokens.cacheRead),
+    cacheWrite:metric(s.tokens.cacheWrite),totalExcludingDoubleCount:metric(s.tokens.totalExcludingDoubleCount),
+  },money:{currency:'USD' as const,estimatedCost:metric(s.money.estimatedCost),listPrice:metric(s.money.listPrice),
+    balanceCharge:metric(s.money.balanceCharge),allowanceConsumption:metric(s.money.allowanceConsumption)}};
+}
+function task(t:TaskMetricsV1) {
+  return {taskId:t.taskId,startedAt:t.startedAt,finishedAt:t.finishedAt,durationMs:t.durationMs,outcome:t.outcome,
+    usageCoverage:t.usageCoverage,binding:'unlinked-task' as const,streams:t.streams.map(stream)};
+}
+function recent(t:TaskMetricsV1) {return t.finishedAt && (!t.startedAt||t.finishedAt>t.startedAt)?t.finishedAt:t.startedAt??'';}
+function project(report:MetricsImportV1){
+  const totalTasks=report.tasks.length;
+  const tasks=[...report.tasks].sort((a,b)=>recent(b).localeCompare(recent(a))||a.taskId.localeCompare(b.taskId))
+    .slice(0,MAX_TASKS).map(task);
+  return {adapter:{id:report.adapter.id,version:report.adapter.version},coverage:report.coverage,
+    omittedEvents:report.omittedEvents,totalTasks,returnedTasks:tasks.length,omittedTasks:totalTasks-tasks.length,tasks};
+}
+type Projection=ReturnType<typeof project>;
+function inside(parent:string,child:string) {
+  const r=relative(parent,child);
+  return r===''||(!isAbsolute(r)&&r!=='..'&&!r.startsWith('..'+sep));
+}
+function checkDirectory(dir:string,root:string){
+  const canonicalRoot=realpathSync(root);
+  if(!isAbsolute(dir)||resolve(dir)!==dir||inside(canonicalRoot,dir)||inside(dir,canonicalRoot))throw Error('Invalid local metrics directory');
+  // The adapter additionally checks canonicality, ownership, private modes,
+  // entry count, schema and regular-file reads; it never receives query data.
+}
+
+const common={schemaVersion:1,readOnly:true,executionAuthorized:false,attribution:'source-task-only',
+  crossStreamTotal:null,ledgerEnforced:false,sourceFreshness:'not-observed'} as const;
+
+export function createTaskUsageReader(env:NodeJS.ProcessEnv,root:string,clock=()=>new Date(),adapter:MetricsAdapterV1<string>=opencodeMetricsAdapter){
+  const config=securityConfig(env);
+  const remote=config.mode==='single-user'&&config.origin!==null;
+  const directory=env.DI_TASK_METRICS_DIR;
+  let cache:{at:string;millis:number;projection:Projection|null}|undefined;
+  return {snapshot(){
+    const now=clock(),checkedAt=now.toISOString();
+    if(remote)return {...common,checkedAt,status:'remote-disabled',readAt:null,cached:false,snapshot:null} as const;
+    if(directory===undefined)return {...common,checkedAt,status:'not-configured',readAt:null,cached:false,snapshot:null} as const;
+    const cached=cache!==undefined&&now.getTime()-cache.millis<CACHE_MS;
+    // Cache failures too; clock rollback must not allow repeated sync import.
+    if(!cached){
+      let projection:Projection|null=null;
+      try{checkDirectory(directory,root);projection=project(adapter.import(directory));}catch{/* No source paths/errors or prior data on failure. */}
+      cache={at:checkedAt,millis:now.getTime(),projection};
+    }
+    const current=cache!;
+    return {...common,checkedAt,status:current.projection?'ok':'unavailable',readAt:current.at,cached,snapshot:structuredClone(current.projection)} as const;
+  }};
+}
+type Reader=ReturnType<typeof createTaskUsageReader>;
+
+@Controller('api/agents')
+@UseGuards(TaskUsageGuard)
+class TaskUsageController {
+  constructor(@Inject(READER) private readonly reader:Reader){}
+  @Get('task-usage')
+  @Header('Cache-Control','no-store')
+  usage(@Req() req:IncomingMessage){
+    if(req.url?.includes('?'))throw new BadRequestException('Query parameters not supported');
+    return this.reader.snapshot();
+  }
+}
+
+@Module({})
+export class TaskUsageModule {
+  static register(env:NodeJS.ProcessEnv=process.env,root=resolve(__dirname,'../../../..'),clock=()=>new Date()):DynamicModule{
+    return {module:TaskUsageModule,controllers:[TaskUsageController],providers:[
+      {provide:READER,useValue:createTaskUsageReader(env,root,clock)},
+      {provide:GUARD,useValue:new ApiSecurityGuard(securityConfig(env))},TaskUsageGuard
+    ]};
+  }
+}

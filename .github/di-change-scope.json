@@ -1,32 +1,33 @@
 {
   "schemaVersion": 1,
-  "taskId": "TASK-DI-171",
+  "taskId": "TASK-DI-186",
   "base": {
     "algorithm": "sha1",
-    "hash": "556a342a991b30934077053b908bdf6eb960bcf3"
+    "hash": "ea144116be963cd101a5b4c7cbcb5aa1db473ce6"
   },
   "allowedPrefixes": [
     ".github/di-change-scope.json",
-    "apps/api/src/delivery/budget-observation.ts",
-    "apps/api/src/budget-observation-cli.ts",
-    "apps/api/src/delivery-budget-observation.test.ts",
-    "docs/budget-observation.md"
+    "apps/api/src/app.ts",
+    "apps/api/src/metrics/task-usage-http.ts",
+    "apps/api/src/metrics-task-usage-http.test.ts",
+    "docs/metrics-import.md"
   ],
   "sensitivePrefixes": [
     ".github",
-    "apps/api/src/delivery-budget-observation.test.ts"
+    "apps/api/src/app.ts",
+    "apps/api/src/metrics-task-usage-http.test.ts"
   ],
   "trace": {
     "revision": 1,
-    "objective": "Provide budget threshold observations over explicitly attributed existing usage snapshots; never claim spend enforcement, complete telemetry, billing or remaining allowance.",
+    "objective": "Expose opt-in private local task usage independent of any IDE agent attribution with bounded read-only snapshots and no content disclosure.",
     "requirements": [
       {
-        "id": "REQ-BUDGET",
-        "statement": "Select exactly one explicit source, scope, stream and token/cost dimension; compute exact thresholds on bounded current observations, preserve missing, partial and stale semantics.",
+        "id": "REQ-USAGE",
+        "statement": "The guarded endpoint imports only the configured private task metrics source, projects per-task stream dimensions without inference, and caches bounded snapshots including failures.",
         "criteria": [
           {
-            "id": "AC-BUDGET",
-            "expected": "Unit and CLI tests verify closed config and selected source/scope/stream, 70/90/100 exact threshold boundaries, missing and actual zero, partial lower bound, stale/conflicted or replaced snapshots, separate money dimensions, overflow, and no inferred aggregate or execution.",
+            "id": "AC-USAGE",
+            "expected": "HTTP tests demonstrate local opt-in, absent/unavailable/remote disabled, authorization/origin/no-store, private source validation, cache replacement/rate limit, deterministic bounded tasks, omitted and partial observations, opaque IDs and no raw names/paths or agent attribution. Document operation and scope.",
             "checks": [
               "scope",
               "test",
@@ -37,10 +38,10 @@
             ],
             "paths": [
               ".github/di-change-scope.json",
-              "apps/api/src/delivery/budget-observation.ts",
-              "apps/api/src/budget-observation-cli.ts",
-              "apps/api/src/delivery-budget-observation.test.ts",
-              "docs/budget-observation.md"
+              "apps/api/src/app.ts",
+              "apps/api/src/metrics/task-usage-http.ts",
+              "apps/api/src/metrics-task-usage-http.test.ts",
+              "docs/metrics-import.md"
             ]
           }
         ]

@@ -101,3 +101,43 @@ identificadores. No se presupone que sus precios o campos correspondan a
 los de OpenCode. Los futuros adaptadores con otras unidades deberán
 versionar explícitamente el contrato en vez de etiquetar importes como USD
 sin conversión verificada.
+
+## Consumo por tarea en API local (primer corte #186)
+
+La API ofrece una consulta de solo lectura y sin inferencia:
+
+    GET /api/agents/task-usage
+
+Para activarla el operador selecciona explícitamente, **antes de iniciar la
+API local**, el mismo directorio privado de eventos que acepta la CLI,
+mediante la variable `DI_TASK_METRICS_DIR`. Se requiere una ruta absoluta
+canónica, no dentro del checkout ni ancestro suyo, propiedad del operador y
+permisos privados POSIX; los controles de entradas, archivos y esquema del
+adaptador no cambian. Sin variable no se lee ningún directorio. Un despliegue
+con origen HTTPS configurado devuelve `remote-disabled` incluso con
+autenticación válida y no accede al origen. Se conserva el guard de
+autenticación/origen, no-store y ningún método de mutación; no hay parámetros
+de consulta ni selección de ruta por HTTP. La activación en el supervisor,
+UI o vinculación con tareas registradas se entregará aparte.
+
+El endpoint proyecta como máximo 100 tareas, ordenadas por las fechas
+disponibles de inicio/fin descendentes y después por ID opaco, con totales
+de tareas observadas, devueltas y omitidas por el límite. Por tarea conserva
+las dimensiones de tokens y dinero del contrato, sus observaciones
+conocidas/faltantes y cobertura; **excluye las etiquetas de modelo**,
+IDs originales, sesiones, ramas, roles, proyecto, rutas y contenido.
+Siempre señala `binding: unlinked-task` y `attribution: source-task-only`:
+no asigna a una sesión ni agente las métricas de una tarea ni combina
+streams. No es gasto total, cuota disponible ni enforcement.
+
+Se realiza como máximo un intento de importación síncrona por minuto y
+proceso, incluyendo fallos, y se devuelve una instantánea reemplazable,
+no una suma acumulada. `readAt` indica el momento del último intento;
+`cached` distingue las respuestas que reutilizan ese intento. Estas fechas
+**no prueban la frescura de la ejecución/agente**: se declara
+`sourceFreshness: not-observed`. Ante error se devuelve `unavailable` con
+snapshot null, nunca datos anteriores como si fueran actuales; se reintenta
+en la próxima consulta después de la ventana de caché. Los eventos omitidos
+por el adaptador se contabilizan. No se guarda ni transmite información a
+proveedores. Un futuro lector incremental podrá reducir la latencia de
+la importación inicial.
