@@ -35,6 +35,7 @@ const key=(r:QuestionRow)=>r.binding.instanceId+':'+r.binding.sessionId+':'+r.qu
 const states={pending:'Pendiente',answered:'Respondida',denied:'Denegada',unknown:'Recepción o conexión desconocida',expired:'Caducada'};
 @Component({
   selector:'app-agent-question-inbox',changeDetection:ChangeDetectionStrategy.OnPush,
+  host:{'[hidden]':'(!feed() || feed()?.mode === "not-configured") && !failed()'},
   template:`
     <div class="inbox" role="region" aria-labelledby="questions-heading">
       <div class="actions"><h3 id="questions-heading">Preguntas y decisiones</h3><button type="button" class="secondary" (click)="refresh()" [disabled]="loading()">Actualizar preguntas</button></div>
@@ -76,6 +77,7 @@ const states={pending:'Pendiente',answered:'Respondida',denied:'Denegada',unknow
       }
     </div>
   `,styles:[panelStyles,`
+    :host([hidden]){display:none}
     .inbox{margin-top:20px;border:1px solid var(--line);border-radius:var(--radius-sm);padding:16px;background:var(--panel);overflow-wrap:anywhere}
     .demo{background:var(--warning-bg);color:var(--warning);padding:8px;border-radius:8px;font-size:.84rem;font-weight:650}
     .badge{color:var(--accent);font-weight:650;font-size:.84rem} .badge,p{margin:8px 0}

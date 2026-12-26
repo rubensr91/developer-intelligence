@@ -1,0 +1,216 @@
+<header class="console-bar">
+  <div>
+    <p class="connection" role="status" [class.warning]="failed()">{{ statusText() }}</p>
+    @if (feed(); as data) {
+      <p class="meta">Última consulta <time [attr.datetime]="data.checkedAt">{{ time(data.checkedAt) }}</time></p>
+    }
+  </div>
+  <button type="button" class="secondary" (click)="refresh()" [disabled]="loading()">Actualizar ahora</button>
+</header>
+
+<div aria-live="polite" aria-atomic="true">
+  @if (receipt(); as result) {
+    <p class="receipt" [class.warning]="result.state==='unconfirmed'">
+      <strong>{{ result.agentId }}</strong><span>{{ result.message }}</span>
+    </p>
+  }
+</div>
+
+@if (feed(); as data) {
+  @if (data.status==='not-configured') {
+    <p class="empty">Conecta un adaptador local autorizado mediante <code>DI_AGENT_REGISTRY_DIR</code> y actualiza el registro.</p>
+  } @else if (!data.sessions.length) {
+    @if (data.status==='ok') {
+      <p class="empty">No hay sesiones registradas. Añade una sesión al adaptador local y actualiza.</p>
+    } @else {
+      <p class="empty">No se pudo leer ninguna sesión. Comprueba el adaptador y vuelve a actualizar.</p>
+    }
+  }
+
+  @if (data.sessions.length) {
+    <div class="operations">
+      <div class="session-area">
+        <div class="filters">
+          <div class="field search">
+            <label for="agent-filter">Agente, tarea o proyecto</label>
+            <input #searchInput id="agent-filter" type="search" [value]="query()" (input)="query.set(searchInput.value)" />
+          </div>
+          <div class="field state-filter">
+            <label for="agent-state">Estado</label>
+            <select #stateInput id="agent-state" [value]="filter()" (change)="filter.set(stateInput.value)">
+              <option value="">Todos</option>
+              @for (s of stateOptions; track s) { <option [value]="s">{{ labels[s] }}</option> }
+            </select>
+          </div>
+        </div>
+
+        @if (filtered().length===0) {
+          <div class="empty">
+            <p>No hay sesiones que coincidan con los filtros.</p>
+            <button type="button" class="secondary" (click)="clearFilters(searchInput)">Limpiar filtros</button>
+          </div>
+        }
+
+        @for (group of sessionGroups(); track group.title) {
+          <section class="session-group" [attr.aria-label]="group.title">
+            <h2>{{ group.title }} <span>{{ group.rows.length }}</span></h2>
+            @if (!group.rows.length) { <p class="empty">Sin ejecuciones activas en esta vista.</p> }
+            @if (group.rows.length) {
+              <ul class="session-list">
+                @for (agent of group.rows; track rowKey(agent)) {
+                  <li class="session-row" [class.selected]="selected()===rowKey(agent)">
+                    <div class="identity">
+                      <h3>{{ agent.agentId }}</h3>
+                      <p class="meta">{{ agent.binding?.roleId ?? 'Rol sin asignar' }}</p>
+                      <p class="meta">{{ agent.mode==='fixture'?'Simulación':agent.adapter }}</p>
+                    </div>
+                    <div class="assignment">
+                      <span class="field-name">Tarea</span>
+                      <strong>{{ agent.binding?.taskId ?? 'Sin tarea asignada' }}</strong>
+                      @if (agent.binding; as binding) { <p class="meta">{{ binding.projectId }}</p> }
+                    </div>
+                    <div class="metrics">
+                      <span class="field-name">Modelo seleccionado</span>
+                      <strong>{{ agent.model ?? 'Desconocido' }}</strong>
+                      <p class="meta"><span class="number">{{ tokenSummary(agent) }}</span></p>
+                    </div>
+                    <div class="row-state">
+                      <span class="state" [class.active]="agent.effectiveState==='active'&&!possiblyStalled(agent)"
+                        [class.warning]="needsAttention(agent)">{{ stateLabel(agent) }}</span>
+                      @if (agent.effectiveState==='active' && agent.executionStartedAt; as startedAt) {
+                        <p class="meta number">{{ durationLabel(startedAt, agent.heartbeatAt) }} en ejecución</p>
+                      }
+                    </div>
+                    <div class="row-actions">
+                      <button #detailButton type="button" class="secondary" [attr.aria-label]="'Detalle de '+agent.agentId"
+                        [attr.aria-expanded]="selected()===rowKey(agent)" aria-controls="agent-inspector"
+                        (click)="toggleDetail(agent, detailButton, inspector)">Detalle</button>
+                      @if (canInterrupt(agent)) {
+                        <button type="button" class="interrupt" [attr.aria-label]="'Interrumpir ejecución de '+agent.agentId"
+                          [disabled]="interrupting()" (click)="askForInterrupt(agent, interruptDialog, detailButton)">Interrumpir</button>
+                      } @else if (agent.effectiveState==='active') {
+                        <span class="meta">{{ interruptStatus(agent) }}</span>
+                      }
+                    </div>
+                  </li>
+                }
+              </ul>
+            }
+          </section>
+        }
+      </div>
+
+      <aside #inspector id="agent-inspector" class="inspector" tabindex="-1"
+        [hidden]="!detail()" aria-labelledby="agent-detail-heading">
+        @if (detail(); as agent) {
+          <div class="inspector-header">
+            <div>
+              <p class="field-name">Detalle de sesión</p>
+              <h2 id="agent-detail-heading">{{ agent.agentId }}</h2>
+            </div>
+            <button type="button" class="secondary" (click)="closeDetail()">Cerrar detalle</button>
+          </div>
+          <p class="meta">{{ agent.adapter }} {{ agent.adapterVersion }} · {{ stateLabel(agent) }}</p>
+          @if (agent.binding; as binding) {
+            <dl class="facts">
+              <div><dt>Tarea</dt><dd>{{ binding.taskId }}</dd></div>
+              <div><dt>Rol</dt><dd>{{ binding.roleId }}</dd></div>
+              <div><dt>Proyecto</dt><dd>{{ binding.projectId }}</dd></div>
+              <div><dt>Intento</dt><dd>{{ binding.attempt }}</dd></div>
+            </dl>
+          } @else {
+            <p class="meta">Sin atribución explícita a un plan o tarea.</p>
+          }
+          <h3>Ejecución</h3>
+          @if (agent.adapter==='opencode' && agent.effectiveState==='idle') {
+            <p>OpenCode no reporta ningún turno ni comando activo para esta sesión.</p>
+          }
+          @if (agent.effectiveState==='active' && agent.executionStartedAt; as startedAt) {
+            <p>En ejecución desde <time [attr.datetime]="startedAt">{{ time(startedAt) }}</time>.</p>
+            @if (possiblyStalled(agent)) {
+              <p class="warning">Sin actividad reciente. Puede estar esperando una herramienta o seguir trabajando.</p>
+            }
+          }
+          <p class="meta">Última actividad registrada: <time [attr.datetime]="activityAt(agent)">{{ time(activityAt(agent)) }}</time></p>
+          <p class="meta">Última señal: <time [attr.datetime]="agent.heartbeatAt">{{ time(agent.heartbeatAt) }}</time></p>
+
+          <h3>Consumo observado</h3>
+          @if (agent.usage?.length) {
+            @for (stream of agent.usage; track stream.id) {
+              <div class="usage">
+                <strong>{{ stream.id }}</strong>
+                <dl>
+                  <dt>Tokens</dt><dd>{{ formatMetric(stream.tokens) }}</dd>
+                  <dt>Coste estimado USD</dt><dd>{{ formatMetric(stream.estimatedCostUsd) }}</dd>
+                  <dt>Precio de lista USD</dt><dd>{{ formatMetric(stream.listPriceUsd) }}</dd>
+                  <dt>Cargo de saldo USD</dt><dd>{{ formatMetric(stream.balanceChargeUsd) }}</dd>
+                  <dt>Allowance USD</dt><dd>{{ formatMetric(stream.allowanceConsumptionUsd) }}</dd>
+                </dl>
+              </div>
+            }
+            <p class="meta">Las fuentes de consumo se muestran por separado.</p>
+          } @else {
+            <p class="meta">No se recibió un recuento de tokens.</p>
+          }
+
+          <h3>Actividad reciente</h3>
+          @if (activityEvents(agent); as events) {
+            @if (events.length) {
+              <ol class="timeline">
+                @for (event of events; track event.revision) {
+                  <li>
+                    <time [attr.datetime]="event.at">{{ time(event.at) }}</time>
+                    <strong>{{ eventLabel(event.kind) }} · {{ labels[event.state] }}</strong>
+                    @if (event.referenceId) { <span>Referencia {{ event.referenceId }}</span> }
+                  </li>
+                }
+              </ol>
+            } @else {
+              <p class="meta">No se observaron cambios recientes.</p>
+            }
+          }
+          <details class="identifiers">
+            <summary>Identificadores</summary>
+            <dl>
+              <dt>Sesión</dt><dd>{{ agent.sessionId }}</dd>
+              <dt>Instancia</dt><dd>{{ agent.instanceId }}</dd>
+              @if (agent.binding; as binding) { <dt>Ejecución DI</dt><dd>{{ binding.runId }}</dd> }
+            </dl>
+          </details>
+        }
+      </aside>
+    </div>
+  }
+  @if (data.sources.length) {
+    <details class="sources">
+      <summary>Conexiones del registro ({{ data.sources.length }})</summary>
+      <ul>
+        @for (src of data.sources; track src.instanceId) {
+          <li>{{ src.adapter }} {{ src.version }} · {{ src.mode==='fixture'?'Simulación':'Local' }} · {{ sourceLabel(src.status) }}</li>
+        }
+      </ul>
+    </details>
+  }
+}
+
+<dialog #interruptDialog aria-labelledby="agent-interrupt-title" aria-describedby="agent-interrupt-description"
+  (close)="resetConfirmation()">
+  <h2 id="agent-interrupt-title">Interrumpir ejecución</h2>
+  <div id="agent-interrupt-description">
+    @if (choice(); as target) {
+      <p>Detener la ejecución actual de <strong>{{ target.agentId }}</strong>@if(target.taskId) { para <strong>{{ target.taskId }}</strong> }.</p>
+      <p class="meta">La sesión y su historial se conservan.</p>
+    }
+    @if (choice() && !confirmable()) {
+      <p class="warning" aria-live="polite">La ejecución cambió o ya no se puede interrumpir.</p>
+    }
+  </div>
+  <div class="dialog-actions">
+    <button type="button" class="secondary" autofocus (click)="interruptDialog.close()">Volver</button>
+    <button type="button" class="interrupt" [disabled]="!confirmable() || interrupting()"
+      (click)="confirmInterrupt(interruptDialog)">Confirmar interrupción</button>
+  </div>
+</dialog>
+
+<app-agent-question-inbox />
+<app-agent-control-panel />

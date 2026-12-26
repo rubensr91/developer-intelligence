@@ -87,7 +87,7 @@ export const dashboardTheme = `
   .profile-empty { border:1px solid var(--line); background:var(--panel); padding:clamp(16px,2vw,24px); border-radius:var(--radius); }
   @media(min-width:1240px) { .profile-workspace { grid-template-columns:minmax(0,0.9fr) minmax(0,1.1fr); } .profile-workspace > app-job-intelligence { grid-column:auto; } }
   .agent-section { border:1px solid var(--line); background:var(--panel); border-radius:var(--radius); padding:clamp(16px,2vw,24px); min-width:0; }
-  .agent-section h2 { font-size:1.4rem; margin:0 0 10px; }
+  .agent-section h1 { font-size:clamp(1.45rem,2.4vw,2.15rem); line-height:1.15; margin:0 0 10px; }
   .configuration, .access { border: 1px solid var(--line); background: var(--panel); border-radius: var(--radius); padding: 16px; margin: 0 0 20px; }
   .configuration h2, .access h2 { font-size: 1.08rem; margin: 0 0 8px; }
   .configuration p { margin: 4px 0; color: var(--muted); }
