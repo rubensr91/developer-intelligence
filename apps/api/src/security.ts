@@ -10,6 +10,7 @@ const WINDOW_MS = 60_000;
 const FAILURE_LIMIT = 12;
 const digest = (value: string | Buffer) => createHash('sha256').update(value).digest();
 const invalid = () => new Error('Invalid DI_AUTH_MODE, DI_AUTH_PASSWORD or DI_HTTPS_ORIGIN configuration');
+type OperatorActions = {questions:boolean;control:boolean;profile?:boolean;interrupt?:boolean};
 
 export function securityConfig(env: NodeJS.ProcessEnv = process.env): SecurityConfig {
   const mode = env.DI_AUTH_MODE ?? 'local';
@@ -51,7 +52,7 @@ function allowedOrigin(origin: string, host: string, config: SecurityConfig): bo
   } catch { return false; }
 }
 
-function sameOriginRequest(req: IncomingMessage, config: SecurityConfig, fixtureActions: {questions:boolean;control:boolean;profile?:boolean}): boolean {
+function sameOriginRequest(req: IncomingMessage, config: SecurityConfig, actions:OperatorActions): boolean {
   if (!loopback(req.socket.remoteAddress) || headerCount(req, 'host') !== 1 || typeof req.headers.host !== 'string') return false;
   const host = req.headers.host.toLowerCase();
   const configuredAuthority = config.mode === 'single-user' && config.origin ? new URL(config.origin).host : null;
@@ -72,7 +73,8 @@ function sameOriginRequest(req: IncomingMessage, config: SecurityConfig, fixture
   // Only explicitly configured local authenticated action routes are writable.
   // No cross-origin, URL parameters, proxy headers, chunking or simple-form CSRF.
   const length=req.headers['content-length'];
-  const route=fixtureActions.questions&&req.url==='/api/agents/questions/respond'||fixtureActions.control&&req.url==='/api/agents/control/request'||fixtureActions.profile===true&&req.url==='/api/profile';
+  const route=actions.questions&&req.url==='/api/agents/questions/respond'||actions.control&&req.url==='/api/agents/control/request'||
+    actions.profile===true&&req.url==='/api/profile'||actions.interrupt===true&&req.url==='/api/agents/opencode/interrupt';
   return route&&config.mode==='single-user'&&config.origin===null&&req.method==='POST'&&
     localAuthority(host)&&typeof origin==='string'&&allowedOrigin(origin,host,config)&&site==='same-origin'&&
     !FORWARDED.some(name=>req.headers[name]!==undefined)&&req.headers['x-di-operator-action']==='1'&&headerCount(req,'x-di-operator-action')===1&&
@@ -106,14 +108,14 @@ export class ApiSecurityGuard implements CanActivate {
   private failedSince = 0;
   private failed = 0;
 
-  constructor(private readonly config: SecurityConfig, private readonly clock: () => number = Date.now, private readonly fixtureActions:{questions:boolean;control:boolean;profile?:boolean}={questions:false,control:false}) {}
+  constructor(private readonly config: SecurityConfig, private readonly clock: () => number = Date.now, private readonly actions:OperatorActions={questions:false,control:false}) {}
 
   canActivate(context: ExecutionContext): boolean {
     const http = context.switchToHttp();
     const req = http.getRequest<IncomingMessage>();
     const res = http.getResponse<ServerResponse>();
     securityHeaders(res);
-    if (!sameOriginRequest(req, this.config, this.fixtureActions)) throw new ForbiddenException('Request not allowed');
+    if (!sameOriginRequest(req, this.config, this.actions)) throw new ForbiddenException('Request not allowed');
     if (this.config.mode === 'local') return true;
     const candidate = suppliedCredential(req);
     const matches = timingSafeEqual(digest(candidate ?? Buffer.alloc(0)), this.config.digest);

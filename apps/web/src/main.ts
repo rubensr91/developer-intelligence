@@ -63,10 +63,12 @@ import { defaultPublicConfig, validPublicConfig, languageLabel, roleLabel } from
           </div>
         </div>
         <div class="content">
-          <header class="hero">
-            <div><p class="eyebrow">Inteligencia profesional</p><h1>Developer Intelligence</h1>
-              <p class="intro">Explora el mercado, descubre novedades y orienta tu siguiente paso profesional.</p></div>
-          </header>
+          @if (!active('agentes') || health.isLoading() || accessDenied() || configuration.isLoading()) {
+            <header class="hero">
+              <div><p class="eyebrow">Inteligencia profesional</p><h1>Developer Intelligence</h1>
+                <p class="intro">Explora el mercado, descubre novedades y orienta tu siguiente paso profesional.</p></div>
+            </header>
+          }
           @if (health.isLoading()) {
             <p role="status">Comprobando acceso…</p>
           } @else if (accessDenied()) {
@@ -111,7 +113,7 @@ import { defaultPublicConfig, validPublicConfig, languageLabel, roleLabel } from
               </div>
             } @else if (active('agentes')) {
               <section class="agent-section" id="agentes" tabindex="-1" aria-labelledby="agents-heading">
-                <h2 id="agents-heading">Centro de control de agentes</h2>
+                <h1 id="agents-heading">Centro de control de agentes</h1>
                 <app-agent-console />
               </section>
             } @else {

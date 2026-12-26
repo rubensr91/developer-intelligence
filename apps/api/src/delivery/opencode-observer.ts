@@ -1,0 +1,276 @@
+import { createHash, randomUUID } from 'node:crypto';
+import { closeSync, mkdirSync, openSync, renameSync, rmSync, rmdirSync, writeFileSync } from 'node:fs';
+import { request as httpRequest, type IncomingMessage } from 'node:http';
+import { join } from 'node:path';
+import { z } from 'zod';
+import {
+  agentBindingSchema, agentManifestSchema, agentModelSchema, applyAgentSnapshot,
+  checkAgentRegistryRoot, openAgentRegistryRoot, readAgentRegistryFile, type AgentRegistry
+} from './agent-registry';
+
+const supportedVersion = '2.6.6';
+const openCodeId = z.string().regex(/^ses_[A-Za-z0-9]{1,96}$/);
+const localId = (prefix: string) => z.string().regex(new RegExp(`^${prefix}-[A-Z0-9][A-Z0-9_-]{0,62}$`));
+const selectionSchema = z.strictObject({
+  instanceId: localId('INSTANCE'),
+  sessions: z.array(z.strictObject({
+    openCodeSessionId: openCodeId,
+    agentId: localId('AGENT'),
+    binding: agentBindingSchema.nullable(),
+    allowInterrupt: z.boolean().optional()
+  })).min(1).max(8)
+}).refine(({sessions}) => new Set(sessions.map(s => s.openCodeSessionId)).size === sessions.length);
+const milliseconds = z.number().int().min(0).max(253402300799999);
+const sessionSchema = z.object({
+  id: openCodeId,
+  time: z.object({created: milliseconds, updated: milliseconds, busy: milliseconds.optional()}),
+  model: z.unknown().optional(),
+  tokens: z.unknown().optional()
+});
+const choicesSchema = z.object({providerID:z.string(), id:z.string()});
+const count = z.number().int().min(0).max(Number.MAX_SAFE_INTEGER);
+const tokensSchema = z.object({input:count, output:count});
+const activeSchema = z.record(z.string(), z.unknown());
+const runningSchema = z.object({type:z.literal('running')});
+const shellSchema = z.object({
+  id:z.string().regex(/^sh_[A-Za-z0-9]{1,96}$/),
+  status:z.literal('running'), metadata:z.object({sessionID:openCodeId}), time:z.object({started:milliseconds})
+});
+const requestSchema = z.strictObject({
+  instanceId:localId('INSTANCE'), sessionId:localId('SESSION'), executionRef:localId('REF'),
+  confirmed:z.literal(true)
+});
+const absentMetric = {knownSubtotal:null, knownObservations:0, missingObservations:1};
+
+async function exchange(port: number, path: string, signal: AbortSignal, authorization: string,
+                       method: 'GET'|'POST'|'DELETE' = 'GET'): Promise<unknown> {
+  const response = await new Promise<IncomingMessage>((resolve, reject) => {
+    httpRequest({host:'127.0.0.1', port, path, method, agent:false, signal, headers:{authorization}}, resolve).once('error', reject).end();
+  });
+  if (method === 'DELETE' && response.statusCode === 204) {
+    response.resume();
+    return null;
+  }
+  if (response.statusCode !== 200 || !response.headers['content-type']?.startsWith('application/json')) {
+    response.destroy();
+    throw new Error('OpenCode observation unavailable');
+  }
+  const chunks: Buffer[] = [];
+  let bytes = 0;
+  for await (const chunk of response as AsyncIterable<Buffer>) {
+    bytes += chunk.length;
+    if (bytes > 256 * 1024) throw new Error('OpenCode response too large');
+    chunks.push(chunk);
+  }
+  return JSON.parse(Buffer.concat(chunks).toString('utf8'));
+}
+
+function connect(port: number, credential: string) {
+  if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error('Invalid loopback port');
+  if (!credential || credential.length > 1024) throw new Error('Invalid OpenCode credentials');
+  const authorization = `Basic ${Buffer.from(`opencode:${credential}`).toString('base64')}`;
+  const signal = AbortSignal.timeout(8_000);
+  return (path:string, method?:'GET'|'POST'|'DELETE') => exchange(port, path, signal, authorization, method);
+}
+
+function sessionKey(instanceId:string, openCodeSessionId:string) {
+  const digest = createHash('sha256').update(`${instanceId}:${openCodeSessionId}`).digest('hex');
+  return `SESSION-${digest.slice(0, 40).toUpperCase()}`;
+}
+
+async function workloads(read: ReturnType<typeof connect>) {
+  const active = z.object({data:activeSchema}).parse(await read('/api/session/active')).data;
+  const rows = z.object({data:z.array(z.unknown()).max(1024)}).parse(await read('/api/shell')).data;
+  const shells = rows.flatMap(row => {
+    const status = z.object({status:z.enum(['running','exited','timeout','killed'])}).parse(row).status;
+    if (status !== 'running') return [];
+    const parsed = shellSchema.safeParse(row);
+    if (!parsed.success) throw new Error('Invalid running shell observation');
+    return [parsed.data];
+  });
+  return {active, shells};
+}
+
+async function readSession(read: ReturnType<typeof connect>, id:string) {
+  const {data} = z.object({data:sessionSchema}).parse(await read(`/api/session/${id}`));
+  if (data.id !== id) throw new Error('Unexpected OpenCode session');
+  return data;
+}
+
+function runningWork(data:z.infer<typeof sessionSchema>, {active,shells}:Awaited<ReturnType<typeof workloads>>) {
+  if (active[data.id] !== undefined) {
+    runningSchema.parse(active[data.id]);
+    return {running:true, start:data.time.busy, shell:null};
+  }
+  const own = shells.filter(shell => shell.metadata.sessionID === data.id);
+  return {running:own.length > 0, start:own.length === 1 ? own[0].time.started : undefined, shell:own.length === 1 ? own[0].id : null};
+}
+
+function evidence(data:z.infer<typeof sessionSchema>, work:ReturnType<typeof runningWork>, now:number) {
+  if (work.start === undefined || work.start < data.time.created || work.start > now) return {};
+  const digest = createHash('sha256').update(`${data.id}:${work.shell ?? 'turn'}:${work.start}`).digest('hex');
+  return {executionStartedAt:new Date(work.start).toISOString(), executionRef:`REF-${digest.slice(0,40).toUpperCase()}`};
+}
+
+function sessionUsage(tokens: unknown) {
+  const parsed = tokensSchema.safeParse(tokens);
+  if (!parsed.success) return null;
+  const subtotal = parsed.data.input + parsed.data.output;
+  if (!Number.isSafeInteger(subtotal)) return null;
+  return [{
+    id:'opencode-input-output',
+    tokens:{knownSubtotal:subtotal, knownObservations:1, missingObservations:0},
+    estimatedCostUsd:absentMetric, listPriceUsd:absentMetric, balanceChargeUsd:absentMetric,
+    allowanceConsumptionUsd:absentMetric
+  }];
+}
+
+function optionalSnapshot(root: ReturnType<typeof openAgentRegistryRoot>, name: string) {
+  try {
+    return readAgentRegistryFile(root, name);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return undefined;
+    throw error;
+  }
+}
+
+function registeredSelection(directory:string) {
+  const root = openAgentRegistryRoot(directory);
+  const selection = selectionSchema.parse(readAgentRegistryFile(root, 'opencode-observer.json'));
+  const {sources} = agentManifestSchema.parse(readAgentRegistryFile(root, 'registry.json'));
+  const matches = sources.filter(s => s.instanceId === selection.instanceId);
+  const [source] = matches;
+  if (matches.length !== 1 || source.adapter !== 'opencode' || source.mode !== 'external' || source.version !== supportedVersion) {
+    throw new Error('Unsupported or unregistered OpenCode source');
+  }
+  return {root, selection, source};
+}
+
+const serverInfo = z.object({version:z.literal(supportedVersion)});
+
+export async function observeOpenCode(directory: string, port: number, credential: string): Promise<number> {
+  const {root, selection, source} = registeredSelection(directory);
+  const name = `${source.instanceId}.json`;
+  const lock = join(directory, `${source.instanceId}.lock`);
+  mkdirSync(lock, {mode:0o700});
+  try {
+    const saved = optionalSnapshot(root, name);
+    const previous = saved === undefined ? undefined : applyAgentSnapshot(source, undefined, saved, new Date());
+    const read = connect(port, credential);
+    serverInfo.parse(await read('/api/info'));
+    const current = await workloads(read);
+    const observations = await Promise.all(selection.sessions.map(async selected => {
+      const data = await readSession(read, selected.openCodeSessionId);
+      return {selected, data, work:runningWork(data,current)};
+    }));
+
+    const now = new Date();
+    const at = now.toISOString();
+    const sessions = observations.map(({selected, data, work}) => {
+      const sessionId = sessionKey(source.instanceId, selected.openCodeSessionId);
+      const old = previous?.sessions.get(sessionId);
+      const state = work.running ? 'active' : 'idle';
+      const revision = (old?.revision ?? 0) + 1;
+      const choice = choicesSchema.safeParse(data.model);
+      const model = choice.success ? agentModelSchema.safeParse(`${choice.data.providerID}/${choice.data.id}`).data ?? null : null;
+      const event = {revision, at, state, referenceId:null, kind:!old ? 'registered' : old.state === state ? 'heartbeat' : 'state-changed'};
+      return {
+        sessionId, agentId:selected.agentId, binding:selected.binding, model,
+        ...evidence(data, work, now.getTime()),
+        startedAt:new Date(data.time.created).toISOString(), lastActivityAt:new Date(data.time.updated).toISOString(),
+        heartbeatAt:at, state, revision, usage:sessionUsage(data.tokens),
+        declaredCapabilities:['observe'], probedCapabilities:['observe'],
+        events:[...(old?.events.slice(-31) ?? []), event]
+      };
+    });
+    const next = {
+      schemaVersion:1, instanceId:source.instanceId, adapter:source.adapter, version:source.version,
+      sequence:(previous?.last.sequence ?? 0) + 1, observedAt:at, kind:'snapshot', sessions
+    };
+    applyAgentSnapshot(source, previous, next, now);
+    checkAgentRegistryRoot(root);
+    const temporary = join(directory, `.${randomUUID()}.tmp`);
+    const fd = openSync(temporary, 'wx', 0o600);
+    try {
+      try {
+        writeFileSync(fd, JSON.stringify(next));
+      } finally {
+        closeSync(fd);
+      }
+      renameSync(temporary, join(directory, name));
+    } finally {
+      rmSync(temporary, {force:true});
+    }
+    return sessions.length;
+  } finally {
+    rmdirSync(lock);
+  }
+}
+
+type ObservedSession = ReturnType<AgentRegistry['snapshot']>['sessions'][number];
+
+export class OpenCodeInterrupt {
+  private readonly attempts = new Set<string>();
+  private pending = false;
+
+  constructor(private readonly directory:string|undefined, private readonly port:number, private readonly credential:string|undefined) {}
+
+  get enabled() {
+    return !!this.directory && !!this.credential && this.credential.length <= 1024 &&
+      Number.isInteger(this.port) && this.port >= 1 && this.port <= 65535;
+  }
+
+  private targets(rows:ObservedSession[]) {
+    if (!this.directory || !this.enabled) return [];
+    const {source, selection} = registeredSelection(this.directory);
+    return selection.sessions.flatMap(selected => {
+      if (!selected.allowInterrupt) return [];
+      const sessionId = sessionKey(source.instanceId, selected.openCodeSessionId);
+      const row = rows.find(row => row.mode==='external' && row.instanceId===source.instanceId && row.sessionId===sessionId);
+      return row?.effectiveState === 'active' && row.executionRef && Date.now() - Date.parse(row.heartbeatAt) <= 30_000 &&
+        !this.attempts.has(row.executionRef) ? [{row, id:selected.openCodeSessionId, ref:row.executionRef}] : [];
+    });
+  }
+
+  available(rows:ObservedSession[]) {
+    if (this.attempts.size >= 128) return [];
+    try {
+      return this.targets(rows).map(({row}) => `${row.instanceId}:${row.sessionId}`);
+    } catch {
+      return [];
+    }
+  }
+
+  async interrupt(value:unknown, registry:AgentRegistry) {
+    const request = requestSchema.parse(value);
+    if (!this.credential || this.pending || this.attempts.size >= 128) throw new Error('Interruption unavailable');
+    const target = this.targets(registry.snapshot().sessions).find(({row,ref}) =>
+      row.instanceId===request.instanceId && row.sessionId===request.sessionId && ref===request.executionRef);
+    if (!target) throw new Error('Interruption target unavailable');
+    this.pending = true;
+    try {
+      const transport = connect(this.port, this.credential);
+      serverInfo.parse(await transport('/api/info'));
+      const data = await readSession(transport,target.id);
+      const live = runningWork(data,await workloads(transport));
+      if (evidence(data,live,Date.now()).executionRef !== target.ref) throw new Error('Execution changed');
+      this.attempts.add(target.ref);
+      try {
+        if (live.shell) {
+          await transport(`/api/shell/${live.shell}`, 'DELETE');
+        } else {
+          const result = z.object({interrupted:z.boolean()}).parse(await transport(`/api/session/${target.id}/interrupt`, 'POST'));
+          if (!result.interrupted) return {status:'not-interrupted'};
+        }
+        const remaining = await workloads(transport);
+        const stillRunning = live.shell ? remaining.shells.some(shell => shell.id===live.shell) :
+          remaining.active[target.id] !== undefined;
+        return {status:stillRunning ? 'unconfirmed' : 'interrupted'};
+      } catch {
+        return {status:'unconfirmed'};
+      }
+    } finally {
+      this.pending = false;
+    }
+  }
+}

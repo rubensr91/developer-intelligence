@@ -92,9 +92,115 @@ dos issues dan valor observando sin controlar. Solo después, incorporar
 interacción y control a capacidades demostradas. Para pilotar un entorno
 local real, elegir versión, alcance y autorizar explícitamente; si
 requiere modelo/gasto, revisar C/D y presupuesto por separado. Sin
-autorización, no-run y mocks siguen operativos. La decisión de si se
-empieza antes o después de CV/fuentes de empleo reales se mantiene en
-backlog; no se ha iniciado implementación de #110–114.
+autorización, no-run y mocks siguen operativos.
+
+## Piloto #114: observar sesiones reales de OpenCode
+
+El observador integrado con el registro admite OpenCode **2.6.6**. Apunta
+al puerto de una instancia dedicada que el operador haya iniciado con
+`opencode serve --hostname 127.0.0.1 --port <puerto>` en un proyecto de
+prueba, usando la interfaz HTTP documentada
+([OpenAPI](https://opencode.ai/docs/build/api)). Pasar la misma credencial
+`OPENCODE_SERVER_PASSWORD` al servidor y al observador mediante sus entornos
+privados (usuario HTTP `opencode`). No descubre instancias ni accede a
+las sesiones del servicio compartido por defecto.
+
+En un directorio dedicado privado (`0700`, fuera del checkout), registrar
+la fuente en `registry.json` (`0600`):
+
+```json
+{"schemaVersion":1,"sources":[{"instanceId":"INSTANCE-OPENCODE","adapter":"opencode","version":"2.6.6","mode":"external"}]}
+```
+
+En el mismo directorio, crear `opencode-observer.json` (`0600`). Seleccionar
+hasta ocho IDs exactos de esa instancia y asignar a cada uno un nombre
+visible (`agentId`) y un vínculo explícito. Usar `binding: null` si no se
+conoce la tarea. Los valores siguientes son ficticios:
+
+```json
+{
+  "instanceId": "INSTANCE-OPENCODE",
+  "sessions": [{
+    "openCodeSessionId": "ses_demo1",
+    "agentId": "AGENT-DEV",
+    "binding": {"projectId":"PROJECT-DEMO","taskId":"TASK-DEMO","runId":"RUN-DEMO","attempt":1,"roleId":"ROLE-DEV"}
+  }, {
+    "openCodeSessionId": "ses_demo2",
+    "agentId": "AGENT-QA",
+    "binding": null
+  }]
+}
+```
+
+Con `DI_AGENT_REGISTRY_DIR` apuntando a ese directorio tanto para la API de DI
+como para el observador, compilar y ejecutar desde la raíz:
+
+```bash
+pnpm build
+node apps/api/dist/opencode-observer-cli.js --execute --port 4096 --watch
+```
+
+Sustituir `4096` por el puerto elegido. Sin `--watch`, publica una sola
+observación. En el Centro de control, ambas sesiones indican su adaptador.
+La etiqueta de modelo es la **selección actual de OpenCode**; no certifica
+qué modelo ejecutó cada turno. El stream `opencode-input-output` muestra
+la suma de entrada y salida que expone OpenCode para toda la sesión: no
+añade razonamiento ni caché, ni la presenta como gasto de la tarea o factura.
+Los importes quedan desconocidos. Reservar una sesión por tarea si se quiere
+que ese subtotal sea útil para compararlas.
+
+Consulta identidad, turnos activos, comandos en ejecución vinculados a una
+sesión y metadatos de los IDs elegidos. Descarta títulos, comandos, PIDs y
+rutas; no consulta mensajes, prompts ni logs. «Inactivo» indica que no se
+observó un turno ni un comando activo. «Activo sin actividad reciente»
+indica 90 s sin actualización desde la última actividad o inicio de la
+ejecución; puede ser una espera normal. La señal de conexión es independiente.
+La vista abre directamente la consola con la tipografía y los temas del
+dashboard. Las filas alinean tarea, rol, modelo seleccionado, consumo y
+estado para poder compararlos sin abrir cada sesión. El color solo
+distingue estados y la acción de parada. «En curso» solo agrupa ejecuciones
+activas; las sesiones inactivas y las pausadas tienen secciones propias. Un solo subtotal es
+visible cuando hay una fuente; múltiples fuentes quedan desglosadas en el
+detalle. El panel de detalle conserva la última señal y prioriza cambios
+sobre los heartbeats repetidos. En pantallas anchas queda al lado de la
+lista; en móvil se apila sin ocultar campos.
+La publicación es atómica y conserva la última observación ante errores;
+el registro la marca caducada tras 120 s. Detener con Ctrl+C. Si una interrupción durante la
+consulta deja el directorio de bloqueo `INSTANCE-OPENCODE.lock`, retirarlo
+solo tras comprobar que no queda un observador para esa fuente. Mantener el
+vínculo de la sesión fijo; para una nueva asignación, usar una nueva sesión.
+
+### Interrumpir una ejecución
+
+Solo en una instancia OpenCode dedicada al piloto: configurar DI en modo
+`single-user` local, pasar a la API de DI el puerto fijo mediante
+`DI_OPENCODE_INTERRUPT_PORT` y la credencial privada mediante
+`OPENCODE_SERVER_PASSWORD`. Añadir `"allowInterrupt": true` únicamente a
+las sesiones elegidas en `opencode-observer.json`. No configurar el puerto
+si solo se quiere observar. El botón aparece en la fila solo con ejecución
+identificada y observación reciente. La confirmación nombra la sesión y la
+tarea, y queda deshabilitada si cambia la ejecución o pierde autoridad
+mientras el diálogo está abierto. Requiere autenticar al operador.
+
+Se vuelve a comprobar la ejecución antes de invocar la interrupción nativa
+de sesión o detener el comando concreto a través de OpenCode. La UI
+confirma el resultado solo cuando la siguiente consulta ya no lo ve activo.
+Si se pierde la respuesta, no se reenvía automáticamente ni se interpreta
+como parada. La interrupción de turno actúa sobre la sesión exacta; OpenCode
+no ofrece compare-and-set por turno. El historial de sesión se conserva.
+No se envían señales de sistema ni se controla el proceso compartido de
+OpenCode. Comunicación y modelo por turno siguen pendientes en #114.
+
+Verificación local: dos sesiones sintéticas creadas en un servidor OpenCode
+2.6.6 aislado, sin turnos de inferencia. El observador compilado confirmó
+el modelo seleccionado; el panel compilado, abierto en Chromium contra la
+API real de DI, mostró ambas sesiones y el detalle de la tarea y su rol.
+En un segundo recorrido, un comando de una sesión apareció activo; su
+interrupción autenticada se verificó contra OpenCode real mientras otro
+comando siguió activo. La interrupción de turnos se probó con un servidor
+HTTP sintético.
+Los tokens y los fallos de transporte se verifican con respuestas sintéticas
+por HTTP en `apps/api/src/delivery-opencode-observer.test.ts`.
 
 ## Registro local v1 (#110)
 

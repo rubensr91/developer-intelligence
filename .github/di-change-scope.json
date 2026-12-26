@@ -1,85 +1,114 @@
 {
   "schemaVersion": 1,
-  "taskId": "TASK-DI-158",
+  "taskId": "TASK-DI-114",
   "base": {
     "algorithm": "sha1",
-    "hash": "fe2b081b773f295358e586555ab8f8f42c00df53"
+    "hash": "d418b3e7318bcf6ff9e0da1293ea70a38ceef074"
   },
   "allowedPrefixes": [
     ".github/di-change-scope.json",
-    ".github/scripts/di-release-stage.mjs",
-    ".github/scripts/di-release-stage.test.mjs",
-    ".github/scripts/di-release-supervisor.mjs",
-    ".github/scripts/di-release-supervisor.test.mjs",
-    "docs/reconcile.md",
-    "docs/STATUS.md"
+    "apps/api/src/app.ts",
+    "apps/api/src/security.ts",
+    "apps/api/src/delivery/agent-registry.ts",
+    "apps/api/src/delivery/opencode-observer.ts",
+    "apps/api/src/opencode-observer-cli.ts",
+    "apps/api/src/delivery-opencode-observer.test.ts",
+    "docs/agent-console.md",
+    "apps/web/src/agent-console.component.ts",
+    "apps/web/src/agent-console.component.html",
+    "apps/web/src/agent-console.component.css",
+    "apps/web/src/agent-control-panel.component.ts",
+    "apps/web/src/agent-question-inbox.component.ts",
+    "apps/web/src/main.ts",
+    "apps/web/src/dashboard-theme.ts",
+    "apps/web/e2e/agent-console.spec.ts"
   ],
   "sensitivePrefixes": [
     ".github",
-    ".github/scripts/di-release-stage.test.mjs",
-    ".github/scripts/di-release-supervisor.test.mjs"
+    "apps/api/src/app.ts",
+    "apps/api/src/security.ts",
+    "apps/api/src/delivery/agent-registry.ts",
+    "apps/api/src/delivery/opencode-observer.ts",
+    "apps/api/src/opencode-observer-cli.ts",
+    "apps/api/src/delivery-opencode-observer.test.ts",
+    "apps/web/e2e/agent-console.spec.ts"
   ],
   "trace": {
     "revision": 1,
-    "objective": "Give precise closed preflight and CLI block reasons without paths, secrets or weakening guards; validated release for real supervised update.",
+    "objective": "Observe explicitly selected local OpenCode sessions, distinguish idle and prolonged inactivity, and interrupt exact active sessions in a dedicated local pilot.",
     "requirements": [
       {
-        "id": "REQ-RUNTIME",
-        "statement": "Runtime preflight classifies node, executable canonical/owner/mode/access and pinned manager version; keeps existing journal reason.",
+        "id": "REQ-OBSERVE",
+        "statement": "An opt-in local producer projects selected OpenCode v2 sessions with explicit DI identity, selected model and attributed usage.",
         "criteria": [
           {
-            "id": "AC-RUNTIME",
-            "expected": "Negative fixtures including actual group-writable file and symlink; no raw paths or errors; existing CI stage guards retained.",
-            "checks": [
-              "scope",
-              "test",
-              "lint",
-              "build"
-            ],
+            "id": "AC-OBSERVE",
+            "expected": "Two selected sessions are accepted by the registry with their own binding, state and available metrics; foreign sessions and raw fields are not published.",
+            "checks": ["scope", "test", "lint", "build", "browser"],
             "paths": [
               ".github/di-change-scope.json",
-              ".github/scripts/di-release-stage.mjs",
-              ".github/scripts/di-release-stage.test.mjs"
+              "apps/api/src/delivery/agent-registry.ts",
+              "apps/api/src/delivery/opencode-observer.ts",
+              "apps/api/src/opencode-observer-cli.ts",
+              "apps/api/src/delivery-opencode-observer.test.ts"
+            ]
+          },
+          {
+            "id": "AC-PRIVATE",
+            "expected": "Fixed loopback GETs, private atomic snapshots, unchanged observation on failure, and a documented read-only pilot.",
+            "checks": ["test", "secrets", "smoke", "postgres"],
+            "paths": [
+              "apps/api/src/delivery/opencode-observer.ts",
+              "apps/api/src/opencode-observer-cli.ts",
+              "apps/api/src/delivery-opencode-observer.test.ts",
+              "docs/agent-console.md"
             ]
           }
         ]
       },
       {
-        "id": "REQ-CLI",
-        "statement": "Supervisor rejects malformed or incomplete opt-in flags with closed code and propagates sanitized stage failure on blocked update.",
+        "id": "REQ-INTERRUPT",
+        "statement": "Only authenticated local operators can request native interruption of the exact selected active session; status remains evidence-based.",
         "criteria": [
           {
-            "id": "AC-CLI",
-            "expected": "CLI tests and real disposable CI pilot; existing own-process constraints and bounded rollback unchanged.",
-            "checks": [
-              "test",
-              "smoke",
-              "secrets",
-              "postgres"
-            ],
+            "id": "AC-INTERRUPT",
+            "expected": "Inactive, stale, unauthorized, duplicate, and foreign targets are rejected or not resent. A successful response needs a follow-up live check; other sessions remain untouched.",
+            "checks": ["scope", "test", "lint", "build", "secrets"],
             "paths": [
-              ".github/scripts/di-release-stage.mjs",
-              ".github/scripts/di-release-stage.test.mjs",
-              ".github/scripts/di-release-supervisor.mjs",
-              ".github/scripts/di-release-supervisor.test.mjs"
+              ".github/di-change-scope.json",
+              "apps/api/src/app.ts",
+              "apps/api/src/security.ts",
+              "apps/api/src/delivery/agent-registry.ts",
+              "apps/api/src/delivery/opencode-observer.ts",
+              "apps/api/src/delivery-opencode-observer.test.ts"
             ]
-          }
-        ]
-      },
-      {
-        "id": "REQ-DOC",
-        "statement": "Explain how to correct safe permissions and distinguish stage runtime vs CLI; no auto chmod, user PC release monitor separate evidence.",
-        "criteria": [
+          },
           {
-            "id": "AC-DOC",
-            "expected": "Docs cover non-retry after reserved failure, real update limits, and CI regression.",
-            "checks": [
-              "test",
-              "browser"
-            ],
+            "id": "AC-STATUS",
+            "expected": "The operations list exposes task, role, model, observed tokens and active status at a glance. Idle and paused sessions remain separate.",
+            "checks": ["browser", "test", "build", "smoke"],
             "paths": [
-              "docs/reconcile.md",
-              "docs/STATUS.md"
+              "apps/web/src/agent-console.component.ts",
+              "apps/web/src/agent-console.component.html",
+              "apps/web/src/agent-console.component.css",
+              "apps/web/src/agent-control-panel.component.ts",
+              "apps/web/src/agent-question-inbox.component.ts",
+              "apps/web/src/main.ts",
+              "apps/web/src/dashboard-theme.ts",
+              "apps/web/e2e/agent-console.spec.ts",
+              "docs/agent-console.md"
+            ]
+          },
+          {
+            "id": "AC-OPERATE",
+            "expected": "An eligible session can be interrupted from its row with an accessible confirmation pinned to the observed execution. Escape, changed targets and non-confirmation never dispatch.",
+            "checks": ["browser", "test", "lint", "build"],
+            "paths": [
+              "apps/web/src/agent-console.component.ts",
+              "apps/web/src/agent-console.component.html",
+              "apps/web/src/agent-console.component.css",
+              "apps/web/e2e/agent-console.spec.ts",
+              "docs/agent-console.md"
             ]
           }
         ]

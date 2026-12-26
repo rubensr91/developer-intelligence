@@ -23,10 +23,12 @@ const stream = z.strictObject({id:label, tokens:metric, estimatedCostUsd:money, 
 // Only opaque IDs and typed metadata. No messages, arbitrary activity text, paths or prompts.
 const event = z.strictObject({revision:sequence,at:utc,state,kind:z.enum(['registered','heartbeat','state-changed','milestone','evidence']),referenceId:id('REF').nullable()});
 const session = z.strictObject({sessionId:id('SESSION'),agentId:id('AGENT'),binding:binding.nullable(),model:model.nullable(),
+  executionStartedAt:utc.optional(),executionRef:id('REF').optional(),
   startedAt:utc,heartbeatAt:utc,lastActivityAt:utc,state,revision:sequence,declaredCapabilities:z.array(capability).max(5),probedCapabilities:z.array(z.literal('observe')).max(1),
   usage:z.array(stream).max(16).nullable(),questions:z.array(AgentQuestionSchema).max(8).optional(),events:z.array(event).min(1).max(32)}).superRefine((s,ctx)=>{
   const bad=()=>ctx.addIssue({code:'custom',message:'Invalid session observation'});
-  if(s.startedAt>s.lastActivityAt||s.lastActivityAt>s.heartbeatAt||new Set(s.declaredCapabilities).size!==s.declaredCapabilities.length||
+  if(s.startedAt>s.lastActivityAt||s.lastActivityAt>s.heartbeatAt||!!s.executionStartedAt!==!!s.executionRef||s.executionStartedAt&&
+    (s.state!=='active'||s.executionStartedAt<s.startedAt||s.executionStartedAt>s.heartbeatAt)||new Set(s.declaredCapabilities).size!==s.declaredCapabilities.length||
     s.probedCapabilities.some(c=>!s.declaredCapabilities.includes(c))||s.usage&&new Set(s.usage.map(u=>u.id)).size!==s.usage.length)bad();
   if(s.events.some((e,i)=>e.at<s.startedAt||e.at>s.heartbeatAt||i>0&&(e.revision!==s.events[i-1].revision+1||e.at<s.events[i-1].at)))bad();
   if(s.questions&&(!s.binding||!s.declaredCapabilities.includes('questions')||new Set(s.questions.map(q=>q.id)).size!==s.questions.length||s.questions.some(q=>q.createdAt>s.heartbeatAt)))bad();
@@ -92,6 +94,13 @@ function apply(reg:Registration,previous:SourceState|undefined,input:unknown,now
   const present=e.kind==='snapshot'?new Set(e.sessions.map(s=>s.sessionId)):new Set([...previous!.present,...e.sessions.map(s=>s.sessionId)]);
   return {last:e,sessions,present};
 }
+
+export {
+  apply as applyAgentSnapshot, binding as agentBindingSchema, manifest as agentManifestSchema,
+  model as agentModelSchema, privateRoot as openAgentRegistryRoot, rootCheck as checkAgentRegistryRoot,
+  read as readAgentRegistryFile
+};
+
 export class AgentRegistry {
   private root:Root|undefined;
   private readonly sources:Registration[]=[];
