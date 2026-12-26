@@ -54,7 +54,7 @@ test('synthetic HTTP provider passes scoped token, private mailbox, inbox, send 
   await h.transport.check();
   assert.equal(h.calls.filter(c=>c==='POST /app/installations/77/access_tokens').length,1);
   const inbox=await h.transport.inbox();
-  assert.equal(inbox.messages.length,1);assert.equal(inbox.messages[0].envelope.kind,'question');
+  assert.equal(inbox.messages.length,1);assert.equal(inbox.messages[0].envelope.kind,'question');assert.equal(inbox.mailboxCount,1);assert.equal(inbox.mailboxLimit,100);
   const body=JSON.stringify(a),confirmation=relayEnvelopeConfirmation(body);
   const sent=await h.transport.send(body,confirmation);
   assert.equal(sent.outcome,'posted-awaiting-ack');assert.equal(h.postCount(),1);
@@ -104,4 +104,12 @@ test('wire rejects off-origin URLs and redirects, enforces bounded response with
     globalThis.fetch=async()=>new Response('x'.repeat(513*1024),{status:200});
     await assert.rejects(fetchGitHubRelayJson({path:'/app',auth:'synthetic-fixture',method:'GET'}));
   }finally{globalThis.fetch=original;}
+});
+
+test('capacity includes every provider comment, including ignored ones, and full mailbox rejects send',async()=>{
+ const h=harness();
+ for(let i=2;i<=100;i++)h.comments.push({id:i,user:{id:11},created_at:now,updated_at:now,body:'legacy fixture'});
+ const inbox=await h.transport.inbox();assert.equal(inbox.mailboxCount,100);assert.equal(inbox.mailboxLimit,100);
+ assert.equal(inbox.ignored,99);assert.equal(inbox.messages.length,1);
+ const body=JSON.stringify(a);await assert.rejects(h.transport.send(body,relayEnvelopeConfirmation(body)));assert.equal(h.postCount(),0);
 });

@@ -6,6 +6,7 @@ import { parseRelayBinding, parseRelayEnvelope, receiveRelayFixture, startRelayF
 // The only production origin. No arbitrary URLs, redirects, shell, or retry
 // on a possibly-sent POST. Tests inject a fake wire, not real credentials.
 const origin = 'https://api.github.com';
+export const GITHUB_RELAY_MAILBOX_LIMIT = 100;
 const maxResponse = 512 * 1024;
 const timeoutMs = 10_000;
 const providerId = z.string().regex(/^[1-9][0-9]{0,20}$/).refine(s => Number.isSafeInteger(Number(s)));
@@ -137,7 +138,7 @@ export function createGitHubRelayTransport(input:unknown, pem:Uint8Array,
   // Provider evidence is separately obtained above. Neither gives authority
   // to perform the requested action, invoke a model or manipulate a process.
   async function history(credential:string){
-    const comments=z.array(z.unknown()).max(100).parse(await ask(commentsPath+'?per_page=100&page=1',credential));
+    const comments=z.array(z.unknown()).max(GITHUB_RELAY_MAILBOX_LIMIT).parse(await ask(commentsPath+'?per_page=100&page=1',credential));
     let ledger=startRelayFixture(b);let ignored=0;const now=clock().toISOString();
     const observed=comments.flatMap(raw=>{try{return [observation(raw)];}catch{ignored++;return [];}});
     observed.sort((x,y)=>x.createdAt.localeCompare(y.createdAt)||(BigInt(x.commentId)<BigInt(y.commentId)?-1:BigInt(x.commentId)>BigInt(y.commentId)?1:0));
@@ -164,7 +165,7 @@ export function createGitHubRelayTransport(input:unknown, pem:Uint8Array,
     async inbox(){
       const credential=await connect(), h=await history(credential);
       await checkMailbox(credential);
-      return {mode,privateMailboxVerified:true,ignored:h.ignored,mailboxLimit:100,executionAuthorized:false,
+      return {mode,privateMailboxVerified:true,ignored:h.ignored,mailboxLimit:GITHUB_RELAY_MAILBOX_LIMIT,mailboxCount:h.rawCount,executionAuthorized:false,
         // Poll is read-only. Caller must consume IDs idempotently; no agent
         // prompt injection and no claim that a message was executed.
         messages:h.ledger.records.filter(x=>x.envelope.receiver==='agent'&&x.envelope.expiresAt>h.now&&(options.diagnosticsEnabled?x.envelope.schemaVersion===2:x.envelope.schemaVersion===1))
@@ -181,7 +182,7 @@ export function createGitHubRelayTransport(input:unknown, pem:Uint8Array,
       if(matches.length>1)return invalid();
       if(old){if(old.digest!==confirm||matches.length!==1)return invalid();return {mode,outcome:'already-recorded',messageId:m.messageId,commentId:old.commentId,executionAuthorized:false};}
       if(matches.length)return invalid();
-      if(h.rawCount>=100||m.expiresAt<=h.now||m.createdAt>h.now)return invalid();
+      if(h.rawCount>=GITHUB_RELAY_MAILBOX_LIMIT||m.expiresAt<=h.now||m.createdAt>h.now)return invalid();
       receiveRelayFixture(h.ledger,{source:'synthetic-fixture',visibility:'private',repositoryId:b.repositoryId,
         pullRequestNumber:b.pullRequestNumber,pullRequestState:'open',commentId:'999999999999999999999',
         principalId:b.agentPrincipalId,createdAt:h.now,updatedAt:h.now,body},h.now);
