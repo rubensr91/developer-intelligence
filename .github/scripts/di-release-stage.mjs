@@ -79,11 +79,12 @@ async function verifyCheckout(repo,expected,git){const head=(await git(repo,['re
 /** Test-only runner receives only the fixed stage plan shape; never performs real filesystem/network work from fixture facts. */
 export async function stageFixture(steps,runner){const seen=[];for(const label of ['clone','ref','tree','ancestry','checkout','policy','manager','install','lock','buildApi','buildWeb','recheck']){const result=await runner(label,steps[label]);seen.push(label);if(result!==true)return {mode:'synthetic-only',state:'blocked',stage:label,seen,executionAuthorized:false};}return{mode:'synthetic-only',state:'staged-declared',seen,executionAuthorized:false};}
 export async function prepareRelease({configPath,stateDir,pnpmPath,execute,allowNetworkInstall,previousSha=null,signal}){
-  need(execute===true&&allowNetworkInstall===true,'project-policy');const root=realpathSync(ROOT),dir=verifyReleaseDirectory(stateDir,root),config=readReleaseConfig(configPath);need(compatibleNode(process.versions.node),'runtime','unsupported-node');const pnpm=verifyRuntimeExecutable(pnpmPath,'pnpm');verifyRuntimeExecutable(GIT,'git');checkDisk(dir);
+  need(execute===true&&allowNetworkInstall===true,'project-policy');const root=realpathSync(ROOT),dir=verifyReleaseDirectory(stateDir,root),config=readReleaseConfig(configPath);
   return withStageLock(dir,root,async()=>{
-    const journal=openStageJournal(dir,root,config),old=journal.read();need(!old.records.some(r=>r.state==='preparing'||r.state==='unknown'),'unknown');if(signal?.aborted)throw new StageFailure('cancelled');
+    const journal=openStageJournal(dir,root,config),old=journal.read();need(!old.records.some(r=>r.state==='preparing'||r.state==='unknown'),'unknown');need(old.records.length<4,'journal-capacity');if(signal?.aborted)throw new StageFailure('cancelled');
+    need(compatibleNode(process.versions.node),'runtime','unsupported-node');const pnpm=verifyRuntimeExecutable(pnpmPath,'pnpm');verifyRuntimeExecutable(GIT,'git');checkDisk(dir);
     const proof=await attestPublicRelease(config);requireFreshPublicRelease(proof,config);const sha=proof.sha;
-    const existing=old.records.find(r=>r.sha===sha);need(!existing,'unknown');const previous=previousSha??old.records.filter(r=>r.state==='ready').at(-1)?.sha??null;need(previous===null||old.records.some(r=>r.sha===previous&&r.state==='ready'),'checkout');
+    const existing=[...old.records,...(old.archive??[])].find(r=>r.sha===sha);need(!existing,'unknown');const previous=previousSha??old.records.filter(r=>r.state==='ready').at(-1)?.sha??null;need(previous===null||old.records.some(r=>r.sha===previous&&r.state==='ready'),'checkout');
     const base={sha,previous,runId:proof.ci.runId,updatedAt:new Date().toISOString(),state:'preparing',reason:'reserved',tree:null,lockDigest:null};journal.reserve(base);
     try{
       const release=join(dir,`release-${sha}`),repo=join(release,'repo'),home=join(release,'home'),store=join(release,'store');mkdirSync(release,{mode:0o700});mkdirSync(home,{mode:0o700});mkdirSync(store,{mode:0o700});

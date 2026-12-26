@@ -13,6 +13,7 @@ test('explicit flags and fixed local no-provider environment',()=>{
  const values=['--config','/a','--state-dir','/b','--diagnostic-dir','/c','--pnpm','/d','--allow-network-install','--allow-start','--execute'];
  assert.equal(parseSupervisorArgs([]),null);assert.throws(()=>parseSupervisorArgs(values.slice(0,-1)));assert.throws(()=>parseSupervisorArgs([...values,'--command','bad']));assert.throws(()=>parseSupervisorArgs([...values,'--execute']));
  assert.deepEqual(parseSupervisorArgs(values),{configPath:'/a',stateDir:'/b',diagnosticDir:'/c',pnpmPath:'/d'});
+ assert.equal(parseSupervisorArgs([...values,'--allow-journal-rotation']).allowJournalRotation,true);assert.throws(()=>parseSupervisorArgs([...values,'--allow-journal-rotation','--allow-journal-rotation']));
  const plan=ownedCommand({repo:'/a/repo',sha:a,stageVerified:true},'api','/diag');
  assert.deepEqual(plan.args,['/a/repo/.github/scripts/di-doctor.mjs','run','--service','api','--state-dir','/diag','--execute']);
  assert.equal(plan.env.AI_PROVIDER,'none');assert.equal(plan.env.DATABASE_URL,'');assert.equal(plan.env.OPENAI_API_KEY,undefined);assert.equal(plan.env.DI_CONFIG_PATH,undefined);
@@ -86,4 +87,15 @@ test('optional private observation directories are distinct and only exposed to 
  assert.equal(api.DI_RELAY_HISTORY_DIR,historyDir);assert.equal(api.DI_AGENT_REGISTRY_DIR,agentRegistryDir);
  for(const env of [api,web]){assert.equal(env.OPENCODE_SERVER_PASSWORD,undefined);assert.equal(env.DI_OPENCODE_INTERRUPT_PORT,undefined);assert.equal(env.DI_AUTH_MODE,'local');}
  assert.equal(web.DI_AGENT_REGISTRY_DIR,undefined);assert.equal(web.DI_RELAY_HISTORY_DIR,undefined);
+});
+
+test('capacity reports explicitly; archival requires opt-in and denies retired SHA',()=>{
+ const d='d'.repeat(40),e='e'.repeat(40),records=[a,b,c,d].map((sha,i)=>({sha,state:'ready',previous:i?[a,b,c][i-1]:null})),
+  stage={records},current={phase:'running',active:d,previous:c,candidate:null,failed:[]};
+ assert.equal(selectCandidate(e,stage,current),'capacity');
+ assert.equal(selectCandidate(e,stage,current,true),'rotate');
+ assert.equal(selectCandidate(e,stage,{...current,phase:'stopped'},true),'capacity');
+ assert.equal(selectCandidate(e,{records:records.slice(1),archive:[records[0]]},current,true),'prepare');
+ assert.equal(selectCandidate(a,{records:records.slice(1),archive:[records[0]]},current,true),'skip');
+ assert.equal(selectCandidate(e,stage,{...current,failed:[a,b]},true),'capacity');
 });

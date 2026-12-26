@@ -1,10 +1,10 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync, readFileSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { spawnSync } from 'node:child_process';
-import { openStageJournal, verifyReleaseDirectory, withStageLock } from './di-release-state.mjs';
+import { openStageJournal, openSupervisorJournal, rotationCandidate, rotateStageJournal, verifyReleaseDirectory, withStageLock, withSupervisorLock } from './di-release-state.mjs';
 import { prepareRelease, requirePinnedPnpmVersion, stageCommandPlan, stageFailureReport, stageFixture, validateProject, validateReleaseTree, verifyPreparedRelease, verifyRuntimeExecutable } from './di-release-stage.mjs';
 const config={schemaVersion:1,repository:'fixture/di',repositoryId:'101',origin:'https://github.com/fixture/di.git',branch:'develop',workflowId:'200'},a='a'.repeat(40),b='b'.repeat(40),now='2026-01-01T10:00:00.000Z';
 const temp=()=>mkdtempSync(join(realpathSync(tmpdir()),'di-stage-'));
@@ -59,4 +59,65 @@ test('pinned version mismatch and unknown exception never expose subprocess text
  assert.throws(()=>requirePinnedPnpmVersion('arbitrary private output'),e=>{assert.deepEqual(stageFailureReport(e),{state:'blocked',reason:'runtime',detail:'pnpm-version-mismatch',activationAuthorized:false});return true;});
  assert.deepEqual(stageFailureReport(new Error('private message')), {state:'blocked',reason:'unknown',activationAuthorized:false});
  assert.deepEqual(stageFailureReport({reason:'runtime',detail:'private message'}),{state:'blocked',reason:'unknown',activationAuthorized:false});
+});
+
+test('fifth release migrates v1 atomically, preserves active and rollback, files and replay evidence',async()=>{
+ const d=temp(),root=temp(),shas=['a','b','c','d','e','f'].map(c=>c.repeat(40));try{
+  const j=openStageJournal(d,root,config);
+  for(const [i,sha] of shas.slice(0,4).entries()){
+   const r={...record(sha),previous:i?shas[i-1]:null};
+   j.reserve(r);j.finish(sha,{...r,state:'ready',reason:'ready',tree:sha,lockDigest:'a'.repeat(64)});
+   mkdirSync(join(d,'release-'+sha),{mode:0o700});writeFileSync(join(d,'release-'+sha,'sentinel'),'keep',{mode:0o600});
+  }
+  const supervisor=openSupervisorJournal(d,root,config);
+  supervisor.set('starting','starting',{candidate:shas[2]});supervisor.set('running','verified',{active:shas[2],candidate:null});
+  supervisor.set('stopping','switch',{candidate:shas[3]});supervisor.set('starting','starting',{candidate:shas[3],active:shas[2]});
+  supervisor.set('running','verified',{active:shas[3],previous:shas[2],candidate:null});
+  const curr=supervisor.read(),before=j.read();assert.equal(before.schemaVersion,1);
+  assert.throws(()=>j.reserve({...record(shas[4]),previous:shas[3]}));
+  assert.equal(rotationCandidate(before,curr,shas[4]),shas[0]);
+  await assert.rejects(rotateStageJournal(d,root,config,curr,shas[4]));
+  await withSupervisorLock(d,root,async lease=>{
+   await withStageLock(d,root,async()=>assert.rejects(rotateStageJournal(d,root,config,curr,shas[4],lease)));
+   await assert.rejects(rotateStageJournal(d,root,config,{...curr,active:shas[2]},shas[4],lease));
+   assert.equal(await rotateStageJournal(d,root,config,curr,shas[4],lease),1);
+  });
+  const next=openStageJournal(d,root,config),rotated=next.read();
+  assert.equal(rotated.schemaVersion,2);assert.deepEqual(rotated.archive,[before.records[0]]);assert.deepEqual(rotated.records,before.records.slice(1));
+  assert.deepEqual(openSupervisorJournal(d,root,config).read(),curr);
+  assert.throws(()=>next.reserve(record(shas[0])));assert.equal(rotationCandidate(rotated,curr,shas[0]),null);
+  const fifth={...record(shas[4]),previous:shas[3]};next.reserve(fifth);
+  next.finish(shas[4],{...fifth,state:'ready',reason:'ready',tree:shas[4],lockDigest:'b'.repeat(64)});
+  assert.equal(openStageJournal(d,root,config).read().records.length,4);
+  for(const sha of shas.slice(0,4)){assert.equal(readFileSync(join(d,'release-'+sha,'sentinel'),'utf8'),'keep');}
+  assert.equal(statSync(join(d,'di-release-stage.json')).mode&0o777,0o600);
+  // A corrupted archive cannot silently remove replay protection.
+  const path=join(d,'di-release-stage.json'),corrupt=next.read();corrupt.archive.push(corrupt.records[0]);writeFileSync(path,JSON.stringify(corrupt));assert.throws(()=>openStageJournal(d,root,config));
+ }finally{rmSync(d,{recursive:true,force:true});rmSync(root,{recursive:true,force:true});}
+});
+
+test('rotation remains blocked with unknown/preparing, unproven active/previous, failed-only and full archive',()=>{
+ const shas=['a','b','c','d','e'].map(c=>c.repeat(40)),ready=(sha,previous=null)=>({...record(sha),previous,state:'ready',reason:'ready',tree:sha,lockDigest:'b'.repeat(64)}),
+  records=shas.slice(0,4).map((sha,i)=>ready(sha,i?shas[i-1]:null)),
+  stage={records},curr={phase:'running',active:shas[3],previous:shas[2],candidate:null,failed:[]};
+ assert.equal(rotationCandidate(stage,curr,shas[4]),shas[0]);
+ assert.equal(rotationCandidate(stage,{...curr,phase:'stopped'},shas[4]),null);
+ assert.equal(rotationCandidate(stage,{...curr,candidate:shas[4]},shas[4]),null);
+ assert.equal(rotationCandidate(stage,{...curr,previous:shas[4]},shas[4]),null);
+ assert.equal(rotationCandidate(stage,{...curr,failed:[shas[0],shas[1]]},shas[4]),null);
+ for(const state of ['preparing','unknown'])assert.equal(rotationCandidate({records:[{...records[0],state},...records.slice(1)]},curr,shas[4]),null);
+ const archive=Array.from({length:32},(_,i)=>ready((i+16).toString(16).padStart(40,'0')));
+ assert.equal(rotationCandidate({records,archive},curr,shas[4]),null);
+});
+
+test('full journal gives explicit capacity error before network work or reservation',async()=>{
+ const d=temp(),control=temp(),root=new URL('../..',import.meta.url).pathname,file=join(control,'pnpm'),cfg=join(control,'release.json');
+ try{
+  writeFileSync(file,'placeholder',{mode:0o755});writeFileSync(cfg,JSON.stringify(config),{mode:0o600});
+  const journal=openStageJournal(d,root,config);
+  for(const c of ['a','b','c','d']){const r=record(c.repeat(40));journal.reserve(r);journal.finish(r.sha,{...r,state:'ready',reason:'ready',tree:r.sha,lockDigest:'a'.repeat(64)});}
+  const before=journal.read();
+  await assert.rejects(prepareRelease({configPath:cfg,stateDir:d,pnpmPath:file,execute:true,allowNetworkInstall:true}),e=>stageFailureReport(e).reason==='journal-capacity');
+  assert.deepEqual(openStageJournal(d,root,config).read(),before);
+ }finally{rmSync(d,{recursive:true,force:true});rmSync(control,{recursive:true,force:true});}
 });

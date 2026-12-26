@@ -5,7 +5,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath,pathToFileURL } from 'node:url';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { attestPublicRelease, readReleaseConfig, requireFreshPublicRelease } from './di-release-attestation.mjs';
-import { openStageJournal, openSupervisorJournal, verifyReleaseDirectory, withSupervisorLock, within } from './di-release-state.mjs';
+import { openStageJournal, openSupervisorJournal, rotationCandidate, rotateStageJournal, verifyReleaseDirectory, withSupervisorLock, within } from './di-release-state.mjs';
 import { prepareRelease, stageFailureReport, verifyPreparedRelease } from './di-release-stage.mjs';
 import { loopbackProbe, readDiagnosticRecord } from './di-doctor.mjs';
 
@@ -22,10 +22,10 @@ export function supervisorFailureReport(error){
 const status=(state,sha=null,error=null)=>{const d=error?stageFailureReport(error):null;console.log(JSON.stringify({schemaVersion:1,mode:'local-release-supervisor',state,sha,...(d?{reason:d.reason,...(d.detail?{detail:d.detail}:{})}:{})}));};
 export function parseSupervisorArgs(args){
   if(!args.length||(args.length===1&&args[0]==='--help'))return null;
-  const values=new Map(),val=['--config','--state-dir','--diagnostic-dir','--pnpm'],optional=['--history-dir','--agent-registry-dir'],flags=['--allow-network-install','--allow-start','--execute'];
-  for(let i=0;i<args.length;i++){const k=args[i];cliNeed(!values.has(k));if(flags.includes(k)){values.set(k,true);continue;}cliNeed(val.includes(k)||optional.includes(k));cliNeed(args[i+1]&&!args[i+1].startsWith('--'),'missing-opt-in-or-argument');values.set(k,args[++i]);}
+  const values=new Map(),val=['--config','--state-dir','--diagnostic-dir','--pnpm'],optional=['--history-dir','--agent-registry-dir'],flags=['--allow-network-install','--allow-start','--execute'],optionalFlag='--allow-journal-rotation';
+  for(let i=0;i<args.length;i++){const k=args[i];cliNeed(!values.has(k));if(flags.includes(k)||k===optionalFlag){values.set(k,true);continue;}cliNeed(val.includes(k)||optional.includes(k));cliNeed(args[i+1]&&!args[i+1].startsWith('--'),'missing-opt-in-or-argument');values.set(k,args[++i]);}
   cliNeed([...val,...flags].every(k=>values.has(k)),'missing-opt-in-or-argument');
-  return {configPath:values.get('--config'),stateDir:values.get('--state-dir'),diagnosticDir:values.get('--diagnostic-dir'),pnpmPath:values.get('--pnpm'),...(values.has('--history-dir')?{historyDir:values.get('--history-dir')}:{}),...(values.has('--agent-registry-dir')?{agentRegistryDir:values.get('--agent-registry-dir')}:{})};
+  return {configPath:values.get('--config'),stateDir:values.get('--state-dir'),diagnosticDir:values.get('--diagnostic-dir'),pnpmPath:values.get('--pnpm'),...(values.has(optionalFlag)?{allowJournalRotation:true}:{}),...(values.has('--history-dir')?{historyDir:values.get('--history-dir')}:{}),...(values.has('--agent-registry-dir')?{agentRegistryDir:values.get('--agent-registry-dir')}:{})};
 }
 // The first pilot deliberately uses no user application data, providers or credentials.
 // This isn't an OS sandbox, and the chosen release's own code still runs as the operator.
@@ -91,10 +91,10 @@ async function stopOwned(pair){
   if(!signalled||pair.children.some(c=>!c.closed||c.errored||!exactRecord(pair,c,'stopped')))return false;
   return await portsFree();
 }
-export function selectCandidate(head,stage,current){
-  if(head===current.active||current.failed.includes(head)||stage.records.some(r=>r.state==='preparing'||r.state==='unknown'))return 'skip';
+export function selectCandidate(head,stage,current,allowRotation=false){
+  if(head===current.active||current.failed.includes(head)||(stage.archive??[]).some(r=>r.sha===head)||stage.records.some(r=>r.state==='preparing'||r.state==='unknown'))return 'skip';
   const record=stage.records.find(r=>r.sha===head);
-  if(!record)return stage.records.length<4?'prepare':'skip';
+  if(!record)return stage.records.length<4?'prepare':allowRotation&&rotationCandidate(stage,current,head)!==null?'rotate':'capacity';
   return record.state==='ready'&&(current.active===null||record.previous===current.active)?'ready':'skip';
 }
 async function supervise(opts,signal){
@@ -103,7 +103,7 @@ async function supervise(opts,signal){
   need(!within(stateDir,diagnosticDir)&&!within(diagnosticDir,stateDir));
   validateObservationDirs(opts,ROOT);
   const config=readReleaseConfig(configPath);
-  return withSupervisorLock(stateDir,ROOT,async()=>{
+  return withSupervisorLock(stateDir,ROOT,async lease=>{
     const journal=openSupervisorJournal(stateDir,ROOT,config);need(journal.read().phase==='stopped');
     let pair=null;
     const verify=sha=>verifyPreparedRelease({configPath,stateDir,sha,signal});
@@ -131,8 +131,9 @@ async function supervise(opts,signal){
       const clean=await stop();block(clean?'candidate-failed':'stop-unknown');return false;
     }
     async function activate(release,previousSha){
+      const prior=journal.read().previous;
       journal.set('starting','starting',{candidate:release.sha,previous:null,active:previousSha});
-      if(await launch(release)){journal.set('running','verified',{active:release.sha,previous:previousSha===release.sha?null:previousSha,candidate:null});status('running',release.sha);return true;}
+      if(await launch(release)){journal.set('running','verified',{active:release.sha,previous:previousSha===release.sha?prior:previousSha,candidate:null});status('running',release.sha);return true;}
       journal.set('stopping','candidate-failed');
       if(!await stop()){block('stop-unknown');return false;}
       if(signal.aborted){journal.set('stopped','operator-stop',{active:previousSha,previous:null,candidate:null});status('stopped',previousSha);return false;}
@@ -142,8 +143,14 @@ async function supervise(opts,signal){
       const curr=journal.read();
       const evidence=await attest();
       if(signal.aborted)return null;
-      let decision=selectCandidate(evidence.sha,stage(),curr);
+      let decision=selectCandidate(evidence.sha,stage(),curr,opts.allowJournalRotation===true);
+      if(decision==='capacity'){status('journal-capacity',curr.active);return null;}
       if(decision==='skip')return null;
+      if(decision==='rotate'){
+        await rotateStageJournal(stateDir,ROOT,config,curr,evidence.sha,lease);
+        status('journal-rotated',curr.active);
+        decision='prepare';
+      }
       if(decision==='prepare'){
         const prepared=await prepareRelease({configPath,stateDir,pnpmPath,execute:true,allowNetworkInstall:true,previousSha:curr.active,signal});
         if(prepared.sha!==evidence.sha)return null;
@@ -171,7 +178,7 @@ async function supervise(opts,signal){
         let first;try{first=await newRelease();if(first)requireFreshPublicRelease(first.proof,config);}catch(e){status('update-unverified',null,e);return 1;}
         if(!first||!await activate(first.release,null))return 1;
       }
-      let next=Date.now()+POLL,failures=0;
+      let next=Date.now()+(opts.allowJournalRotation?0:POLL),failures=0;
       while(!signal.aborted){
         await sleep(HEALTH);if(signal.aborted)break;
         const j=journal.read();
@@ -208,7 +215,7 @@ async function supervise(opts,signal){
 if(process.argv[1]&&pathToFileURL(process.argv[1]).href===import.meta.url){
   try{
     const opts=parseSupervisorArgs(process.argv.slice(2));
-    if(!opts)console.log(JSON.stringify({mode:'preview',usage:'--config PATH --state-dir PATH --diagnostic-dir PATH --pnpm PATH [--history-dir PATH] [--agent-registry-dir PATH] --allow-network-install --allow-start --execute',executionAuthorized:false}));
+    if(!opts)console.log(JSON.stringify({mode:'preview',usage:'--config PATH --state-dir PATH --diagnostic-dir PATH --pnpm PATH [--history-dir PATH] [--agent-registry-dir PATH] [--allow-journal-rotation] --allow-network-install --allow-start --execute',executionAuthorized:false}));
     else{const stop=new AbortController(),cancel=()=>stop.abort();process.on('SIGINT',cancel);process.on('SIGTERM',cancel);try{process.exitCode=await supervise(opts,stop.signal);}finally{process.off('SIGINT',cancel);process.off('SIGTERM',cancel);}}
   }catch(e){console.error(JSON.stringify(supervisorFailureReport(e)));process.exitCode=1;}
 }

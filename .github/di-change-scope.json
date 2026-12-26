@@ -1,34 +1,35 @@
 {
   "schemaVersion": 1,
-  "taskId": "TASK-DI-165",
+  "taskId": "TASK-DI-167",
   "base": {
     "algorithm": "sha1",
-    "hash": "abe5eec0d09dbd4cb390bf9ee9e9c2f2965caa92"
+    "hash": "d9eef6d904494564b91241fd3d9f818c811054f4"
   },
   "allowedPrefixes": [
     ".github/di-change-scope.json",
-    "apps/api/src/app.ts",
-    "apps/api/src/delivery/relay-conversation-history-http.ts",
-    "apps/api/src/delivery/agent-console-health.ts",
-    "apps/api/src/delivery-agent-console-health.test.ts",
-    "docs/agent-console.md"
+    ".github/scripts/di-release-state.mjs",
+    ".github/scripts/di-release-stage.mjs",
+    ".github/scripts/di-release-supervisor.mjs",
+    ".github/scripts/di-release-stage.test.mjs",
+    ".github/scripts/di-release-supervisor.test.mjs",
+    "docs/reconcile.md"
   ],
   "sensitivePrefixes": [
     ".github",
-    "apps/api/src/app.ts",
-    "apps/api/src/delivery-agent-console-health.test.ts"
+    ".github/scripts/di-release-stage.test.mjs",
+    ".github/scripts/di-release-supervisor.test.mjs"
   ],
   "trace": {
     "revision": 1,
-    "objective": "Expose a local-only, bounded read-only health summary of the agent registry and relay history without private records or execution authority.",
+    "objective": "Recover bounded release staging safely at capacity, preserve historical evidence and rollback, and expose explicit blocked status without executing foreign processes or deleting builds.",
     "requirements": [
       {
-        "id": "REQ-HEALTH",
-        "statement": "A guarded summary uses the existing registry and history readers, separates fixture from external observations and preserves status without disclosing session or message data.",
+        "id": "REQ-ROTATION",
+        "statement": "The opt-in supervisor rotates only verified terminal ready records that are not active, previous, or failed, preserves decisions atomically and refuses replay or unknown state.",
         "criteria": [
           {
-            "id": "AC-HEALTH",
-            "expected": "Actual AppModule HTTP tests verify no configuration, local and fixture counts, stale/failed observations, no private text or IDs, no-store, auth/origin and remote-disabled; documentation provides one command.",
+            "id": "AC-ROTATION",
+            "expected": "Fifth candidate can be reserved after journal rotation, active/previous records remain, archived SHA cannot be retried, legacy journal migrates, unknown/unsafe/exhaustion fail closed, locks and installed release files are preserved. Status and local recovery documented.",
             "checks": [
               "scope",
               "test",
@@ -39,11 +40,12 @@
             ],
             "paths": [
               ".github/di-change-scope.json",
-              "apps/api/src/app.ts",
-              "apps/api/src/delivery/relay-conversation-history-http.ts",
-              "apps/api/src/delivery/agent-console-health.ts",
-              "apps/api/src/delivery-agent-console-health.test.ts",
-              "docs/agent-console.md"
+              ".github/scripts/di-release-state.mjs",
+              ".github/scripts/di-release-stage.mjs",
+              ".github/scripts/di-release-supervisor.mjs",
+              ".github/scripts/di-release-stage.test.mjs",
+              ".github/scripts/di-release-supervisor.test.mjs",
+              "docs/reconcile.md"
             ]
           }
         ]
