@@ -63,6 +63,8 @@ jobs:
         run: node --test .github/scripts/di-release-stage.test.mjs
       - name: DI owned release supervisor synthetic tests
         run: node --test .github/scripts/di-release-supervisor.test.mjs
+      - name: DI disposable release pilot synthetic tests
+        run: node --test .github/scripts/di-release-pilot.test.mjs
       - name: Local DI doctor synthetic tests
         run: node --test .github/scripts/di-doctor.test.mjs
       - name: Secret scanner synthetic tests
@@ -138,6 +140,31 @@ jobs:
       - name: Smoke API and web
         id: smoke
         run: pnpm smoke
+      - name: Real DI release pilot on disposable runner
+        id: release_pilot
+        if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.repository == 'rubensr91/developer-intelligence' && matrix.node == '24.24.0'
+        timeout-minutes: 12
+        env:
+          DI_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          DI_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          changes="$(git diff --name-only "$DI_BASE_SHA" "$DI_HEAD_SHA")"
+          if ! grep -Eq '^\.github/scripts/(di-release-[^/]+|di-doctor\.mjs)$' <<< "$changes"; then
+            echo "Pilot not applicable: no release lifecycle scripts changed."
+            exit 0
+          fi
+          echo 'ran=true' >> "$GITHUB_OUTPUT"
+          node .github/scripts/di-release-pilot.mjs --expected-sha "$DI_BASE_SHA" --pnpm "$(realpath "$(command -v pnpm)")" --execute | tee "$RUNNER_TEMP/di-release-pilot.json"
+      - name: Save real DI release pilot evidence
+        if: success() && steps.release_pilot.outputs.ran == 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: di-release-pilot-${{ github.event.pull_request.head.sha }}
+          path: ${{ runner.temp }}/di-release-pilot.json
+          if-no-files-found: error
+          retention-days: 14
       - name: Install Playwright Chromium
         run: pnpm --filter @di/web exec playwright install --with-deps chromium
       - name: Web E2E tests
