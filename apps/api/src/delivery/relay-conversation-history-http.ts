@@ -28,8 +28,7 @@ export class RelayConversationHistoryController{
  history(){return this.reader.snapshot();}
 }
 
-// Standalone guarded module; no registration in the application yet, so
-// local-agent UI work can proceed without overlapping AppModule edits.
+// Registered by AppModule; can also be exercised independently over loopback.
 @Module({})
 export class RelayConversationHistoryModule{
  static register(env:NodeJS.ProcessEnv=process.env,root=resolve(__dirname,'../../../..'),clock=()=>new Date()):DynamicModule{

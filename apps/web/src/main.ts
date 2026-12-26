@@ -24,8 +24,11 @@ import { defaultPublicConfig, validPublicConfig, languageLabel, roleLabel } from
           <div><strong>DI Workspace</strong><span>Developer Intelligence</span></div>
         </div>
         @if (ready()) {
-          <div><p class="nav-label">Explorar</p>
+          <div><p class="nav-label">Operaciones y análisis</p>
             <nav aria-label="Módulos del dashboard">
+              <a href="#agentes" [attr.aria-current]="active('agentes') ? 'location' : null">
+                <svg aria-hidden="true" focusable="false" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"><rect x="3" y="5" width="18" height="14" rx="3"/><path d="M8 10h1m6 0h1M8 15h8M12 5V2"/></svg>Centro de control de agentes
+              </a>
               <a href="#resumen" [attr.aria-current]="active('resumen') ? 'location' : null">
                 <svg aria-hidden="true" focusable="false" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></svg>Resumen
               </a>
@@ -37,9 +40,6 @@ import { defaultPublicConfig, validPublicConfig, languageLabel, roleLabel } from
               </a>
               <a href="#habilidades" [attr.aria-current]="active('habilidades') ? 'location' : null">
                 <svg aria-hidden="true" focusable="false" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20V4m0 16h16M8 16v-4m4 4V8m4 8v-6m4 6V5"/></svg>Skill Gap Analyzer
-              </a>
-              <a href="#agentes" [attr.aria-current]="active('agentes') ? 'location' : null">
-                <svg aria-hidden="true" focusable="false" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"><rect x="3" y="5" width="18" height="14" rx="3"/><path d="M8 10h1m6 0h1M8 15h8M12 5V2"/></svg>Centro de control de agentes
               </a>
               <a href="#perfil" [attr.aria-current]="active('perfil') ? 'location' : null"><svg aria-hidden="true" focusable="false" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><circle cx="12" cy="8" r="3"/><path d="M5 21v-3a7 7 0 0 1 14 0v3"/></svg>Mi perfil / CV</a>
             </nav>
@@ -177,7 +177,7 @@ class App {
   readonly accessDenied = computed(() => [401, 403, 429].includes(this.accessCode() ?? 0));
   readonly ready = computed(() => !this.health.isLoading() && !this.accessDenied() && !this.configuration.isLoading());
   private readonly injector = inject(Injector);
-  readonly activeHash = signal(location.hash.slice(1) || 'resumen');
+  readonly activeHash = signal(location.hash.slice(1) || 'agentes');
   readonly lightTheme = signal(this.loadTheme());
   readonly jobPanel = viewChild(JobIntelligence);
   readonly radarPanel = viewChild(AiRadar);
@@ -190,7 +190,7 @@ class App {
   ]);
   active(id: string): boolean { return this.activeHash() === id; }
   updateHash(): void {
-    const previous=this.activeHash(), next=location.hash.slice(1) || 'resumen';
+    const previous=this.activeHash(), next=location.hash.slice(1) || 'agentes';
     this.activeHash.set(next);
     if ((['agentes','perfil'].includes(previous)||['agentes','perfil'].includes(next))&&['agentes','perfil','resumen','ofertas','radar','habilidades'].includes(next)) {
       afterNextRender(()=>document.getElementById(next)?.focus(),{injector:this.injector});

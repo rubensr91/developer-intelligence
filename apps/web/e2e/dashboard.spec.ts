@@ -23,12 +23,14 @@ async function checkAxe(page: Page) {
 
 test('navegación por teclado mediante enlaces profundos entre los tres módulos', async ({ page }) => {
   await installApiMocks(page, { radar: radarResult(), skills: skillResult() });
-  await page.goto('/');
+  await page.goto('/#resumen');
   const nav = page.getByRole('navigation', { name: 'Módulos del dashboard' });
   // Wait for the authenticated configuration request before testing keyboard order.
   await expect(nav).toBeVisible();
   await page.keyboard.press('Tab');
   await expect(page.getByRole('link', { name: 'Saltar al contenido' })).toBeFocused();
+  await page.keyboard.press('Tab');
+  await expect(nav.getByRole('link', { name: 'Centro de control de agentes' })).toBeFocused();
   await page.keyboard.press('Tab');
   await expect(nav.getByRole('link', { name: 'Resumen' })).toBeFocused();
   await page.keyboard.press('Tab');
@@ -51,7 +53,7 @@ test('navegación por teclado mediante enlaces profundos entre los tres módulos
 test('radar aplica parámetros validados, limpia filtros y no navega a URL insegura', async ({ page }) => {
   const unsafe = { ...news, title: 'Enlace no seguro', url: 'javascript:alert(1)' };
   const mock = await installApiMocks(page, { radar: url => radarResult({ items: url.search ? [] : [news, unsafe] }) });
-  await page.goto('/');
+  await page.goto('/#resumen');
   const region = radar(page);
   await expect(region.getByRole('link', { name: news.title })).toHaveAttribute('href', news.url);
   await expect(region.getByText('Frontend', { exact: false }).first()).toBeVisible();
@@ -72,7 +74,7 @@ test('radar aplica parámetros validados, limpia filtros y no navega a URL inseg
 
 test('radar muestra estado parcial, no disponible y fallo HTTP con reintento', async ({ page }) => {
   const mock = await installApiMocks(page, { radar: (_url, n) => n === 1 ? radarResult({ status: 'partial', failedSources: ['blog.python.org'] }) : n === 2 ? radarResult({ status: 'unavailable', items: [], failedSources: ['blog.python.org'] }) : n === 3 ? { httpStatus: 503 } : radarResult() });
-  await page.goto('/');
+  await page.goto('/#resumen');
   const region = radar(page);
   await expect(region.getByRole('status')).toHaveText('Algunas fuentes no disponibles');
   await expect(region.getByText('Fuentes con error: blog.python.org')).toBeVisible();
@@ -89,7 +91,7 @@ test('radar muestra estado parcial, no disponible y fallo HTTP con reintento', a
 
 test('skill gap sin configurar no inventa recomendaciones ni presenta formulario de perfil', async ({ page }) => {
   await installApiMocks(page);
-  await page.goto('/');
+  await page.goto('/#resumen');
   const region = skills(page);
   await expect(region.getByRole('status')).toHaveText('Análisis sin configurar');
   await expect(region.getByText(/SKILLS_PROFILE_PATH/)).toBeVisible();
@@ -101,7 +103,7 @@ test('skill gap sin configurar no inventa recomendaciones ni presenta formulario
 test('skill gap muestra cobertura, frecuencia, revisión, perfil y enlaces seguros; filtra sin nueva consulta', async ({ page }) => {
   const unsafe = { ...docker, id: 'go', label: 'Go', evidence: [{ ...docker.evidence[0], title: 'No abrir', url: 'https://user:pass@example.com/' }] };
   const mock = await installApiMocks(page, { skills: skillResult({ items: [docker, ts, unsafe] }) });
-  await page.goto('/');
+  await page.goto('/#resumen');
   const region = skills(page);
   await expect(region.getByRole('status')).toHaveText('3 habilidades detectadas');
   await expect(region.getByText('Ofertas analizadas')).toBeVisible();
@@ -124,7 +126,7 @@ test('skill gap muestra cobertura, frecuencia, revisión, perfil y enlaces segur
 
 test('skill gap aplica filtros independientes y distingue ofertas vacías de requisitos ausentes', async ({ page }) => {
   const mock = await installApiMocks(page, { skills: url => url.searchParams.has('country') ? skillResult({ totalJobs: 0, jobsWithRequirements: 0, jobsWithRecognizedSkills: 0, items: [] }) : url.searchParams.has('region') ? skillResult({ totalJobs: 2, jobsWithRequirements: 0, jobsWithRecognizedSkills: 0, items: [] }) : skillResult() });
-  await page.goto('/');
+  await page.goto('/#resumen');
   const region = skills(page);
   await expect(region.getByRole('heading', { name: 'Docker' })).toBeVisible();
   await region.getByRole('combobox', { name: 'Ubicación' }).selectOption('ES');
@@ -144,7 +146,7 @@ test('skill gap aplica filtros independientes y distingue ofertas vacías de req
 
 test('skill gap muestra estado parcial, fallo HTTP, no disponible y recuperación sin recomendaciones falsas', async ({ page }) => {
   await installApiMocks(page, { skills: (_url, n) => n === 1 ? skillResult({ status: 'partial', failedSources: [DEMO_SOURCE] }) : n === 2 ? { httpStatus: 503 } : n === 3 ? skillResult({ status: 'unavailable', totalJobs: 0, jobsWithRequirements: 0, jobsWithRecognizedSkills: 0, items: [], failedSources: [DEMO_SOURCE] }) : skillResult() });
-  await page.goto('/');
+  await page.goto('/#resumen');
   const region = skills(page);
   await expect(region.getByRole('status')).toHaveText('Análisis parcial: algunas fuentes no respondieron');
   await expect(region.getByRole('heading', { name: 'Docker' })).toBeVisible();
@@ -161,7 +163,7 @@ test('skill gap muestra estado parcial, fallo HTTP, no disponible y recuperació
 test('dashboard con los tres módulos a 320 px: sin overflow y sin hallazgos axe en estados con datos', async ({ page }) => {
   await page.setViewportSize({ width: 320, height: 640 });
   const mock = await installApiMocks(page, { radar: radarResult({ items: [{ ...news, title: 'Novedad' + 'x'.repeat(120) }] }), skills: skillResult({ items: [{ ...docker, evidence: [{ ...docker.evidence[0], title: 'Oferta' + 'x'.repeat(120) }] }, ts] }) });
-  await page.goto('/');
+  await page.goto('/#resumen');
   await expect(skills(page).getByRole('heading', { name: 'Docker' })).toBeVisible();
   await expect(radar(page).getByRole('link')).toBeVisible();
   await checkAxe(page);
@@ -182,7 +184,7 @@ test('radar y skill gap anuncian carga y distinguen requisitos sin habilidades r
     radar: async () => { await gate; return radarResult({ items: [] }); },
     skills: async () => { await gate; return skillResult({ totalJobs: 2, jobsWithRequirements: 2, jobsWithRecognizedSkills: 0, items: [] }); },
   });
-  await page.goto('/');
+  await page.goto('/#resumen');
   await expect(radar(page)).toHaveAttribute('aria-busy', 'true');
   await expect(radar(page).getByRole('status')).toHaveText('Cargando novedades');
   await expect(skills(page)).toHaveAttribute('aria-busy', 'true');
@@ -195,7 +197,7 @@ test('radar y skill gap anuncian carga y distinguen requisitos sin habilidades r
 
 test('dashboard protege módulos ante 401 y los carga solo tras comprobar acceso', async ({ page }) => {
   const mock = await installApiMocks(page, { health: (_url, n) => n === 1 ? { httpStatus: 401 } : { status: 'ok' } });
-  await page.goto('/');
+  await page.goto('/#resumen');
   const access = page.getByRole('region', { name: 'Acceso restringido' });
   await expect(access).toBeVisible();
   await expect(access.getByRole('link', { name: /Iniciar sesión/ })).toHaveAttribute('href', '/api/health');
@@ -214,7 +216,7 @@ test('dashboard protege módulos ante 401 y los carga solo tras comprobar acceso
 
 test('dashboard distingue solicitudes denegadas y no pide credenciales en 403 o 429', async ({ page }) => {
   const mock = await installApiMocks(page, { health: (_url, n) => n === 1 ? { httpStatus: 403 } : { httpStatus: 429 } });
-  await page.goto('/');
+  await page.goto('/#resumen');
   const access = page.getByRole('region', { name: 'Acceso restringido' });
   await expect(access).toBeVisible();
   await expect(access.getByRole('link')).toHaveCount(0);
@@ -228,7 +230,7 @@ test('dashboard distingue solicitudes denegadas y no pide credenciales en 403 o 
 
 test('configuración portable backend adapta regiones de ambos paneles, fuentes e intereses sin filtrar idiomas', async ({ page }) => {
   const mock = await installApiMocks(page, { configuration: { version: 1, preferences: { role: 'backend', technologies: ['Go','PostgreSQL'], languages: ['en','pt'], regions: ['DE','US','EU'] }, radarSourceIds: ['python-blog'] } });
-  await page.goto('/');
+  await page.goto('/#resumen');
   const prefs = page.getByRole('region', { name: 'Objetivos profesionales' });
   await expect(prefs.getByText('Perfil objetivo: Backend')).toBeVisible();
   await expect(prefs.getByText('Tecnologías de interés: Go, PostgreSQL')).toBeVisible();
@@ -255,7 +257,7 @@ test('configuración portable backend adapta regiones de ambos paneles, fuentes 
 
 test('fallo de configuración usa opciones locales y avisa sin romper el dashboard', async ({ page }) => {
   await installApiMocks(page, { configuration: () => ({ httpStatus: 503 }) });
-  await page.goto('/');
+  await page.goto('/#resumen');
   await expect(page.getByText(/No se pudo cargar la configuración/)).toBeVisible();
   await expect(page.getByRole('region', { name: 'Job Intelligence' }).getByRole('combobox', { name: 'Ubicación' }).locator('option[value="ES"]')).toHaveCount(1);
 });
@@ -266,7 +268,7 @@ test('resumen no duplica peticiones ni inventa cifras y diferencia parcial, vac�
     radar: radarResult({status:'unavailable',items:[],failedSources:['fixture-source']}),
     skills: skillResult({items:[docker,ts]})
   });
-  await page.goto('/');
+  await page.goto('/#resumen');
   const summary=page.getByRole('region',{name:'Resumen'});
   const job=summary.locator('[data-metric="ofertas"]'),news=summary.locator('[data-metric="radar"]'),gap=summary.locator('[data-metric="habilidades"]');
   await expect(job.locator('.stat-value')).toHaveText('1');
@@ -289,7 +291,7 @@ test('resumen no duplica peticiones ni inventa cifras y diferencia parcial, vac�
 test('tema claro persistente, contraste y navegación móvil sin overflow', async ({page})=>{
   await page.setViewportSize({width:320,height:680});
   await installApiMocks(page,{jobs:jobsResponse([demoJob()]),radar:radarResult(),skills:skillResult()});
-  await page.goto('/');
+  await page.goto('/#resumen');
   const toggle=page.getByRole('button',{name:'Tema claro'});
   await expect(toggle).toHaveAttribute('aria-pressed','false');
   await toggle.click();

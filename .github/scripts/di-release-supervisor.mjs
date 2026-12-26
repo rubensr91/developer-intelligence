@@ -22,17 +22,26 @@ export function supervisorFailureReport(error){
 const status=(state,sha=null,error=null)=>{const d=error?stageFailureReport(error):null;console.log(JSON.stringify({schemaVersion:1,mode:'local-release-supervisor',state,sha,...(d?{reason:d.reason,...(d.detail?{detail:d.detail}:{})}:{})}));};
 export function parseSupervisorArgs(args){
   if(!args.length||(args.length===1&&args[0]==='--help'))return null;
-  const values=new Map(),val=['--config','--state-dir','--diagnostic-dir','--pnpm'],flags=['--allow-network-install','--allow-start','--execute'];
-  for(let i=0;i<args.length;i++){const k=args[i];cliNeed(!values.has(k));if(flags.includes(k)){values.set(k,true);continue;}cliNeed(val.includes(k));cliNeed(args[i+1]&&!args[i+1].startsWith('--'),'missing-opt-in-or-argument');values.set(k,args[++i]);}
+  const values=new Map(),val=['--config','--state-dir','--diagnostic-dir','--pnpm'],optional=['--history-dir','--agent-registry-dir'],flags=['--allow-network-install','--allow-start','--execute'];
+  for(let i=0;i<args.length;i++){const k=args[i];cliNeed(!values.has(k));if(flags.includes(k)){values.set(k,true);continue;}cliNeed(val.includes(k)||optional.includes(k));cliNeed(args[i+1]&&!args[i+1].startsWith('--'),'missing-opt-in-or-argument');values.set(k,args[++i]);}
   cliNeed([...val,...flags].every(k=>values.has(k)),'missing-opt-in-or-argument');
-  return {configPath:values.get('--config'),stateDir:values.get('--state-dir'),diagnosticDir:values.get('--diagnostic-dir'),pnpmPath:values.get('--pnpm')};
+  return {configPath:values.get('--config'),stateDir:values.get('--state-dir'),diagnosticDir:values.get('--diagnostic-dir'),pnpmPath:values.get('--pnpm'),...(values.has('--history-dir')?{historyDir:values.get('--history-dir')}:{}),...(values.has('--agent-registry-dir')?{agentRegistryDir:values.get('--agent-registry-dir')}:{})};
 }
 // The first pilot deliberately uses no user application data, providers or credentials.
 // This isn't an OS sandbox, and the chosen release's own code still runs as the operator.
-export function ownedCommand(release,service,dir){
+export function validateObservationDirs(opts,root){
+  const selected=[opts.historyDir,opts.agentRegistryDir].filter(p=>p!==undefined);
+  const reserved=[opts.stateDir,opts.diagnosticDir,opts.configPath];
+  for(const path of selected){
+    verifyReleaseDirectory(path,root);
+    need(!reserved.some(other=>within(other,path)||within(path,other)));
+    reserved.push(path);
+  }
+}
+export function ownedCommand(release,service,dir,observations={}){
   need(SERVICES.includes(service)&&release.stageVerified===true);
   const home=join(dirname(release.repo),'home');
-  return {args:[join(release.repo,'.github/scripts/di-doctor.mjs'),'run','--service',service,'--state-dir',dir,'--execute'],cwd:release.repo,env:{PATH:dirname(process.execPath)+':/usr/bin:/bin',HOME:home,XDG_CONFIG_HOME:join(home,'config'),XDG_CACHE_HOME:join(home,'cache'),LC_ALL:'C',NG_CLI_ANALYTICS:'false',NG_BUILD_MAX_WORKERS:'2',DI_AUTH_MODE:'local',AI_PROVIDER:'none',RADAR_SOURCES:'none',JOBS_LEVER_SOURCES:'none',JOBS_PUBLIC_SOURCES:'none',REPORT_SCHEDULER_ENABLED:'false',DATABASE_URL:''}};
+  return {args:[join(release.repo,'.github/scripts/di-doctor.mjs'),'run','--service',service,'--state-dir',dir,'--execute'],cwd:release.repo,env:{PATH:dirname(process.execPath)+':/usr/bin:/bin',HOME:home,XDG_CONFIG_HOME:join(home,'config'),XDG_CACHE_HOME:join(home,'cache'),LC_ALL:'C',NG_CLI_ANALYTICS:'false',NG_BUILD_MAX_WORKERS:'2',DI_AUTH_MODE:'local',AI_PROVIDER:'none',RADAR_SOURCES:'none',JOBS_LEVER_SOURCES:'none',JOBS_PUBLIC_SOURCES:'none',REPORT_SCHEDULER_ENABLED:'false',DATABASE_URL:'',...(service==='api'&&observations.historyDir?{DI_RELAY_HISTORY_DIR:observations.historyDir}:{}),...(service==='api'&&observations.agentRegistryDir?{DI_AGENT_REGISTRY_DIR:observations.agentRegistryDir}:{})}};
 }
 export function recordMatches(value,sha,startedAt,priorAttempt,attempt=null,phase='running'){
   const r=value?.record;
@@ -45,9 +54,9 @@ async function portsFree(){
   try{for(const port of PORTS){const server=createServer(socket=>socket.destroy());servers.push(server);await new Promise((ok,fail)=>{server.once('error',fail);server.listen({port,host:'127.0.0.1',exclusive:true},ok);});}return true;}
   catch{return false;}finally{await Promise.all(servers.map(s=>s.listening?new Promise(r=>s.close(r)):Promise.resolve()));}
 }
-function ownDoctor(release,service,dir){
+function ownDoctor(release,service,dir,observations){
   const old=readDiagnosticRecord(dir,release.repo,service);need(old.status!=='unavailable');
-  const plan=ownedCommand(release,service,dir),script=plan.args[0];
+  const plan=ownedCommand(release,service,dir,observations),script=plan.args[0];
   need(realpathSync(script)===script&&lstatSync(script).isFile());
   const startedAt=new Date().toISOString(),child=spawn(process.execPath,plan.args,{cwd:plan.cwd,env:plan.env,stdio:['ignore','inherit','inherit']});
   const owned={service,child,startedAt,prior:old.record?.attempt??null,attempt:null,closed:false,errored:false};
@@ -92,6 +101,7 @@ async function supervise(opts,signal){
   const {configPath,stateDir,diagnosticDir,pnpmPath}=opts;
   verifyReleaseDirectory(stateDir,ROOT);verifyReleaseDirectory(diagnosticDir,ROOT);
   need(!within(stateDir,diagnosticDir)&&!within(diagnosticDir,stateDir));
+  validateObservationDirs(opts,ROOT);
   const config=readReleaseConfig(configPath);
   return withSupervisorLock(stateDir,ROOT,async()=>{
     const journal=openSupervisorJournal(stateDir,ROOT,config);need(journal.read().phase==='stopped');
@@ -103,7 +113,7 @@ async function supervise(opts,signal){
     async function launch(release){
       if(signal.aborted||!await portsFree())return false;
       pair={release,dir:diagnosticDir,children:[]};
-      try{for(const service of SERVICES)pair.children.push(ownDoctor(release,service,diagnosticDir));return await waitReady(pair,signal);}
+      try{validateObservationDirs(opts,ROOT);for(const service of SERVICES)pair.children.push(ownDoctor(release,service,diagnosticDir,opts));return await waitReady(pair,signal);}
       catch{return false;}
     }
     async function stop(){
@@ -198,7 +208,7 @@ async function supervise(opts,signal){
 if(process.argv[1]&&pathToFileURL(process.argv[1]).href===import.meta.url){
   try{
     const opts=parseSupervisorArgs(process.argv.slice(2));
-    if(!opts)console.log(JSON.stringify({mode:'preview',usage:'--config PATH --state-dir PATH --diagnostic-dir PATH --pnpm PATH --allow-network-install --allow-start --execute',executionAuthorized:false}));
+    if(!opts)console.log(JSON.stringify({mode:'preview',usage:'--config PATH --state-dir PATH --diagnostic-dir PATH --pnpm PATH [--history-dir PATH] [--agent-registry-dir PATH] --allow-network-install --allow-start --execute',executionAuthorized:false}));
     else{const stop=new AbortController(),cancel=()=>stop.abort();process.on('SIGINT',cancel);process.on('SIGTERM',cancel);try{process.exitCode=await supervise(opts,stop.signal);}finally{process.off('SIGINT',cancel);process.off('SIGTERM',cancel);}}
   }catch(e){console.error(JSON.stringify(supervisorFailureReport(e)));process.exitCode=1;}
 }

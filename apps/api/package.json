@@ -15,7 +15,8 @@
     "delivery": "node --import tsx src/delivery-cli.ts",
     "relay:local": "node --import tsx src/relay-local-cli.ts",
     "relay:mcp": "node --import tsx src/relay-mcp-cli.ts",
-    "relay:diagnostics": "node --import tsx ../../.github/scripts/di-diagnostic-relay.mjs"
+    "relay:diagnostics": "node --import tsx ../../.github/scripts/di-diagnostic-relay.mjs",
+    "relay:history": "node --import tsx src/relay-conversation-history-cli.ts"
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "1.32.3",

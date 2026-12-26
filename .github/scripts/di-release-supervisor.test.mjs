@@ -1,10 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync,mkdirSync,rmSync,readFileSync,writeFileSync,chmodSync } from 'node:fs';
+import { mkdtempSync,mkdirSync,rmSync,readFileSync,writeFileSync,chmodSync,symlinkSync } from 'node:fs';
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
-import { parseSupervisorArgs, ownedCommand, recordMatches,selectCandidate,supervisorFailureReport } from './di-release-supervisor.mjs';
+import { parseSupervisorArgs, ownedCommand, recordMatches,selectCandidate,supervisorFailureReport,validateObservationDirs } from './di-release-supervisor.mjs';
 import { openSupervisorJournal,withSupervisorLock } from './di-release-state.mjs';
 const a='a'.repeat(40),b='b'.repeat(40),c='c'.repeat(40);
 const config={schemaVersion:1,repository:'example/di',repositoryId:'1234',origin:'https://github.com/example/di.git',branch:'develop',workflowId:'5678'};
@@ -68,4 +68,22 @@ test('malformed and incomplete opt-in flags give distinct fixed codes without ec
  assert.doesNotMatch(invalid.stderr,/private|execute~/);
  const missing=call(args);assert.equal(missing.status,1);assert.equal(JSON.parse(missing.stderr).reason,'missing-opt-in-or-argument');
  assert.deepEqual(supervisorFailureReport(new Error('private failure')),{schemaVersion:1,mode:'local-release-supervisor',state:'blocked',reason:'state-or-configuration-unverified',activationAuthorized:false});
+});
+
+test('optional private observation directories are distinct and only exposed to owned API',t=>{
+ const {root,dir}=fixture(t),base=join(dir,'..'),diagnosticDir=join(base,'diagnostics'),historyDir=join(base,'history'),agentRegistryDir=join(base,'agents'),configPath=join(base,'config.json');
+ for(const path of [diagnosticDir,historyDir,agentRegistryDir])mkdirSync(path,{mode:0o700});
+ const opts={stateDir:dir,diagnosticDir,configPath,historyDir,agentRegistryDir};
+ validateObservationDirs(opts,root);
+ const flags=['--config',configPath,'--state-dir',dir,'--diagnostic-dir',diagnosticDir,'--pnpm','/bin/pnpm','--history-dir',historyDir,'--agent-registry-dir',agentRegistryDir,'--allow-network-install','--allow-start','--execute'];
+ assert.deepEqual(parseSupervisorArgs(flags),{...opts,pnpmPath:'/bin/pnpm'});
+ assert.throws(()=>validateObservationDirs({...opts,historyDir:dir},root));
+ assert.throws(()=>validateObservationDirs({...opts,agentRegistryDir:historyDir},root));
+ assert.throws(()=>validateObservationDirs({...opts,historyDir:root},root));
+ const alias=join(base,'alias');symlinkSync(historyDir,alias);assert.throws(()=>validateObservationDirs({...opts,historyDir:alias},root));
+ chmodSync(historyDir,0o755);assert.throws(()=>validateObservationDirs(opts,root));chmodSync(historyDir,0o700);
+ const release={repo:'/release/repo',sha:a,stageVerified:true},api=ownedCommand(release,'api',diagnosticDir,opts).env,web=ownedCommand(release,'web',diagnosticDir,opts).env;
+ assert.equal(api.DI_RELAY_HISTORY_DIR,historyDir);assert.equal(api.DI_AGENT_REGISTRY_DIR,agentRegistryDir);
+ for(const env of [api,web]){assert.equal(env.OPENCODE_SERVER_PASSWORD,undefined);assert.equal(env.DI_OPENCODE_INTERRUPT_PORT,undefined);assert.equal(env.DI_AUTH_MODE,'local');}
+ assert.equal(web.DI_AGENT_REGISTRY_DIR,undefined);assert.equal(web.DI_RELAY_HISTORY_DIR,undefined);
 });
