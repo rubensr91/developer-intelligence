@@ -1,33 +1,32 @@
 {
   "schemaVersion": 1,
-  "taskId": "TASK-DI-186",
+  "taskId": "TASK-DI-172",
   "base": {
     "algorithm": "sha1",
-    "hash": "ea144116be963cd101a5b4c7cbcb5aa1db473ce6"
+    "hash": "0675a1c14f638b8ac685de729c6e1a5916d3abc4"
   },
   "allowedPrefixes": [
     ".github/di-change-scope.json",
-    "apps/api/src/app.ts",
-    "apps/api/src/metrics/task-usage-http.ts",
-    "apps/api/src/metrics-task-usage-http.test.ts",
-    "docs/metrics-import.md"
+    "apps/api/src/delivery/context-pack.ts",
+    "apps/api/src/context-pack-cli.ts",
+    "apps/api/src/delivery-context-pack.test.ts",
+    "docs/context-pack.md"
   ],
   "sensitivePrefixes": [
     ".github",
-    "apps/api/src/app.ts",
-    "apps/api/src/metrics-task-usage-http.test.ts"
+    "apps/api/src/delivery-context-pack.test.ts"
   ],
   "trace": {
     "revision": 1,
-    "objective": "Expose opt-in private local task usage independent of any IDE agent attribution with bounded read-only snapshots and no content disclosure.",
+    "objective": "Build a deterministic bounded read-only task context package from explicit inputs, preserving mandatory requirements and tracking untrusted snippet provenance without model requests or filesystem access.",
     "requirements": [
       {
-        "id": "REQ-USAGE",
-        "statement": "The guarded endpoint imports only the configured private task metrics source, projects per-task stream dimensions without inference, and caches bounded snapshots including failures.",
+        "id": "REQ-CONTEXT-PACK",
+        "statement": "The pure packer validates bounded structured input, retains goals and requirements, ranks and deduplicates optional context with source provenance and produces a serialized UTF-8 bounded result, never treating content as instructions.",
         "criteria": [
           {
-            "id": "AC-USAGE",
-            "expected": "HTTP tests demonstrate local opt-in, absent/unavailable/remote disabled, authorization/origin/no-store, private source validation, cache replacement/rate limit, deterministic bounded tasks, omitted and partial observations, opaque IDs and no raw names/paths or agent attribution. Document operation and scope.",
+            "id": "AC-CONTEXT-PACK",
+            "expected": "Deterministic reproducible ordering, UTF-8 bound including metadata, mandatory fields preserved or fail with safe error, exact duplicate reduction with source provenance, unsafe paths and input rejected, untrusted snippet data not executed, offline CLI stdin/stdout only.",
             "checks": [
               "scope",
               "test",
@@ -38,10 +37,10 @@
             ],
             "paths": [
               ".github/di-change-scope.json",
-              "apps/api/src/app.ts",
-              "apps/api/src/metrics/task-usage-http.ts",
-              "apps/api/src/metrics-task-usage-http.test.ts",
-              "docs/metrics-import.md"
+              "apps/api/src/delivery/context-pack.ts",
+              "apps/api/src/context-pack-cli.ts",
+              "apps/api/src/delivery-context-pack.test.ts",
+              "docs/context-pack.md"
             ]
           }
         ]
