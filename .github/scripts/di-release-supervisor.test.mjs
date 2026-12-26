@@ -2,8 +2,9 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtempSync,mkdirSync,rmSync,readFileSync,writeFileSync,chmodSync } from 'node:fs';
 import { join } from 'node:path';
+import { spawnSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
-import { parseSupervisorArgs, ownedCommand, recordMatches,selectCandidate } from './di-release-supervisor.mjs';
+import { parseSupervisorArgs, ownedCommand, recordMatches,selectCandidate,supervisorFailureReport } from './di-release-supervisor.mjs';
 import { openSupervisorJournal,withSupervisorLock } from './di-release-state.mjs';
 const a='a'.repeat(40),b='b'.repeat(40),c='c'.repeat(40);
 const config={schemaVersion:1,repository:'example/di',repositoryId:'1234',origin:'https://github.com/example/di.git',branch:'develop',workflowId:'5678'};
@@ -56,4 +57,15 @@ test('exclusive supervisor lock and unsafe journal fail closed',async t=>{
  const p=join(dir,'di-release-supervisor.json');assert.equal(JSON.parse(readFileSync(p)).phase,'starting');
  chmodSync(p,0o644);assert.throws(()=>openSupervisorJournal(dir,root,config));
  chmodSync(p,0o600);writeFileSync(p,'{}');assert.throws(()=>openSupervisorJournal(dir,root,config));
+});
+
+test('malformed and incomplete opt-in flags give distinct fixed codes without echoing input',()=>{
+ const script=new URL('./di-release-supervisor.mjs',import.meta.url).pathname;
+ const args=['--config','/private/config','--state-dir','/private/state','--diagnostic-dir','/private/diag','--pnpm','/private/bin','--allow-network-install','--allow-start'];
+ const call=a=>spawnSync(process.execPath,[script,...a],{encoding:'utf8'});
+ const invalid=call([...args,'--execute~']);assert.equal(invalid.status,1);
+ assert.deepEqual(JSON.parse(invalid.stderr),{schemaVersion:1,mode:'local-release-supervisor',state:'blocked',reason:'invalid-arguments',activationAuthorized:false});
+ assert.doesNotMatch(invalid.stderr,/private|execute~/);
+ const missing=call(args);assert.equal(missing.status,1);assert.equal(JSON.parse(missing.stderr).reason,'missing-opt-in-or-argument');
+ assert.deepEqual(supervisorFailureReport(new Error('private failure')),{schemaVersion:1,mode:'local-release-supervisor',state:'blocked',reason:'state-or-configuration-unverified',activationAuthorized:false});
 });
