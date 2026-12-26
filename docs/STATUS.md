@@ -347,3 +347,7 @@ MVP autohospedable, sin credenciales en Git, catálogo de fuentes cerrado y conf
 ### Supervisor de releases (#151, tercer corte)
 
 - Piloto sin proveedores ni BD: start local explícito y proceso en primer plano, lock/journal privado de transición, salud y registros nuevos de SHA/intento, solo hijos propios, stop/puertos libres y rollback único. No instala en el PC ni modifica cron. [Contrato y límites](reconcile.md). Pruebas sintéticas; #151/#148 siguen abiertas hasta evidencia de piloto real.
+
+### Piloto de release en CI desechable (#156)
+
+- Harness de integración: inspector público del SHA base con CI push verde, rechazo de puerto ocupado, stage y supervisor reales, verificación de salud/identidad y stop. Step limitado a PR propia y cambios en lifecycle; artefacto sin logs privados. [Guía](reconcile.md). No acredita rollback real ni PC del operador.

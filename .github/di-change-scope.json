@@ -1,66 +1,64 @@
 {
   "schemaVersion": 1,
-  "taskId": "TASK-DI-151",
+  "taskId": "TASK-DI-156",
   "base": {
     "algorithm": "sha1",
-    "hash": "cfc8caf44b5fc9c42ede58b529518e6c259b4918"
+    "hash": "807d9c1d22d8593bdc9e6c756c81ce10b1dc8f97"
   },
   "allowedPrefixes": [
     ".github/di-change-scope.json",
-    ".github/scripts/di-release-supervisor.mjs",
-    ".github/scripts/di-release-supervisor.test.mjs",
-    ".github/scripts/di-release-state.mjs",
+    ".github/scripts/di-release-pilot.mjs",
+    ".github/scripts/di-release-pilot.test.mjs",
     ".github/workflows/ci.yml",
     "docs/reconcile.md",
     "docs/STATUS.md"
   ],
   "sensitivePrefixes": [
     ".github",
-    ".github/scripts/di-release-supervisor.test.mjs"
+    ".github/scripts/di-release-pilot.test.mjs"
   ],
   "trace": {
     "revision": 1,
-    "objective": "Local opt-in supervisor for owned DI processes, immutable verified releases, bounded rollback and fail-closed restart.",
+    "objective": "Real public CI integration pilot of pinned staged DI release, owned process health and clean stop, no user PC or secrets.",
     "requirements": [
       {
-        "id": "REQ-OWN",
-        "statement": "Start only verified release wrappers in a dedicated local no-provider pilot; signal only owned child handles.",
+        "id": "REQ-PILOT",
+        "statement": "CI tests exact prior develop SHA through real attestation, stage and owned supervisor in disposable runner.",
         "criteria": [
           {
-            "id": "AC-OWN",
-            "expected": "Fixed startup plan, record identity, health and port checks; synthetic negative cases.",
+            "id": "AC-PILOT",
+            "expected": "Fixed local CLI args, 3 healthy endpoints and journal/attempt/SHA proof; real CI integration step plus unit tests.",
             "checks": [
               "scope",
               "test",
               "lint",
-              "build"
+              "build",
+              "smoke"
             ],
             "paths": [
               ".github/di-change-scope.json",
-              ".github/scripts/di-release-supervisor.mjs",
-              ".github/scripts/di-release-supervisor.test.mjs",
-              ".github/scripts/di-release-state.mjs"
+              ".github/scripts/di-release-pilot.mjs",
+              ".github/scripts/di-release-pilot.test.mjs",
+              ".github/workflows/ci.yml"
             ]
           }
         ]
       },
       {
-        "id": "REQ-STATE",
-        "statement": "Persist ownership transitions and single rollback; crash, stale lock, failed candidates or uncertain shutdown block.",
+        "id": "REQ-STOP",
+        "statement": "Verify occupied port rejection and signal own exact supervisor child, confirm terminal records and ports; never adopt foreign process.",
         "criteria": [
           {
-            "id": "AC-STATE",
-            "expected": "Private journal, bounded distinct attempts, exact prior SHA, fixture state tests.",
+            "id": "AC-STOP",
+            "expected": "Benign occupied-port probe, bounded lifecycle and explicit stop evidence.",
             "checks": [
               "test",
-              "smoke",
               "secrets",
               "postgres"
             ],
             "paths": [
-              ".github/scripts/di-release-supervisor.mjs",
-              ".github/scripts/di-release-supervisor.test.mjs",
-              ".github/scripts/di-release-state.mjs",
+              ".github/scripts/di-release-pilot.mjs",
+              ".github/scripts/di-release-pilot.test.mjs",
               ".github/workflows/ci.yml"
             ]
           }
@@ -68,11 +66,11 @@
       },
       {
         "id": "REQ-DOC",
-        "statement": "Explain explicit opt-in, no DB/persistence, no remote commands, and pilot still pending.",
+        "statement": "Scope pilot to release-critical trusted same-repo PR changes and document real limit, no activation on PC or proven rollback.",
         "criteria": [
           {
             "id": "AC-DOC",
-            "expected": "Standalone CI and documentation state real limitations.",
+            "expected": "Docs and CI gating avoid unrelated PR/network or fork execution.",
             "checks": [
               "test",
               "browser"
