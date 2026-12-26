@@ -1,59 +1,34 @@
 {
   "schemaVersion": 1,
-  "taskId": "TASK-DI-160",
+  "taskId": "TASK-DI-165",
   "base": {
     "algorithm": "sha1",
-    "hash": "560a84bd0dea1edab5c15091fea156e800981dde"
+    "hash": "abe5eec0d09dbd4cb390bf9ee9e9c2f2965caa92"
   },
   "allowedPrefixes": [
     ".github/di-change-scope.json",
     "apps/api/src/app.ts",
-    "package.json",
-    "apps/api/package.json",
     "apps/api/src/delivery/relay-conversation-history-http.ts",
-    "apps/api/src/delivery-relay-conversation-history-http.test.ts",
-    "docs/relay-conversation-history.md",
-    ".github/scripts/di-release-supervisor.mjs",
-    ".github/scripts/di-release-supervisor.test.mjs",
-    "docs/reconcile.md",
-    "docs/agent-console.md",
-    "apps/web/src/relay-history.component.ts",
-    "apps/web/src/agent-console.component.ts",
-    "apps/web/src/agent-console.component.html",
-    "apps/web/src/main.ts",
-    "apps/web/e2e/support/api-mocks.ts",
-    "apps/web/e2e/relay-history.spec.ts",
-    "apps/web/e2e/agent-console.spec.ts",
-    "apps/web/e2e/dashboard.spec.ts",
-    "apps/web/e2e/job-intelligence.spec.ts",
-    "apps/web/e2e/ux-visual.spec.ts"
+    "apps/api/src/delivery/agent-console-health.ts",
+    "apps/api/src/delivery-agent-console-health.test.ts",
+    "docs/agent-console.md"
   ],
   "sensitivePrefixes": [
     ".github",
-    "apps/api/src/delivery-relay-conversation-history-http.test.ts",
     "apps/api/src/app.ts",
-    "package.json",
-    "apps/api/package.json",
-    ".github/scripts/di-release-supervisor.mjs",
-    ".github/scripts/di-release-supervisor.test.mjs",
-    "apps/web/e2e/support/api-mocks.ts",
-    "apps/web/e2e/relay-history.spec.ts",
-    "apps/web/e2e/agent-console.spec.ts",
-    "apps/web/e2e/dashboard.spec.ts",
-    "apps/web/e2e/job-intelligence.spec.ts",
-    "apps/web/e2e/ux-visual.spec.ts"
+    "apps/api/src/delivery-agent-console-health.test.ts"
   ],
   "trace": {
     "revision": 1,
-    "objective": "Integrate private bounded relay conversation history in DI API and agent-first UI, with opt-in read-only local supervisor directories and no execution authority.",
+    "objective": "Expose a local-only, bounded read-only health summary of the agent registry and relay history without private records or execution authority.",
     "requirements": [
       {
-        "id": "REQ-INTEGRATE",
-        "statement": "Guarded history endpoint is registered by the real AppModule and CLI invocation is explicit; no remote reads or write authority.",
+        "id": "REQ-HEALTH",
+        "statement": "A guarded summary uses the existing registry and history readers, separates fixture from external observations and preserves status without disclosing session or message data.",
         "criteria": [
           {
-            "id": "AC-INTEGRATE",
-            "expected": "AppModule HTTP test proves not-configured and private fixture, no network/credential disclosure; pnpm CLI help.",
+            "id": "AC-HEALTH",
+            "expected": "Actual AppModule HTTP tests verify no configuration, local and fixture counts, stale/failed observations, no private text or IDs, no-store, auth/origin and remote-disabled; documentation provides one command.",
             "checks": [
               "scope",
               "test",
@@ -65,67 +40,10 @@
             "paths": [
               ".github/di-change-scope.json",
               "apps/api/src/app.ts",
-              "package.json",
-              "apps/api/package.json",
               "apps/api/src/delivery/relay-conversation-history-http.ts",
-              "apps/api/src/delivery-relay-conversation-history-http.test.ts",
-              "docs/relay-conversation-history.md"
-            ]
-          }
-        ]
-      },
-      {
-        "id": "REQ-SUPERVISOR",
-        "statement": "Optional distinct owner-private history and agent registry directories are passed exclusively to owned API, not web or provider/control env.",
-        "criteria": [
-          {
-            "id": "AC-SUPERVISOR",
-            "expected": "Optional args preserve existing mode; overlap/symlink/unsafe mode rejected; no credentials leaked; lifecycle pilot.",
-            "checks": [
-              "scope",
-              "test",
-              "lint",
-              "build",
-              "smoke",
-              "secrets"
-            ],
-            "paths": [
-              ".github/di-change-scope.json",
-              ".github/scripts/di-release-supervisor.mjs",
-              ".github/scripts/di-release-supervisor.test.mjs",
-              "docs/reconcile.md",
+              "apps/api/src/delivery/agent-console-health.ts",
+              "apps/api/src/delivery-agent-console-health.test.ts",
               "docs/agent-console.md"
-            ]
-          }
-        ]
-      },
-      {
-        "id": "REQ-VISOR",
-        "statement": "Agent-first home and read-only bounded private history UI labels origin/age, links correlations, supports filters; secondary modules remain accessible.",
-        "criteria": [
-          {
-            "id": "AC-VISOR",
-            "expected": "Playwright new default/nav history fixture, stale and unavailable rendering, polling stops on navigation; old tests explicitly request summary.",
-            "checks": [
-              "scope",
-              "test",
-              "lint",
-              "build",
-              "browser",
-              "smoke"
-            ],
-            "paths": [
-              ".github/di-change-scope.json",
-              "apps/web/src/relay-history.component.ts",
-              "apps/web/src/agent-console.component.ts",
-              "apps/web/src/agent-console.component.html",
-              "apps/web/src/main.ts",
-              "apps/web/e2e/support/api-mocks.ts",
-              "apps/web/e2e/relay-history.spec.ts",
-              "apps/web/e2e/agent-console.spec.ts",
-              "apps/web/e2e/dashboard.spec.ts",
-              "apps/web/e2e/job-intelligence.spec.ts",
-              "apps/web/e2e/ux-visual.spec.ts"
             ]
           }
         ]

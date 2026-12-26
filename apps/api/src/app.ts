@@ -14,7 +14,8 @@ import { AgentControl, ControlFixture } from './delivery/agent-control';
 import { AgentInteraction, QuestionFixture, readAgentAction } from './delivery/agent-interaction';
 import { AgentRegistry } from './delivery/agent-registry';
 import { OpenCodeInterrupt } from './delivery/opencode-observer';
-import { RelayConversationHistoryModule } from './delivery/relay-conversation-history-http';
+import { HISTORY_READER, RelayConversationHistoryModule, type RelayHistoryReader } from './delivery/relay-conversation-history-http';
+import { AgentConsoleHealth } from './delivery/agent-console-health';
 import { CvStore } from './cv-store';
 const PUBLIC_CONFIG = Symbol('public-config');
 
@@ -26,6 +27,7 @@ export class IntelligenceController {
     @Inject(SkillsService) private readonly skillsService: SkillsService,
     @Inject(PUBLIC_CONFIG) private readonly publicConfig: PublicConfig,
     @Inject(AgentRegistry) private readonly agentRegistry: AgentRegistry,
+    @Inject(AgentConsoleHealth) private readonly agentConsoleHealth: AgentConsoleHealth,
     @Inject(AgentInteraction) private readonly agentInteraction: AgentInteraction,
     @Inject(AgentControl) private readonly agentControl: AgentControl,
     @Inject(OpenCodeInterrupt) private readonly openCodeInterrupt: OpenCodeInterrupt,
@@ -38,6 +40,9 @@ export class IntelligenceController {
     const snapshot = this.agentRegistry.snapshot();
     return {...snapshot, interruptible:this.openCodeInterrupt.available(snapshot.sessions)};
   }
+  @Get('agents/health')
+  @Header('Cache-Control', 'no-store')
+  agentsHealth() { return this.agentConsoleHealth.snapshot(); }
   @Post('agents/opencode/interrupt')
   @HttpCode(200)
   async interruptOpenCode(@Req() req:IncomingMessage) {
@@ -127,6 +132,8 @@ export class AppModule {
         { provide: PUBLIC_CONFIG, useValue: deployment.public },
         { provide: CvStore, useFactory: () => new CvStore(env.DI_CV_PROFILE_DIR,profileEnabled) },
         { provide: AgentRegistry, useFactory: () => new AgentRegistry(env.DI_AGENT_REGISTRY_DIR) },
+        { provide: AgentConsoleHealth, inject:[AgentRegistry,HISTORY_READER], useFactory:(registry:AgentRegistry,history:RelayHistoryReader)=>
+          new AgentConsoleHealth(registry,history,config.mode==='local'||config.origin===null) },
         { provide: AgentInteraction, inject:[AgentRegistry], useFactory:(registry:AgentRegistry)=>new AgentInteraction(registry,questionFixture?new QuestionFixture():null,writable) },
         { provide: AgentControl, useFactory:()=>new AgentControl(controlFixture?new ControlFixture():null,controlWritable) },
         { provide: OpenCodeInterrupt, useValue:interruptTransport },

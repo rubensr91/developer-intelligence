@@ -360,3 +360,28 @@ exacto; Playwright mock de confirmación y estado/ACK separado, accesibilidad.
 ## Inicio y comunicación (#160–161)
 
 La pantalla inicial es el centro de agentes; Resumen, Job Intelligence, Radar, habilidades y CV se conservan en navegación secundaria. El histórico usa solo GET local de lectura, distingue fixtures de observaciones, permite filtrar dirección/tipo y se deja de consultar al salir. El supervisor puede recibir `--agent-registry-dir` y `--history-dir` explícitos; solo para API, sin credenciales ni control. Ver [contrato y activación](relay-conversation-history.md).
+
+## Comprobar la conexión del centro de agentes (#165)
+
+La API local ofrece un resumen diagnóstico sin identificadores, modelos, texto
+de comunicaciones ni rutas. Comprueba también el proxy de desarrollo usando:
+
+```bash
+curl -fsS http://127.0.0.1:4200/api/agents/health
+```
+
+En modo single-user local, autenticarse con la credencial privada sin copiarla
+en el comando o en logs (por ejemplo `curl --user operator` solicita la clave).
+El GET mantiene el guard existente y no-store; en una instalación con origen
+HTTPS configurado responde `remote-disabled` sin leer los observadores. No se
+habilita ningún permiso ni se contacta OpenCode o GitHub.
+
+`registry.status` distingue no configurado, parcial y no disponible. Los
+recuentos por estado efectivo y modo `external` / `fixture` están separados;
+`stale` y `unknown` no cuentan como agentes activos. Un total cero en un
+registro no configurado no prueba ausencia de agentes. `history.status`
+distingue fresh/stale/stopped/not-recorded/not-configured/unavailable;
+`messageCount:null` significa que no hay snapshot visible, no cero mensajes.
+El origen sintético no acredita comunicación real. La consulta del resumen
+no demuestra recepción, ejecución, control, ni sustituye la observación
+independiente de salud del supervisor.
