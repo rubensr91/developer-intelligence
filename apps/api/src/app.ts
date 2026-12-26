@@ -13,6 +13,7 @@ import type { IncomingMessage } from 'node:http';
 import { AgentControl, ControlFixture } from './delivery/agent-control';
 import { AgentInteraction, QuestionFixture, readAgentAction } from './delivery/agent-interaction';
 import { AgentRegistry } from './delivery/agent-registry';
+import { OpenCodeInterrupt } from './delivery/opencode-observer';
 import { CvStore } from './cv-store';
 const PUBLIC_CONFIG = Symbol('public-config');
 
@@ -26,12 +27,22 @@ export class IntelligenceController {
     @Inject(AgentRegistry) private readonly agentRegistry: AgentRegistry,
     @Inject(AgentInteraction) private readonly agentInteraction: AgentInteraction,
     @Inject(AgentControl) private readonly agentControl: AgentControl,
+    @Inject(OpenCodeInterrupt) private readonly openCodeInterrupt: OpenCodeInterrupt,
     @Inject(CvStore) private readonly cvStore: CvStore,
   ) {}
   @Get('health') health() { return { status: 'ok' }; }
   @Get('agents')
   @Header('Cache-Control', 'no-store')
-  agents() { return this.agentRegistry.snapshot(); }
+  agents() {
+    const snapshot = this.agentRegistry.snapshot();
+    return {...snapshot, interruptible:this.openCodeInterrupt.available(snapshot.sessions)};
+  }
+  @Post('agents/opencode/interrupt')
+  @HttpCode(200)
+  async interruptOpenCode(@Req() req:IncomingMessage) {
+    let value:unknown;try{value=await readAgentAction(req);}catch{throw new BadRequestException('Invalid operator action');}
+    try{return await this.openCodeInterrupt.interrupt(value,this.agentRegistry);}catch{throw new ConflictException('OpenCode interruption rejected');}
+  }
   @Get('agents/questions')
   questions() { return this.agentInteraction.snapshot(); }
   @Post('agents/questions/respond')
@@ -104,16 +115,19 @@ export class AppModule {
     const authenticated=config.mode==='single-user'&&config.origin===null;
     const writable=questionFixture&&authenticated, controlWritable=controlFixture&&authenticated;
     const profileEnabled=authenticated&&!!env.DI_CV_PROFILE_DIR;
+    const interruptTransport = new OpenCodeInterrupt(authenticated ? env.DI_AGENT_REGISTRY_DIR : undefined,
+      Number(env.DI_OPENCODE_INTERRUPT_PORT),env.OPENCODE_SERVER_PASSWORD);
     return {
       module: AppModule,
       controllers: [IntelligenceController],
       providers: [
-        { provide: APP_GUARD, useValue: new ApiSecurityGuard(config,Date.now,{questions:writable,control:controlWritable,profile:profileEnabled}) },
+        { provide: APP_GUARD, useValue: new ApiSecurityGuard(config,Date.now,{questions:writable,control:controlWritable,profile:profileEnabled,interrupt:interruptTransport.enabled}) },
         { provide: PUBLIC_CONFIG, useValue: deployment.public },
         { provide: CvStore, useFactory: () => new CvStore(env.DI_CV_PROFILE_DIR,profileEnabled) },
         { provide: AgentRegistry, useFactory: () => new AgentRegistry(env.DI_AGENT_REGISTRY_DIR) },
         { provide: AgentInteraction, inject:[AgentRegistry], useFactory:(registry:AgentRegistry)=>new AgentInteraction(registry,questionFixture?new QuestionFixture():null,writable) },
         { provide: AgentControl, useFactory:()=>new AgentControl(controlFixture?new ControlFixture():null,controlWritable) },
+        { provide: OpenCodeInterrupt, useValue:interruptTransport },
         {
           provide: AppDatabasePool,
           useFactory: () => resolveAppDatabasePool({ ...options, env }),

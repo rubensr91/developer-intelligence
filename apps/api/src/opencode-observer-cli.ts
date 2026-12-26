@@ -1,0 +1,39 @@
+import { setTimeout as delay } from 'node:timers/promises';
+import { observeOpenCode } from './delivery/opencode-observer';
+
+async function main(args: string[]) {
+  if (!args.length || args.length === 1 && args[0] === '--help') {
+    console.log('opencode-observer-cli --execute --port PORT [--watch] (requires DI_AGENT_REGISTRY_DIR and OPENCODE_SERVER_PASSWORD)');
+    return;
+  }
+  const [execute, portFlag, portValue, watch] = args;
+  const directory = process.env.DI_AGENT_REGISTRY_DIR;
+  const credential = process.env.OPENCODE_SERVER_PASSWORD;
+  if (execute !== '--execute' || portFlag !== '--port' || !/^[1-9]\d{0,4}$/.test(portValue ?? '') ||
+      args.length > 4 || watch !== undefined && watch !== '--watch' || !directory || !credential || Number(portValue) > 65535) {
+    throw new Error('Invalid observer configuration');
+  }
+
+  const stop = new AbortController();
+  if (watch) {
+    process.once('SIGINT', () => stop.abort());
+    process.once('SIGTERM', () => stop.abort());
+  }
+  do {
+    try {
+      const sessions = await observeOpenCode(directory, Number(portValue), credential);
+      console.log(JSON.stringify({status:'observed', sessions}));
+    } catch {
+      if (!watch) throw new Error('Observation unavailable');
+      console.error(JSON.stringify({status:'unavailable'}));
+    }
+    if (watch) await delay(15_000, undefined, {signal:stop.signal}).catch(error => {
+      if (!stop.signal.aborted) throw error;
+    });
+  } while (watch && !stop.signal.aborted);
+}
+
+void main(process.argv.slice(2)).catch(() => {
+  console.error(JSON.stringify({status:'unavailable'}));
+  process.exitCode = 1;
+});

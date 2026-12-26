@@ -37,9 +37,8 @@ const statuses={active:'Activo',paused:'Pausado',stopped:'Detenido confirmado (s
 @Component({
   selector:'app-agent-control-panel',changeDetection:ChangeDetectionStrategy.OnPush,
   template:`
-    <div class="control-panel" role="region" aria-labelledby="control-heading">
+    <div class="control-panel" [class.quiet]="feed()?.mode!=='fixture'" role="region" aria-labelledby="control-heading">
       <div class="actions"><h3 id="control-heading">Acciones supervisadas</h3><button type="button" class="secondary" (click)="refresh()" [disabled]="loading()">Actualizar controles</button></div>
-      <p class="meta">Los agentes reales permanecen en solo lectura hasta verificar las capacidades y el aislamiento de su adaptador.</p>
       <p aria-live="polite">{{ message() }}</p>
       @if (actionMessage()){<p aria-live="polite">{{ actionMessage() }}</p>}
       @if(feed()?.session;as s){
@@ -71,6 +70,9 @@ const statuses={active:'Activo',paused:'Pausado',stopped:'Detenido confirmado (s
     </div>
   `,styles:[panelStyles,`
     .control-panel{margin-top:20px;border:1px solid var(--line);border-radius:var(--radius-sm);padding:16px;background:var(--panel);overflow-wrap:anywhere}
+    .control-panel.quiet{border-width:1px 0 0;border-radius:0;padding:12px 0 0}
+    .quiet h3,.quiet p{font-size:.84rem;margin:4px 0;color:var(--muted)}
+    .quiet .actions{justify-content:space-between}
     .simulation{background:var(--warning-bg);color:var(--warning);padding:8px;border-radius:8px;font-size:.84rem;font-weight:650}
     .control-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,150px),1fr));gap:10px;margin:12px 0}
     .control-grid>div,.confirm{background:var(--raised);border:1px solid var(--line);border-radius:8px;padding:12px;min-width:0}
