@@ -58,7 +58,7 @@ test('configured session budget queue reacts to same-tab save/remove/clear, relo
   expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
   const audit=await new AxeBuilder({page}).include('app-agent-budget-attention').withTags(['wcag2a','wcag2aa','wcag21a','wcag21aa','wcag22aa']).analyze();
   expect(audit.violations).toEqual([]);
-  await page.screenshot({path:info.outputPath('agent-budget-attention-configured.png'),fullPage:true,animations:'disabled'});
+  await queue.screenshot({path:info.outputPath('dashboard-session-budget-attention-configured.png'),animations:'disabled'});
   const stored=await page.evaluate(k=>localStorage.getItem(k),sessionStorageKey);
   await page.reload();await expect(queue.getByRole('listitem')).toHaveCount(3);
   const refresh=page.getByRole('button',{name:'Actualizar ahora'});

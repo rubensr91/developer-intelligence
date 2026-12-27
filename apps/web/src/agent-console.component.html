@@ -16,8 +16,10 @@
   }
 </div>
 
+<app-agent-attention [feed]="feed()" [value]="feed()?.attention" [checkedAt]="feed()?.checkedAt ?? ''"
+  [registryStatus]="feed()?.status ?? 'unavailable'" [connectionFailed]="failed() || !feed()" />
+
 @if (feed(); as data) {
-  <app-agent-attention [feed]="data" [value]="data.attention" [checkedAt]="data.checkedAt" [registryStatus]="data.status" [connectionFailed]="failed()" />
   @if (data.status==='not-configured') {
     <p class="empty">Conecta un adaptador local autorizado mediante <code>DI_AGENT_REGISTRY_DIR</code> y actualiza el registro.</p>
   } @else if (!data.sessions.length) {

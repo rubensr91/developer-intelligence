@@ -51,6 +51,8 @@ test('missing source clears prior observations; local invalid preferences and na
   await page.setViewportSize({width:390,height:844});await page.goto('/#agentes');
   const panel=page.getByRole('region',{name:'Consumo por tarea importada'});
   await expect(panel.getByRole('alert')).toHaveText('Presupuestos locales no disponibles o inválidos.');
+  await panel.getByRole('button',{name:'Borrar todos los presupuestos locales'}).click();
+  expect(await page.evaluate(k=>localStorage.getItem(k),storageKey)).toBeNull();
   const task=panel.getByLabel('Tarea de origen');
   await task.focus();await expect(task).toBeFocused();await page.keyboard.press('ArrowDown');await page.keyboard.press('Enter');
   await task.selectOption(id);await panel.getByLabel('Stream de consumo').selectOption('native');

@@ -3,44 +3,50 @@
   "taskId": "TASK-DI-180",
   "base": {
     "algorithm": "sha1",
-    "hash": "1ed0426d5514900521a69e2ba158cc33ae883091"
+    "hash": "3cdf1fa85fa3df006e7867e1ecac1dbe90009698"
   },
   "allowedPrefixes": [
     ".github/di-change-scope.json",
-    "apps/web/src/session-budget-preferences.ts",
-    "apps/web/src/session-budget-attention.ts",
-    "apps/web/src/agent-budget-attention.component.ts",
-    "apps/web/src/agent-session-budget.component.ts",
-    "apps/web/src/agent-attention.component.ts",
+    "apps/web/src/task-budget-state.ts",
+    "apps/web/src/task-budget-attention.ts",
+    "apps/web/src/agent-task-budget-attention.component.ts",
+    "apps/web/src/task-usage.ts",
+    "apps/web/src/agent-task-usage.component.ts",
     "apps/web/src/agent-console.component.ts",
     "apps/web/src/agent-console.component.html",
-    "apps/web/e2e/agent-budget-attention.spec.ts",
-    "apps/web/e2e/session-budget-attention.pure.spec.ts",
-    "docs/agent-console.md"
+    "apps/web/src/agent-attention.component.ts",
+    "apps/web/e2e/agent-task-budget-attention.spec.ts",
+    "apps/web/e2e/task-budget-attention.pure.spec.ts",
+    "apps/web/e2e/agent-task-usage.spec.ts",
+    "docs/agent-console.md",
+    "apps/web/e2e/agent-budget-attention.spec.ts"
   ],
   "sensitivePrefixes": [
     ".github",
-    "apps/web/src/session-budget-preferences.ts",
-    "apps/web/src/session-budget-attention.ts",
-    "apps/web/src/agent-budget-attention.component.ts",
-    "apps/web/src/agent-session-budget.component.ts",
-    "apps/web/src/agent-attention.component.ts",
+    "apps/web/src/task-budget-state.ts",
+    "apps/web/src/task-budget-attention.ts",
+    "apps/web/src/agent-task-budget-attention.component.ts",
+    "apps/web/src/task-usage.ts",
+    "apps/web/src/agent-task-usage.component.ts",
     "apps/web/src/agent-console.component.ts",
     "apps/web/src/agent-console.component.html",
-    "apps/web/e2e/agent-budget-attention.spec.ts",
-    "apps/web/e2e/session-budget-attention.pure.spec.ts"
+    "apps/web/src/agent-attention.component.ts",
+    "apps/web/e2e/agent-task-budget-attention.spec.ts",
+    "apps/web/e2e/task-budget-attention.pure.spec.ts",
+    "apps/web/e2e/agent-task-usage.spec.ts",
+    "apps/web/e2e/agent-budget-attention.spec.ts"
   ],
   "trace": {
     "revision": 1,
-    "objective": "Compose local-only advisory session budget observations into the attention queue using exact saved preferences and existing threshold semantics, without sending limits or authorizing actions.",
+    "objective": "Compose local-only advisory imported-task budget observations into the attention queue using the existing single task feed and exact saved preferences; no session attribution or execution.",
     "requirements": [
       {
-        "id": "REQ-BUDGET-ATTENTION",
-        "statement": "Project only exact external session, adapter/version, stream and dimension; preserve current/partial/unknown/fixture distinction, bounds, priorities and no false resolution on observation loss.",
+        "id": "REQ-TASK-ALERT",
+        "statement": "Project exact adapter/version/task/stream/dimension budgets from validated bounded imported task readings; preserve partial, unlinked, unknown freshness and stale/lost read distinctions, deterministic priority and no false resolution.",
         "criteria": [
           {
-            "id": "AC-BUDGET-ATTENTION",
-            "expected": "Pure tests prove exact identity and dimension, 70/90/100 thresholds with partial lower bounds, stale/missing/fixture unknown, no cross-stream sum, bounded prioritized rows, no guessed resolution. Document observed-only scope. Legacy OpenCode subtotal remains explicitly indeterminate.",
+            "id": "AC-TASK-ALERT",
+            "expected": "Pure tests cover exact identity and dimension, inherited thresholds and lower bounds, cached reading validity, missing/invalid/stale/lost and unlinked semantics, bounds and deterministic order without task-session attribution. Document limitations.",
             "checks": [
               "scope",
               "test",
@@ -51,20 +57,21 @@
             ],
             "paths": [
               ".github/di-change-scope.json",
-              "apps/web/src/session-budget-attention.ts",
-              "apps/web/e2e/session-budget-attention.pure.spec.ts",
+              "apps/web/src/task-budget-attention.ts",
+              "apps/web/src/task-usage.ts",
+              "apps/web/e2e/task-budget-attention.pure.spec.ts",
               "docs/agent-console.md"
             ]
           }
         ]
       },
       {
-        "id": "REQ-LOCAL-QUEUE",
-        "statement": "Share validated session budget browser preferences reactively between existing inspector and read-only local attention group; save/remove/clear/reload without remote data, explicit unavailable storage/connection.",
+        "id": "REQ-SHARED-TASK",
+        "statement": "Share local-only task budget preferences and already fetched task snapshot between existing inspector and read-only queue; preserve sole HTTP owner, local save/remove/clear, no uploads or controls.",
         "criteria": [
           {
-            "id": "AC-LOCAL-QUEUE",
-            "expected": "Browser fixtures configure actual inspector budget, display current local warning and partial/unknown on outage, fixture separation, save/remove/clear/reload and invalid storage fail closed; screenshot configured queue, no new requests or controls.",
+            "id": "AC-SHARED-TASK",
+            "expected": "Browser fixtures configure actual task budget, update queue same-tab, reload/clear, stale and lost read show indeterminate, invalid storage requires explicit clear, task source independent of agent registry. Verify one existing fetch per refresh and screenshot configured alert. Session and task alert element screenshots use retained dashboard artifact naming.",
             "checks": [
               "scope",
               "test",
@@ -75,14 +82,16 @@
               "secrets"
             ],
             "paths": [
-              "apps/web/src/session-budget-preferences.ts",
-              "apps/web/src/agent-budget-attention.component.ts",
-              "apps/web/src/agent-session-budget.component.ts",
-              "apps/web/src/agent-attention.component.ts",
+              "apps/web/src/task-budget-state.ts",
+              "apps/web/src/agent-task-budget-attention.component.ts",
+              "apps/web/src/agent-task-usage.component.ts",
               "apps/web/src/agent-console.component.ts",
               "apps/web/src/agent-console.component.html",
-              "apps/web/e2e/agent-budget-attention.spec.ts",
-              "docs/agent-console.md"
+              "apps/web/src/agent-attention.component.ts",
+              "apps/web/e2e/agent-task-budget-attention.spec.ts",
+              "apps/web/e2e/agent-task-usage.spec.ts",
+              "docs/agent-console.md",
+              "apps/web/e2e/agent-budget-attention.spec.ts"
             ]
           }
         ]

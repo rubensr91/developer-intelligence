@@ -2,6 +2,7 @@ import { ChangeDetectionStrategy, Component, computed, input } from '@angular/co
 import { panelStyles } from './panel-ui';
 import type { AgentFeed } from './agent-console.component';
 import { AgentBudgetAttention } from './agent-budget-attention.component';
+import { AgentTaskBudgetAttention } from './agent-task-budget-attention.component';
 
 type Mode='external'|'fixture';
 type RegistryStatus='ok'|'partial'|'unavailable'|'not-configured';
@@ -70,7 +71,7 @@ function parseProjection(value:unknown,checkedAt:string,status:RegistryStatus):P
   return value as Projection;
 }
 
-@Component({selector:'app-agent-attention',imports:[AgentBudgetAttention],changeDetection:ChangeDetectionStrategy.OnPush,styles:[panelStyles,`
+@Component({selector:'app-agent-attention',imports:[AgentBudgetAttention,AgentTaskBudgetAttention],changeDetection:ChangeDetectionStrategy.OnPush,styles:[panelStyles,`
   section.queue{margin:16px 0;background:var(--raised);box-shadow:none;padding:14px;}
   .queue h2{font-size:1.04rem;margin-bottom:4px;}
   .group{margin-top:12px;min-width:0;}
@@ -142,6 +143,7 @@ function parseProjection(value:unknown,checkedAt:string,status:RegistryStatus):P
     <p role="status" aria-label="Estado de la bandeja de atención" class="meta">Bandeja no disponible. No se confirman alertas ni resoluciones actuales.</p>
   }
   <app-agent-budget-attention [feed]="feed()" [connectionFailed]="connectionFailed()" />
+  <app-agent-task-budget-attention />
 </section>
 `})
 export class AgentAttention {
