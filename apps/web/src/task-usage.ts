@@ -38,6 +38,17 @@ export function validTaskFeed(v:unknown):v is TaskFeed{
     s.returnedTasks+s.omittedTasks===s.totalTasks&&Array.isArray(s.tasks)&&s.tasks.length===s.returnedTasks&&s.tasks.length<=100&&
     s.tasks.every(task)&&new Set(s.tasks.map(t=>t.taskId)).size===s.tasks.length;
 }
+// The local reader caches a read attempt for 60 s; these dates describe the
+// import, never execution freshness. Clock rollback/inconsistent read metadata
+// cannot establish a current imported observation.
+export type TaskReadLoss='transport'|'invalid-read'|'stale-read';
+export function taskReadWindow(feed:TaskFeed):'observed'|'unavailable'|'invalid-read'|'stale-read'{
+  if(feed.status!=='ok')return 'unavailable';
+  if(!date(feed.readAt)||!date(feed.checkedAt))return 'invalid-read';
+  const age=Date.parse(feed.checkedAt)-Date.parse(feed.readAt);
+  if(age<0||!feed.cached&&age!==0)return 'invalid-read';
+  return age>=60_000?'stale-read':'observed';
+}
 export function selectedMetric(s:Stream,d:BudgetDimension){return d==='totalTokens'?s.tokens.totalExcludingDoubleCount:s.money[d];}
 export function taskThreshold(m:Metric,d:BudgetDimension,limit:number){
   return classifyBudget({knownSubtotal:m.knownSubtotal===null||d==='totalTokens'?m.knownSubtotal:String(m.knownSubtotal),

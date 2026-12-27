@@ -1,8 +1,8 @@
 import { ChangeDetectionStrategy, Component, DestroyRef, computed, inject, signal } from '@angular/core';
 import { HttpClient } from '@angular/common/http';
 import { timeout, type Subscription } from 'rxjs';
-import { budgetKey, dimensions, isDimension, parseBudgets, parseLimit, selectedMetric, storageKey, taskThreshold, updateBudget,
-  validTaskFeed, type LocalBudget, type BudgetKey, type TaskFeed } from './task-usage';
+import { budgetKey, dimensions, isDimension, parseLimit, selectedMetric, taskThreshold, type BudgetKey } from './task-usage';
+import { TaskBudgetState } from './task-budget-state';
 import type { BudgetDimension } from '../../api/src/delivery/budget-thresholds';
 import { panelStyles } from './panel-ui';
 
@@ -82,15 +82,16 @@ export class AgentTaskUsage {
   private timer:ReturnType<typeof setTimeout>|undefined;
   private request:Subscription|undefined;
   private closed=false;
-  readonly feed=signal<TaskFeed|null>(null);
+  private readonly state=inject(TaskBudgetState);
+  readonly feed=this.state.feed;
   readonly loading=signal(false);
-  readonly failed=signal(false);
+  readonly failed=this.state.failed;
   readonly taskId=signal('');
   readonly streamId=signal('');
   readonly dimensionId=signal<BudgetDimension|''>('');
   readonly draft=signal('');
-  readonly preferences=signal<LocalBudget[]>([]);
-  readonly storageError=signal('');
+  readonly preferences=this.state.preferences;
+  readonly storageError=this.state.storageError;
   readonly labels=dimensions;
   readonly dimensionOptions=Object.keys(dimensions) as BudgetDimension[];
   readonly metricFor=selectedMetric;
@@ -112,8 +113,7 @@ export class AgentTaskUsage {
   readonly connection=computed(()=>this.failed()?'No se pudo leer el consumo; datos desconocidos':!this.feed()?'Consultando consumo…':
     {ok:'Datos de consumo importados','not-configured':'Consumo sin configurar: DI_TASK_METRICS_DIR','unavailable':'Fuente de consumo no disponible','remote-disabled':'Consumo local no disponible en acceso remoto'}[this.feed()!.status]);
   constructor(){
-    try{this.preferences.set(parseBudgets(localStorage.getItem(storageKey)));}catch{this.storageError.set('Presupuestos locales no disponibles o inválidos.');}
-    this.destroy.onDestroy(()=>{this.closed=true;clearTimeout(this.timer);this.request?.unsubscribe();});
+    this.destroy.onDestroy(()=>{this.closed=true;clearTimeout(this.timer);this.request?.unsubscribe();this.state.fail();});
     this.refresh();
   }
   refresh(){
@@ -121,34 +121,26 @@ export class AgentTaskUsage {
     clearTimeout(this.timer);this.loading.set(true);
     this.request=this.http.get<unknown>('/api/agents/task-usage').pipe(timeout(10_000)).subscribe({
       next:v=>{
-        if(!validTaskFeed(v)){this.failure();return;}
         const old=this.feed()?.snapshot?.adapter;
-        this.feed.set(v);this.failed.set(false);
-        if(!this.selectedTask()||!old||old.id!==v.snapshot?.adapter.id||old.version!==v.snapshot?.adapter.version)this.chooseTask('');
+        if(!this.state.publish(v)){this.chooseTask('');this.schedule();return;}
+        const next=this.feed()?.snapshot?.adapter;
+        if(!this.selectedTask()||!old||old.id!==next?.id||old.version!==next?.version)this.chooseTask('');
         else if(!this.selectedStream())this.chooseStream('');
         this.schedule();
       },error:()=>this.failure()
     });
   }
-  private failure(){this.feed.set(null);this.failed.set(true);this.chooseTask('');this.schedule();}
+  private failure(){this.state.fail();this.chooseTask('');this.schedule();}
   private schedule(){this.loading.set(false);if(!this.closed)this.timer=setTimeout(()=>this.refresh(),60_000);}
   chooseTask(v:string){this.taskId.set(v);this.chooseStream('');}
   chooseStream(v:string){this.streamId.set(v);this.chooseDimension('');}
   chooseDimension(v:string){this.dimensionId.set(isDimension(v)?v:'');this.draft.set(String(this.currentBudget()?.limit??''));}
-  private persist(next:LocalBudget[]){
-    try{localStorage.setItem(storageKey,JSON.stringify({schemaVersion:1,entries:next}));this.preferences.set(next);this.storageError.set('');}
-    catch{this.storageError.set('No se pudo guardar el presupuesto local.');}
-  }
   save(){
     const key=this.selection(),limit=parseLimit(this.draft());
     if(!key||limit===null)return;
-    try{this.persist(updateBudget(this.preferences(),key,limit));}
-    catch{this.storageError.set('Máximo de 32 presupuestos locales. Borra uno antes de continuar.');}
+    this.state.update(key,limit);
   }
-  remove(){const key=this.selection();if(key){this.persist(updateBudget(this.preferences(),key,null));this.draft.set('');}}
-  clear(){
-    try{localStorage.removeItem(storageKey);this.preferences.set([]);this.draft.set('');this.storageError.set('');}
-    catch{this.storageError.set('No se pudieron borrar los presupuestos locales.');}
-  }
+  remove(){const key=this.selection();if(key&&this.state.update(key,null))this.draft.set('');}
+  clear(){if(this.state.clear())this.draft.set('');}
   renderMetric(m:ReturnType<typeof selectedMetric>){return (m.knownSubtotal===null?'Desconocido':String(m.knownSubtotal))+' · '+m.knownObservations+' observadas, '+m.missingObservations+' sin datos';}
 }

@@ -8,6 +8,7 @@ import { AgentCacheEfficiency } from './agent-cache-efficiency.component';
 import { validSessionCache,type SessionCacheBreakdown } from './session-cache';
 import { AgentSessionBudget } from './agent-session-budget.component';
 import { SessionBudgetPreferences } from './session-budget-preferences';
+import { TaskBudgetState } from './task-budget-state';
 import { isLegacyOpenCodeSubtotal,sessionUsageState } from './session-budget';
 import { AgentTaskUsage } from './agent-task-usage.component';
 import { RelayHistory } from './relay-history.component';
@@ -72,7 +73,7 @@ type InterruptTarget={key:string;agentId:string;taskId:string|null;ref:string;re
 type InterruptReceipt=InterruptTarget&{state:'pending'|'confirmed'|'unconfirmed'|'rejected';message:string};
 
 @Component({
-  selector:'app-agent-console',providers:[SessionBudgetPreferences],imports:[AgentQuestionInbox,AgentControlPanel,RelayHistory,AgentTaskUsage,AgentSessionBudget,AgentAttention,AgentCacheEfficiency],changeDetection:ChangeDetectionStrategy.OnPush,
+  selector:'app-agent-console',providers:[SessionBudgetPreferences,TaskBudgetState],imports:[AgentQuestionInbox,AgentControlPanel,RelayHistory,AgentTaskUsage,AgentSessionBudget,AgentAttention,AgentCacheEfficiency],changeDetection:ChangeDetectionStrategy.OnPush,
   templateUrl:'./agent-console.component.html',
   styleUrl:'./agent-console.component.css',
   styles:[panelStyles]

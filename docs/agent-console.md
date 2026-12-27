@@ -534,5 +534,33 @@ Máximo de 32 preferencias y 16 avisos visibles (100/90/70 % antes de los
 indeterminados; desempate por identidad exacta), con número omitido y recuento
 de subtotales actuales por debajo del umbral. No hay acciones ni ejecución,
 bloqueo, saldo disponible, gasto estimado ni control automático. Los presupuestos
-**de tarea** importada siguen en su panel independiente; sus alertas en bandeja
-quedan pendientes para fase D de #180, sin duplicar la consulta de tareas.
+**de tarea** importada siguen en su panel independiente y se agregan en un
+grupo separado de la bandeja (fase D), sin duplicar la consulta de tareas.
+
+
+#### Alertas locales de presupuesto de tareas importadas (#180, fase D)
+
+La bandeja muestra las preferencias `di.task-budgets.v1` en un grupo separado
+de las alertas de registro, sesión externa y simulación. El panel existente
+**Consumo por tarea importada** sigue siendo el único lector del GET
+`/api/agents/task-usage` (consulta inicial, actualización manual y cada 60 s);
+comparte esa observación y las preferencias mediante estado local de la vista.
+La bandeja no emite peticiones adicionales ni transmite límites. Guardar, quitar,
+borrar, recargar o perder la lectura se refleja en la misma vista. Un
+almacenamiento inválido exige borrado explícito, no se sobreescribe al guardar.
+
+La identidad exacta es adaptador/versión, digest de tarea de origen, stream y
+dimensión; no se enlaza ni se atribuye a agente, sesión, fixture o ejecución DI.
+Se reutiliza `taskThreshold` para los umbrales de 70/90/100 %. Los subtotales son
+importados, de colección parcial y **frescura de ejecución no observada**. Una
+lectura en caché válida (<60 s desde `readAt` a `checkedAt`) se etiqueta como
+tal; una lectura con fechas inconsistentes o regresivas, caché caducada, tarea/stream no
+observado, fuente/capacidad perdida o acceso remoto no acredita datos actuales
+y el presupuesto sigue indeterminado sin subtotal anterior. El estado del
+registro de agentes no afecta a la lectura independiente de tareas.
+
+Como en sesión, una cota inferior importada puede haber alcanzado un umbral;
+por debajo no implica margen ni resolución. Máximo 32 preferencias y 16 avisos
+visibles, prioridad 100/90/70 % antes de indeterminados, con omisiones
+explícitas. No se estiman valores ausentes, no se suman fuentes/dimensiones y
+no se verifica saldo ni se ejecutan acciones, permisos o enforcement.
