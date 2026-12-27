@@ -1,34 +1,31 @@
 {
   "schemaVersion": 1,
-  "taskId": "TASK-DI-176",
+  "taskId": "TASK-DI-183",
   "base": {
     "algorithm": "sha1",
-    "hash": "8d9a8f9d225519a1fddfc086ca18c68734fa803b"
+    "hash": "bf40c5a9648d896baf6c4bfe5ac1baa3ffb277bf"
   },
   "allowedPrefixes": [
     ".github/di-change-scope.json",
-    "apps/api/src/delivery/context-occupancy.ts",
-    "apps/api/src/delivery-context-occupancy.test.ts",
-    "apps/api/src/delivery/opencode-context-contract.ts",
-    "apps/api/src/delivery-opencode-context-contract.test.ts",
-    "docs/context-occupancy.md"
+    "apps/api/src/delivery/adapter-conformance.ts",
+    "apps/api/src/delivery-adapter-conformance.test.ts",
+    "docs/adapter-conformance.md"
   ],
   "sensitivePrefixes": [
     ".github",
-    "apps/api/src/delivery-context-occupancy.test.ts",
-    "apps/api/src/delivery-opencode-context-contract.test.ts"
+    "apps/api/src/delivery-adapter-conformance.test.ts"
   ],
   "trace": {
     "revision": 1,
-    "objective": "Portable context occupancy fixture contract and exact OpenCode 2.6.6 contract review; no raw data or runtime activation.",
+    "objective": "Offline portable adapter conformance fixture report, never a runtime or authority.",
     "requirements": [
       {
-        "id": "REQ-CONTEXT-OCCUPANCY",
-        "statement": "Validate bounded sanitized context occupancy observations for selected session, server, version and epoch. Preserve unknown, stale and unsupported status; review pinned source numeric metadata with explicit abstention on unsafe endpoint and unverified current occupancy.",
+        "id": "REQ-ADAPTER-CONFORMANCE",
+        "statement": "Validate exact selected adapter identity and version with lifecycle, declared vs fixture-proven capabilities, correlated terminal results and unknown usage/disconnection.",
         "criteria": [
           {
-            "id": "AC-CONTEXT-OCCUPANCY",
-            "expected": "Synthetic fixtures test selection mismatch, exact capability and source pin, coverage, capacity, numeric bounds, freshness and privacy; source documents residual private content and measured versus estimated semantics. No endpoint invocation, cumulative usage or inferred capacity.",
+            "id": "AC-ADAPTER-CONFORMANCE",
+            "expected": "Synthetic OpenCode, ACP v1 and Codex app-server adapters map lifecycle; fixtures reject bad version, identity, capability, transition, usage and untrusted fields. No live connector, commands or automatic action.",
             "checks": [
               "scope",
               "test",
@@ -39,11 +36,9 @@
             ],
             "paths": [
               ".github/di-change-scope.json",
-              "apps/api/src/delivery/context-occupancy.ts",
-              "apps/api/src/delivery-context-occupancy.test.ts",
-              "apps/api/src/delivery/opencode-context-contract.ts",
-              "apps/api/src/delivery-opencode-context-contract.test.ts",
-              "docs/context-occupancy.md"
+              "apps/api/src/delivery/adapter-conformance.ts",
+              "apps/api/src/delivery-adapter-conformance.test.ts",
+              "docs/adapter-conformance.md"
             ]
           }
         ]
