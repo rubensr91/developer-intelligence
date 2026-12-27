@@ -65,6 +65,8 @@ jobs:
         run: node --test .github/scripts/di-release-supervisor.test.mjs
       - name: DI local startup and failure tests
         run: node --test .github/scripts/di-up.test.mjs
+      - name: Shared OpenCode identity tests
+        run: node --test .github/scripts/di-opencode-service.test.mjs
       - name: DI disposable release pilot synthetic tests
         run: node --test .github/scripts/di-release-pilot.test.mjs
       - name: Local DI doctor synthetic tests

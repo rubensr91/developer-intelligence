@@ -14,6 +14,7 @@ import { readReleaseConfig, releaseFailureCodes } from './di-release-attestation
 import { requirePinnedPnpmVersion, verifyRuntimeExecutable } from './di-release-stage.mjs';
 import { archivePreviousBootLock, releaseSha, verifyReleaseDirectory } from './di-release-state.mjs';
 import { linuxBootTime, portsFree } from './di-release-supervisor.mjs';
+import { readSharedOpenCodeService, sameSharedOpenCodeIdentity } from './di-opencode-service.mjs';
 
 const script = fileURLToPath(import.meta.url);
 const root = realpathSync(resolve(dirname(script), '../..'));
@@ -102,12 +103,13 @@ function layout(base) {
   };
 }
 
-function settings(paths) {
+export function settings(paths) {
   const value = JSON.parse(privateFile(join(paths.control, 'settings.json'), 8192, true) ?? '{}');
   const validRef = ref => typeof ref === 'string' && /^[A-Za-z0-9][A-Za-z0-9._/-]{0,127}$/.test(ref);
   if (!value || Array.isArray(value) || typeof value !== 'object' ||
-      Object.keys(value).some(key => !['historyBaseRef', 'historyHeadRef', 'taskMetricsDir', 'allowJournalRotation'].includes(key)) ||
+      Object.keys(value).some(key => !['historyBaseRef', 'historyHeadRef', 'taskMetricsDir', 'allowJournalRotation', 'observerSource'].includes(key)) ||
       ('allowJournalRotation' in value && typeof value.allowJournalRotation !== 'boolean') ||
+      ('observerSource' in value && !['dedicated', 'shared'].includes(value.observerSource)) ||
       ('taskMetricsDir' in value && (typeof value.taskMetricsDir !== 'string' || !isAbsolute(value.taskMetricsDir))) ||
       (('historyBaseRef' in value || 'historyHeadRef' in value) &&
         (!validRef(value.historyBaseRef) || !validRef(value.historyHeadRef) || value.historyBaseRef === value.historyHeadRef))) {
@@ -296,6 +298,9 @@ function startController(paths) {
   let capacity = null;
   let credential = null;
   let instance = null;
+  let observerTarget = null;
+  let sharedCheckedAt = 0;
+  let sharedProbeTarget = null;
   let updatePending = false;
   let busy = false;
   let config = {};
@@ -413,14 +418,33 @@ function startController(paths) {
     blocked('server-identity-unverified');
   }
 
+  async function ensureDedicatedOpenCode() {
+    if (config.observerSource !== 'shared') {
+      try {
+        if (privateFile(paths.password, 1024, true) === null) outcomes.set('opencode', status('not-configured', 'set-up-opencode-password'));
+        else await startOpenCode();
+      } catch (error) {
+        outcomes.set('opencode', status('blocked', error instanceof LocalError ? error.message : 'opencode-configuration-invalid'));
+      }
+    }
+  }
+
   async function start() {
-    const existing = opencodePid();
+    const nextConfig = settings(paths);
+    const existing = nextConfig.observerSource === 'shared' ? null : opencodePid();
     if (!await portsFree([...(alive('supervisor') ? [] : [3000, 4200]),
-      ...(existing && ownsLoopbackListener(existing, port) ? [] : [port])])) {
+      ...(nextConfig.observerSource === 'shared' || existing && ownsLoopbackListener(existing, port) ? [] : [port])])) {
       return status('blocked', 'foreign-or-unknown-port');
     }
-    config = settings(paths);
+    if ((config.observerSource??'dedicated') !== (nextConfig.observerSource??'dedicated')) {
+      if (!await stopOwned('observer')) return status('blocked','observer-stop-unconfirmed');
+      observerTarget=null;
+    }
+    config = nextConfig;
+    sharedCheckedAt = 0;
+    sharedProbeTarget = null;
     if (alive('supervisor')) {
+      await ensureDedicatedOpenCode();
       if (!updatePending) {
         updatePending = true;
         children.get('supervisor').child.kill('SIGHUP');
@@ -442,13 +466,7 @@ function startController(paths) {
       '--pnpm', pnpm, '--allow-network-install', '--allow-start', '--recover-after-boot', '--execute'];
     if (config.taskMetricsDir) args.push('--task-metrics-dir', config.taskMetricsDir);
     if (config.allowJournalRotation !== false) args.push('--allow-journal-rotation');
-    try {
-      if (privateFile(paths.password, 1024, true) === null) {
-        outcomes.set('opencode', status('not-configured', 'set-up-opencode-password'));
-      } else await startOpenCode();
-    } catch (error) {
-      outcomes.set('opencode', status('blocked', error instanceof LocalError ? error.message : 'opencode-configuration-invalid'));
-    }
+    await ensureDedicatedOpenCode();
     releaseState = status('degraded', 'starting');
     active = null;
     enabled = true;
@@ -474,8 +492,9 @@ function startController(paths) {
     diagnostics: join(paths.diagnostics, 'di-relay-diagnostic-journal.lock')
   };
   const watchers = {
-    observer: ['apps/api/dist/opencode-observer-cli.js', () => ['--execute', '--port', String(port), '--watch'],
-      () => ({ DI_AGENT_REGISTRY_DIR: paths.registry, [serverCredentialKey]: credential })],
+    observer: ['apps/api/dist/opencode-observer-cli.js', () => ['--execute', '--port', String(observerTarget.port), '--watch'],
+      () => ({ DI_AGENT_REGISTRY_DIR: paths.registry, [serverCredentialKey]: observerTarget.credential,
+        ...(observerTarget.identity ? { DI_OPENCODE_OBSERVER_PEER: JSON.stringify(observerTarget.identity) } : {}) })],
     history: ['apps/api/dist/relay-conversation-history-cli.js',
       () => [...relayArgs(), '--history-dir', paths.history, '--base-ref', config.historyBaseRef, '--head-ref', config.historyHeadRef, '--watch', '--execute']],
     inbox: ['apps/api/dist/relay-local-cli.js', () => ['watch', ...relayArgs(), '--spool', paths.spool, '--execute']],
@@ -483,6 +502,23 @@ function startController(paths) {
   };
   const retry = new Map();
   let diagnosticsRelease = null;
+
+  async function refreshObserverTarget() {
+    if (config.observerSource !== 'shared') {
+      if ((await openCodeHealth()).state !== 'healthy') return null;
+      return {port,credential,id:'dedicated',source:'dedicated'};
+    }
+    if (Date.now()-sharedCheckedAt<15000) return sharedProbeTarget;
+    sharedCheckedAt=Date.now();
+    sharedProbeTarget=null;
+    try {
+      const binary=executable('opencode');
+      if (!binary) return null;
+      const stateHome=resolve(process.env.XDG_STATE_HOME || join(process.env.HOME,'.local/state'));
+      sharedProbeTarget={...await readSharedOpenCodeService(join(stateHome,'opencode','service.json'),binary),source:'shared'};
+      return sharedProbeTarget;
+    } catch { return null; }
+  }
 
   function ensureWatcher(name) {
     if (alive(name) || outcomes.has(name)) return;
@@ -520,7 +556,21 @@ function startController(paths) {
     if (!enabled || busy || !alive('supervisor') || !active) return;
     busy = true;
     try {
-      if (!alive('observer') && !outcomes.has('observer') && (await openCodeHealth()).state === 'healthy') {
+      const nextTarget=await refreshObserverTarget();
+      const targetChanged=observerTarget && (!nextTarget || observerTarget.id!==nextTarget.id ||
+        observerTarget.source!==nextTarget.source || observerTarget.port!==nextTarget.port || observerTarget.credential!==nextTarget.credential ||
+        (nextTarget.identity && !sameSharedOpenCodeIdentity(observerTarget.identity,nextTarget.identity)));
+      const observerReady=!targetChanged || await stopOwned('observer');
+      if (!observerReady) {
+        outcomes.set('observer',status('blocked','observer-stop-unconfirmed'));
+      }
+      if (observerReady) {
+        observerTarget=nextTarget;
+        if (targetChanged) {outcomes.delete('observer');retry.delete('observer');}
+      }
+      if (observerReady && !nextTarget && !outcomes.has('observer')) outcomes.set('observer',status('degraded','observer-source-unavailable'));
+      if (observerReady && nextTarget && ['observer-source-unavailable','observer-stop-unconfirmed'].includes(outcomes.get('observer')?.reason)) outcomes.delete('observer');
+      if (observerReady && !alive('observer') && !outcomes.has('observer') && nextTarget) {
         try {
           const selected = privateFile(paths.selection, 32768, true);
           if (!selected || !privateFile(paths.manifest, 32768, true)) {
@@ -566,7 +616,9 @@ function startController(paths) {
     const stopped = status('degraded', 'not-running');
     const ownedRelease = alive('supervisor') && active;
     const [oc, checks, health, usage] = await Promise.all([
-      openCodeHealth(),
+      config.observerSource === 'shared' ?
+        (outcomes.get('observer')?.reason !== 'observer-stop-unconfirmed' && sharedProbeTarget && observerTarget===sharedProbeTarget && Date.now()-sharedCheckedAt<30000 ?
+          status('healthy','authenticated-shared-loopback',{version:opencodeVersion}) : status('degraded','observer-source-unavailable')) : openCodeHealth(),
       ownedRelease ? Promise.all(['api', 'web', 'proxy'].map(loopbackProbe)) : [],
       ownedRelease ? localGet(3000, '/api/agents/health') : null,
       ownedRelease && config.taskMetricsDir ? localGet(3000, '/api/agents/task-usage') : null
@@ -578,10 +630,11 @@ function startController(paths) {
     const readJson = path => {
       try { return JSON.parse(privateFile(path, snapshotLimit, true)); } catch { return null; }
     };
-    const selected = instance && alive('observer') ? children.get('observer') : null;
-    const observer = stateFor('observer', selected ?
+    const sourceReady = observerTarget?.source === (config.observerSource??'dedicated') && oc.state==='healthy';
+    const selected = sourceReady && instance && alive('observer') ? children.get('observer') : null;
+    const observer = outcomes.get('observer')?.reason === 'observer-stop-unconfirmed' ? outcomes.get('observer') : stateFor('observer', selected ?
       registryEvidence(api?.registry, readJson(join(paths.registry, `${instance}.json`)), instance, selected.startedAt) : stopped,
-    oc.state === 'healthy' ? stopped : status(oc.state, 'requires-opencode'));
+    observerTarget ? stopped : status('degraded', 'observer-source-unavailable'));
     const historyRecord = readJson(join(paths.history, 'di-relay-conversation-history.json'));
     const history = stateFor('history', api?.history?.status === 'fresh' && api.history.source === 'github-provider-observation' &&
       Date.parse(api.history.observedAt) >= children.get('history')?.startedAt ?
@@ -599,7 +652,8 @@ function startController(paths) {
       usage?.value?.schemaVersion === 1 && usage.value.readOnly === true && usage.value.executionAuthorized === false &&
       usage.value.status === 'ok' && Number.isSafeInteger(totalTasks) && totalTasks >= 0 ?
         status('healthy', 'local-task-snapshot-readable', { tasks: totalTasks }) : status('degraded', 'task-metrics-unverified');
-    return { enabled, updatePending, release: { ...releaseState, sha: active }, ui, opencode: oc, observer, history, inbox,
+    return { enabled, updatePending, release: { ...releaseState, sha: active }, ui, opencode: oc,
+      observer: {...observer,source:config.observerSource??'dedicated'}, history, inbox,
       diagnostics, relay: inbox.state === 'not-configured' ? inbox : relay, metrics,
       logs: outcomes.get('logs') ?? status('healthy', 'redacted-event-log') };
   }
@@ -609,9 +663,13 @@ function startController(paths) {
     if (command === 'status') return current();
     if (command === 'start' || command === 'update') {
       if (command === 'start' && enabled && alive('supervisor')) return status('degraded', 'already-running');
-      for (const [name, outcome] of outcomes) if (outcome.state === 'not-configured' || name !== 'diagnostics') outcomes.delete(name);
-      retry.clear();
-      return start();
+      while (busy) await sleep(50);
+      busy=true;
+      try {
+        for (const [name, outcome] of outcomes) if (outcome.state === 'not-configured' || name !== 'diagnostics') outcomes.delete(name);
+        retry.clear();
+        return await start();
+      } finally {busy=false;}
     }
     enabled = false;
     while (busy) await sleep(50);
@@ -620,6 +678,7 @@ function startController(paths) {
     updatePending = false;
     releaseState = status('degraded', 'stopped');
     if (!stopped.every(Boolean)) return status('blocked', 'stop-unconfirmed');
+    if (config.observerSource==='shared') return status('healthy','di-stopped-shared-opencode-untouched');
     if (opencodePid()) return status('healthy', 'di-stopped-opencode-retained');
     return status('healthy', 'di-stopped');
   }
@@ -690,9 +749,10 @@ async function main(command) {
   }
   let snapshot = await controller(paths);
   if (!snapshot && ['status', 'stop'].includes(command)) {
-    const retained = existingServer(paths);
+    const shared = settings(paths).observerSource==='shared';
+    const retained = shared ? null : existingServer(paths);
     const ownsServer = retained && ownsLoopbackListener(retained.pid, port);
-    const free = await portsFree(ownsServer ? [3000, 4200] : [3000, 4200, port]);
+    const free = await portsFree(shared || ownsServer ? [3000, 4200] : [3000, 4200, port]);
     console.log(JSON.stringify(status(free ? 'degraded' : 'blocked', free ?
       (ownsServer ? 'di-stopped-opencode-retained' : 'di-not-running') : 'foreign-or-unknown-port')));
     process.exitCode = free && command === 'stop' ? 0 : free ? 2 : 1;

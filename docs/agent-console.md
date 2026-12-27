@@ -103,7 +103,24 @@ prueba, usando la interfaz HTTP documentada
 ([OpenAPI](https://opencode.ai/docs/build/api)). Pasar la misma credencial
 `OPENCODE_SERVER_PASSWORD` al servidor y al observador mediante sus entornos
 privados (usuario HTTP `opencode`). No descubre instancias ni accede a
-las sesiones del servicio compartido por defecto.
+las sesiones del servicio compartido por defecto. El operador puede elegir
+explícitamente `observerSource: "shared"` en el archivo privado
+`di-up/settings.json` y seleccionar los IDs exactos del servicio compartido
+en el mismo registro. Solo acepta el descriptor privado `0600` del
+servicio OpenCode (`opencode/service.json` en XDG_STATE_HOME, o bajo
+`~/.local/state`), un puerto IPv4 loopback autenticado y el proceso del
+mismo usuario con ejecutable, PID, inicio e identidad de escucha
+verificados. Las conexiones autenticadas comprueban la propiedad del
+socket aceptado antes de enviar credenciales. Si la identidad cambia,
+el observador queda indisponible y DI solo reemplaza su propio lector.
+No inicia ni detiene el servicio compartido, no necesita iniciar el
+dedicado en modo shared y no expone secretos, prompts ni control remoto.
+Usar un instanceId distinto si cambia la fuente o su asignación.
+Actualizar el checkout no cambia el controlador ya cargado en memoria:
+para adoptar esta opción por primera vez, detener solo DI y arrancar de
+nuevo desde el checkout actualizado, sin cerrar ni reiniciar OpenCode.
+Si la parada no se confirma, conservar los procesos y diagnosticar el bloqueo.
+Con un controlador compatible, `di-up.sh update` relee la configuración.
 
 En un directorio dedicado privado (`0700`, fuera del checkout), registrar
 la fuente en `registry.json` (`0600`):

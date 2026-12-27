@@ -9,13 +9,26 @@ import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { archivePreviousBootLock, rotationCandidate } from './di-release-state.mjs';
 import { portsFree } from './di-release-supervisor.mjs';
-import { diagnosticCapacityStatus, ownsLoopbackListener, registryEvidence, relayEvidence, releaseStatusFromEvent } from './di-up.mjs';
+import { diagnosticCapacityStatus, ownsLoopbackListener, registryEvidence, relayEvidence, releaseStatusFromEvent, settings } from './di-up.mjs';
 import { dependencyEvidence } from './di-doctor.mjs';
 
 const bash = fileURLToPath(new URL('./di-up.sh', import.meta.url));
 const run = promisify(execFile);
 const now = Date.parse('2026-01-01T12:00:00Z');
 const iso = offset => new Date(now + offset).toISOString();
+
+test('shared observer requires explicit private setting and rejects unknown sources', async t => {
+  const dir = await stateDir(t);
+  const paths = { control: dir };
+  assert.deepEqual(settings(paths), {});
+  const file = join(dir, 'settings.json');
+  await writeFile(file, JSON.stringify({ observerSource: 'shared' }), { mode: 0o600 });
+  assert.equal(settings(paths).observerSource, 'shared');
+  await writeFile(file, JSON.stringify({ observerSource: 'remote' }));
+  assert.throws(() => settings(paths), /settings-invalid/);
+  await chmod(file, 0o644);
+  assert.throws(() => settings(paths), /file-ownership-or-mode/);
+});
 
 async function stateDir(t) {
   const dir = await mkdtemp(join(tmpdir(), 'di-up-test-'));
@@ -70,6 +83,22 @@ test('Bash refuses a foreign well-known port without touching its listener', asy
     assert.equal(ownsLoopbackListener(process.ppid, 49166), false);
   } finally { await invoke(dir, 'stop'); }
   assert.equal(server.listening, true);
+});
+
+test('shared mode ignores an unused dedicated port and retains its foreign listener', async t=>{
+  if (!await portsFree([3000,4200])) return t.skip('requires unused DI ports');
+  const server=createServer();
+  try {await new Promise((resolve,reject)=>server.once('error',reject).listen(49166,'127.0.0.1',resolve));}
+  catch(error){if(error.code==='EADDRINUSE')return t.skip('requires unused fixture port');throw error;}
+  t.after(()=>new Promise(resolve=>server.close(resolve)));
+  const dir=await stateDir(t),control=join(dir,'di-up');
+  await mkdir(control,{mode:0o700});
+  await writeFile(join(control,'settings.json'),JSON.stringify({observerSource:'shared'}),{mode:0o600});
+  try {
+    assert.equal((await invoke(dir,'start')).value.reason,'set-up-release-config');
+    assert.equal(server.listening,true);
+  } finally {await invoke(dir,'stop');}
+  assert.equal(server.listening,true);
 });
 
 test('Bash fails closed on state directory permissions without fixing them', async t => {

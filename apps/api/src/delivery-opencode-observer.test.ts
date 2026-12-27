@@ -1,9 +1,12 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
+import { execFile } from 'node:child_process';
+import { createRequire } from 'node:module';
+import { promisify } from 'node:util';
 import { createServer } from 'node:http';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import { test } from 'node:test';
 import { NestFactory } from '@nestjs/core';
 import { AppModule } from './app';
@@ -112,6 +115,47 @@ test('real loopback HTTP publishes only selected agent observations and preserve
   } finally {
     await new Promise<void>(resolve => server.close(() => resolve()));
     rmSync(root, {recursive:true,force:true});
+  }
+});
+
+test('shared CLI observes selected sessions through a verified read-only peer and rejects changed identity', async () => {
+  const root=mkdtempSync(join(tmpdir(),'di-shared-cli-'));
+  const key=randomUUID();
+  const calls:string[]=[];
+  const now=Date.now()-10000;
+  const server=createServer((req,res)=>{
+    calls.push(`${req.method} ${req.url}`);
+    assert.equal(req.headers.authorization,`Basic ${Buffer.from(`opencode:${key}`).toString('base64')}`);
+    res.setHeader('content-type','application/json');
+    if(req.url==='/api/info') return res.end(JSON.stringify({version:source.version,pid:process.pid}));
+    if(req.url==='/api/session/active'||req.url==='/api/shell')return res.end(JSON.stringify({data:req.url==='/api/shell'?[]:{}}));
+    res.end(JSON.stringify({data:{id:first,title:'private fixture',time:{created:now,updated:now}}}));
+  });
+  const apiRoot=resolve(__dirname,'..');
+  const helper=createRequire(__filename)(resolve(apiRoot,'../../.github/scripts/di-opencode-service.mjs')) as {
+    sharedOpenCodeIdentity(pid:number,port:number,binary:string):{started:string}|null
+  };
+  try {
+    writeFileSync(join(root,'registry.json'),JSON.stringify({schemaVersion:1,sources:[source]}),{mode:0o600});
+    writeFileSync(join(root,'opencode-observer.json'),JSON.stringify({instanceId:source.instanceId,sessions:[{openCodeSessionId:first,agentId:'AGENT-DEV',binding}]}),{mode:0o600});
+    await new Promise<void>(resolve=>server.listen(0,'127.0.0.1',resolve));
+    const address=server.address();assert.ok(address&&typeof address!=='string');
+    const identity=helper.sharedOpenCodeIdentity(process.pid,address.port,realpathSync(process.execPath));assert.ok(identity);
+    const invoke=(peer:unknown)=>promisify(execFile)(process.execPath,['--import','tsx',join(__dirname,'opencode-observer-cli.ts'),'--execute','--port',String(address.port)],{
+      cwd:apiRoot,timeout:12000,env:{PATH:process.env.PATH,HOME:process.env.HOME,DI_AGENT_REGISTRY_DIR:root,OPENCODE_SERVER_PASSWORD:key,DI_OPENCODE_OBSERVER_PEER:JSON.stringify(peer)}
+    });
+    const output=await invoke(identity);
+    assert.deepEqual(JSON.parse(output.stdout),{status:'observed',sessions:1});
+    assert.deepEqual(new Set(calls),new Set(['GET /api/info','GET /api/session/active','GET /api/shell',`GET /api/session/${first}`]));
+    const before=readFileSync(join(root,`${source.instanceId}.json`),'utf8');
+    assert.doesNotMatch(before,/private fixture|ses_fixture/);assert(!before.includes(key));
+    calls.length=0;
+    await assert.rejects(invoke({...identity,started:'0'}));
+    assert.deepEqual(calls,[]);
+    assert.equal(readFileSync(join(root,`${source.instanceId}.json`),'utf8'),before);
+  } finally{
+    await new Promise<void>(resolve=>server.close(()=>resolve()));
+    rmSync(root,{recursive:true,force:true});
   }
 });
 

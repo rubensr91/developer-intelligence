@@ -65,12 +65,24 @@ enlaces. Arranque requiere `node`, `pnpm` y `/usr/bin/flock`.
    `di-agent-registry/opencode-observer.json` y registra su fuente en
    `di-agent-registry/registry.json` siguiendo el
    [piloto OpenCode](docs/agent-console.md#piloto-114-observar-sesiones-reales-de-opencode).
-   Una sesión del servicio compartido, iniciada independientemente, o una
-   sesión dedicada sin seleccionar no se importa automáticamente. Para
+   Una sesión dedicada sin seleccionar no se importa automáticamente. Para
    incorporar el registro tras crearlo por primera vez, usa `stop` y luego
    el comando habitual. Cero agentes activos es compatible con sesiones
    observadas en reposo. El observador no envía prompts ni concede
    capacidades de interrupción.
+   Para observar una sesión existente del servicio compartido de OpenCode,
+   selecciona su ID exacto en el registro y añade `"observerSource": "shared"`
+   a `di-up/settings.json`, archivo privado del operador. El valor predeterminado
+   es `"dedicated"`. Si el controlador activo se inició con una versión anterior
+   a esta opción, primero actualiza el checkout y detén únicamente DI con
+   `bash .github/scripts/di-up.sh stop` antes de cambiar la configuración;
+   comprueba que la parada se confirma y vuelve a arrancar con
+   `bash .github/scripts/di-up.sh`. Esto conserva OpenCode. No detengas un
+   proceso ajeno si la parada no puede verificarse. En un controlador que ya
+   soporta la opción, `bash .github/scripts/di-up.sh update` vuelve a leerla.
+   DI verifica identidad, autenticación y versión del servicio
+   compartido y no lo inicia, reinicia ni detiene. Solo se observan sesiones
+   seleccionadas; esto no habilita acceso remoto ni control de agentes.
 3. **Relay:** reutiliza `di-relay/relay.json` y su PEM según la
    [configuración del buzón privado](docs/agent-relay.md#configuración-futura-solo-una-vez-por-el-operador).
    Para el histórico, añade `historyBaseRef` y `historyHeadRef` con las dos
