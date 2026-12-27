@@ -1,36 +1,32 @@
 {
   "schemaVersion": 1,
-  "taskId": "TASK-DI-178",
+  "taskId": "TASK-DI-192",
   "base": {
     "algorithm": "sha1",
-    "hash": "00d6b73782c23262eaf055e55932d15e4b26e0d7"
+    "hash": "5408e0ee28e1ffa155adf3dcdb9d1c9545079961"
   },
   "allowedPrefixes": [
     ".github/di-change-scope.json",
-    "apps/api/src/delivery/opencode-observer.ts",
-    "apps/api/src/delivery/agent-registry.ts",
-    "apps/api/src/delivery-opencode-observer.test.ts",
-    "apps/api/src/delivery-agent-registry.test.ts",
-    "docs/agent-console.md"
+    ".github/scripts/di-release-supervisor.mjs",
+    ".github/scripts/di-release-supervisor.test.mjs",
+    "docs/reconcile.md",
+    "docs/metrics-import.md"
   ],
   "sensitivePrefixes": [
     ".github",
-    "apps/api/src/delivery-opencode-observer.test.ts",
-    "apps/api/src/delivery-agent-registry.test.ts",
-    "apps/api/src/delivery/opencode-observer.ts",
-    "apps/api/src/delivery/agent-registry.ts"
+    ".github/scripts/di-release-supervisor.test.mjs"
   ],
   "trace": {
     "revision": 1,
-    "objective": "Preserve independently valid OpenCode session observations during selected-session 404 or malformed data, without exposing content or relaxing global fail-closed checks.",
+    "objective": "Allow explicit local supervisor opt-in for the private task metrics source, only for the owned API child, without ambient inheritance or provider access.",
     "requirements": [
       {
-        "id": "REQ-FAULT-ISOLATION",
-        "statement": "Only bounded selected-session 404 or malformed data can be isolated; global auth/version/workload/transport failures preserve the previous snapshot, and healthy siblings advance read-only.",
+        "id": "REQ-METRICS-SCOPE",
+        "statement": "The supervisor accepts a dedicated canonical private task metrics directory only by explicit optional argument, validates disjoint scope and passes one environment value exclusively to the owned API.",
         "criteria": [
           {
-            "id": "AC-ISOLATION",
-            "expected": "HTTP fixtures demonstrate isolated 404 and malformed selected-session responses, all-failed unavailable, healthy siblings update, and global 401/redirect/oversize/workload/version fail closed; no private data or non-GET traffic.",
+            "id": "AC-METRICS-SCOPE",
+            "expected": "Targeted tests demonstrate optional CLI and preview semantics, missing and repeated values rejected without echo, private canonical directory checks, collisions with all reserved directories and checkout, symlink and nonprivate modes rejected, no ambient inheritance, API-only environment and no new authority; docs describe the opt-in and its limits.",
             "checks": [
               "scope",
               "test",
@@ -41,35 +37,10 @@
             ],
             "paths": [
               ".github/di-change-scope.json",
-              "apps/api/src/delivery/opencode-observer.ts",
-              "apps/api/src/delivery-opencode-observer.test.ts",
-              "docs/agent-console.md"
-            ]
-          }
-        ]
-      },
-      {
-        "id": "REQ-MONOTONIC",
-        "statement": "Atomic snapshot retains exact previous observations for omitted sessions, marks them stale or unknown, and uses explicit coverage to avoid inventing first-seen observations or fresh heartbeats.",
-        "criteria": [
-          {
-            "id": "AC-RECOVERY",
-            "expected": "Old snapshots still accepted; partial and all-failed coverage safely interpreted across registry restarts; retained rows cannot alter evidence or reappear without advancing revision; recovery is monotonic.",
-            "checks": [
-              "scope",
-              "test",
-              "lint",
-              "build",
-              "smoke",
-              "secrets"
-            ],
-            "paths": [
-              ".github/di-change-scope.json",
-              "apps/api/src/delivery/opencode-observer.ts",
-              "apps/api/src/delivery/agent-registry.ts",
-              "apps/api/src/delivery-opencode-observer.test.ts",
-              "apps/api/src/delivery-agent-registry.test.ts",
-              "docs/agent-console.md"
+              ".github/scripts/di-release-supervisor.mjs",
+              ".github/scripts/di-release-supervisor.test.mjs",
+              "docs/reconcile.md",
+              "docs/metrics-import.md"
             ]
           }
         ]

@@ -16,7 +16,7 @@ test('explicit flags and fixed local no-provider environment',()=>{
  assert.equal(parseSupervisorArgs([...values,'--allow-journal-rotation']).allowJournalRotation,true);assert.throws(()=>parseSupervisorArgs([...values,'--allow-journal-rotation','--allow-journal-rotation']));
  const plan=ownedCommand({repo:'/a/repo',sha:a,stageVerified:true},'api','/diag');
  assert.deepEqual(plan.args,['/a/repo/.github/scripts/di-doctor.mjs','run','--service','api','--state-dir','/diag','--execute']);
- assert.equal(plan.env.AI_PROVIDER,'none');assert.equal(plan.env.DATABASE_URL,'');assert.equal(plan.env.OPENAI_API_KEY,undefined);assert.equal(plan.env.DI_CONFIG_PATH,undefined);
+ assert.equal(plan.env.AI_PROVIDER,'none');assert.equal(plan.env.DATABASE_URL,'');assert.equal(plan.env.OPENAI_API_KEY,undefined);assert.equal(plan.env.DI_CONFIG_PATH,undefined);assert.equal(plan.env.DI_TASK_METRICS_DIR,undefined);
  assert.throws(()=>ownedCommand({stageVerified:true},'arbitrary','/diag'));assert.throws(()=>ownedCommand({stageVerified:false},'api','/diag'));
 });
 test('fresh records need exact checkout and distinct attempt with readiness marker',()=>{
@@ -68,6 +68,9 @@ test('malformed and incomplete opt-in flags give distinct fixed codes without ec
  assert.deepEqual(JSON.parse(invalid.stderr),{schemaVersion:1,mode:'local-release-supervisor',state:'blocked',reason:'invalid-arguments',activationAuthorized:false});
  assert.doesNotMatch(invalid.stderr,/private|execute~/);
  const missing=call(args);assert.equal(missing.status,1);assert.equal(JSON.parse(missing.stderr).reason,'missing-opt-in-or-argument');
+ const metricMissing=call([...args,'--execute','--task-metrics-dir']);assert.equal(metricMissing.status,1);assert.equal(JSON.parse(metricMissing.stderr).reason,'missing-opt-in-or-argument');
+ const metricDuplicate=call([...args,'--execute','--task-metrics-dir','/private/one','--task-metrics-dir','/private/two']);assert.equal(metricDuplicate.status,1);assert.equal(JSON.parse(metricDuplicate.stderr).reason,'invalid-arguments');assert.doesNotMatch(metricDuplicate.stderr,/private/);
+ const help=call(['--help']);assert.equal(help.status,0);assert.match(JSON.parse(help.stdout).usage,/\[--task-metrics-dir PATH\]/);assert.equal(JSON.parse(help.stdout).executionAuthorized,false);
  assert.deepEqual(supervisorFailureReport(new Error('private failure')),{schemaVersion:1,mode:'local-release-supervisor',state:'blocked',reason:'state-or-configuration-unverified',activationAuthorized:false});
 });
 
@@ -98,4 +101,49 @@ test('capacity reports explicitly; archival requires opt-in and denies retired S
  assert.equal(selectCandidate(e,{records:records.slice(1),archive:[records[0]]},current,true),'prepare');
  assert.equal(selectCandidate(a,{records:records.slice(1),archive:[records[0]]},current,true),'skip');
  assert.equal(selectCandidate(e,stage,{...current,failed:[a,b]},true),'capacity');
+});
+
+test('task metrics directory is explicit, private, disjoint and passed only to owned API',t=>{
+ const {root,dir}=fixture(t),base=join(dir,'..'),diagnosticDir=join(base,'diagnostics'),historyDir=join(base,'history'),
+  agentRegistryDir=join(base,'agents'),taskMetricsDir=join(base,'metrics'),configDir=join(base,'config');
+ const configPath=join(configDir,'release.json');
+ for(const path of [diagnosticDir,historyDir,agentRegistryDir,taskMetricsDir,configDir])mkdirSync(path,{mode:0o700});
+ writeFileSync(configPath,'{}',{mode:0o600});
+ const opts={stateDir:dir,diagnosticDir,configPath,historyDir,agentRegistryDir,taskMetricsDir};
+ const flags=['--config',configPath,'--state-dir',dir,'--diagnostic-dir',diagnosticDir,'--pnpm','/bin/pnpm','--history-dir',historyDir,'--agent-registry-dir',agentRegistryDir,'--task-metrics-dir',taskMetricsDir,'--allow-network-install','--allow-start','--execute'];
+ assert.deepEqual(parseSupervisorArgs(flags),{...opts,pnpmPath:'/bin/pnpm'});
+ assert.doesNotThrow(()=>validateObservationDirs(opts,root));
+ for(const reserved of [root,dir,diagnosticDir,historyDir,agentRegistryDir]){
+  const nested=join(reserved,'nested');mkdirSync(nested,{mode:0o700});
+  for(const path of [reserved,nested])assert.throws(()=>validateObservationDirs({...opts,taskMetricsDir:path},root));
+ }
+ // An ancestor of the config file, a regular file, a relative path, a
+ // noncanonical path and a symlink all fail the same closed validation.
+ const alias=join(base,'metrics-alias');symlinkSync(taskMetricsDir,alias);
+ for(const path of [base,configDir,configPath,'relative',taskMetricsDir+'/../metrics',alias,join(base,'missing')])
+  assert.throws(()=>validateObservationDirs({...opts,taskMetricsDir:path},root));
+ // Check the reverse containment direction against other selected roots.
+ const nestedHistory=join(taskMetricsDir,'history');mkdirSync(nestedHistory,{mode:0o700});
+ assert.throws(()=>validateObservationDirs({...opts,historyDir:nestedHistory},root));
+ chmodSync(taskMetricsDir,0o755);assert.throws(()=>validateObservationDirs(opts,root));chmodSync(taskMetricsDir,0o700);
+ const uid=process.getuid(),mockUid=t.mock.method(process,'getuid',()=>uid+1);
+ try{assert.throws(()=>validateObservationDirs({stateDir:dir,diagnosticDir,configPath,taskMetricsDir},root));}
+ finally{mockUid.mock.restore();}
+ const script=new URL('./di-release-supervisor.mjs',import.meta.url).pathname;
+ const rejected=spawnSync(process.execPath,[script,...flags.map(v=>v===taskMetricsDir?alias:v)],{encoding:'utf8'});
+ assert.equal(rejected.status,1);assert.equal(JSON.parse(rejected.stderr).reason,'state-or-configuration-unverified');
+ assert(!rejected.stderr.includes(alias));assert(!rejected.stdout.includes(alias));
+ const release={repo:'/release/repo',sha:a,stageVerified:true};
+ const before=process.env.DI_TASK_METRICS_DIR;
+ try{
+  process.env.DI_TASK_METRICS_DIR='/ambient/fixture';
+  const api=ownedCommand(release,'api',diagnosticDir,opts).env,web=ownedCommand(release,'web',diagnosticDir,opts).env;
+  assert.equal(api.DI_TASK_METRICS_DIR,taskMetricsDir);assert.equal(api.DI_RELAY_HISTORY_DIR,historyDir);
+  assert.equal(api.DI_AGENT_REGISTRY_DIR,agentRegistryDir);assert.equal(web.DI_TASK_METRICS_DIR,undefined);
+  assert.equal(ownedCommand(release,'api',diagnosticDir).env.DI_TASK_METRICS_DIR,undefined);
+  for(const env of [api,web]){
+   assert.equal(env.DI_AUTH_MODE,'local');assert.equal(env.AI_PROVIDER,'none');assert.equal(env.DATABASE_URL,'');
+   assert.equal(env.OPENCODE_SERVER_PASSWORD,undefined);assert.equal(env.DI_OPENCODE_INTERRUPT_PORT,undefined);
+  }
+ }finally{if(before===undefined)delete process.env.DI_TASK_METRICS_DIR;else process.env.DI_TASK_METRICS_DIR=before;}
 });
