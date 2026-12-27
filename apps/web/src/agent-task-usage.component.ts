@@ -3,6 +3,7 @@ import { HttpClient } from '@angular/common/http';
 import { timeout, type Subscription } from 'rxjs';
 import { budgetKey, dimensions, isDimension, parseLimit, selectedMetric, taskThreshold, type BudgetKey } from './task-usage';
 import { TaskBudgetState } from './task-budget-state';
+import { compactTaskDigest,formatBudgetLimit } from './budget-display';
 import type { BudgetDimension } from '../../api/src/delivery/budget-thresholds';
 import { panelStyles } from './panel-ui';
 
@@ -19,6 +20,7 @@ import { panelStyles } from './panel-ui';
     .metrics{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,12rem),1fr));gap:.6rem;margin-block:1rem}
     .metrics div{min-width:0;border:1px solid var(--line);border-radius:.5rem;padding:.6rem;overflow-wrap:anywhere}
     dt{font-weight:600} dd{margin:0} .meta{font-size:.875rem}
+    .sr-only{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap;border:0;}
   `],template:`
   <section aria-labelledby="task-usage-heading">
     <header><div><h2 id="task-usage-heading">Consumo por tarea importada</h2>
@@ -33,7 +35,7 @@ import { panelStyles } from './panel-ui';
           <div><label for="import-task">Tarea de origen</label>
             <select id="import-task" #task [value]="taskId()" (change)="chooseTask(task.value)">
               <option value="">Seleccionar tarea</option>
-              @for (t of snapshot.tasks; track t.taskId) { <option [value]="t.taskId">{{ t.taskId.slice(0,16) }}…</option> }
+              @for (t of snapshot.tasks; track t.taskId) { <option [value]="t.taskId" [attr.title]="t.taskId" [attr.aria-label]="t.taskId">{{ compactTask(t.taskId) }}</option> }
             </select></div>
           <div><label for="import-stream">Stream de consumo</label>
             <select id="import-stream" #stream [disabled]="!selectedTask()" [value]="streamId()" (change)="chooseStream(stream.value)">
@@ -48,7 +50,7 @@ import { panelStyles } from './panel-ui';
         </div>
       } @else { <p>No se observaron tareas en esta fuente.</p> }
       @if (selectedTask(); as selected) {
-        <p class="meta">Identificador opaco: {{ selected.taskId }}. Cobertura: {{ selected.usageCoverage==='none'?'sin datos':'parcial' }}.</p>
+        <p class="meta">Identificador opaco: <span [attr.title]="selected.taskId" aria-hidden="true">{{compactTask(selected.taskId)}}</span><span class="sr-only">{{selected.taskId}}</span>. Cobertura: {{ selected.usageCoverage==='none'?'sin datos':'parcial' }}.</p>
       }
       @if (selectedStream(); as stream) {
         <dl class="metrics" aria-label="Dimensiones del stream seleccionado">
@@ -58,7 +60,8 @@ import { panelStyles } from './panel-ui';
         </dl>
         @if (selection(); as key) {
           <label for="import-limit">Límite local ({{ key.dimension==='totalTokens'?'tokens':'microUSD; 1 USD = 1 000 000 microUSD' }})</label>
-          <input id="import-limit" inputmode="numeric" maxlength="16" #limit [value]="draft()" (input)="draft.set(limit.value)" aria-describedby="import-budget-note" />
+          <input id="import-limit" inputmode="numeric" maxlength="16" #limit [value]="draft()" (input)="draft.set(limit.value)" [attr.aria-describedby]="draftUsd()?'import-budget-note import-budget-usd':'import-budget-note'" />
+          @if(draftUsd();as usd){<p id="import-budget-usd" class="meta">Equivale a {{usd}}.</p>}
           <p id="import-budget-note">Solo aviso sobre subtotales importados; no limita ni interrumpe agentes, no verifica facturas ni saldo.</p>
           <div class="actions">
             <button type="button" class="secondary" [disabled]="!validLimit()" (click)="save()">Guardar presupuesto local</button>
@@ -93,6 +96,7 @@ export class AgentTaskUsage {
   readonly preferences=this.state.preferences;
   readonly storageError=this.state.storageError;
   readonly labels=dimensions;
+  readonly compactTask=compactTaskDigest;
   readonly dimensionOptions=Object.keys(dimensions) as BudgetDimension[];
   readonly metricFor=selectedMetric;
   readonly selectedTask=computed(()=>this.feed()?.snapshot?.tasks.find(t=>t.taskId===this.taskId())??null);
@@ -103,6 +107,10 @@ export class AgentTaskUsage {
   });
   readonly currentBudget=computed(()=>{const key=this.selection();return key?this.preferences().find(p=>budgetKey(p)===budgetKey(key))??null:null;});
   readonly validLimit=computed(()=>parseLimit(this.draft())!==null);
+  readonly draftUsd=computed(()=>{
+    const limit=parseLimit(this.draft()),dimension=this.dimensionId();
+    return limit!==null&&dimension&&dimension!=='totalTokens'?formatBudgetLimit(limit,dimension):null;
+  });
   readonly assessment=computed(()=>{
     const stream=this.selectedStream(),budget=this.currentBudget();
     if(!stream||!budget)return null;
