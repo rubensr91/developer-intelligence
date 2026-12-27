@@ -1,4 +1,5 @@
 import { test } from 'node:test';
+import { createHash } from 'node:crypto';
 import assert from 'node:assert/strict';
 import { chmod, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -8,7 +9,7 @@ import { collectRelayAgentObservations, openRelayAgentObservationGrant, relayAge
 import { parseRelayEnvelope, receiveRelayFixture, startRelayFixture } from './delivery/relay';
 const baseTime=new Date('2026-01-01T10:00:00.000Z');
 const stamp=baseTime.toISOString();
-const external={instanceId:'INSTANCE-PRIVATE-EXTERNAL',adapter:'opencode',version:'2.6.6',mode:'external'};
+const external={instanceId:'INSTANCE-PRIVATE-EXTERNAL',adapter:'test-adapter',version:'1',mode:'external'};
 const fixture={instanceId:'INSTANCE-PRIVATE-FIXTURE',adapter:'fixture',version:'1',mode:'fixture'};
 const session=(n:number,time=stamp)=>({sessionId:`SESSION-PRIVATE-${n}`,agentId:`AGENT-PRIVATE-${n}`,
   binding:n===0?{projectId:'PROJECT-PRIVATE',taskId:'TASK-DEMO',runId:'RUN-PRIVATE',attempt:1,roleId:'ROLE-PRIVATE'}:null,
@@ -51,6 +52,47 @@ test('manifest change, permission loss and absent selection fail closed, never r
     await manifest(root,[fixture,external]);assert.equal(read().status,'unavailable');
     await manifest(root,[]);const empty=openRelayAgentObservationGrant(root)();assert.equal(empty.status,'unavailable');assert.equal(empty.knownTotal,null);
     await chmod(root,0o755);assert.throws(()=>openRelayAgentObservationGrant(root));
+  });
+});
+test('same manifest cannot add new external session identities or enlarge an empty grant',async()=>{
+  await dir(async root=>{
+    const time=new Date().toISOString();
+    await setup(root,time);
+    const read=openRelayAgentObservationGrant(root);
+    assert.equal(read().status,'ok');const digest=read.grantDigest;assert.match(digest,/^[a-f0-9]{64}$/);
+    const replace=async(count:number,sequence:number)=>writeFile(join(root,external.instanceId+'.json'),JSON.stringify({
+      schemaVersion:1,instanceId:external.instanceId,adapter:external.adapter,version:external.version,
+      sequence,observedAt:time,kind:'snapshot',sessions:Array.from({length:count},(_,n)=>session(n,time))
+    }),{mode:0o600});
+    await replace(7,2);
+    const result=read();assert.equal(result.status,'unavailable');assert.equal(result.knownTotal,null);assert.deepEqual(result.items,[]);
+    await replace(6,3);assert.equal(read().status,'unavailable');assert.equal(read.grantDigest,digest);
+    await replace(0,4);const empty=openRelayAgentObservationGrant(root);assert.equal(empty().knownTotal,null);
+    await replace(1,5);assert.equal(empty().knownTotal,null);assert.equal(empty().status,'unavailable');
+  });
+});
+test('OpenCode explicit selection pins hashed session identities and true binding, revokes on config edit before observer updates',async()=>{
+  await dir(async root=>{
+    const source={...external,adapter:'opencode',version:'2.6.6'};
+    const time=new Date().toISOString();
+    const selected={instanceId:source.instanceId,sessions:[{openCodeSessionId:'ses_example',agentId:'AGENT-PRIVATE-1',binding:null}]};
+    const config=(value:unknown)=>writeFile(join(root,'opencode-observer.json'),JSON.stringify(value),{mode:0o600});
+    await manifest(root,[source]);await config(selected);
+    const sid='SESSION-'+createHash('sha256').update(source.instanceId+':ses_example').digest('hex').slice(0,40).toUpperCase();
+    const original={...session(1,time),sessionId:sid};
+    const record=async(sessions:unknown[],sequence:number)=>writeFile(join(root,source.instanceId+'.json'),JSON.stringify({
+      schemaVersion:1,instanceId:source.instanceId,adapter:source.adapter,version:source.version,sequence,observedAt:time,kind:'snapshot',sessions
+    }),{mode:0o600});
+    await record([original],1);const read=openRelayAgentObservationGrant(root);const result=read();
+    assert.equal(result.knownTotal,1);assert(!JSON.stringify(result).includes('ses_example'));const digest=read.grantDigest;
+    await config({...selected,sessions:[...selected.sessions,{openCodeSessionId:'ses_other',agentId:'AGENT-OTHER',binding:null}]});
+    assert.equal(read().status,'unavailable');assert.equal(read().knownTotal,null);
+    await config(selected);assert.equal(read().status,'unavailable');assert.equal(read.grantDigest,digest);
+    const fresh=openRelayAgentObservationGrant(root);assert.equal(fresh().knownTotal,1);
+    // Misbound snapshots cannot introduce a new advertised task even when
+    // the configured session hash is correct.
+    await record([{...original,binding:session(0,time).binding}],2);
+    const misbound=openRelayAgentObservationGrant(root)();assert.equal(misbound.knownTotal,null);assert.equal(misbound.status,'unavailable');
   });
 });
 test('V3 strict fixed request and closed result, exact correlation, legacy ACK forbidden and replay rejected',()=>{

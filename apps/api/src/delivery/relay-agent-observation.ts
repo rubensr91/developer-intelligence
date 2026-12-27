@@ -4,6 +4,7 @@ import { agentBindingSchema, agentManifestSchema, openAgentRegistryRoot, readAge
 import { canonicalDeliveryJson } from './snapshots';
 import { openAgentRegistryGrant } from '../mcp/agent-registry';
 import { agentRegistryView } from '../mcp/agent-registry';
+import { readOpenCodeObservationSelection } from './opencode-observer';
 
 // Read-only metadata exclusively from the preselected external registry. This
 // is not a request to an IDE, nor evidence of human/task identity or control.
@@ -66,21 +67,47 @@ function unavailable(now:Date):RelayAgentObservationReport {
     status:'unavailable',sources:{observed:0,unknown:0,stale:0,incomplete:0},items:[],knownTotal:null,omittedKnown:null,
     readOnly:true,executionAuthorized:false,rawDataIncluded:false});
 }
-// Grant pins the exact registry identity and source manifest, separately from
-// the diagnostic grant. Changed/removed/aliased manifests disable this grant
-// for the life of the worker; no silent expansion by a subsequent request.
+// Standalone explicit grant pins the registry, observer configuration, and
+// normalized session/agent/task identities. No provider IDs are retained.
 export function openRelayAgentObservationGrant(directory:string,clock=()=>new Date()){
   const root=openAgentRegistryRoot(directory);
-  const selected=canonicalDeliveryJson(agentManifestSchema.parse(readAgentRegistryFile(root,'registry.json')));
+  const manifest=agentManifestSchema.parse(readAgentRegistryFile(root,'registry.json'));
+  const selected=canonicalDeliveryJson(manifest);
+  const hasOpenCode=manifest.sources.some(s=>s.mode==='external'&&s.adapter==='opencode');
+  const opencode=hasOpenCode?readOpenCodeObservationSelection(directory):null;
+  if(opencode&&manifest.sources.filter(s=>s.mode==='external'&&s.adapter==='opencode').length!==1)
+    throw new Error('Unsupported mobile agent observation grant');
   const registry=openAgentRegistryGrant(directory);
+  const identity=(v:{instanceId:string;sessionId:string;agentId:string;binding:unknown})=>
+    canonicalDeliveryJson({instanceId:v.instanceId,sessionId:v.sessionId,agentId:v.agentId,binding:v.binding});
+  const initial=registry.snapshot();
+  // Other adapters do not yet have a selection-file contract. Grant only the
+  // identities already validated at explicit start. Missing rows cannot
+  // silently become newly approved rows; refresh requires a new local grant.
+  const allowed=new Set(initial.sessions.filter(v=>v.mode==='external'&&v.adapter!=='opencode').map(identity));
+  if(opencode)for(const v of opencode.rows)allowed.add(identity({...v,instanceId:opencode.instanceId}));
+  const checkSelection=()=>canonicalDeliveryJson(agentManifestSchema.parse(readAgentRegistryFile(root,'registry.json')))===selected&&
+    (!opencode||readOpenCodeObservationSelection(directory).digest===opencode.digest);
+  // Stable digest in memory for a future supervisor to compare against an
+  // explicit operator-pinned grant, not automatic permission/renewal.
+  const grantDigest=createHash('sha256').update('di-relay-agent-observation-grant-v1\0')
+    .update(canonicalDeliveryJson({root,manifest,opencodeDigest:opencode?.digest??null,identities:[...allowed].sort()})).digest('hex');
   let revoked=false;
   const check=()=>{
-    if(!revoked)try{revoked=canonicalDeliveryJson(agentManifestSchema.parse(readAgentRegistryFile(root,'registry.json')))!==selected;}catch{revoked=true;}
+    if(!revoked)try{revoked=!checkSelection();}catch{revoked=true;}
     return !revoked;
   };
-  return ()=>{
+  const read=()=>{
     if(!check())return unavailable(clock());
-    const report=collectRelayAgentObservations(registry);
+    const snapshot=registry.snapshot();
+    // Reject the whole projection rather than leaking even counts/metadata of
+    // unapproved identities or silently dropping them from an apparently
+    // complete report. A source may become unavailable without revocation.
+    if(snapshot.sessions.some(v=>v.mode==='external'&&!allowed.has(identity(v)))){
+      revoked=true;return unavailable(clock());
+    }
+    const report=collectRelayAgentObservations({snapshot:()=>snapshot});
     return check()?report:unavailable(clock());
   };
+  return Object.assign(read,{grantDigest});
 }

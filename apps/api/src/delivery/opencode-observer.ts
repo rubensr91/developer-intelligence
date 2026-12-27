@@ -166,6 +166,16 @@ function registeredSelection(directory:string) {
   return {root, selection, source};
 }
 
+// Local grant projection; no provider session ID leaves this boundary. The
+// digest binds even omitted options and selection edits to the exact config.
+export function readOpenCodeObservationSelection(directory:string) {
+  const {selection,source}=registeredSelection(directory);
+  return {instanceId:source.instanceId,
+    digest:createHash('sha256').update('di-opencode-observer-selection-v1\0').update(canonicalDeliveryJson(selection)).digest('hex'),
+    rows:selection.sessions.map(s=>({sessionId:sessionKey(source.instanceId,s.openCodeSessionId),
+      agentId:s.agentId,binding:s.binding}))};
+}
+
 const serverInfo = z.object({version:z.literal(supportedVersion)});
 
 export async function observeOpenCode(directory: string, port: number, credential: string, agent?:Agent): Promise<number> {

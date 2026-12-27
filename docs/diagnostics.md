@@ -79,13 +79,22 @@ existentes, el operador debe aprobar expresamente tres nuevos argumentos:
 
 No se heredan rutas `DI_AGENT_REGISTRY_DIR` ni `DI_MCP_AGENT_REGISTRY_DIR`.
 Autorizar las rutas no autoriza a seleccionar, iniciar o controlar sesiones.
-La concesión se fija al manifiesto y a la identidad del directorio; si cambia
-o queda inaccesible, se invalida para el resto de vida del worker. La respuesta
+La concesión se fija al manifiesto, identidad del directorio y selección de
+sesiones. OpenCode exige su configuración privada validada y fija su digest,
+IDs normalizados y vínculos exactos. Otros adaptadores quedan limitados a las
+identidades de sesión/vínculo ya validadas al arrancar. Una identidad nueva
+no puede entrar mediante un snapshot posterior con el mismo manifiesto;
+también se rechaza una selección OpenCode modificada antes de que el observer
+publique el siguiente snapshot. Si cambia la concesión o deja de estar
+accesible se invalida para el resto de vida del worker. La respuesta
 V3 es entonces `unavailable`, `knownTotal: null`, sin filas. Una configuración
 inválida de partida bloquea el arranque antes de hacer red. Reiniciar y renovar
 la concesión exige acción local explícita; no duplicar el worker ni reiniciar
 el journal existente. Este PR no cambia el arranque automático ni habilita la
-concesión en ningún equipo.
+concesión en ningún equipo. Un digest del alcance se mantiene solo en memoria
+para futura comparación contra una concesión explícita: no se persisten IDs
+de proveedor, no se autoriza renovar automáticamente ni reiniciar con una
+selección distinta.
 
 La respuesta `agent-observation-result` tiene `replyTo` exacto, lectura nueva
 posterior a la solicitud, caducidad no posterior a la solicitud (TTL <=15 min),

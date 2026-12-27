@@ -20,7 +20,8 @@
     ".github/scripts/di-diagnostic-relay.test.mjs",
     ".github/scripts/di-diagnostic-rotation.mjs",
     "docs/diagnostics.md",
-    "docs/agent-relay.md"
+    "docs/agent-relay.md",
+    "apps/api/src/delivery/opencode-observer.ts"
   ],
   "sensitivePrefixes": [
     ".github",
@@ -40,7 +41,7 @@
         "criteria": [
           {
             "id": "AC-MOBILE-AGENT-READ",
-            "expected": "Synthetic registry and authenticated provider fixtures validate external-only projection, explicit task binding or null, stale/unknown/unavailable, v3 strict request/result and correlation, capacity/cooldown and durable replay reservations, history omission, no legacy regressions; real mobile/PC acceptance remains pending.",
+            "expected": "Synthetic registry and authenticated provider fixtures validate external-only projection, explicit task binding or null, non-expanding pinned session/observer selection and permanent revocation, stale/unknown/unavailable, v3 strict request/result and correlation, capacity/cooldown and durable replay reservations, history omission, no legacy regressions; real mobile/PC acceptance remains pending.",
             "checks": [
               "scope",
               "test",
@@ -63,7 +64,8 @@
               ".github/scripts/di-diagnostic-relay.test.mjs",
               ".github/scripts/di-diagnostic-rotation.mjs",
               "docs/diagnostics.md",
-              "docs/agent-relay.md"
+              "docs/agent-relay.md",
+              "apps/api/src/delivery/opencode-observer.ts"
             ]
           }
         ]
