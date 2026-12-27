@@ -1,34 +1,74 @@
 {
   "schemaVersion": 1,
-  "taskId": "TASK-DI-198",
-  "base": {"algorithm": "sha1", "hash": "cfa0c0a2cced95f369dd5276e26d7bcddd48a6ab"},
-  "allowedPrefixes": [".github/di-change-scope.json", "apps/api/src/delivery/paired-comparison.ts", "apps/api/src/delivery-paired-comparison.test.ts", "apps/api/src/paired-comparison-cli.ts", "apps/api/src/paired-comparison-cli.test.ts", "docs/paired-comparison.md"],
-  "sensitivePrefixes": [".github", "apps/api/src/delivery-paired-comparison.test.ts", "apps/api/src/paired-comparison-cli.test.ts"],
+  "taskId": "TASK-DI-181",
+  "base": {
+    "algorithm": "sha1",
+    "hash": "bf99b95c0c73a4a7cca75b547a7aa7dcf313cefc"
+  },
+  "allowedPrefixes": [
+    ".github/di-change-scope.json",
+    "apps/api/src/delivery/agent-lifecycle.ts",
+    "apps/api/src/delivery-agent-lifecycle.test.ts",
+    "apps/api/src/delivery/agent-lifecycle-fixture.ts",
+    "apps/api/src/delivery-agent-lifecycle-fixture.test.ts",
+    "docs/agent-console.md"
+  ],
+  "sensitivePrefixes": [
+    ".github",
+    "apps/api/src/delivery/agent-lifecycle.ts",
+    "apps/api/src/delivery-agent-lifecycle.test.ts",
+    "apps/api/src/delivery/agent-lifecycle-fixture.ts",
+    "apps/api/src/delivery-agent-lifecycle-fixture.test.ts"
+  ],
   "trace": {
     "revision": 1,
-    "objective": "Compare explicitly matched pairs of observed task attempts offline through a bounded private stdin CLI, without conflating streams or units, selecting winners or claiming causality.",
+    "objective": "Prepare a closed bounded portable versioned lifecycle projection and normalized synthetic fixture framing with explicit coverage/reconciliation, without engine connection or control.",
     "requirements": [
       {
-        "id": "REQ-PAIRED",
-        "statement": "Validate declared matching task/base/criteria/policy/window and strategy, preserve attempts, acceptance evidence and coverage, reject overlap/duplicates and compute exact per-dimension totals only from attributable observations.",
+        "id": "REQ-LIFECYCLE",
+        "statement": "Validate exact stream identity and declared metadata capabilities, deduplicate bounded events, preserve observed counts and unknown coverage, and reconcile only explicit matching snapshots.",
         "criteria": [
           {
-            "id": "AC-PAIRED",
-            "expected": "Fixtures of valid pairs, mismatch, unknown, no pairs, failed/rework/compaction, quality regression, stream/unit mismatch, overlap/duplicate, exact large integer arithmetic, missing and partial measurements; per accepted task only when complete and positive denominator.",
-            "checks": ["scope", "test", "lint", "build", "smoke", "secrets"],
-            "paths": [".github/di-change-scope.json", "apps/api/src/delivery/paired-comparison.ts", "apps/api/src/delivery-paired-comparison.test.ts", "docs/paired-comparison.md"]
+            "id": "AC-LIFECYCLE",
+            "expected": "Tests prove strict allowlisted events, identity/version mismatch, explicit numeric usage with missing dimensions, duplicate/gap/replay/conflict/overflow/disconnect, cursor reconciliation and explicit terminal evidence only. No raw content or task binding.",
+            "checks": [
+              "scope",
+              "test",
+              "lint",
+              "build",
+              "smoke",
+              "secrets"
+            ],
+            "paths": [
+              ".github/di-change-scope.json",
+              "apps/api/src/delivery/agent-lifecycle.ts",
+              "apps/api/src/delivery-agent-lifecycle.test.ts",
+              "docs/agent-console.md"
+            ]
           }
         ]
       },
       {
-        "id": "REQ-PAIRED-CLI",
-        "statement": "Expose pure comparator through explicit bounded UTF-8 JSON stdin only; preserve observed-only and not-comparable reports, reject malformed or extra data with sanitized error, no provider, files or execution actions.",
+        "id": "REQ-FRAMING",
+        "statement": "Exercise a bounded normalized synthetic fixture stream with exact version/hello/identity, explicit fixture-only capability proof, and fail-closed fragmentation, malformed, overflow and reconnection behavior. No live adapter claim.",
         "criteria": [
           {
-            "id": "AC-PAIRED-CLI",
-            "expected": "Actual CLI subprocess fixtures of help/valid complete and incomplete comparison, mismatched stream/binding, invalid UTF-8/duplicate keys/oversize/unknown flags and private content non-echo; same exact aggregate report as pure comparator.",
-            "checks": ["scope", "test", "lint", "build", "smoke", "secrets"],
-            "paths": [".github/di-change-scope.json", "apps/api/src/paired-comparison-cli.ts", "apps/api/src/paired-comparison-cli.test.ts", "docs/paired-comparison.md"]
+            "id": "AC-FRAMING",
+            "expected": "Offline bytes fixtures cover partial chunks/CRLF, bounded overflow, malformed/duplicate-key and unsupported protocol/version/identity, discarded incomplete frame, reconnect hello and explicit snapshot, event dedup/gap, fixture proof vs declared, no raw payload, no inferred terminal/pause or legacy usage.",
+            "checks": [
+              "scope",
+              "test",
+              "lint",
+              "build",
+              "smoke",
+              "secrets"
+            ],
+            "paths": [
+              "apps/api/src/delivery/agent-lifecycle.ts",
+              "apps/api/src/delivery/agent-lifecycle-fixture.ts",
+              "apps/api/src/delivery-agent-lifecycle-fixture.test.ts",
+              "docs/agent-console.md"
+            ]
           }
         ]
       }
