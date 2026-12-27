@@ -1,31 +1,42 @@
 {
   "schemaVersion": 1,
-  "taskId": "TASK-DI-201",
+  "taskId": "TASK-DI-180",
   "base": {
     "algorithm": "sha1",
-    "hash": "b34b0f5cc2a6df4dee547386e35b7460096713d3"
+    "hash": "5c26d88cfe523607c353fe54e13904c58df95be0"
   },
   "allowedPrefixes": [
     ".github/di-change-scope.json",
-    "apps/api/src/delivery/context-render.ts",
-    "apps/api/src/delivery-context-render.test.ts",
-    "docs/context-render.md"
+    "apps/api/src/delivery/agent-attention.ts",
+    "apps/api/src/delivery-agent-attention.test.ts",
+    "apps/api/src/app.ts",
+    "apps/web/src/agent-attention.component.ts",
+    "apps/web/src/agent-console.component.ts",
+    "apps/web/src/agent-console.component.html",
+    "apps/web/e2e/agent-attention.spec.ts",
+    "docs/agent-console.md"
   ],
   "sensitivePrefixes": [
     ".github",
-    "apps/api/src/delivery-context-render.test.ts"
+    "apps/api/src/delivery/agent-attention.ts",
+    "apps/api/src/delivery-agent-attention.test.ts",
+    "apps/api/src/app.ts",
+    "apps/web/src/agent-attention.component.ts",
+    "apps/web/src/agent-console.component.ts",
+    "apps/web/src/agent-console.component.html",
+    "apps/web/e2e/agent-attention.spec.ts"
   ],
   "trace": {
     "revision": 1,
-    "objective": "Render verified context packs into bounded compact untrusted data envelopes while retaining full audit provenance separately, without model or repository access.",
+    "objective": "Expose a bounded read-only attention queue from validated registry observations in the existing agent control center, without controls or private content.",
     "requirements": [
       {
-        "id": "REQ-CONTEXT-RENDER",
-        "statement": "Mandatory task facts and exact fragment text preserved, stable references, strict bytes, explicit omissions and separate verifiable audit sidecar.",
+        "id": "REQ-PROJECTION",
+        "statement": "Project stable alert identities, current question expiry and explicit resolution, observed failure, observation gaps, and separate external/fixture counts without raw content or unobserved claims.",
         "criteria": [
           {
-            "id": "AC-CONTEXT-RENDER",
-            "expected": "Synthetic fixtures verify deterministic UTF-8 output, untrusted escaping, hard byte cap, mandatory failure, digest/ref tampering, separate provenance, and measured raw/serialized/render byte comparison without actual token claims.",
+            "id": "AC-PROJECTION",
+            "expected": "Fixture tests prove stable keys under heartbeats, expiry/answer/reappearance, source and session gaps, explicit terminal failure only, deterministic ordering, bounded output, fixture separation, malformed input failure and no prompts, paths or control. Document limits.",
             "checks": [
               "scope",
               "test",
@@ -36,9 +47,37 @@
             ],
             "paths": [
               ".github/di-change-scope.json",
-              "apps/api/src/delivery/context-render.ts",
-              "apps/api/src/delivery-context-render.test.ts",
-              "docs/context-render.md"
+              "apps/api/src/delivery/agent-attention.ts",
+              "apps/api/src/delivery-agent-attention.test.ts",
+              "docs/agent-console.md"
+            ]
+          }
+        ]
+      },
+      {
+        "id": "REQ-QUEUE",
+        "statement": "Return bounded attention metadata in guarded no-store agent feed from the exact same snapshot; render distinct real and fixture queues with explicit coverage/expiry/resolution and unavailable status, no new requests or controls.",
+        "criteria": [
+          {
+            "id": "AC-QUEUE",
+            "expected": "HTTP fixture tests validate same snapshot projection and guard/no-store/privacy; browser fixtures use real projector to verify stable alerts/expiry/resolution/reopen/gap, malformed or lost feed not misrepresented, distinct modes and bounded omission, keyboard/mobile/a11y, no new network or mutation.",
+            "checks": [
+              "scope",
+              "test",
+              "lint",
+              "build",
+              "smoke",
+              "browser",
+              "secrets"
+            ],
+            "paths": [
+              "apps/api/src/delivery-agent-attention.test.ts",
+              "apps/api/src/app.ts",
+              "apps/web/src/agent-attention.component.ts",
+              "apps/web/src/agent-console.component.ts",
+              "apps/web/src/agent-console.component.html",
+              "apps/web/e2e/agent-attention.spec.ts",
+              "docs/agent-console.md"
             ]
           }
         ]

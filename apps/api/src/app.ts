@@ -14,6 +14,7 @@ import { AgentControl, ControlFixture } from './delivery/agent-control';
 import { AgentInteraction, QuestionFixture, readAgentAction } from './delivery/agent-interaction';
 import { AgentRegistry } from './delivery/agent-registry';
 import { OpenCodeInterrupt } from './delivery/opencode-observer';
+import { projectAgentAttention } from './delivery/agent-attention';
 import { HISTORY_READER, RelayConversationHistoryModule, type RelayHistoryReader } from './delivery/relay-conversation-history-http';
 import { AgentConsoleHealth } from './delivery/agent-console-health';
 import { TaskUsageModule } from './metrics/task-usage-http';
@@ -39,7 +40,7 @@ export class IntelligenceController {
   @Header('Cache-Control', 'no-store')
   agents() {
     const snapshot = this.agentRegistry.snapshot();
-    return {...snapshot, interruptible:this.openCodeInterrupt.available(snapshot.sessions)};
+    return {...snapshot, attention:projectAgentAttention(snapshot), interruptible:this.openCodeInterrupt.available(snapshot.sessions)};
   }
   @Get('agents/health')
   @Header('Cache-Control', 'no-store')

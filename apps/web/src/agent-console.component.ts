@@ -2,6 +2,7 @@ import { ChangeDetectionStrategy, Component, DestroyRef, Injector, afterNextRend
 import { HttpClient } from '@angular/common/http';
 import { timeout, type Subscription } from 'rxjs';
 import { AgentControlPanel } from './agent-control-panel.component';
+import { AgentAttention } from './agent-attention.component';
 import { AgentQuestionInbox } from './agent-question-inbox.component';
 import { AgentSessionBudget } from './agent-session-budget.component';
 import { sessionUsageState } from './session-budget';
@@ -20,7 +21,7 @@ export type AgentRow={instanceId:string;sessionId:string;agentId:string;adapter:
   startedAt:string;heartbeatAt:string;lastActivityAt:string;executionStartedAt?:string;executionRef?:string;
   effectiveState:State;revision?:number;usage:Stream[]|null;events:Event[];readOnly:true};
 type Source={instanceId:string;adapter:string;version:string;mode:'external'|'fixture';status:'observed'|'unknown'|'stale';observedAt:string|null;coverage?:{selected:number;unavailable:number}};
-export type AgentFeed={schemaVersion:1;checkedAt:string;status:'ok'|'partial'|'unavailable'|'not-configured';sources:Source[];sessions:AgentRow[];readOnly:true;interruptible?:string[]};
+export type AgentFeed={schemaVersion:1;checkedAt:string;status:'ok'|'partial'|'unavailable'|'not-configured';sources:Source[];sessions:AgentRow[];readOnly:true;interruptible?:string[];attention?:unknown};
 const obj=(v:unknown):v is Record<string,unknown>=>!!v&&typeof v==='object'&&!Array.isArray(v);
 const text=(v:unknown):v is string=>typeof v==='string'&&/^[A-Za-z0-9][A-Za-z0-9._:/-]{0,129}$/.test(v);
 const date=(v:unknown):v is string=>typeof v==='string'&&Number.isFinite(Date.parse(v))&&new Date(v).toISOString()===v;
@@ -66,7 +67,7 @@ type InterruptTarget={key:string;agentId:string;taskId:string|null;ref:string;re
 type InterruptReceipt=InterruptTarget&{state:'pending'|'confirmed'|'unconfirmed'|'rejected';message:string};
 
 @Component({
-  selector:'app-agent-console',imports:[AgentQuestionInbox,AgentControlPanel,RelayHistory,AgentTaskUsage,AgentSessionBudget],changeDetection:ChangeDetectionStrategy.OnPush,
+  selector:'app-agent-console',imports:[AgentQuestionInbox,AgentControlPanel,RelayHistory,AgentTaskUsage,AgentSessionBudget,AgentAttention],changeDetection:ChangeDetectionStrategy.OnPush,
   templateUrl:'./agent-console.component.html',
   styleUrl:'./agent-console.component.css',
   styles:[panelStyles]
