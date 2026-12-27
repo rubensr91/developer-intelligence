@@ -30,7 +30,7 @@ const blockedSegments = new Set([
 ]);
 const unsafeFilename = /^(?:\.env(?:\..*)?|\.npmrc|\.pypirc|\.netrc|id_rsa(?:\.pub)?|id_ed25519(?:\.pub)?|credentials?(?:\..*)?|secrets?(?:\..*)?)$/i;
 const unsafeSuffix = /\.(?:pem|key|pfx|p12|jks|keystore|kdbx|der|crt|cer|gpg|pgp|jpg|jpeg|png|gif|webp|ico|pdf|zip|gz|tgz|rar|7z|tar|jar|war|class|exe|dll|so|wasm|bin|db|sqlite|sqlite3|mp3|mp4|wav|woff2?|ttf|otf)$/i;
-const contextPath = RelativePrefixV1Schema.refine(path => {
+export const ContextPathV1Schema = RelativePrefixV1Schema.refine(path => {
   const segments = path.toLowerCase().split('/');
   return segments.every(segment => !blockedSegments.has(segment) && !unsafeFilename.test(segment)) &&
     !unsafeSuffix.test(segments[segments.length - 1]);
@@ -44,6 +44,11 @@ const safeText = (limit: number) => z.string().min(1).max(limit).refine(s =>
   [...s].every(c => c === '\n' || c === '\r' || c === '\t' || c.codePointAt(0)! >= 32 && !(/^[\u007f-\u009f]$/u.test(c))) &&
   !/\r(?!\n)/.test(s) && !privateKeyMarker.test(s) && !credentialAssignment.test(s) && !credentialLine.test(s));
 
+// Shared read-only admission guard for committed-blob retrieval. It is not a
+// secret scanner; the caller must still authorize scope and redact content.
+export function isContextTextAllowed(text: unknown, limit: number): text is string {
+  return Number.isSafeInteger(limit) && limit >= 1 && limit <= 32 * 1024 && safeText(limit).safeParse(text).success;
+}
 const requirementSchema = z.strictObject({
   id: z.string().regex(/^REQ-[A-Z0-9][A-Z0-9_-]{0,62}$/),
   text: safeText(2048),
@@ -53,10 +58,10 @@ const taskSchema = z.strictObject({
   revision: GitRevisionV1Schema,
   objective: safeText(4096),
   requirements: z.array(requirementSchema).min(1).max(24).refine(rows => new Set(rows.map(r => r.id)).size === rows.length),
-  focusPaths: z.array(contextPath).max(24).refine(rows => new Set(rows).size === rows.length),
+  focusPaths: z.array(ContextPathV1Schema).max(24).refine(rows => new Set(rows).size === rows.length),
 });
 const sourceSchema = z.strictObject({
-  path: contextPath,
+  path: ContextPathV1Schema,
   revision: GitRevisionV1Schema,
   startLine: z.number().int().min(1).max(1_000_000),
   endLine: z.number().int().min(1).max(1_000_000),

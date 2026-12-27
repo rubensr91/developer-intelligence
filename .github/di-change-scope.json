@@ -1,42 +1,36 @@
 {
   "schemaVersion": 1,
-  "taskId": "TASK-DI-179",
+  "taskId": "TASK-DI-173",
   "base": {
     "algorithm": "sha1",
-    "hash": "a711f83f8e17654f9f2fa48dee9f1ede5035c919"
+    "hash": "bee17b5b245f223e9b226292bfe41b8841618d8e"
   },
   "allowedPrefixes": [
     ".github/di-change-scope.json",
-    "apps/api/src/delivery/opencode-interrupt-journal.ts",
-    "apps/api/src/delivery-opencode-interrupt-journal.test.ts",
-    "apps/api/src/delivery/opencode-observer.ts",
-    "apps/api/src/delivery-opencode-observer.test.ts",
-    "apps/api/src/opencode-observer-cli.ts",
-    "apps/web/src/agent-console.component.ts",
-    "apps/web/e2e/agent-console.spec.ts",
-    "docs/agent-console.md"
+    "apps/api/src/delivery/context-pack.ts",
+    "apps/api/src/delivery/context-git.ts",
+    "apps/api/src/delivery/context-retrieval.ts",
+    "apps/api/src/context-retrieval-cli.ts",
+    "apps/api/src/delivery-context-retrieval.test.ts",
+    "docs/context-retrieval.md",
+    "apps/api/src/delivery-context-benchmark.test.ts"
   ],
   "sensitivePrefixes": [
     ".github",
-    "apps/api/src/delivery/opencode-interrupt-journal.ts",
-    "apps/api/src/delivery-opencode-interrupt-journal.test.ts",
-    "apps/api/src/delivery/opencode-observer.ts",
-    "apps/api/src/delivery-opencode-observer.test.ts",
-    "apps/api/src/opencode-observer-cli.ts",
-    "apps/web/src/agent-console.component.ts",
-    "apps/web/e2e/agent-console.spec.ts"
+    "apps/api/src/delivery-context-retrieval.test.ts",
+    "apps/api/src/delivery-context-benchmark.test.ts"
   ],
   "trace": {
     "revision": 1,
-    "objective": "Require explicitly initialized private durable exact-control reservations for the existing opt-in OpenCode interruption, without adding permissions or controls.",
+    "objective": "Retrieve bounded relevant context from an explicit standalone committed Git snapshot, using only fixed read-only object inspection and the existing pure context packer; no worktree contents, shell, network or model requests. Evaluate deterministic retrieval using independently labeled synthetic frontend/backend tasks.",
     "requirements": [
       {
-        "id": "REQ-JOURNAL",
-        "statement": "Store an immutable opaque exact execution target before dispatch, atomically persist outcome with compare and swap, and fail closed on missing/corrupt/unsafe/full storage or repeated executions.",
+        "id": "REQ-CONTEXT-RETRIEVAL",
+        "statement": "Operator-selected literal in-scope paths restrict committed regular text blob retrieval, integrity and revision checks, bounded lexical selection with reproducible ranking and provenance, and explicit coverage limitations.",
         "criteria": [
           {
-            "id": "AC-JOURNAL",
-            "expected": "Tests verify owner-only root/files, explicit one-time initialization, bounded strict data, no links, atomic reserve and exact completion, replay/conflict rejection, restart preservation, concurrent exclusion, lost completion, full/corrupt fail-closed. Document limitations.",
+            "id": "AC-CONTEXT-RETRIEVAL",
+            "expected": "Synthetic Git fixtures demonstrate committed-only selection without symlink, secret, untracked or unsafe object access; stale revision and configuration hazards fail closed; scope, read budgets, byte-exact spans, stable ranking, CLI pack output and coverage metrics verified without model/inference.",
             "checks": [
               "scope",
               "test",
@@ -47,36 +41,34 @@
             ],
             "paths": [
               ".github/di-change-scope.json",
-              "apps/api/src/delivery/opencode-interrupt-journal.ts",
-              "apps/api/src/delivery-opencode-interrupt-journal.test.ts",
-              "apps/api/src/opencode-observer-cli.ts",
-              "docs/agent-console.md"
+              "apps/api/src/delivery/context-pack.ts",
+              "apps/api/src/delivery/context-git.ts",
+              "apps/api/src/delivery/context-retrieval.ts",
+              "apps/api/src/context-retrieval-cli.ts",
+              "apps/api/src/delivery-context-retrieval.test.ts",
+              "docs/context-retrieval.md"
             ]
           }
         ]
       },
       {
-        "id": "REQ-CONTROL",
-        "statement": "Existing local authenticated opt-in control requires exact current revision, selected binding and freshly reread execution; reserve durably before mutating HTTP; persist uncertainty without retries or process-stop claims.",
+        "id": "REQ-CONTEXT-BENCHMARK",
+        "statement": "Compare gold path and line recall and selected raw bytes against the admitted committed baseline on tiny deterministic synthetic Git cases; report partial coverage independently and never claim actual token or cost savings.",
         "criteria": [
           {
-            "id": "AC-CONTROL",
-            "expected": "Synthetic HTTP tests verify no mutation before durable reservation, exact revision and selection reread, missing/corrupt journal, lost reply and restart dedupe, fresh new execution only, stale/malformed preflight, sibling isolation; browser tests invalidate changed revision/ref and preserve explicit confirmation. No live control.",
+            "id": "AC-CONTEXT-BENCHMARK",
+            "expected": "At least 90% macro path and line recall and 50% raw-byte reduction on full-coverage synthetic scenarios; bounded-partial contrast, repeatability, no real repo or model.",
             "checks": [
               "scope",
               "test",
               "lint",
               "build",
               "smoke",
-              "browser",
               "secrets"
             ],
             "paths": [
-              "apps/api/src/delivery/opencode-observer.ts",
-              "apps/api/src/delivery-opencode-observer.test.ts",
-              "apps/web/src/agent-console.component.ts",
-              "apps/web/e2e/agent-console.spec.ts",
-              "docs/agent-console.md"
+              "apps/api/src/delivery-context-benchmark.test.ts",
+              "docs/context-retrieval.md"
             ]
           }
         ]
