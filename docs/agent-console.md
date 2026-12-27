@@ -116,6 +116,11 @@ el observador queda indisponible y DI solo reemplaza su propio lector.
 No inicia ni detiene el servicio compartido, no necesita iniciar el
 dedicado en modo shared y no expone secretos, prompts ni control remoto.
 Usar un instanceId distinto si cambia la fuente o su asignación.
+Actualizar el checkout no cambia el controlador ya cargado en memoria:
+para adoptar esta opción por primera vez, detener solo DI y arrancar de
+nuevo desde el checkout actualizado, sin cerrar ni reiniciar OpenCode.
+Si la parada no se confirma, conservar los procesos y diagnosticar el bloqueo.
+Con un controlador compatible, `di-up.sh update` relee la configuración.
 
 En un directorio dedicado privado (`0700`, fuera del checkout), registrar
 la fuente en `registry.json` (`0600`):
@@ -649,3 +654,7 @@ rellena historia ni se declara un terminal por ausencia. Todas las pruebas son
 fragmentos y frames sintéticos offline, sin red/SDK/proveedor/modelo, señales de
 SO, UI o controles. El adaptador real futuro necesita evidencia fijada de su
 versión y protocolo antes de implementar captura SSE u observación viva.
+
+## Observación MCP local (#241, primera etapa)
+
+El CLI stdio opcional puede mostrar el registro de agentes mediante la concesión privada y explícita `DI_MCP_AGENT_REGISTRY_DIR` y `DI_MCP_ENABLED=true`; véase [MCP local](mcp.md). No incorpora, inicia ni reconfigura OpenCode: las sesiones deben estar correctamente seleccionadas en el observador. El resultado distingue fuente externa/fixture, estado observado y tarea vinculada o desconocida. La salida omite prompts, preguntas, mensajes, modelos, rutas y métricas. Los diagnósticos del PC no prueban una sesión real. Este mecanismo no habilita ChatGPT móvil ni ofrece control, por lo que #241 continúa pendiente de conexión y validación real separada.

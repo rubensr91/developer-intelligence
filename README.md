@@ -73,8 +73,14 @@ enlaces. Arranque requiere `node`, `pnpm` y `/usr/bin/flock`.
    Para observar una sesión existente del servicio compartido de OpenCode,
    selecciona su ID exacto en el registro y añade `"observerSource": "shared"`
    a `di-up/settings.json`, archivo privado del operador. El valor predeterminado
-   es `"dedicated"`. Ejecuta `bash .github/scripts/di-up.sh update` para aplicar la
-   configuración. DI verifica identidad, autenticación y versión del servicio
+   es `"dedicated"`. Si el controlador activo se inició con una versión anterior
+   a esta opción, primero actualiza el checkout y detén únicamente DI con
+   `bash .github/scripts/di-up.sh stop` antes de cambiar la configuración;
+   comprueba que la parada se confirma y vuelve a arrancar con
+   `bash .github/scripts/di-up.sh`. Esto conserva OpenCode. No detengas un
+   proceso ajeno si la parada no puede verificarse. En un controlador que ya
+   soporta la opción, `bash .github/scripts/di-up.sh update` vuelve a leerla.
+   DI verifica identidad, autenticación y versión del servicio
    compartido y no lo inicia, reinicia ni detiene. Solo se observan sesiones
    seleccionadas; esto no habilita acceso remoto ni control de agentes.
 3. **Relay:** reutiliza `di-relay/relay.json` y su PEM según la
