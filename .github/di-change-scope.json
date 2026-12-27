@@ -1,50 +1,34 @@
 {
   "schemaVersion": 1,
-  "taskId": "TASK-DI-177",
-  "base": {
-    "algorithm": "sha1",
-    "hash": "1bae2742ddc359385a0a21918648b5920f5e46ec"
-  },
-  "allowedPrefixes": [
-    ".github/di-change-scope.json",
-    "apps/api/src/delivery/model-recommendation.ts",
-    "apps/api/src/delivery-model-recommendation.test.ts",
-    "apps/api/src/model-recommendation-cli.ts",
-    "apps/api/src/model-recommendation-cli.test.ts",
-    "docs/model-recommendation.md"
-  ],
-  "sensitivePrefixes": [
-    ".github",
-    "apps/api/src/delivery-model-recommendation.test.ts",
-    "apps/api/src/model-recommendation-cli.test.ts"
-  ],
+  "taskId": "TASK-DI-198",
+  "base": {"algorithm": "sha1", "hash": "cfa0c0a2cced95f369dd5276e26d7bcddd48a6ab"},
+  "allowedPrefixes": [".github/di-change-scope.json", "apps/api/src/delivery/paired-comparison.ts", "apps/api/src/delivery-paired-comparison.test.ts", "apps/api/src/paired-comparison-cli.ts", "apps/api/src/paired-comparison-cli.test.ts", "docs/paired-comparison.md"],
+  "sensitivePrefixes": [".github", "apps/api/src/delivery-paired-comparison.test.ts", "apps/api/src/paired-comparison-cli.test.ts"],
   "trace": {
     "revision": 1,
-    "objective": "Offline model recommendation and explicit bounded operator-input CLI, never automatic inference or switching.",
+    "objective": "Compare explicitly matched pairs of observed task attempts offline through a bounded private stdin CLI, without conflating streams or units, selecting winners or claiming causality.",
     "requirements": [
       {
-        "id": "REQ-MODEL-RECOMMENDATION",
-        "statement": "Recommend deterministic eligible model by task class capability observed quality sample and exact budget estimation, abstaining for missing/stale/incomparable evidence; provide explicit versioned JSON CLI with closed bounded input and no automatic action.",
+        "id": "REQ-PAIRED",
+        "statement": "Validate declared matching task/base/criteria/policy/window and strategy, preserve attempts, acceptance evidence and coverage, reject overlap/duplicates and compute exact per-dimension totals only from attributable observations.",
         "criteria": [
           {
-            "id": "AC-MODEL-RECOMMENDATION",
-            "expected": "Pure and real CLI fixtures verify eligibility, quality floors, stale or absent evidence, exact integer budget and overflow, ties, shortlist, invalid or oversized input redaction and no automatic execution. Documentation distinguishes operator evidence and list estimates from charges and allowance.",
-            "checks": [
-              "scope",
-              "test",
-              "lint",
-              "build",
-              "smoke",
-              "secrets"
-            ],
-            "paths": [
-              ".github/di-change-scope.json",
-              "apps/api/src/delivery/model-recommendation.ts",
-              "apps/api/src/delivery-model-recommendation.test.ts",
-              "apps/api/src/model-recommendation-cli.ts",
-              "apps/api/src/model-recommendation-cli.test.ts",
-              "docs/model-recommendation.md"
-            ]
+            "id": "AC-PAIRED",
+            "expected": "Fixtures of valid pairs, mismatch, unknown, no pairs, failed/rework/compaction, quality regression, stream/unit mismatch, overlap/duplicate, exact large integer arithmetic, missing and partial measurements; per accepted task only when complete and positive denominator.",
+            "checks": ["scope", "test", "lint", "build", "smoke", "secrets"],
+            "paths": [".github/di-change-scope.json", "apps/api/src/delivery/paired-comparison.ts", "apps/api/src/delivery-paired-comparison.test.ts", "docs/paired-comparison.md"]
+          }
+        ]
+      },
+      {
+        "id": "REQ-PAIRED-CLI",
+        "statement": "Expose pure comparator through explicit bounded UTF-8 JSON stdin only; preserve observed-only and not-comparable reports, reject malformed or extra data with sanitized error, no provider, files or execution actions.",
+        "criteria": [
+          {
+            "id": "AC-PAIRED-CLI",
+            "expected": "Actual CLI subprocess fixtures of help/valid complete and incomplete comparison, mismatched stream/binding, invalid UTF-8/duplicate keys/oversize/unknown flags and private content non-echo; same exact aggregate report as pure comparator.",
+            "checks": ["scope", "test", "lint", "build", "smoke", "secrets"],
+            "paths": [".github/di-change-scope.json", "apps/api/src/paired-comparison-cli.ts", "apps/api/src/paired-comparison-cli.test.ts", "docs/paired-comparison.md"]
           }
         ]
       }
