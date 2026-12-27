@@ -1,22 +1,47 @@
 {
   "schemaVersion": 1,
-  "taskId": "TASK-DI-201",
-  "base": {"algorithm": "sha1", "hash": "325846dd30278436b263a73a1925fa575b14e744"},
-  "allowedPrefixes": [".github/di-change-scope.json", "apps/api/src/delivery-context-render-benchmark.test.ts", "docs/context-render-benchmark.md"],
-  "sensitivePrefixes": [".github", "apps/api/src/delivery-context-render-benchmark.test.ts"],
+  "taskId": "TASK-DI-175",
+  "base": {
+    "algorithm": "sha1",
+    "hash": "84a99b4b9657fe3241fdd31cc1ad3391fad52ca8"
+  },
+  "allowedPrefixes": [
+    ".github/di-change-scope.json",
+    "apps/api/src/delivery/context-checkpoint.ts",
+    "apps/api/src/context-checkpoint-cli.ts",
+    "apps/api/src/delivery-context-checkpoint.test.ts",
+    "docs/context-checkpoint.md"
+  ],
+  "sensitivePrefixes": [
+    ".github",
+    "apps/api/src/delivery-context-checkpoint.test.ts"
+  ],
   "trace": {
     "revision": 1,
-    "objective": "Measure comparable UTF-8 prompt serialization sizes and exact gold line recall on small and larger synthetic frontend/backend Git fixtures.",
+    "objective": "Preserve explicit task requirements, evidence references, decisions, failures and next step in a bounded offline handoff checkpoint with exact revision validation and explicit review required.",
     "requirements": [
       {
-        "id": "REQ-BENCHMARK",
-        "statement": "Compare admitted raw bytes, selected bytes, equivalent naive full allowed serialization with the same mandatory task facts, full pack and compact render; measure exact escape/metadata overhead and recall of complete gold lines, separating partial and excluded coverage.",
+        "id": "REQ-CHECKPOINT",
+        "statement": "Create and inspect a versioned integrity-checked checkpoint from caller-declared structured data; reject stale revision, wrong task, dangling or conflicting evidence and excessive output; never infer approval or compact raw history.",
         "criteria": [
           {
-            "id": "AC-BENCHMARK",
-            "expected": "Deterministic small and larger synthetic FE/BE cases and bounded-partial case, same gold and fields across serialization methods, exact UTF-8 and line evidence, recall and byte distribution, no real source/model/network or token/savings claims.",
-            "checks": ["scope", "test", "lint", "build", "smoke", "secrets"],
-            "paths": [".github/di-change-scope.json", "apps/api/src/delivery-context-render-benchmark.test.ts", "docs/context-render-benchmark.md"]
+            "id": "AC-CHECKPOINT",
+            "expected": "Fixtures preserve original facts and requirement/constraint text, verify checksum, enforce explicit expected task/revision and max serialized UTF-8 bytes, reject unknown fields, conflicts, dangling references and unsafe input; CLI stdin-only and no execution authorization.",
+            "checks": [
+              "scope",
+              "test",
+              "lint",
+              "build",
+              "smoke",
+              "secrets"
+            ],
+            "paths": [
+              ".github/di-change-scope.json",
+              "apps/api/src/delivery/context-checkpoint.ts",
+              "apps/api/src/context-checkpoint-cli.ts",
+              "apps/api/src/delivery-context-checkpoint.test.ts",
+              "docs/context-checkpoint.md"
+            ]
           }
         ]
       }
