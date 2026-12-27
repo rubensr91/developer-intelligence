@@ -171,7 +171,7 @@ export function checkDiagnosticRotationTransactionRequest(records:readonly unkno
   try{
     const {epoch,requestIds}=derive(records,pinnedHead);
     const m=parseRelayEnvelope(body);
-    if(!epoch||m.kind!=='diagnostic-request'||m.schemaVersion!==2)return invalid();
+    if(!epoch||m.kind!=='diagnostic-request'&&m.kind!=='agent-observation-request')return invalid();
     const b=epoch.intent.nextBinding;
     if(m.mailboxId!==b.mailboxId||m.sessionId!==b.sessionId||m.taskId!==b.taskId||m.runId!==b.runId||m.attempt!==b.attempt)return invalid();
     return Object.freeze({state:requestIds.has(m.messageId)?'blocked-ancestor-request':

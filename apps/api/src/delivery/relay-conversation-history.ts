@@ -93,6 +93,7 @@ function projectPayload(m:RelayEnvelope):z.infer<typeof payload>{
   case 'diagnostic-request':return {kind:m.kind,request:m.request};
   case 'diagnostic-result':return {kind:m.kind,replyTo:m.replyTo,diagnostics:summarize(m.report),expectedServices:[...m.expectedServices]};
   case 'diagnostic-status':return {kind:m.kind,diagnostics:summarize(m.report),expectedServices:[...m.expectedServices]};
+  case 'agent-observation-request':case 'agent-observation-result':return invalid();
  }
 }
 
@@ -118,7 +119,11 @@ export function projectRelayConversationHistory(input:RelayFixtureStateV1,checke
   if(result.outcome!=='received'||added?.digest!==item.digest)return invalid();
   replay=result.state;originalIds.add(message.messageId);previousAt=at;previousId=id;
  }
- const rows:RelayConversationEntry[]=replay.records.map(({envelope:m,providerCreatedAt})=>({messageId:m.messageId,protocolVersion:m.schemaVersion,
+ // Version 3 is a separate private, on-demand read; do not persist its IDs or
+ // task binding into the existing local conversation history. Retain the actual
+ // mailbox capacity by counting these validated records as omitted.
+ const historyRecords=replay.records.filter(record=>record.envelope.schemaVersion!==3);
+ const rows:RelayConversationEntry[]=historyRecords.map(({envelope:m,providerCreatedAt})=>({messageId:m.messageId,protocolVersion:m.schemaVersion===3?invalid():m.schemaVersion,
   direction:m.sender==='dot'?'dot-to-agent':'agent-to-dot',sentAt:m.createdAt,providerAt:providerCreatedAt,expiresAt:m.expiresAt,
   freshness:m.expiresAt<=checkedAt?'expired':'within-ttl',acknowledgedBy:null,answeredBy:null,payload:projectPayload(m)}));
  const byId=new Map(rows.map(v=>[v.messageId,v]));
@@ -128,6 +133,6 @@ export function projectRelayConversationHistory(input:RelayFixtureStateV1,checke
   if(v.payload.kind==='ack')original.acknowledgedBy=v.messageId;
   if(responseKind(v))original.answeredBy=v.messageId;
  }
- return relayConversationHistorySchema.parse({schemaVersion:1,source:'validated-history-projection',checkedAt,ignored,historyLimit:100,entries:rows,
+ return relayConversationHistorySchema.parse({schemaVersion:1,source:'validated-history-projection',checkedAt,ignored:ignored+replay.records.length-historyRecords.length,historyLimit:100,entries:rows,
   readOnly:true,providerIdentityVerified:false,executionAuthorized:false});
 }

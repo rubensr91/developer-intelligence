@@ -57,3 +57,62 @@ El aviso de salud es una observación, no una orden de reparación. Dot debe ver
 ### Continuidad de diagnósticos tras la cuota del piloto (#169)
 
 Tras actualizar a una versión validada, detener el worker anterior si sigue activo y relanzar el mismo comando `relay:diagnostics` con el mismo config y directorio privado. No mover, editar ni reiniciar el journal. La versión 1 existente con 20 reservas es compatible y mantiene IDs, digests, último envío y huella de estado. Una nueva solicitud válida puede continuar con la reserva 21 si la capacidad verificada lo permite; no se repiten solicitudes anteriores. El límite de 100 del proveedor es una política del adaptador (una página íntegra y acotada), no un límite absoluto de GitHub. Si se agota, se necesita elegir explícitamente una nueva vinculación privada y conservar el ledger antiguo; renovar el buzón automáticamente y reunir su historial entre épocas es trabajo posterior. Las reservas inciertas, los límites de frecuencia, identidad, privacidad y bloqueo por páginas restantes no se relajan.
+
+
+## Lectura puntual de agentes por el buzón privado (#241)
+
+Etapa opcional de observación, no de control. El mismo worker puede responder
+una solicitud V3 fija `agent-observation-request` (`request: "di-agent-observations"`)
+desde el principal Dot previamente vinculado. El worker existente sin esta
+concesión sigue funcionando como antes: no recibe ni responde V3. Una ausencia
+de respuesta no prueba que haya cero agentes. No hay respuestas V3 espontáneas.
+
+**No activar automáticamente:** además del config y journal de diagnóstico
+existentes, el operador debe aprobar expresamente tres nuevos argumentos:
+
+- `--agent-observation-dir /ruta/privada/registro`: raíz canónica del registro
+  ya preparado, 0700, manifiesto y snapshots 0600, fuera del repositorio y
+  disjunta del estado de diagnóstico y de la configuración/clave del relay.
+- `--agent-observation-base-ref` y `--agent-observation-head-ref`: las dos refs
+  exactas aprobadas del borrador privado perteneciente al mismo repositorio;
+  si el PR deja de ser borrador o cambia una ref, el worker no seguirá.
+
+No se heredan rutas `DI_AGENT_REGISTRY_DIR` ni `DI_MCP_AGENT_REGISTRY_DIR`.
+Autorizar las rutas no autoriza a seleccionar, iniciar o controlar sesiones.
+La concesión se fija al manifiesto y a la identidad del directorio; si cambia
+o queda inaccesible, se invalida para el resto de vida del worker. La respuesta
+V3 es entonces `unavailable`, `knownTotal: null`, sin filas. Una configuración
+inválida de partida bloquea el arranque antes de hacer red. Reiniciar y renovar
+la concesión exige acción local explícita; no duplicar el worker ni reiniciar
+el journal existente. Este PR no cambia el arranque automático ni habilita la
+concesión en ningún equipo.
+
+La respuesta `agent-observation-result` tiene `replyTo` exacto, lectura nueva
+posterior a la solicitud, caducidad no posterior a la solicitud (TTL <=15 min),
+y máximo cuatro filas externas ya seleccionadas y validadas. Solo IDs opacos
+de referencia derivados del registro (no IDs/nombres de origen), estado,
+fuente y fechas de observación, `binding` con ID de tarea explícitamente
+configurado y attempt o `null`, y recuentos/cobertura acotados. Un binding no
+es prueba independiente de la tarea real. No incluye texto de tarea, prompts,
+conversaciones, nombres, rutas, modelos, costes, claves ni IDs del proveedor.
+Los registros históricos/omitidos pueden ser `unknown`/`stale`; no indican
+actividad actual. `knownTotal` es el número de filas externas conocidas,
+no de agentes activos ni del total de sesiones del PC, y se devuelve `null`
+cuando ninguna fila está disponible (no se inventa cero). `omittedKnown`
+cuenta las filas conocidas fuera del límite; cobertura parcial no es total.
+
+La respuesta comparte la misma reserva durable previa al POST, identidad,
+protecciones de replay, cooldown, lock y capacidad del diagnóstico existente.
+Con 20 o menos plazas se conservan para solicitudes explícitas; al alcanzar
+100 comentarios verificados se bloquea. Una entrega incierta no se repite.
+Las precomprobaciones offline de rotación también bloquean IDs V3 reservados
+en épocas anteriores; no activan ni renuevan un buzón automáticamente.
+Los clientes antiguos pueden ignorar V3; el historial local anterior lo omite
+deliberadamente y conserva su recuento en `ignored`, sin persistir sus tareas.
+
+Solo se han añadido pruebas sintéticas offline del contrato/transportador y
+journal. Para acreditar #241 falta activar la concesión local autorizada y
+verificar que la conversación móvil prevista recibe una respuesta fresca
+correlacionada de la sesión real observada, no del diagnóstico de salud.
+Enviar una instrucción y recibir una respuesta de esa sesión sigue siendo
+otra aceptación: V3 no despierta, asigna, pausa ni ejecuta nada.

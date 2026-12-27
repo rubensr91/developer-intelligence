@@ -243,3 +243,47 @@ test('B.2 protocol consumes exact B.1 plan and journal bytes without modifying p
   assert.deepEqual(readFileSync(path),prior);assert.deepEqual(readdirSync(f.next),[]);
  }finally{f.cleanup();}
 });
+
+test('V3 read uses same durable journal and reserve, never reads or posts spontaneously, fails without grant and preserves diagnostic fingerprint',async()=>{
+ const root=temp(),dir=temp();try{
+  time=new Date('2026-01-01T10:00:00.000Z');let journal=openDiagnosticJournal(dir,root,b);
+  let collected=0,diagnosed=0,sent=[];
+  const observe=()=>{collected++;return {schemaVersion:1,mode:'di-agent-observations',observedAt:now().toISOString(),status:'unavailable',sources:{observed:0,unknown:0,stale:0,incomplete:0},items:[],knownTotal:null,omittedKnown:null,readOnly:true,executionAuthorized:false,rawDataIncluded:false};};
+  const q=(id='MSG-OBS-Q')=>({...request(id),schemaVersion:3,kind:'agent-observation-request',request:'di-agent-observations'});
+  const tick=(i,grant=observe,send=async body=>sent.push(JSON.parse(body)),expected=['api'])=>diagnosticTick({binding:b,expectedServices:expected,journal,inbox:i,clock:now,collect:()=>{diagnosed++;return report();},collectAgentObservations:grant,send});
+  // New read grant does not add unsolicited agent reports. Existing safe
+  // diagnostic status remains independent of the grant.
+  assert.equal((await tick(inbox(undefined,79))).state,'posted');assert.equal(collected,0);assert.equal(diagnosed,1);
+  const fingerprint=journal.read().lastFingerprint;time=new Date(+time+300001);
+  assert.equal((await tick(inbox(undefined,80))).state,'capacity-reserved');assert.equal(collected,0);
+  await assert.rejects(tick(inbox(q(),99),null));assert.equal(collected,0);assert.equal(journal.read().posts,1);
+  const pending=q();assert.equal((await tick(inbox(pending,99))).state,'posted');assert.equal(collected,1);assert.equal(diagnosed,1);
+  assert.equal(sent[1].kind,'agent-observation-result');assert.equal(sent[1].schemaVersion,3);assert.equal(sent[1].replyTo,pending.messageId);assert.equal(sent[1].report.knownTotal,null);assert.equal(journal.read().lastFingerprint,fingerprint);
+  time=new Date(+time+60001);journal=openDiagnosticJournal(dir,root,b);assert.equal((await tick(inbox(pending,99))).state,'capacity-reserved');assert.equal(collected,1);
+  assert.equal((await tick(inbox(q('MSG-OBS-FULL'),100))).state,'limit-reached');assert.equal(collected,1);
+  const uncertain=q('MSG-OBS-UNCERTAIN');await assert.rejects(tick(inbox(uncertain,80),observe,async()=>{throw Error('uncertain');}),/uncertain/);
+  time=new Date(+time+60001);journal=openDiagnosticJournal(dir,root,b);assert.equal((await tick(inbox(uncertain,80))).state,'capacity-reserved');assert.equal(collected,2);assert.equal(journal.read().requests.length,2);
+  await assert.rejects(tick(inbox({...uncertain,expiresAt:new Date(+now()+600000).toISOString()},80)));assert.equal(collected,2);
+ }finally{rmSync(root,{recursive:true,force:true});rmSync(dir,{recursive:true,force:true});}
+});
+
+test('V3 rotation preview never grants execution and blocks a prior reserved ID across binding',()=>{
+ const f=rotationFixture();try{
+  const plan=planDiagnosticRotation(f.input,f.root);const old={...request(),schemaVersion:3,kind:'agent-observation-request',request:'di-agent-observations',mailboxId:f.nextBinding.mailboxId};
+  assert.deepEqual(checkDiagnosticRotationRequest(f.input,f.root,plan.planDigest,JSON.stringify(old)),{state:'blocked-previous-request',executionAuthorized:false,providerVerified:false});
+  assert.deepEqual(checkDiagnosticRotationRequest(f.input,f.root,plan.planDigest,JSON.stringify({...old,messageId:'MSG-OBS-FRESH'})),{state:'unverified-candidate',executionAuthorized:false,providerVerified:false});
+ }finally{f.cleanup();}
+});
+
+test('agent observation CLI preview is offline; incomplete or overlapping local grant blocks before lock and signing key',()=>{
+ const f=rotationFixture();try{
+  const cli=values=>spawnSync(process.execPath,['--import','tsx',join(process.cwd(),'../../.github/scripts/di-diagnostic-relay.mjs'),...values],{encoding:'utf8',timeout:10000});
+  const preview=cli([]);assert.equal(preview.status,0);assert.equal(JSON.parse(preview.stdout).externalNetworkUsed,false);
+  const base=['--config',f.priorConfig,'--state-dir',f.prior,'--execute'];
+  for(const flags of [['--agent-observation-dir',f.next],['--agent-observation-dir',f.prior,'--agent-observation-base-ref','relay/base','--agent-observation-head-ref','relay/head'],
+    ['--agent-observation-dir',f.next,'--agent-observation-base-ref','relay/base','--agent-observation-head-ref','relay/base']]){
+   const rejected=cli([...base,...flags]);assert.equal(rejected.status,1);assert(!rejected.stdout.includes(f.parent));assert(!rejected.stderr.includes(f.parent));
+   assert(!readdirSync(f.prior).includes('di-relay-diagnostic-journal.lock'));
+  }
+ }finally{f.cleanup();}
+});

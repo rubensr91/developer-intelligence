@@ -31,7 +31,10 @@ type WireResponse={body:unknown;hasMore:boolean};
 export type GitHubRelayWire=(request:WireRequest)=>Promise<WireResponse>;
 const numericId = z.number().int().positive().max(Number.MAX_SAFE_INTEGER);
 const repoSchema=z.object({id:numericId,private:z.boolean(),visibility:z.string().optional(),full_name:z.string()});
-const prSchema=z.object({number:numericId,state:z.string(),merged:z.boolean(),base:z.object({repo:repoSchema}),head:z.object({repo:repoSchema})});
+const prSchema=z.object({number:numericId,state:z.string(),merged:z.boolean(),draft:z.boolean().optional(),
+  base:z.object({repo:repoSchema,ref:z.string().optional()}),head:z.object({repo:repoSchema,ref:z.string().optional()})});
+const branch=z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._/-]{0,127}$/).refine(v=>!v.includes('..')&&!v.includes('//')&&!v.endsWith('/')&&!v.endsWith('.')&&!v.split('/').some(s=>s.endsWith('.lock')||s.startsWith('.')));
+export const relayAgentObservationRefsSchema=z.strictObject({baseRef:branch,headRef:branch}).refine(v=>v.baseRef!==v.headRef);
 const commentSchema=z.object({id:numericId,user:z.object({id:numericId}),created_at:z.string(),updated_at:z.string(),body:z.string().max(4096)});
 function date(value:string):string {
   const n=Date.parse(value); if(!Number.isFinite(n))return invalid();return new Date(n).toISOString();
@@ -84,8 +87,11 @@ export function relayEnvelopeConfirmation(body:string):string {
 }
 
 export function createGitHubRelayTransport(input:unknown, pem:Uint8Array,
-  options:{wire?:GitHubRelayWire;clock?:()=>Date;diagnosticsEnabled?:boolean}={}){
+  options:{wire?:GitHubRelayWire;clock?:()=>Date;diagnosticsEnabled?:boolean;agentObservationRefs?:z.infer<typeof relayAgentObservationRefsSchema>}={}){
   const c=parseGitHubRelayConfig(input),b=c.binding,wire=options.wire??fetchGitHubRelayJson,clock=options.clock??(()=>new Date());
+  const agentRefs=options.agentObservationRefs===undefined?null:relayAgentObservationRefsSchema.parse(options.agentObservationRefs);
+  if(agentRefs&&!options.diagnosticsEnabled)return invalid();
+  const allowedVersion=(version:number)=>options.diagnosticsEnabled?version===2||version===3&&agentRefs!==null:version===1;
   const paths=c.repository.split('/').map(encodeURIComponent).join('/');
   const root='/repos/'+paths,prPath=root+'/pulls/'+b.pullRequestNumber,commentsPath=root+'/issues/'+b.pullRequestNumber+'/comments';
   const ask=async (path:string,auth:string,method:'GET'|'POST'='GET',body?:unknown)=>{
@@ -98,7 +104,7 @@ export function createGitHubRelayTransport(input:unknown, pem:Uint8Array,
   async function checkMailbox(credential:string){
     expectedRepo(await ask(root,credential),true);
     const pr=prSchema.parse(await ask(prPath,credential));
-    if(pr.number!==b.pullRequestNumber||pr.state!=='open'||pr.merged)return invalid();
+    if(pr.number!==b.pullRequestNumber||pr.state!=='open'||pr.merged||agentRefs&&(!pr.draft||pr.base.ref!==agentRefs.baseRef||pr.head.ref!==agentRefs.headRef))return invalid();
     expectedRepo(pr.base.repo);expectedRepo(pr.head.repo);
   }
   let cached:{credential:string;expiresAt:number}|null=null;
@@ -142,6 +148,21 @@ export function createGitHubRelayTransport(input:unknown, pem:Uint8Array,
     let ledger=startRelayFixture(b);let ignored=0;const now=clock().toISOString();
     const observed=comments.flatMap(raw=>{try{return [observation(raw)];}catch{ignored++;return [];}});
     observed.sort((x,y)=>x.createdAt.localeCompare(y.createdAt)||(BigInt(x.commentId)<BigInt(y.commentId)?-1:BigInt(x.commentId)>BigInt(y.commentId)?1:0));
+    // Opt-in agent observation refuses an ambiguous message identity from either
+    // bound principal, rather than picking the first replayed record. Other
+    // principals cannot grant authority or cause this ambiguity.
+    if(agentRefs){
+      const seen=new Map<string,number>();
+      for(const o of observed){
+        let m:ReturnType<typeof parseRelayEnvelope>;
+        try{m=parseRelayEnvelope(o.body);}catch{continue;}
+        if(o.principalId!==(m.sender==='dot'?b.dotPrincipalId:b.agentPrincipalId)||
+          m.mailboxId!==b.mailboxId||m.sessionId!==b.sessionId||m.taskId!==b.taskId||m.runId!==b.runId||m.attempt!==b.attempt)continue;
+        const previous=seen.get(m.messageId);
+        if(previous!==undefined&&(previous===3||m.schemaVersion===3))return invalid();
+        seen.set(m.messageId,m.schemaVersion);
+      }
+    }
     for(const o of observed){
       try{
         if(o.createdAt>now) return invalid();
@@ -168,12 +189,13 @@ export function createGitHubRelayTransport(input:unknown, pem:Uint8Array,
       return {mode,privateMailboxVerified:true,ignored:h.ignored,mailboxLimit:GITHUB_RELAY_MAILBOX_LIMIT,mailboxCount:h.rawCount,executionAuthorized:false,
         // Poll is read-only. Caller must consume IDs idempotently; no agent
         // prompt injection and no claim that a message was executed.
-        messages:h.ledger.records.filter(x=>x.envelope.receiver==='agent'&&x.envelope.expiresAt>h.now&&(options.diagnosticsEnabled?x.envelope.schemaVersion===2:x.envelope.schemaVersion===1))
+        messages:h.ledger.records.filter(x=>x.envelope.receiver==='agent'&&x.envelope.expiresAt>h.now&&allowedVersion(x.envelope.schemaVersion)&&
+          (x.envelope.kind!=='agent-observation-request'||!h.ledger.records.some(r=>r.envelope.kind==='agent-observation-result'&&r.envelope.replyTo===x.envelope.messageId)))
           .map(x=>({messageId:x.envelope.messageId,commentId:x.commentId,digest:x.digest,envelope:x.envelope}))};
     },
     async send(body:string,confirm:string){
       const m=parseRelayEnvelope(body);
-      if(m.sender!=='agent'||(options.diagnosticsEnabled?m.schemaVersion!==2:m.schemaVersion!==1)||relayEnvelopeConfirmation(body)!==confirm)return invalid();
+      if(m.sender!=='agent'||!allowedVersion(m.schemaVersion)||relayEnvelopeConfirmation(body)!==confirm)return invalid();
       const credential=await connect(),h=await history(credential);
       const old=h.ledger.records.find(r=>r.envelope.messageId===m.messageId);
       // A rejected existing comment bearing the same ID may be an

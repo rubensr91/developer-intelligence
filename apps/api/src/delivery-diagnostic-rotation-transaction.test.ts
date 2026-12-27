@@ -147,3 +147,13 @@ test('epoch chain bound and strict JSON fail closed; no unlimited throughput or 
   const unsafe=Object.defineProperty({...fixture().intent},'provider',{enumerable:true,get(){called=true;return provider;}});
   assert.throws(()=>appendDiagnosticRotationRecord([],null,unsafe));assert.equal(called,false);
 });
+
+
+test('V3 observation requests use the same offline ancestor replay guard, without granting execution',()=>{
+ const chain=complete();const query=JSON.parse(request(2,'MSG-OLD-1'));
+ const migrated={...query,schemaVersion:3,kind:'agent-observation-request',request:'di-agent-observations'};
+ assert.equal(checkDiagnosticRotationTransactionRequest(chain.records,chain.head,JSON.stringify(migrated)).state,'blocked-ancestor-request');
+ const fresh=checkDiagnosticRotationTransactionRequest(chain.records,chain.head,JSON.stringify({...migrated,messageId:'MSG-NEW-OBS'}));
+ assert.deepEqual(fresh,{state:'unverified-candidate',providerVerified:false,executionAuthorized:false,automaticReplay:false});
+ assert.throws(()=>checkDiagnosticRotationTransactionRequest(chain.records,chain.head,JSON.stringify({...migrated,selector:'SESSION-OTHER'})));
+});

@@ -3,38 +3,44 @@
   "taskId": "TASK-DI-241",
   "base": {
     "algorithm": "sha1",
-    "hash": "7ece8859cfd8cdc14ada172733e03c2e560c4bf4"
+    "hash": "4fc3f2ac95ffd9815f43d3ea942eda9bc67eb876"
   },
   "allowedPrefixes": [
     ".github/di-change-scope.json",
-    ".github/scripts/di-up.mjs",
-    ".github/scripts/di-up.test.mjs",
-    ".github/scripts/di-opencode-service.mjs",
-    ".github/scripts/di-opencode-service.test.mjs",
-    ".github/workflows/ci.yml",
-    "README.md",
-    "docs/agent-console.md",
-    "apps/api/src/opencode-observer-cli.ts",
-    "apps/api/src/delivery/opencode-observer.ts",
-    "apps/api/src/delivery-opencode-observer.test.ts"
+    "apps/api/src/delivery/relay-agent-observation.ts",
+    "apps/api/src/delivery/relay.ts",
+    "apps/api/src/delivery/relay-github.ts",
+    "apps/api/src/delivery/relay-conversation-history.ts",
+    "apps/api/src/delivery/diagnostic-rotation-transaction.ts",
+    "apps/api/src/delivery-relay-agent-observation.test.ts",
+    "apps/api/src/delivery-relay-github.test.ts",
+    "apps/api/src/delivery-relay-conversation-history.test.ts",
+    "apps/api/src/delivery-diagnostic-rotation-transaction.test.ts",
+    ".github/scripts/di-diagnostic-relay.mjs",
+    ".github/scripts/di-diagnostic-relay.test.mjs",
+    ".github/scripts/di-diagnostic-rotation.mjs",
+    "docs/diagnostics.md",
+    "docs/agent-relay.md"
   ],
   "sensitivePrefixes": [
     ".github",
-    ".github/scripts/di-up.test.mjs",
-    ".github/scripts/di-opencode-service.test.mjs",
-    "apps/api/src/delivery-opencode-observer.test.ts"
+    "apps/api/src/delivery-relay-agent-observation.test.ts",
+    "apps/api/src/delivery-relay-github.test.ts",
+    "apps/api/src/delivery-relay-conversation-history.test.ts",
+    "apps/api/src/delivery-diagnostic-rotation-transaction.test.ts",
+    ".github/scripts/di-diagnostic-relay.test.mjs"
   ],
   "trace": {
     "revision": 1,
-    "objective": "Observe explicitly selected sessions in the already running OpenCode shared service with verified local service identity and without restarting agents.",
+    "objective": "Allow explicit fixed read-only agent-observation request/result on authenticated private mailbox, preserving existing diagnostic capacity and replay guards.",
     "requirements": [
       {
-        "id": "REQ-SHARED-OPENCODE",
-        "statement": "Extend the existing DI controller to opt in to a strictly authenticated shared OpenCode observer while retaining the dedicated server and existing registry selection.",
+        "id": "REQ-MOBILE-AGENT-READ",
+        "statement": "Only explicit local registry grant and approved draft mailbox refs permit a strictly bounded v3 read-only result; no raw provider IDs, names, text, paths, prompts, arbitrary selectors or control.",
         "criteria": [
           {
-            "id": "AC-SHARED-OPENCODE",
-            "expected": "Synthetic fixtures verify private descriptor, PID executable/start and listener identity, authenticated peer ownership before sending credentials, API PID and version, redacted errors and renewal. Shared mode never starts/stops the shared or dedicated server and only observes selected sessions via the guarded HTTP connection.",
+            "id": "AC-MOBILE-AGENT-READ",
+            "expected": "Synthetic registry and authenticated provider fixtures validate external-only projection, explicit task binding or null, stale/unknown/unavailable, v3 strict request/result and correlation, capacity/cooldown and durable replay reservations, history omission, no legacy regressions; real mobile/PC acceptance remains pending.",
             "checks": [
               "scope",
               "test",
@@ -44,16 +50,20 @@
             ],
             "paths": [
               ".github/di-change-scope.json",
-              ".github/scripts/di-up.mjs",
-              ".github/scripts/di-up.test.mjs",
-              ".github/scripts/di-opencode-service.mjs",
-              ".github/scripts/di-opencode-service.test.mjs",
-              ".github/workflows/ci.yml",
-              "README.md",
-              "docs/agent-console.md",
-              "apps/api/src/opencode-observer-cli.ts",
-              "apps/api/src/delivery/opencode-observer.ts",
-              "apps/api/src/delivery-opencode-observer.test.ts"
+              "apps/api/src/delivery/relay-agent-observation.ts",
+              "apps/api/src/delivery/relay.ts",
+              "apps/api/src/delivery/relay-github.ts",
+              "apps/api/src/delivery/relay-conversation-history.ts",
+              "apps/api/src/delivery/diagnostic-rotation-transaction.ts",
+              "apps/api/src/delivery-relay-agent-observation.test.ts",
+              "apps/api/src/delivery-relay-github.test.ts",
+              "apps/api/src/delivery-relay-conversation-history.test.ts",
+              "apps/api/src/delivery-diagnostic-rotation-transaction.test.ts",
+              ".github/scripts/di-diagnostic-relay.mjs",
+              ".github/scripts/di-diagnostic-relay.test.mjs",
+              ".github/scripts/di-diagnostic-rotation.mjs",
+              "docs/diagnostics.md",
+              "docs/agent-relay.md"
             ]
           }
         ]

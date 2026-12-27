@@ -5,7 +5,7 @@ import { projectRelayConversationHistory,relayConversationHistorySchema } from '
 import type { DiagnosticReport } from './delivery/relay-diagnostics';
 const b={schemaVersion:1 as const,mailboxId:'MAILBOX-TEST',sessionId:'SESSION-TEST',taskId:'TASK-TEST',runId:'RUN-TEST',attempt:1,repositoryId:'101',pullRequestNumber:2,dotPrincipalId:'11',agentPrincipalId:'22'};
 const epoch=Date.parse('2026-01-01T10:00:00.000Z'),at=(seconds:number)=>new Date(epoch+seconds*1000).toISOString();
-const base=(version:1|2,id:string,sender:'dot'|'agent',seconds:number)=>({schemaVersion:version,mailboxId:b.mailboxId,sessionId:b.sessionId,taskId:b.taskId,runId:b.runId,attempt:1,
+const base=(version:1|2|3,id:string,sender:'dot'|'agent',seconds:number)=>({schemaVersion:version,mailboxId:b.mailboxId,sessionId:b.sessionId,taskId:b.taskId,runId:b.runId,attempt:1,
  messageId:id,sender,receiver:sender==='dot'?'agent' as const:'dot' as const,createdAt:at(seconds),expiresAt:at(seconds+600)});
 function history(messages:RelayEnvelope[]):RelayFixtureStateV1{
  let ledger=startRelayFixture(b);
@@ -69,4 +69,18 @@ test('replay rejects modified digest, duplicate and reordered records, wrong bin
  const p=projectRelayConversationHistory(ledger,at(100),0);
  const forged=structuredClone(p);forged.entries[1].answeredBy='MSG-H';assert.throws(()=>relayConversationHistorySchema.parse(forged));
  const unknown=structuredClone(p);Object.assign(unknown.entries[5].payload,{raw:'private'});assert.throws(()=>relayConversationHistorySchema.parse(unknown));
+});
+
+
+test('on-demand V3 agent read is intentionally omitted from legacy local history; existing correlations survive',()=>{
+ const ledger=history([
+  {...base(1,'MSG-H','agent',0),schemaVersion:1,kind:'heartbeat'},
+  {...base(3,'MSG-OBS-Q','dot',5),schemaVersion:3,sender:'dot',receiver:'agent',kind:'agent-observation-request',request:'di-agent-observations'},
+  {...base(3,'MSG-OBS-R','agent',10),schemaVersion:3,sender:'agent',receiver:'dot',kind:'agent-observation-result',replyTo:'MSG-OBS-Q',expiresAt:at(605),report:{schemaVersion:1,mode:'di-agent-observations',observedAt:at(10),status:'ok',sources:{observed:1,unknown:0,stale:0,incomplete:0},items:[{observationRef:'OBS-'+'a'.repeat(32),state:'active',sourceStatus:'observed',sourceObservedAt:at(10),binding:{taskId:'TASK-PRIVATE',attempt:1},heartbeatAt:at(10),lastActivityAt:at(10)}],knownTotal:1,omittedKnown:0,readOnly:true,executionAuthorized:false,rawDataIncluded:false}},
+  {...base(1,'MSG-Q','dot',15),schemaVersion:1,kind:'question',text:'¿Lista la revisión?'},
+  {...base(1,'MSG-A','agent',20),schemaVersion:1,kind:'response',replyTo:'MSG-Q',text:'Lista.'},
+ ]);const p=projectRelayConversationHistory(ledger,at(30),1);
+ assert.equal(p.ignored,3);assert.equal(p.entries.length,3);assert.equal(p.entries[1].answeredBy,'MSG-A');
+ for(const field of ['TASK-PRIVATE','MSG-OBS','agent-observation-result','observationRef'])assert(!JSON.stringify(p).includes(field));
+ assert.equal(relayConversationHistorySchema.parse(p).entries.length,3);
 });

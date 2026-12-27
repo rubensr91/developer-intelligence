@@ -274,3 +274,14 @@ Existe además un contrato v2 independiente de conversación: solicitudes fijas 
 ### Aviso en el contexto de agente activo (#141)
 
 Adaptador de sesión opt-in OpenCode V2, separado del worker de diagnóstico y del MCP. El hook de contexto primario recibe solo aviso fijo cuando el snapshot de bandeja validado contiene una nueva pregunta/respuesta vigente; la sesión lee el MCP mediante su flujo normal, sin insertar texto remoto ni iniciar nueva inferencia. Ver [configuración local y limitaciones](agent-relay-opencode.md#notificación-opt-in-en-una-sesión-ya-activa-141). La instalación real y consumo automático deben probarse antes de cerrar #141.
+
+## Lectura V3 de metadatos de agentes (#241, etapa independiente)
+
+Se admite una solicitud fija de observación (`agent-observation-request`) y un
+resultado correlacionado (`agent-observation-result`) exclusivamente en el
+worker de diagnóstico con concesión adicional explícita y refs aprobadas del
+borrador privado. No se admiten selectores, rutas, prompts ni controles en el
+mensaje. Véase [diagnóstico y configuración del operador](diagnostics.md).
+El resultado es una observación del registro, no una respuesta de un agente
+OpenCode: la prueba móvil y la interacción con una sesión real permanecen
+pendientes. V1/V2 conservan su contrato y el historial local omite V3.
