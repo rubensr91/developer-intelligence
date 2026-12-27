@@ -120,10 +120,10 @@ test('agent console reconnects via full snapshots, degrades cached active state,
   await page.goto('/#agentes');const panel=page.getByRole('region',{name:'Centro de control de agentes'});
   await expect(panel.getByRole('heading',{name:'AGENT-ONE'})).toBeVisible();
   await page.clock.fastForward(15_000);
-  await expect(panel.getByRole('status')).toHaveText('No se pudo actualizar; conexión desconocida');
+  await expect(panel.getByRole('status',{name:'Estado del registro'})).toHaveText('No se pudo actualizar; conexión desconocida');
   await expect(panel.getByRole('listitem').getByText('Desconocido',{exact:true})).toBeVisible();
   await page.clock.fastForward(30_000);
-  await expect(panel.getByRole('status')).toHaveText('Registro conectado');
+  await expect(panel.getByRole('status',{name:'Estado del registro'})).toHaveText('Registro conectado');
   await expect(panel.getByRole('listitem').getByText('Requiere atención',{exact:true})).toBeVisible();
   const before=mock.agentsRequests.length;
   await page.getByRole('link',{name:'Resumen'}).click();
@@ -136,7 +136,7 @@ test('agent console empty and not configured, keyboard and mobile',async({page},
   await page.setViewportSize({width:390,height:844});
   const mock=await installApiMocks(page,{agents:(_u,n)=>n===1?{...feed([]),status:'not-configured',sources:[]}:n===2?feed([]):feed()});
   await page.goto('/#agentes');const panel=page.getByRole('region',{name:'Centro de control de agentes'});
-  await expect(panel.getByRole('status')).toHaveText('Registro sin configurar');
+  await expect(panel.getByRole('status',{name:'Estado del registro'})).toHaveText('Registro sin configurar');
   await panel.getByRole('button',{name:'Actualizar ahora'}).focus();await page.keyboard.press('Enter');
   await expect(panel.getByText('No hay sesiones registradas.')).toBeVisible();
   await panel.getByRole('button',{name:'Actualizar ahora'}).click();

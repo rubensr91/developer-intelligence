@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { classifyBudget } from './budget-thresholds';
 import { metricsView, type MetricBindingV1 } from './metrics';
 
 const safe = z.number().int().min(1).max(Number.MAX_SAFE_INTEGER);
@@ -38,25 +39,6 @@ function matches(b:MetricBindingV1|{scope:'unlinked';sourceKey:string}, selected
   return b.scope==='attempt'&&selected.scope==='attempt';
 }
 
-// #80 preserves monetary observations as decimal strings, including JS
-// scientific notation. Compare that reported representation exactly to the
-// integer microUSD budget (not a rounded floating-point percentage). This
-// does not increase the precision of the original approximate observation.
-function atThreshold(value:Measure, budget:BudgetObservationConfigV1, threshold:number):boolean {
-  if(budget.dimension==='totalTokens'){
-    if(typeof value!=='number'||!Number.isSafeInteger(value)||value<0)throw new Error('Invalid budget metric');
-    return BigInt(value)*100n>=BigInt(budget.limit)*BigInt(threshold);
-  }
-  if(typeof value!=='string')throw new Error('Invalid budget metric');
-  const parts=/^([0-9]+)(?:\.([0-9]+))?(?:e([+-]?[0-9]+))?$/.exec(value);
-  if(!parts)throw new Error('Invalid budget metric');
-  const fraction=parts[2]??'',exponent=Number(parts[3]??0)-fraction.length;
-  if(!Number.isInteger(exponent)||Math.abs(exponent)>400)throw new Error('Invalid budget metric');
-  let numerator=BigInt(parts[1]+fraction),denominator=1n;
-  if(exponent>=0)numerator*=10n**BigInt(exponent);else denominator=10n**BigInt(-exponent);
-  return numerator*100n*1_000_000n>=denominator*BigInt(budget.limit)*BigInt(threshold);
-}
-
 /** Read-only, advisory observation. Reuse #80's validated/reconciled history:
  * never add snapshots, models, overlapping scopes or streams. No data leaves
  * this function; no execution verdict, billing, or remaining balance. */
@@ -89,12 +71,6 @@ export function observeBudget(input:unknown) {
   if(selected.state!=='current'||!selected.linkedCurrent||age>budget.freshForMs)
     return result('unknown','stale',unknownMetric,selected.asOf);
   const metric:Metric=budget.dimension==='totalTokens'?selected.stream.tokens.totalExcludingDoubleCount:selected.stream.money[budget.dimension];
-  if(metric.knownSubtotal===null)return result('unknown','no-value',metric,selected.asOf);
-  const v=metric.knownSubtotal;
-  if(atThreshold(v,budget,100))return result('observed-at-or-over','observed-threshold',metric,selected.asOf);
-  if(atThreshold(v,budget,90))return result('observed-critical','observed-threshold',metric,selected.asOf);
-  if(atThreshold(v,budget,70))return result('observed-warning','observed-threshold',metric,selected.asOf);
-  if(metric.observedValue===null)return result('unknown','partial-below',metric,selected.asOf);
-  // Even an observed zero/full coverage of rows is not complete task usage.
-  return result('observed-below','observed-threshold',metric,selected.asOf);
+  const classified=classifyBudget(metric,budget);
+  return result(classified.status,classified.reason,metric,selected.asOf);
 }

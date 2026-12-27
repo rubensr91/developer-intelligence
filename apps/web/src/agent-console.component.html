@@ -1,6 +1,6 @@
 <header class="console-bar">
   <div>
-    <p class="connection" role="status" [class.warning]="failed()">{{ statusText() }}</p>
+    <p class="connection" role="status" aria-label="Estado del registro" [class.warning]="failed()">{{ statusText() }}</p>
     @if (feed(); as data) {
       <p class="meta">Última consulta <time [attr.datetime]="data.checkedAt">{{ time(data.checkedAt) }}</time></p>
     }
@@ -212,6 +212,7 @@
   </div>
 </dialog>
 
+<app-agent-task-usage />
 <app-agent-question-inbox />
 <app-agent-control-panel />
 <app-relay-history />
