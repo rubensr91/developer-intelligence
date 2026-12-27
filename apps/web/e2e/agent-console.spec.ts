@@ -8,7 +8,7 @@ const metric={knownSubtotal:'0.03',knownObservations:1,missingObservations:1};
 const unknown={knownSubtotal:null,knownObservations:0,missingObservations:2};
 const waiting:AgentRow={instanceId:source.instanceId,sessionId:'SESSION-ONE',agentId:'AGENT-ONE',adapter:source.adapter,adapterVersion:source.version,mode:source.mode,
   binding:{projectId:'PROJECT-DEMO',taskId:'TASK-DEMO',runId:'RUN-DEMO',attempt:1,roleId:'ROLE-QA'},model:'fixture-model',
-  startedAt:CHECKED_AT,heartbeatAt:CHECKED_AT,lastActivityAt:CHECKED_AT,effectiveState:'waiting-for-human',usage:[{id:'STREAM-DEMO',tokens:{knownSubtotal:120,knownObservations:1,missingObservations:1},estimatedCostUsd:metric,listPriceUsd:metric,balanceChargeUsd:unknown,allowanceConsumptionUsd:unknown}],
+  startedAt:CHECKED_AT,heartbeatAt:CHECKED_AT,lastActivityAt:CHECKED_AT,effectiveState:'waiting-for-human',revision:1,usage:[{id:'STREAM-DEMO',tokens:{knownSubtotal:120,knownObservations:1,missingObservations:1},estimatedCostUsd:metric,listPriceUsd:metric,balanceChargeUsd:unknown,allowanceConsumptionUsd:unknown}],
   events:[{revision:1,at:CHECKED_AT,state:'waiting-for-human',kind:'milestone',referenceId:'REF-DEMO'}],readOnly:true};
 const stale:AgentRow={...waiting,sessionId:'SESSION-TWO',agentId:'AGENT-TWO',binding:null,model:null,effectiveState:'stale',usage:null,events:[{revision:1,at:CHECKED_AT,state:'active',kind:'registered',referenceId:null}]};
 const feed=(sessions:AgentRow[]=[waiting,stale]):AgentFeed=>({schemaVersion:1,checkedAt:CHECKED_AT,status:'ok',sources:[source],sessions,readOnly:true});
@@ -59,7 +59,7 @@ test('OpenCode activity separates idle from a running execution without recent p
     checkedAt:heartbeatAt,sources:[{...local,observedAt:heartbeatAt}],interruptible:interrupted?[]:[`${active.instanceId}:${active.sessionId}`]})});
   await page.route('**/api/agents/opencode/interrupt',async route=>{
     expect(route.request().headers()['x-di-operator-action']).toBe('1');
-    expect(route.request().postDataJSON()).toEqual({instanceId:active.instanceId,sessionId:active.sessionId,executionRef,confirmed:true});
+    expect(route.request().postDataJSON()).toEqual({instanceId:active.instanceId,sessionId:active.sessionId,executionRef,revision:active.revision,confirmed:true});
     interrupted=true;
     await route.fulfill({json:{status:'interrupted'}});
   });
@@ -89,7 +89,7 @@ test('OpenCode activity separates idle from a running execution without recent p
   await expect(idleColumn.getByRole('button',{name:/interrumpir/i})).toHaveCount(0);
   await interrupt.click();
   await dialog.getByRole('button',{name:'Confirmar interrupción'}).click();
-  await expect(panel.getByText('OpenCode confirmó que la ejecución dejó de estar activa.')).toBeVisible();
+  await expect(panel.getByText('OpenCode confirmó la interrupción y ya no reporta esa ejecución activa. No confirma el fin del proceso.')).toBeVisible();
   await expect(interrupt).toHaveCount(0);
   await expect(activeColumn.getByText('Sin ejecuciones activas en esta vista.')).toBeVisible();
   await expect(idleColumn.getByRole('heading',{name:'AGENT-ONE'})).toBeVisible();
@@ -110,6 +110,23 @@ test('a confirmation cannot interrupt a new execution observed for the same agen
   await expect(dialog.getByRole('button',{name:'Confirmar interrupción'})).toBeDisabled();
   await dialog.getByRole('button',{name:'Volver'}).click();
   await expect(dialog).toHaveCount(0);
+  expect(mock.unexpectedApiRequests).toEqual([]);
+});
+
+test('a confirmation cannot use an old observation revision even if the execution reference is unchanged',async({page})=>{
+  await page.clock.install();
+  const local={...source,adapter:'opencode',mode:'external' as const};
+  const row:AgentRow={...waiting,mode:'external',adapter:local.adapter,effectiveState:'active',executionStartedAt:CHECKED_AT,executionRef:'REF-SAME'};
+  const mock=await installApiMocks(page,{agents:(_url,n)=>({...feed([{...row,revision:n===1?1:2,
+    events:n===1?row.events:[...row.events,{revision:2,at:CHECKED_AT,state:'active',kind:'heartbeat',referenceId:null}]}]),
+    sources:[local],interruptible:[`${row.instanceId}:${row.sessionId}`]})});
+  await page.goto('/#agentes');
+  await page.getByRole('button',{name:'Interrumpir ejecución de AGENT-ONE'}).click();
+  const dialog=page.getByRole('dialog',{name:'Interrumpir ejecución'});
+  await expect(dialog.getByRole('button',{name:'Confirmar interrupción'})).toBeEnabled();
+  await page.clock.fastForward(15_000);
+  await expect(dialog.getByRole('button',{name:'Confirmar interrupción'})).toBeDisabled();
+  await dialog.getByRole('button',{name:'Volver'}).click();
   expect(mock.unexpectedApiRequests).toEqual([]);
 });
 

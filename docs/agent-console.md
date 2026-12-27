@@ -189,14 +189,31 @@ Solo en una instancia OpenCode dedicada al piloto: configurar DI en modo
 `DI_OPENCODE_INTERRUPT_PORT` y la credencial privada mediante
 `OPENCODE_SERVER_PASSWORD`. Añadir `"allowInterrupt": true` únicamente a
 las sesiones elegidas en `opencode-observer.json`. No configurar el puerto
-si solo se quiere observar. El botón aparece en la fila solo con ejecución
-identificada y observación reciente. La confirmación nombra la sesión y la
-tarea, y queda deshabilitada si cambia la ejecución o pierde autoridad
-mientras el diálogo está abierto. Requiere autenticar al operador.
+si solo se quiere observar. Desde #179, el operador debe inicializar una vez
+el diario privado **antes de iniciar la API** (desde la raíz del proyecto ya
+compilado, con `DI_AGENT_REGISTRY_DIR` apuntando al registro privado):
 
-Se vuelve a comprobar la ejecución antes de invocar la interrupción nativa
-de sesión o detener el comando concreto a través de OpenCode. La UI
-confirma el resultado solo cuando la siguiente consulta ya no lo ve activo.
+```bash
+node apps/api/dist/opencode-observer-cli.js --initialize-interrupt-journal --execute
+```
+
+La inicialización solo crea almacenamiento local, no habilita ejecución ni
+contacta OpenCode. Reiniciar la API después del setup. En una actualización
+desde el antiguo control en memoria, reconciliar primero los intentos previos:
+no volver a autorizar una ejecución de resultado desconocido. El diario no
+puede recuperar intentos anteriores a su creación.
+
+El botón aparece solo con ejecución identificada, observación reciente y
+reserva disponible. La confirmación nombra la sesión y la tarea y vincula su
+revisión exacta: queda deshabilitada si cambia esa revisión, la ejecución o
+la autorización mientras el diálogo está abierto. Requiere autenticar al
+operador.
+
+Se vuelve a comprobar la ejecución viva y después la selección, su vínculo y
+revisión exacta del registro; solo se inicia la mutación HTTP tras persistir la
+reserva. La UI informa de la interrupción confirmada de forma acotada solo con
+ACK y ausencia de la ejecución en la consulta posterior, además del resultado
+persistido. No confirma el fin del proceso ni de sus descendientes.
 Si se pierde la respuesta, no se reenvía automáticamente ni se interpreta
 como parada. La interrupción de turno actúa sobre la sesión exacta; OpenCode
 no ofrece compare-and-set por turno. El historial de sesión se conserva.
@@ -405,3 +422,45 @@ distingue fresh/stale/stopped/not-recorded/not-configured/unavailable;
 El origen sintético no acredita comunicación real. La consulta del resumen
 no demuestra recepción, ejecución, control, ni sustituye la observación
 independiente de salud del supervisor.
+
+### Diario durable de interrupciones (#179)
+
+El módulo privado `OpenCodeInterruptJournal` conserva las reservas del control
+opt-in existente. El almacenamiento por sí mismo no envía peticiones HTTP,
+señales, acciones de motor o autorizaciones. Su inicializador
+explícito `initializeOpenCodeInterruptJournal(registryDirectory)` exige el
+registro privado existente (`0700`) y crea únicamente el directorio nuevo
+`opencode-interrupt-journal` (`0700`) con `journal.json` (`0600`). Nunca se
+inicializa al abrir ni ante pérdida/corrupción. Un directorio previo, incluso
+vacío, impide reinicializar. No ejecutar el inicializador para “arreglar” un
+diario perdido; conservar evidencias y reconciliar de forma explícita.
+
+Cada reserva vincula instancia y sesión opacas, referencia de ejecución,
+revisión exacta, inicio observado, ámbito (`turn`/`shell`), identificador de
+reserva y fecha. Antes de que el controlador envíe una mutación, la reserva
+debe quedar persistida: bloqueo exclusivo entre procesos, fichero
+temporal privado, sincronización de datos, reemplazo atómico y sincronización
+del directorio. Un bloqueo huérfano no caduca ni se borra automáticamente.
+Se valida el contenido acotado y su digest; una ruta insegura, un enlace, un
+cambio de permisos, una entrada contradictoria o un diario ausente bloquean
+nuevas reservas. No es una defensa contra un proceso hostil con el mismo UID o
+root, ni una copia de seguridad contra la pérdida de todo el directorio.
+
+Solo la instancia que reservó puede completar esa reserva exacta una vez con
+`interrupted`, `not-interrupted` o `unconfirmed`. Tras perder la respuesta o
+reiniciar, una reserva sin resultado sigue `reserved` (resultado desconocido),
+no se reenvía ni convierte en éxito. Ninguna referencia ya reservada puede
+reutilizarse, aunque el resultado sea negativo; para la misma sesión, una nueva
+referencia requiere revisión e instante de inicio estrictamente posteriores.
+El límite es de 128 registros persistentes, sin rotación ni expulsión automática;
+el diario lleno deniega nuevas reservas pero permite completar las existentes.
+
+Los estados representan el resultado del intento de interrupción, no prueba
+de terminación de procesos ni cambio de estado del agente. El controlador
+valida de nuevo la selección, registro y ejecución viva antes de reservar.
+Una respuesta perdida se registra `unconfirmed` cuando se puede persistir;
+si falla persistir el resultado, la reserva sigue impidiendo el reenvío. El
+endpoint nativo de sesión no ofrece CAS por turno, así que las comprobaciones
+locales no eliminan la carrera dentro de OpenCode. No se conservan comandos,
+prompts, credenciales, rutas de proyecto ni IDs crudos del proveedor. El diario
+no se publica en el feed de agentes ni se reinicia al recargar la UI.

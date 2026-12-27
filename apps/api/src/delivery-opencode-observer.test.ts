@@ -9,6 +9,7 @@ import { NestFactory } from '@nestjs/core';
 import { AppModule } from './app';
 import { AgentRegistry } from './delivery/agent-registry';
 import { OpenCodeInterrupt, observeOpenCode } from './delivery/opencode-observer';
+import { initializeOpenCodeInterruptJournal, OpenCodeInterruptJournal } from './delivery/opencode-interrupt-journal';
 
 const source = {instanceId:'INSTANCE-OPENCODE', adapter:'opencode', version:'2.6.6', mode:'external'};
 const first = 'ses_fixture1';
@@ -114,106 +115,178 @@ test('real loopback HTTP publishes only selected agent observations and preserve
   }
 });
 
-test('only an authenticated operator can interrupt the selected active execution; another session remains active', async () => {
+test('authenticated exact interruption reserves before HTTP, isolates siblings and deduplicates lost replies across restart', async () => {
   const root = mkdtempSync(join(tmpdir(), 'di-opencode-interrupt-'));
   const credential = randomUUID();
   const auth = randomUUID().replaceAll('-', '').repeat(2);
-  const started = Date.now() - 10_000;
+  const started = Date.now() - 60_000;
+  let turnStart=started;
   const active = new Set([first, second]);
   const shellTimes = new Map([['sh_foreign',started]]);
-  let malformedAfterStop = false;
-  const commands: string[] = [];
-  const server = createServer((req, res) => {
-    res.setHeader('content-type', 'application/json');
-    if (req.url === '/api/info') return res.end(JSON.stringify({version:source.version}));
-    if (req.url === '/api/session/active') return res.end(JSON.stringify({data:Object.fromEntries([...active].map(id => [id, {type:'running'}]))}));
-    if (req.url === '/api/shell') return res.end(JSON.stringify({data:malformedAfterStop?[{status:'running'}]:
-      [...shellTimes].map(([id,started])=>({
-      id,status:'running',metadata:{sessionID:id==='sh_demo'||id==='sh_demobad'?first:'ses_foreign'},time:{started},command:'private command'
+  let malformedAfterStop=false, lostReply=false, holdCompletionLock=false, changeRevision=false, revokeSelection=false, badVersion=false;
+  const commands:string[]=[];
+  const reservations:string[]=[];
+  const filename=join(root,source.instanceId+'.json'), selectionPath=join(root,'opencode-observer.json');
+  const selection={instanceId:source.instanceId,sessions:[
+    {openCodeSessionId:first, agentId:'AGENT-DEV',binding,allowInterrupt:true},
+    {openCodeSessionId:second,agentId:'AGENT-QA',binding:null}
+  ]};
+  const putSelection=(value:unknown)=>writeFileSync(selectionPath,JSON.stringify(value),{mode:0o600});
+  // An HTTP fixture mutates the local observation during preflight to ensure
+  // the controller checks selection/revision again immediately before reserve.
+  const changed=()=>{
+    const saved=JSON.parse(readFileSync(filename,'utf8'));
+    const at=new Date().toISOString();
+    const row=saved.sessions.find((r:{agentId:string})=>r.agentId==='AGENT-DEV');
+    row.revision++;row.heartbeatAt=at;row.events.push({revision:row.revision,at,state:row.state,kind:'heartbeat',referenceId:null});
+    saved.sequence++;saved.observedAt=at;
+    writeFileSync(filename,JSON.stringify(saved),{mode:0o600});
+  };
+  const recordMutation=(url:string)=>{
+    commands.push(url);
+    // Real durable file, independently opened inside the synthetic server.
+    const row=new OpenCodeInterruptJournal(root).snapshot().at(-1);
+    reservations.push(row?.status??'missing');
+  };
+  const server=createServer((req,res)=>{
+    res.setHeader('content-type','application/json');
+    if(req.url==='/api/info')return res.end(JSON.stringify({version:badVersion?'unsupported':source.version}));
+    if(req.url==='/api/session/active')return res.end(JSON.stringify({data:Object.fromEntries([...active].map(id=>[id,{type:'running'}]))}));
+    if(req.url==='/api/shell'){
+      if(changeRevision){changeRevision=false;changed();}
+      if(revokeSelection){revokeSelection=false;putSelection({...selection,sessions:[{...selection.sessions[0],allowInterrupt:false},selection.sessions[1]]});}
+      return res.end(JSON.stringify({data:malformedAfterStop?[{status:'running'}]:[...shellTimes].map(([id,started])=>({
+        id,status:'running',metadata:{sessionID:id==='sh_demo'||id==='sh_demobad'?first:'ses_foreign'},time:{started},command:'private command'
       }))}));
-    const id = req.url?.split('/')[3] ?? '';
-    if (req.method === 'DELETE') {
-      commands.push(req.url ?? '');
-      if (malformedAfterStop) {
-        shellTimes.delete(id);
-      } else if (id === 'sh_demobad') {
-        malformedAfterStop = true;
-      } else {
-        shellTimes.delete(id);
-      }
-      res.statusCode = 204;
-      return res.end();
     }
-    if (req.method === 'POST') {
-      commands.push(req.url ?? '');
+    const id=req.url?.split('/')[3]??'';
+    if(req.method==='DELETE'){
+      recordMutation(req.url??'');
+      if(id==='sh_demobad')malformedAfterStop=true;else shellTimes.delete(id);
+      res.statusCode=204;return res.end();
+    }
+    if(req.method==='POST'){
+      recordMutation(req.url??'');
+      if(lostReply){lostReply=false;req.socket.destroy();return;}
+      if(holdCompletionLock){holdCompletionLock=false;mkdirSync(join(root,'opencode-interrupt-journal','journal.lock'),{mode:0o700});}
       return res.end(JSON.stringify({interrupted:active.delete(id)}));
     }
-    return res.end(JSON.stringify({data:{id, time:{created:started, updated:started, busy:started}}}));
+    return res.end(JSON.stringify({data:{id,time:{created:started,updated:id===first?turnStart:started,busy:id===first?turnStart:started}}}));
   });
-  let app: Awaited<ReturnType<typeof NestFactory.create>> | undefined;
-  try {
-    writeFileSync(join(root, 'registry.json'), JSON.stringify({schemaVersion:1,sources:[source]}), {mode:0o600});
-    writeFileSync(join(root, 'opencode-observer.json'), JSON.stringify({instanceId:source.instanceId,sessions:[
-      {openCodeSessionId:first, agentId:'AGENT-DEV', binding, allowInterrupt:true},
-      {openCodeSessionId:second, agentId:'AGENT-QA', binding:null}
-    ]}), {mode:0o600});
-    await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
-    const address = server.address();
-    assert.ok(address && typeof address !== 'string');
-    await observeOpenCode(root, address.port, credential);
-    const env:NodeJS.ProcessEnv = {DI_AGENT_REGISTRY_DIR:root, RADAR_SOURCES:'none', DI_AUTH_MODE:'single-user',
+  let app:Awaited<ReturnType<typeof NestFactory.create>>|undefined;
+  try{
+    writeFileSync(join(root,'registry.json'),JSON.stringify({schemaVersion:1,sources:[source]}),{mode:0o600});
+    putSelection(selection);
+    await new Promise<void>(resolve=>server.listen(0,'127.0.0.1',resolve));
+    const address=server.address();assert.ok(address&&typeof address!=='string');
+    await observeOpenCode(root,address.port,credential);
+    // Valid but older than the interruption freshness limit; source TTL
+    // still identifies active status, not authorization to target it.
+    const old=JSON.parse(readFileSync(filename,'utf8')), oldAt=new Date(Date.now()-31_000).toISOString();
+    old.observedAt=oldAt;for(const row of old.sessions){row.heartbeatAt=oldAt;row.events[0].at=oldAt;}
+    writeFileSync(filename,JSON.stringify(old),{mode:0o600});
+    const env:NodeJS.ProcessEnv={DI_AGENT_REGISTRY_DIR:root,RADAR_SOURCES:'none',DI_AUTH_MODE:'single-user',
       DI_OPENCODE_INTERRUPT_PORT:String(address.port)};
-    env['DI_AUTH_PASSWORD'] = auth;
-    env['OPENCODE_SERVER_PASSWORD'] = credential;
-    app = await NestFactory.create(AppModule.register({pool:null,env}), {logger:false,bodyParser:false});
-    await app.listen(0, '127.0.0.1');
-    const origin = await app.getUrl();
-    const authorization = `Basic ${Buffer.from(`operator:${auth}`).toString('base64')}`;
-    const headers = {authorization, origin, 'sec-fetch-site':'same-origin', 'content-type':'application/json', 'x-di-operator-action':'1'};
-    const getFeed = async () => (await fetch(`${origin}/api/agents`, {headers:{authorization}})).json();
-    const send = (body:unknown, override:Record<string,string> = {}) => fetch(`${origin}/api/agents/opencode/interrupt`, {
-      method:'POST', headers:{...headers,...override}, body:JSON.stringify(body)
+    env['DI_AUTH_PASSWORD']=auth;env['OPENCODE_SERVER_PASSWORD']=credential;
+    let origin='';
+    const restart=async()=>{
+      await app?.close();
+      app=await NestFactory.create(AppModule.register({pool:null,env}),{logger:false,bodyParser:false});
+      await app.listen(0,'127.0.0.1');origin=await app.getUrl();
+    };
+    const authorization=`Basic ${Buffer.from(`operator:${auth}`).toString('base64')}`;
+    const getFeed=async()=>(await fetch(`${origin}/api/agents`,{headers:{authorization}})).json();
+    const send=(body:unknown,override:Record<string,string>={})=>fetch(`${origin}/api/agents/opencode/interrupt`,{
+      method:'POST',headers:{authorization,origin,'sec-fetch-site':'same-origin','content-type':'application/json','x-di-operator-action':'1',...override},body:JSON.stringify(body)
     });
-    const {interruptible, sessions:[dev, qa]} = await getFeed();
-    assert.deepEqual(interruptible, [`${source.instanceId}:${dev.sessionId}`]);
-    const request = {instanceId:source.instanceId, sessionId:dev.sessionId, executionRef:dev.executionRef, confirmed:true};
-    assert.equal((await send(request, {authorization:''})).status, 401);
-    assert.equal((await send(request, {origin:'https://example.invalid'})).status, 403);
-    assert.equal((await send({...request, sessionId:qa.sessionId})).status, 409);
-    assert.equal((await send({...request, executionRef:'REF-OLD'})).status, 409);
-    assert.equal((await send({...request, confirmed:false})).status, 409);
-    assert.deepEqual(commands, []);
-    const response = await send(request);
-    assert.equal(response.status, 200);
-    assert.deepEqual(await response.json(), {status:'interrupted'});
-    assert.equal((await send(request)).status, 409);
-    assert.deepEqual(commands, [`/api/session/${first}/interrupt`]);
-    assert.deepEqual([...active], [second]);
-    await observeOpenCode(root, address.port, credential);
-    assert.deepEqual((await getFeed()).sessions.map((s:{effectiveState:string}) => s.effectiveState), ['idle','active']);
+    const buildRequest=(row:{sessionId:string;executionRef:string;revision:number})=>({instanceId:source.instanceId,
+      sessionId:row.sessionId,executionRef:row.executionRef,revision:row.revision,confirmed:true});
+    await restart();
+    let feed=await getFeed();assert.deepEqual(feed.interruptible,[]);
+    assert.notEqual((await send(buildRequest(feed.sessions[0]))).status,200);
+    assert.throws(()=>statSync(join(root,'opencode-interrupt-journal')));
+    initializeOpenCodeInterruptJournal(root);
+    await restart();
+    feed=await getFeed();assert.equal(feed.sessions[0].effectiveState,'active');assert.deepEqual(feed.interruptible,[]);
+    assert.equal((await send(buildRequest(feed.sessions[0]))).status,409);
+    assert.deepEqual(new OpenCodeInterruptJournal(root).snapshot(),[]);
+    await observeOpenCode(root,address.port,credential);
+    feed=await getFeed();let dev=feed.sessions[0];const qa=feed.sessions[1];
+    assert.deepEqual(feed.interruptible,[`${source.instanceId}:${dev.sessionId}`]);
+    let request=buildRequest(dev);
+    assert.equal((await send(request,{authorization:''})).status,401);
+    assert.equal((await send(request,{origin:'https://example.invalid'})).status,403);
+    assert.equal((await send({...request,sessionId:qa.sessionId})).status,409);
+    assert.equal((await send({...request,executionRef:'REF-OLD'})).status,409);
+    assert.equal((await send({...request,confirmed:false})).status,409);
+    assert.equal((await send({...request,revision:undefined})).status,409);
+    assert.equal((await send({...request,revision:request.revision+1})).status,409);
+    const journalFile=join(root,'opencode-interrupt-journal','journal.json'), saved=readFileSync(journalFile);
+    writeFileSync(journalFile,'{');assert.deepEqual((await getFeed()).interruptible,[]);
+    assert.equal((await send(request)).status,409);writeFileSync(journalFile,saved); // fixture restores original bytes only
+    badVersion=true;assert.equal((await send(request)).status,409);badVersion=false;
+    turnStart=Date.now();assert.equal((await send(request)).status,409); // observed workload changed before live preflight
+    await observeOpenCode(root,address.port,credential);
+    [dev]=(await getFeed()).sessions;request=buildRequest(dev);
+    changeRevision=true;
+    assert.equal((await send(request)).status,409);
+    assert.deepEqual(new OpenCodeInterruptJournal(root).snapshot(),[]);
+    [dev]= (await getFeed()).sessions;request=buildRequest(dev);
+    revokeSelection=true;
+    assert.equal((await send(request)).status,409);
+    assert.deepEqual((await getFeed()).interruptible,[]);
+    assert.deepEqual(new OpenCodeInterruptJournal(root).snapshot(),[]);
+    putSelection(selection);
+    assert.deepEqual(commands,[]);
+    const response=await send(request);
+    assert.equal(response.status,200);assert.deepEqual(await response.json(),{status:'interrupted'});
+    assert.equal((await send(request)).status,409);
+    assert.deepEqual(commands,[`/api/session/${first}/interrupt`]);
+    assert.deepEqual([...active],[second]);
+    assert.equal(new OpenCodeInterruptJournal(root).snapshot()[0].status,'interrupted');
+    await observeOpenCode(root,address.port,credential);
+    assert.deepEqual((await getFeed()).sessions.map((s:{effectiveState:string})=>s.effectiveState),['idle','active']);
 
-    shellTimes.set('sh_demo', Date.now());
-    await observeOpenCode(root, address.port, credential);
-    const shellFeed = await getFeed();
-    const shellRow = shellFeed.sessions[0];
-    assert.equal(shellRow.effectiveState, 'active');
-    assert.notEqual(shellRow.executionRef, request.executionRef);
-    assert.doesNotMatch(JSON.stringify(shellFeed), /private command|sh_demo|sh_foreign/);
-    const shellResponse = await send({...request,executionRef:shellRow.executionRef});
-    assert.deepEqual(await shellResponse.json(), {status:'interrupted'});
-    assert.deepEqual(commands, [`/api/session/${first}/interrupt`,'/api/shell/sh_demo']);
-    assert.deepEqual([...shellTimes.keys()], ['sh_foreign']);
-    assert.deepEqual([...active], [second]);
+    shellTimes.set('sh_demo',Date.now());await observeOpenCode(root,address.port,credential);
+    const shellFeed=await getFeed(),shell=shellFeed.sessions[0];
+    assert.equal(shell.effectiveState,'active');assert.notEqual(shell.executionRef,request.executionRef);
+    assert.doesNotMatch(JSON.stringify(shellFeed),/private command|sh_demo|sh_foreign/);
+    assert.deepEqual(await (await send(buildRequest(shell))).json(),{status:'interrupted'});
+    assert.deepEqual([...shellTimes.keys()],['sh_foreign']);
+    assert.deepEqual([...active],[second]);
 
-    shellTimes.set('sh_demobad', Date.now());
-    await observeOpenCode(root, address.port, credential);
-    const uncertain = (await getFeed()).sessions[0];
-    const uncertainResponse = await send({...request,executionRef:uncertain.executionRef});
-    assert.deepEqual(await uncertainResponse.json(), {status:'unconfirmed'});
-  } finally {
-    await app?.close();
-    await new Promise<void>(resolve => server.close(() => resolve()));
-    rmSync(root, {recursive:true,force:true});
+    // Lost reply leaves same execution active and permanently reserved; exact
+    // API restart must not enable that reference even without memory state.
+    await new Promise(resolve=>setTimeout(resolve,2));turnStart=Date.now();active.add(first);
+    await observeOpenCode(root,address.port,credential);
+    const lost=buildRequest((await getFeed()).sessions[0]);lostReply=true;
+    assert.deepEqual(await (await send(lost)).json(),{status:'unconfirmed'});
+    assert.equal(new OpenCodeInterruptJournal(root).snapshot().at(-1)?.status,'unconfirmed');
+    await restart();
+    feed=await getFeed();assert.equal(feed.sessions[0].effectiveState,'active');assert.deepEqual(feed.interruptible,[]);
+    assert.equal((await send(lost)).status,409);assert.equal(commands.length,3);
+    assert.deepEqual([...active],[second,first]);
+    active.delete(first);await new Promise(resolve=>setTimeout(resolve,2));shellTimes.set('sh_demobad',Date.now());
+    await observeOpenCode(root,address.port,credential);
+    const uncertain=buildRequest((await getFeed()).sessions[0]);
+    assert.deepEqual(await (await send(uncertain)).json(),{status:'unconfirmed'});
+    assert.equal(new OpenCodeInterruptJournal(root).snapshot().at(-1)?.status,'unconfirmed');
+
+    // Simulated failure to durably complete after successful provider ACK.
+    // Journal record stays reserved and remains unknown across API restart.
+    malformedAfterStop=false;shellTimes.delete('sh_demobad');await new Promise(resolve=>setTimeout(resolve,2));turnStart=Date.now();active.add(first);
+    await observeOpenCode(root,address.port,credential);
+    const uncertainCommit=buildRequest((await getFeed()).sessions[0]);holdCompletionLock=true;
+    assert.deepEqual(await (await send(uncertainCommit)).json(),{status:'unconfirmed'});
+    assert.equal(new OpenCodeInterruptJournal(root).snapshot().at(-1)?.status,'reserved');
+    await restart();assert.deepEqual((await getFeed()).interruptible,[]);
+    assert.equal((await send(uncertainCommit)).status,409);
+    assert.equal(commands.length,5);
+    assert.deepEqual(reservations,['reserved','reserved','reserved','reserved','reserved']);
+    assert.deepEqual([...active],[second]);
+    assert.doesNotMatch(readFileSync(join(root,'opencode-interrupt-journal','journal.json'),'utf8'),/ses_fixture|sh_demo|private command/);
+  }finally{
+    await app?.close();await new Promise<void>(resolve=>server.close(()=>resolve()));rmSync(root,{recursive:true,force:true});
   }
 });
 
@@ -259,6 +332,7 @@ test('selected-session omissions preserve siblings and recover monotonically acr
     const observe=()=>observeOpenCode(root,address.port,credential);
     const registry=new AgentRegistry(root);
     const row=(agentId:string,reader=registry)=>reader.snapshot().sessions.find(s=>s.agentId===agentId);
+    initializeOpenCodeInterruptJournal(root);
     const interrupt=new OpenCodeInterrupt(root,address.port,credential);
     // All fail on the first observation: no invented identities or fresh state.
     await assert.rejects(observe(),/observation unavailable/);
