@@ -1,36 +1,34 @@
 {
   "schemaVersion": 1,
-  "taskId": "TASK-DI-181",
+  "taskId": "TASK-DI-176",
   "base": {
     "algorithm": "sha1",
-    "hash": "bf99b95c0c73a4a7cca75b547a7aa7dcf313cefc"
+    "hash": "8d9a8f9d225519a1fddfc086ca18c68734fa803b"
   },
   "allowedPrefixes": [
     ".github/di-change-scope.json",
-    "apps/api/src/delivery/agent-lifecycle.ts",
-    "apps/api/src/delivery-agent-lifecycle.test.ts",
-    "apps/api/src/delivery/agent-lifecycle-fixture.ts",
-    "apps/api/src/delivery-agent-lifecycle-fixture.test.ts",
-    "docs/agent-console.md"
+    "apps/api/src/delivery/context-occupancy.ts",
+    "apps/api/src/delivery-context-occupancy.test.ts",
+    "apps/api/src/delivery/opencode-context-contract.ts",
+    "apps/api/src/delivery-opencode-context-contract.test.ts",
+    "docs/context-occupancy.md"
   ],
   "sensitivePrefixes": [
     ".github",
-    "apps/api/src/delivery/agent-lifecycle.ts",
-    "apps/api/src/delivery-agent-lifecycle.test.ts",
-    "apps/api/src/delivery/agent-lifecycle-fixture.ts",
-    "apps/api/src/delivery-agent-lifecycle-fixture.test.ts"
+    "apps/api/src/delivery-context-occupancy.test.ts",
+    "apps/api/src/delivery-opencode-context-contract.test.ts"
   ],
   "trace": {
     "revision": 1,
-    "objective": "Prepare a closed bounded portable versioned lifecycle projection and normalized synthetic fixture framing with explicit coverage/reconciliation, without engine connection or control.",
+    "objective": "Portable context occupancy fixture contract and exact OpenCode 2.6.6 contract review; no raw data or runtime activation.",
     "requirements": [
       {
-        "id": "REQ-LIFECYCLE",
-        "statement": "Validate exact stream identity and declared metadata capabilities, deduplicate bounded events, preserve observed counts and unknown coverage, and reconcile only explicit matching snapshots.",
+        "id": "REQ-CONTEXT-OCCUPANCY",
+        "statement": "Validate bounded sanitized context occupancy observations for selected session, server, version and epoch. Preserve unknown, stale and unsupported status; review pinned source numeric metadata with explicit abstention on unsafe endpoint and unverified current occupancy.",
         "criteria": [
           {
-            "id": "AC-LIFECYCLE",
-            "expected": "Tests prove strict allowlisted events, identity/version mismatch, explicit numeric usage with missing dimensions, duplicate/gap/replay/conflict/overflow/disconnect, cursor reconciliation and explicit terminal evidence only. No raw content or task binding.",
+            "id": "AC-CONTEXT-OCCUPANCY",
+            "expected": "Synthetic fixtures test selection mismatch, exact capability and source pin, coverage, capacity, numeric bounds, freshness and privacy; source documents residual private content and measured versus estimated semantics. No endpoint invocation, cumulative usage or inferred capacity.",
             "checks": [
               "scope",
               "test",
@@ -41,33 +39,11 @@
             ],
             "paths": [
               ".github/di-change-scope.json",
-              "apps/api/src/delivery/agent-lifecycle.ts",
-              "apps/api/src/delivery-agent-lifecycle.test.ts",
-              "docs/agent-console.md"
-            ]
-          }
-        ]
-      },
-      {
-        "id": "REQ-FRAMING",
-        "statement": "Exercise a bounded normalized synthetic fixture stream with exact version/hello/identity, explicit fixture-only capability proof, and fail-closed fragmentation, malformed, overflow and reconnection behavior. No live adapter claim.",
-        "criteria": [
-          {
-            "id": "AC-FRAMING",
-            "expected": "Offline bytes fixtures cover partial chunks/CRLF, bounded overflow, malformed/duplicate-key and unsupported protocol/version/identity, discarded incomplete frame, reconnect hello and explicit snapshot, event dedup/gap, fixture proof vs declared, no raw payload, no inferred terminal/pause or legacy usage.",
-            "checks": [
-              "scope",
-              "test",
-              "lint",
-              "build",
-              "smoke",
-              "secrets"
-            ],
-            "paths": [
-              "apps/api/src/delivery/agent-lifecycle.ts",
-              "apps/api/src/delivery/agent-lifecycle-fixture.ts",
-              "apps/api/src/delivery-agent-lifecycle-fixture.test.ts",
-              "docs/agent-console.md"
+              "apps/api/src/delivery/context-occupancy.ts",
+              "apps/api/src/delivery-context-occupancy.test.ts",
+              "apps/api/src/delivery/opencode-context-contract.ts",
+              "apps/api/src/delivery-opencode-context-contract.test.ts",
+              "docs/context-occupancy.md"
             ]
           }
         ]
