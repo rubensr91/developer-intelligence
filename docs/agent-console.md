@@ -637,3 +637,7 @@ rellena historia ni se declara un terminal por ausencia. Todas las pruebas son
 fragmentos y frames sintéticos offline, sin red/SDK/proveedor/modelo, señales de
 SO, UI o controles. El adaptador real futuro necesita evidencia fijada de su
 versión y protocolo antes de implementar captura SSE u observación viva.
+
+## Observación MCP local (#241, primera etapa)
+
+El CLI stdio opcional puede mostrar el registro de agentes mediante la concesión privada y explícita `DI_MCP_AGENT_REGISTRY_DIR` y `DI_MCP_ENABLED=true`; véase [MCP local](mcp.md). No incorpora, inicia ni reconfigura OpenCode: las sesiones deben estar correctamente seleccionadas en el observador. El resultado distingue fuente externa/fixture, estado observado y tarea vinculada o desconocida. La salida omite prompts, preguntas, mensajes, modelos, rutas y métricas. Los diagnósticos del PC no prueban una sesión real. Este mecanismo no habilita ChatGPT móvil ni ofrece control, por lo que #241 continúa pendiente de conexión y validación real separada.
