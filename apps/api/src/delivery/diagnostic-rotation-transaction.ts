@@ -1,0 +1,181 @@
+import { createHash } from 'node:crypto';
+import { z } from 'zod';
+import { parseRelayBinding, parseRelayEnvelope, type RelayBindingV1 } from './relay';
+import { canonicalDeliveryJson, decodeDeliveryJson, deliveryDigest } from './snapshots';
+
+const MAX_EPOCHS=8; // Bounded planning evidence, not a new posting allowance.
+const MAX_RECORDS=MAX_EPOCHS*4;
+const hash=z.string().regex(/^[a-f0-9]{64}$/);
+const msg=z.string().regex(/^MSG-[A-Z0-9_-]{1,59}$/);
+const utc=z.string().regex(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/)
+  .refine(v=>Number.isFinite(Date.parse(v))&&new Date(Date.parse(v)).toISOString()===v);
+const providerId=z.string().regex(/^[1-9][0-9]{0,20}$/);
+const rawJournal=z.string().min(1).max(16384);
+const binding=z.unknown().transform(parseRelayBinding);
+const journalSchema=z.strictObject({
+  schemaVersion:z.literal(1),bindingDigest:hash,lastFingerprint:hash.nullable(),lastPostAt:utc.nullable(),
+  posts:z.number().int().min(0).max(100),requests:z.array(z.strictObject({id:msg,digest:hash})).max(100),
+}).refine(j=>j.requests.length<=j.posts&&new Set(j.requests.map(r=>r.id)).size===j.requests.length);
+const planSchema=z.strictObject({
+  schemaVersion:z.literal(1),mode:z.literal('offline-first-rotation-plan'),planDigest:hash,
+  priorJournalSha256:hash,priorConfigSha256:hash,nextConfigSha256:hash,priorBindingDigest:hash,nextBindingDigest:hash,
+  priorPosts:z.number().int().min(1).max(100),priorReservedRequests:z.number().int().min(0).max(100),
+  priorJournalRetained:z.literal(true),providerVerified:z.literal(false),executionAuthorized:z.literal(false),externalNetworkUsed:z.literal(false),
+});
+const provider=z.strictObject({
+  repository:z.string().regex(/^[A-Za-z0-9_.-]{1,100}\/[A-Za-z0-9_.-]{1,100}$/),
+  appId:providerId,appSlug:z.string().regex(/^[a-z0-9-]{1,100}$/),installationId:providerId,
+});
+const intent=z.strictObject({
+  kind:z.literal('intent'),observedAt:utc,operatorConsentDigest:hash,provider,plan:planSchema,
+  priorBinding:binding,nextBinding:binding,priorJournalRaw:rawJournal,
+});
+const evidence={observedAt:utc,intentDigest:hash,evidenceDigest:hash,priorJournalSha256:hash};
+const retirement=z.strictObject({
+  kind:z.literal('retirement-evidence'),...evidence,
+  declaration:z.literal('operator-reported-source-retired-and-restart-blocked'),
+});
+const destination=z.strictObject({
+  kind:z.literal('destination-evidence'),...evidence,
+  declaration:z.literal('operator-reported-target-staged-not-started'),
+  nextConfigSha256:hash,nextJournalRaw:rawJournal,
+});
+const reconcile=z.strictObject({
+  kind:z.literal('reconciliation-evidence'),...evidence,
+  declaration:z.literal('operator-reported-retention-and-target-review'),
+  nextConfigSha256:hash,nextJournalSha256:hash,
+});
+const eventSchema=z.discriminatedUnion('kind',[intent,retirement,destination,reconcile]);
+const recordSchema=z.strictObject({
+  schemaVersion:z.literal(1),sequence:z.number().int().min(1).max(MAX_RECORDS),previousDigest:hash.nullable(),
+  event:eventSchema,recordDigest:hash,
+});
+type Intent=z.infer<typeof intent>;
+type RecordV1=z.infer<typeof recordSchema>;
+type Journal=z.infer<typeof journalSchema>;
+const invalid=():never=>{throw new Error('Invalid diagnostic rotation transaction');};
+const bytesDigest=(v:string)=>createHash('sha256').update(v,'utf8').digest('hex');
+const bindingDigest=(v:RelayBindingV1)=>bytesDigest(JSON.stringify(parseRelayBinding(v)));
+const copy=(v:unknown)=>decodeDeliveryJson(Buffer.from(canonicalDeliveryJson(v),'utf8'));
+const same=(a:unknown,b:unknown)=>canonicalDeliveryJson(a)===canonicalDeliveryJson(b);
+const recordDigest=(r:Omit<RecordV1,'recordDigest'>)=>deliveryDigest('evidence',{diagnosticRotationRecord:r});
+function parseJournal(raw:string,b:RelayBindingV1):Journal{
+  const bytes=Buffer.from(raw,'utf8');
+  if(bytes.length>16384||bytes.toString('utf8')!==raw)return invalid();
+  const j=journalSchema.parse(decodeDeliveryJson(bytes));
+  if(j.bindingDigest!==bindingDigest(b))return invalid();
+  return j;
+}
+function samePrincipal(a:RelayBindingV1,b:RelayBindingV1){
+  return a.repositoryId===b.repositoryId&&a.dotPrincipalId===b.dotPrincipalId&&a.agentPrincipalId===b.agentPrincipalId&&
+    a.sessionId===b.sessionId&&a.taskId===b.taskId&&a.runId===b.runId&&a.attempt===b.attempt;
+}
+
+type State='empty'|'intent-recorded'|'retirement-declared'|'destination-declared'|'reconciliation-declared';
+interface Epoch{intent:Intent;digest:string;prior:Journal;nextJournalSha256:string|null;state:State;}
+interface Recovery{
+  schemaVersion:1;state:State;head:string|null;epochs:number;retainedRequests:number;lastPriorPostAt:string|null;
+  requiredReview:'explicit-intent'|'verify-source-retirement'|'verify-destination-staging'|'reconcile-retained-evidence'|'independent-activation-gates';
+  evidence:'caller-declared-unverified';providerVerified:false;retirementVerified:false;executionAuthorized:false;
+  automaticReplay:false;automaticActivation:false;
+}
+function derive(records:readonly unknown[],pinnedHead:unknown){
+  if(!Array.isArray(records)||records.length>MAX_RECORDS)return invalid();
+  // Enforce bounded, non-executable JSON as a whole; no getters or aliases.
+  const list=z.array(recordSchema).max(MAX_RECORDS).parse(copy(records));
+  const expected=hash.nullable().parse(pinnedHead);
+  let head:string|null=null,previousTime:string|null=null;
+  const epochs:Epoch[]=[];
+  const requestIds=new Set<string>(),mailboxes=new Set<string>(),prs=new Set<number>(),plans=new Set<string>(),configs=new Set<string>(),evidenceIds=new Set<string>();
+  for(const [i,r] of list.entries()){
+    const {recordDigest:actual,...content}=r;
+    if(r.sequence!==i+1||r.previousDigest!==head||recordDigest(content)!==actual||
+      (previousTime!==null&&r.event.observedAt<=previousTime))return invalid();
+    head=actual;previousTime=r.event.observedAt;
+    const event=r.event,priorEpoch=epochs.at(-1);
+    if(event.kind==='intent'){
+      if(epochs.length>=MAX_EPOCHS||(priorEpoch&&priorEpoch.state!=='reconciliation-declared')||
+        plans.has(event.plan.planDigest)||evidenceIds.has(event.operatorConsentDigest))return invalid();
+      const p=event.plan,a=event.priorBinding,b=event.nextBinding,j=parseJournal(event.priorJournalRaw,a);
+      if(!samePrincipal(a,b)||a.mailboxId===b.mailboxId||a.pullRequestNumber===b.pullRequestNumber||
+        p.priorConfigSha256===p.nextConfigSha256||p.priorBindingDigest!==bindingDigest(a)||p.nextBindingDigest!==bindingDigest(b)||
+        p.priorJournalSha256!==bytesDigest(event.priorJournalRaw)||p.priorPosts!==j.posts||p.priorReservedRequests!==j.requests.length||
+        j.posts===0||j.lastPostAt===null||j.lastFingerprint===null||j.lastPostAt>event.observedAt)return invalid();
+      if(priorEpoch){
+        if(!same(priorEpoch.intent.nextBinding,a)||!same(priorEpoch.intent.provider,event.provider)||
+          priorEpoch.intent.plan.nextConfigSha256!==p.priorConfigSha256||j.lastPostAt<=priorEpoch.prior.lastPostAt!)return invalid();
+      }else{mailboxes.add(a.mailboxId);prs.add(a.pullRequestNumber);configs.add(p.priorConfigSha256);}
+      if(mailboxes.has(b.mailboxId)||prs.has(b.pullRequestNumber)||configs.has(p.nextConfigSha256)||j.requests.some(r=>requestIds.has(r.id)))return invalid();
+      for(const r of j.requests)requestIds.add(r.id);
+      mailboxes.add(b.mailboxId);prs.add(b.pullRequestNumber);plans.add(p.planDigest);configs.add(p.nextConfigSha256);evidenceIds.add(event.operatorConsentDigest);
+      epochs.push({intent:event,digest:actual,prior:j,nextJournalSha256:null,state:'intent-recorded'});
+      continue;
+    }
+    if(!priorEpoch||event.intentDigest!==priorEpoch.digest||
+      event.priorJournalSha256!==priorEpoch.intent.plan.priorJournalSha256||evidenceIds.has(event.evidenceDigest))return invalid();
+    evidenceIds.add(event.evidenceDigest);
+    if(event.kind==='retirement-evidence'){
+      if(priorEpoch.state!=='intent-recorded')return invalid();
+      priorEpoch.state='retirement-declared';
+    }else if(event.kind==='destination-evidence'){
+      if(priorEpoch.state!=='retirement-declared'||event.nextConfigSha256!==priorEpoch.intent.plan.nextConfigSha256)return invalid();
+      const next=parseJournal(event.nextJournalRaw,priorEpoch.intent.nextBinding);
+      // An empty new mailbox is not a reset of replay or cooldown. Exact
+      // inherited timestamp/fingerprint and ancestor reservations retained.
+      if(next.posts!==0||next.requests.length!==0||next.lastPostAt!==priorEpoch.prior.lastPostAt||
+        next.lastFingerprint!==priorEpoch.prior.lastFingerprint)return invalid();
+      priorEpoch.nextJournalSha256=bytesDigest(event.nextJournalRaw);
+      priorEpoch.state='destination-declared';
+    }else{
+      if(priorEpoch.state!=='destination-declared'||event.nextConfigSha256!==priorEpoch.intent.plan.nextConfigSha256||
+        event.nextJournalSha256!==priorEpoch.nextJournalSha256)return invalid();
+      priorEpoch.state='reconciliation-declared';
+    }
+  }
+  // An externally retained, independently pinned head is mandatory. A valid
+  // earlier prefix alone cannot prove completeness after an interrupted write.
+  if(expected!==head)return invalid();
+  const epoch=epochs.at(-1);
+  const state=epoch?.state??'empty';
+  const review:Record<State,Recovery['requiredReview']>={
+    empty:'explicit-intent','intent-recorded':'verify-source-retirement','retirement-declared':'verify-destination-staging',
+    'destination-declared':'reconcile-retained-evidence','reconciliation-declared':'independent-activation-gates',
+  };
+  const recovery:Recovery={schemaVersion:1,state,head,epochs:epochs.length,retainedRequests:requestIds.size,
+    lastPriorPostAt:epoch?.prior.lastPostAt??null,requiredReview:review[state],evidence:'caller-declared-unverified',
+    providerVerified:false,retirementVerified:false,executionAuthorized:false,automaticReplay:false,automaticActivation:false};
+  return {list,recovery,requestIds,epoch};
+}
+
+/** Observe a pinned, immutable transaction prefix only; never grant authority. */
+export function inspectDiagnosticRotationTransaction(records:readonly unknown[],pinnedHead:unknown):Recovery{
+  try{return Object.freeze(derive(records,pinnedHead).recovery);}catch{return invalid();}
+}
+/** Build the next exact canonical record for persistence by a future exclusive
+ * durable writer. Caller must pin the resulting head independently only after
+ * fsync; no disk writes, lock manipulation, or execution here. */
+export function appendDiagnosticRotationRecord(records:readonly unknown[],pinnedHead:unknown,eventInput:unknown){
+  try{
+    const {list,recovery}=derive(records,pinnedHead);
+    const event=eventSchema.parse(copy(eventInput));
+    const content={schemaVersion:1 as const,sequence:list.length+1,previousDigest:recovery.head,event};
+    const record={...content,recordDigest:recordDigest(content)};
+    const next=derive([...list,record],record.recordDigest);
+    return Object.freeze({recordJson:canonicalDeliveryJson(record),recordDigest:record.recordDigest,
+      recovery:Object.freeze(next.recovery)});
+  }catch{return invalid();}
+}
+/** No candidate can send; an ancestor reservation blocks this identity even
+ * after a new mailbox changes the envelope digest. */
+export function checkDiagnosticRotationTransactionRequest(records:readonly unknown[],pinnedHead:unknown,body:string){
+  try{
+    const {epoch,requestIds}=derive(records,pinnedHead);
+    const m=parseRelayEnvelope(body);
+    if(!epoch||m.kind!=='diagnostic-request'||m.schemaVersion!==2)return invalid();
+    const b=epoch.intent.nextBinding;
+    if(m.mailboxId!==b.mailboxId||m.sessionId!==b.sessionId||m.taskId!==b.taskId||m.runId!==b.runId||m.attempt!==b.attempt)return invalid();
+    return Object.freeze({state:requestIds.has(m.messageId)?'blocked-ancestor-request':
+      epoch.state==='reconciliation-declared'?'unverified-candidate':'blocked-unreconciled',
+      providerVerified:false,executionAuthorized:false,automaticReplay:false});
+  }catch{return invalid();}
+}

@@ -1,34 +1,38 @@
 {
   "schemaVersion": 1,
-  "taskId": "TASK-DI-182",
+  "taskId": "TASK-DI-169",
   "base": {
     "algorithm": "sha1",
-    "hash": "3e59c628974836394b059b8b189823bf8196d100"
+    "hash": "0425efc4c3dbfded11d2b1502cab60aeaa34327c"
   },
   "allowedPrefixes": [
     ".github/di-change-scope.json",
-    "apps/api/src/delivery/opencode-question-metadata.ts",
-    "apps/api/src/delivery-opencode-question-metadata.test.ts",
-    "apps/api/src/delivery/opencode-question-contract.ts",
-    "apps/api/src/delivery-opencode-question-contract.test.ts",
-    "docs/opencode-question-metadata.md"
+    ".github/scripts/di-diagnostic-rotation.mjs",
+    ".github/scripts/di-diagnostic-relay.test.mjs",
+    "apps/api/src/delivery/diagnostic-rotation-transaction.ts",
+    "apps/api/src/delivery-diagnostic-rotation-transaction.test.ts",
+    "docs/diagnostic-rotation.md",
+    "apps/api/src/delivery/diagnostic-rotation-store.ts",
+    "apps/api/src/delivery-diagnostic-rotation-store.test.ts",
+    "docs/diagnostic-rotation-store.md"
   ],
   "sensitivePrefixes": [
     ".github",
-    "apps/api/src/delivery-opencode-question-metadata.test.ts",
-    "apps/api/src/delivery-opencode-question-contract.test.ts"
+    ".github/scripts/di-diagnostic-relay.test.mjs",
+    "apps/api/src/delivery-diagnostic-rotation-transaction.test.ts",
+    "apps/api/src/delivery-diagnostic-rotation-store.test.ts"
   ],
   "trace": {
     "revision": 1,
-    "objective": "Read-only synthetic question and permission metadata with exact OpenCode 2.6.6 privacy and denial-scope no-go, no provider mutation or private content.",
+    "objective": "Prepare explicit diagnostic epoch renewal offline with private read-only planning, exact append-only records, independently pinned durable evidence, ancestor replay/cooldown retention and fail-closed recovery. No operational worker changes.",
     "requirements": [
       {
-        "id": "REQ-QUESTION-METADATA",
-        "statement": "Validate exact selected identity, version, capabilities and correlation; separate ordinary question metadata from permission request; document pinned unsafe read and rejection-batch scope, and keep source-proven availability and response authority absent.",
+        "id": "REQ-ROTATION-PLAN",
+        "statement": "Validate private disjoint directories, exact prior configuration and real existing journal, absent locks, tightly bound new identity and an empty journal target; fingerprint the plan and reject old request IDs. No writes or execution authorization.",
         "criteria": [
           {
-            "id": "AC-QUESTION-METADATA",
-            "expected": "Synthetic fixtures test count/privacy, unsupported version/capability, foreign session, stale expiry/revision, strict bounds, batch rejection including absent source message and partial/disconnected uncertainty; no provider connection, answer or approval.",
+            "id": "AC-ROTATION-PLAN",
+            "expected": "Fixtures of valid first rotation, unchanged prior ledger/config, fingerprint invalidated by changes, same mailbox/PR or different principals/App/session rejected, mode/owner/symlink/overlap/active lock/missing prior/occupied target fail closed, old reserved request ID blocked across binding, no filesystem mutations or provider requests.",
             "checks": [
               "scope",
               "test",
@@ -39,11 +43,57 @@
             ],
             "paths": [
               ".github/di-change-scope.json",
-              "apps/api/src/delivery/opencode-question-metadata.ts",
-              "apps/api/src/delivery-opencode-question-metadata.test.ts",
-              "apps/api/src/delivery/opencode-question-contract.ts",
-              "apps/api/src/delivery-opencode-question-contract.test.ts",
-              "docs/opencode-question-metadata.md"
+              ".github/scripts/di-diagnostic-rotation.mjs",
+              ".github/scripts/di-diagnostic-relay.test.mjs",
+              "docs/diagnostic-rotation.md"
+            ]
+          }
+        ]
+      },
+      {
+        "id": "REQ-ROTATION-RECOVERY",
+        "statement": "Represent a bounded append-only offline transaction sequence with exact source journal bytes, binding identities, ancestor reservations, inherited cooldown, external pinned head and explicit evidence. Never activate or claim actual retirement.",
+        "criteria": [
+          {
+            "id": "AC-ROTATION-RECOVERY",
+            "expected": "Crash prefixes block automatically, wrong or truncated head, fork, missing event, changed journal or cooldown, unknown claims and repeated ancestor identities/requests reject; no filesystem writes or network/provider/worker actions.",
+            "checks": [
+              "scope",
+              "test",
+              "lint",
+              "build",
+              "smoke",
+              "secrets"
+            ],
+            "paths": [
+              ".github/di-change-scope.json",
+              "apps/api/src/delivery/diagnostic-rotation-transaction.ts",
+              "apps/api/src/delivery-diagnostic-rotation-transaction.test.ts",
+              "docs/diagnostic-rotation.md"
+            ]
+          }
+        ]
+      },
+      {
+        "id": "REQ-DURABLE",
+        "statement": "Explicitly initialize an empty owner-only canonical disjoint store; append B.2 records via exclusive lock/no-overwrite publication, fsync data/directory and exact caller pin; retain all earlier evidence; block ambiguity without replay or activation.",
+        "criteria": [
+          {
+            "id": "AC-DURABLE",
+            "expected": "Synthetic restart and fault injection before/after publication, concurrent writers, pin mismatch, truncated/forked data, unsafe paths/owner/mode/links, lock or unknown files all fail closed; prior evidence unchanged; no provider, key reads, mailbox or worker actions.",
+            "checks": [
+              "scope",
+              "test",
+              "lint",
+              "build",
+              "smoke",
+              "secrets"
+            ],
+            "paths": [
+              ".github/di-change-scope.json",
+              "apps/api/src/delivery/diagnostic-rotation-store.ts",
+              "apps/api/src/delivery-diagnostic-rotation-store.test.ts",
+              "docs/diagnostic-rotation-store.md"
             ]
           }
         ]

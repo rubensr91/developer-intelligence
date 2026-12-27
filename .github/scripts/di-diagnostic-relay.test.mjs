@@ -1,10 +1,13 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync, realpathSync, chmodSync } from 'node:fs';
+import { mkdtempSync, rmSync, realpathSync, chmodSync, mkdirSync, writeFileSync, readFileSync, readdirSync, symlinkSync, linkSync, lstatSync, chownSync, renameSync } from 'node:fs';
 import { join } from 'node:path';
+import { spawnSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { diagnosticTick,diagnosticCapacity,openDiagnosticJournal } from './di-diagnostic-relay.mjs';
 import { relayEnvelopeConfirmation } from '../../apps/api/src/delivery/relay-github.ts';
+import { planDiagnosticRotation, verifyDiagnosticRotationPlan, checkDiagnosticRotationRequest } from './di-diagnostic-rotation.mjs';
+import { appendDiagnosticRotationRecord } from '../../apps/api/src/delivery/diagnostic-rotation-transaction.ts';
 const b={schemaVersion:1,mailboxId:'MAILBOX-TEST',sessionId:'SESSION-TEST',taskId:'TASK-TEST',runId:'RUN-TEST',attempt:1,repositoryId:'101',pullRequestNumber:2,dotPrincipalId:'11',agentPrincipalId:'22'};
 let time=new Date('2026-01-01T10:00:00.000Z');const now=()=>time;
 function report(health='not-listening'){return {schemaVersion:1,mode:'di-local-diagnostics',observedAt:now().toISOString(),node:'24.24.0',nodeCompatible:true,checkout:{sha:null,trackedChanges:'unknown'},dependencies:{managerExpected:'10.28.0',managerInstalled:null,lock:'missing',files:{pdfjs:'missing',angular:'missing',angularCli:'missing',nest:'missing',tsx:'missing'}},configurationPresence:{privateConfigSelected:false,authModeConfigured:false,databaseConfigured:false},loopback:{api:health,web:health,proxy:health},logs:{api:{status:'not-recorded'},web:{status:'not-recorded'}},executionAuthorized:false,externalNetworkUsed:false,rawLogsIncluded:false};}
@@ -54,4 +57,165 @@ test('existing twenty-report ledger continues without reset or replay; complete 
   assert.throws(()=>journal.reserve({...journal.read(),posts:0,requests:[],lastPostAt:null,lastFingerprint:null}));
   assert.deepEqual(diagnosticCapacity(inbox(undefined,1),{posts:100}),{remaining:0,nearCapacity:true,full:true});
  }finally{rmSync(root,{recursive:true,force:true});rmSync(dir,{recursive:true,force:true});}
+});
+
+function rotationFixture({legacy=false,reserve=true}={}){
+ const parent=temp(),root=join(parent,'checkout'),state=join(parent,'logs'),prior=legacy?state:join(parent,'epoch-a'),next=join(parent,'epoch-b'),control=join(parent,'control');
+ for(const dir of new Set([root,state,prior,next,control]))mkdirSync(dir,{mode:0o700});
+ const priorConfig=join(control,'prior.json'),nextConfig=join(control,'next.json');
+ // The key file is deliberately absent: planning must not read signing keys.
+ const privateKeyPath=join(control,'not-opened.pem');
+ const github={schemaVersion:1,repository:'fixture/private',appId:'51',appSlug:'fixture-app',installationId:'61',binding:b};
+ const nextBinding={...b,mailboxId:'MAILBOX-NEW',pullRequestNumber:3};
+ const oldConfig={github,privateKeyPath},newConfig={github:{...github,binding:nextBinding},privateKeyPath};
+ const config=(path,data)=>writeFileSync(path,JSON.stringify(data),{mode:0o600});
+ config(priorConfig,oldConfig);config(nextConfig,newConfig);
+ time=new Date('2026-01-01T10:00:00.000Z');
+ const journal=openDiagnosticJournal(prior,root,b);
+ if(reserve){const old=request();journal.reserve({...journal.read(),posts:1,lastPostAt:time.toISOString(),lastFingerprint:'a'.repeat(64),
+   requests:[{id:old.messageId,digest:relayEnvelopeConfirmation(JSON.stringify(old))}]});}
+ const input={stateDir:state,priorConfig,priorJournalDir:prior,nextConfig,nextJournalDir:next};
+ return {parent,root,state,prior,next,priorConfig,nextConfig,oldConfig,newConfig,nextBinding,journal,input,config,
+   cleanup:()=>rmSync(parent,{recursive:true,force:true})};
+}
+test('first rotation previews real legacy journal, exact config/digest and empty disjoint directory without writes',()=>{
+ for(const legacy of [true,false]){
+  const f=rotationFixture({legacy});try{
+   const path=join(f.prior,'di-relay-diagnostic-journal.json'),priorBytes=readFileSync(path),priorConfigBytes=readFileSync(f.priorConfig);
+   const before=[readdirSync(f.prior),readdirSync(f.next),readdirSync(f.state)];
+   const plan=planDiagnosticRotation(f.input,f.root);
+   assert.equal(plan.mode,'offline-first-rotation-plan');assert.equal(plan.priorPosts,1);assert.equal(plan.priorReservedRequests,1);
+   assert.equal(plan.executionAuthorized,false);assert.equal(plan.providerVerified,false);assert.equal(plan.externalNetworkUsed,false);
+   assert.equal(plan.priorJournalRetained,true);assert.match(plan.planDigest,/^[a-f0-9]{64}$/);
+   assert.notEqual(plan.priorBindingDigest,plan.nextBindingDigest);
+   assert.deepEqual(verifyDiagnosticRotationPlan(f.input,f.root,plan.planDigest),plan);
+   assert.equal(JSON.stringify(plan).includes(f.parent),false);assert.equal(JSON.stringify(plan).includes('MSG-Q'),false);
+   assert.deepEqual(readFileSync(path),priorBytes);assert.deepEqual(readFileSync(f.priorConfig),priorConfigBytes);
+   assert.deepEqual([readdirSync(f.prior),readdirSync(f.next),readdirSync(f.state)],before);
+   assert.equal(lstatSync(f.prior).uid,process.getuid());
+   assert.equal(lstatSync(f.next).mode&0o777,0o700);
+  }finally{f.cleanup();}
+ }
+});
+test('new epoch proposal remains within old repository/App/installation/principals, session and key path, with distinct PR+mailbox',()=>{
+ const f=rotationFixture();try{
+  const variants=[
+   {...f.newConfig,github:{...f.newConfig.github,binding:{...f.nextBinding,mailboxId:b.mailboxId}}},
+   {...f.newConfig,github:{...f.newConfig.github,binding:{...f.nextBinding,pullRequestNumber:b.pullRequestNumber}}},
+   {...f.newConfig,github:{...f.newConfig.github,binding:{...f.nextBinding,dotPrincipalId:'23'}}},
+   {...f.newConfig,github:{...f.newConfig.github,binding:{...f.nextBinding,agentPrincipalId:'23'}}},
+   {...f.newConfig,github:{...f.newConfig.github,binding:{...f.nextBinding,sessionId:'SESSION-OTHER'}}},
+   {...f.newConfig,github:{...f.newConfig.github,binding:{...f.nextBinding,repositoryId:'202'}}},
+   {...f.newConfig,github:{...f.newConfig.github,repository:'fixture/elsewhere'}},
+   {...f.newConfig,github:{...f.newConfig.github,appId:'52'}},
+   {...f.newConfig,github:{...f.newConfig.github,appSlug:'other-app'}},
+   {...f.newConfig,github:{...f.newConfig.github,installationId:'62'}},
+   {...f.newConfig,privateKeyPath:join(f.parent,'different.pem')},
+  ];
+  for(const candidate of variants){
+   f.config(f.nextConfig,candidate);
+   assert.throws(()=>planDiagnosticRotation(f.input,f.root),/proposal blocked/);
+  }
+  f.config(f.nextConfig,f.newConfig);
+  assert.throws(()=>planDiagnosticRotation({...f.input,nextConfig:f.priorConfig},f.root));
+ }finally{f.cleanup();}
+});
+test('rotation fingerprint is invalidated by exact prior journal/config byte changes and new directory replacement',()=>{
+ const f=rotationFixture();try{
+  const plan=planDiagnosticRotation(f.input,f.root);
+  const old=readFileSync(f.priorConfig,'utf8');
+  writeFileSync(f.priorConfig,old+'\n');
+  assert.throws(()=>verifyDiagnosticRotationPlan(f.input,f.root,plan.planDigest));
+  writeFileSync(f.priorConfig,old);
+  assert.deepEqual(verifyDiagnosticRotationPlan(f.input,f.root,plan.planDigest),plan);
+  const replacement=join(f.parent,'epoch-c');mkdirSync(replacement,{mode:0o700});
+  assert.throws(()=>verifyDiagnosticRotationPlan({...f.input,nextJournalDir:replacement},f.root,plan.planDigest));
+  time=new Date(+time+60001);f.journal.reserve({...f.journal.read(),posts:2,lastPostAt:time.toISOString()});
+  assert.throws(()=>verifyDiagnosticRotationPlan(f.input,f.root,plan.planDigest));
+  assert.equal(planDiagnosticRotation(f.input,f.root).priorPosts,2);
+  const latest=planDiagnosticRotation(f.input,f.root);
+  renameSync(f.next,join(f.parent,'old-empty-epoch'));mkdirSync(f.next,{mode:0o700});
+  assert.throws(()=>verifyDiagnosticRotationPlan(f.input,f.root,latest.planDigest));
+ }finally{f.cleanup();}
+});
+test('active or unknown prior worker lock, occupied or overlapping destination, and absent prior journal all block',()=>{
+ const f=rotationFixture();try{
+  for(const lock of [join(f.prior,'di-relay-diagnostic-journal.lock'),join(f.state,'di-relay-diagnostic-journal.lock'),f.priorConfig+'.send.lock',f.nextConfig+'.send.lock']){
+   writeFileSync(lock,'',{mode:0o600});
+   assert.throws(()=>planDiagnosticRotation(f.input,f.root));rmSync(lock);
+  }
+  writeFileSync(join(f.next,'existing'),'',{mode:0o600});
+  assert.throws(()=>planDiagnosticRotation(f.input,f.root));rmSync(join(f.next,'existing'));
+  for(const d of [f.prior,f.state,f.root]){
+   assert.throws(()=>planDiagnosticRotation({...f.input,nextJournalDir:d},f.root));
+  }
+  const nested=join(f.prior,'nested');mkdirSync(nested,{mode:0o700});
+  assert.throws(()=>planDiagnosticRotation({...f.input,nextJournalDir:nested},f.root));
+  writeFileSync(join(f.prior,'di-relay-diagnostic-epoch.json'),'{}',{mode:0o600});
+  assert.throws(()=>planDiagnosticRotation(f.input,f.root));
+ }finally{f.cleanup();}
+ const absent=rotationFixture({reserve:false});try{
+  assert.throws(()=>planDiagnosticRotation(absent.input,absent.root));
+ }finally{absent.cleanup();}
+});
+test('rotation checks private canonical paths, exact modes, owner and existing journal identity',()=>{
+ const f=rotationFixture();try{
+  chmodSync(f.next,0o755);assert.throws(()=>planDiagnosticRotation(f.input,f.root));chmodSync(f.next,0o700);
+  chmodSync(f.prior,0o750);assert.throws(()=>planDiagnosticRotation(f.input,f.root));chmodSync(f.prior,0o700);
+  chmodSync(f.nextConfig,0o644);assert.throws(()=>planDiagnosticRotation(f.input,f.root));chmodSync(f.nextConfig,0o600);
+  const journal=join(f.prior,'di-relay-diagnostic-journal.json');
+  chmodSync(journal,0o644);assert.throws(()=>planDiagnosticRotation(f.input,f.root));chmodSync(journal,0o600);
+  const alias=join(f.parent,'alias');symlinkSync(f.next,alias);
+  assert.throws(()=>planDiagnosticRotation({...f.input,nextJournalDir:alias},f.root));
+  assert.throws(()=>planDiagnosticRotation({...f.input,nextJournalDir:f.next+'/../epoch-b'},f.root));
+  const hard=join(f.parent,'hard');linkSync(journal,hard);
+  assert.throws(()=>planDiagnosticRotation(f.input,f.root));rmSync(hard);
+  if(process.getuid()===0){
+   chownSync(f.next,65534,65534);assert.throws(()=>planDiagnosticRotation(f.input,f.root));chownSync(f.next,0,0);
+  }
+  assert.equal(planDiagnosticRotation(f.input,f.root).priorPosts,1);
+  const before=readFileSync(journal);const corrupt=JSON.parse(before.toString('utf8'));corrupt.bindingDigest='f'.repeat(64);
+  writeFileSync(journal,JSON.stringify(corrupt));assert.throws(()=>planDiagnosticRotation(f.input,f.root));
+  writeFileSync(journal,before);assert.equal(planDiagnosticRotation(f.input,f.root).priorPosts,1);
+ }finally{f.cleanup();}
+});
+test('previously reserved request identity is blocked even when reused in a new binding; no new acknowledgment granted',()=>{
+ const f=rotationFixture();try{
+  const plan=planDiagnosticRotation(f.input,f.root);
+  const sameId={...request(),mailboxId:f.nextBinding.mailboxId};
+  assert.deepEqual(checkDiagnosticRotationRequest(f.input,f.root,plan.planDigest,JSON.stringify(sameId)),
+   {state:'blocked-previous-request',executionAuthorized:false,providerVerified:false});
+  assert.deepEqual(checkDiagnosticRotationRequest(f.input,f.root,plan.planDigest,JSON.stringify({...sameId,messageId:'MSG-FRESH'})),
+   {state:'unverified-candidate',executionAuthorized:false,providerVerified:false});
+  assert.throws(()=>checkDiagnosticRotationRequest(f.input,f.root,plan.planDigest,JSON.stringify(request())));
+  assert.throws(()=>checkDiagnosticRotationRequest(f.input,f.root,plan.planDigest,JSON.stringify({...sameId,sessionId:'SESSION-OTHER'})));
+  assert.throws(()=>checkDiagnosticRotationRequest(f.input,f.root,'a'.repeat(64),JSON.stringify(sameId)));
+  assert.equal(f.journal.read().posts,1);assert.deepEqual(readdirSync(f.next),[]);
+ }finally{f.cleanup();}
+});
+test('rotation CLI is preview-only, requires explicit plan flag, prints no path or raw IDs and rejects execute',()=>{
+ const f=rotationFixture();try{
+  const cli=new URL('./di-diagnostic-rotation.mjs',import.meta.url);
+  const run=args=>spawnSync(process.execPath,['--import','tsx',cli.pathname,...args],{encoding:'utf8'});
+  const args=['--prior-config',f.priorConfig,'--prior-journal-dir',f.prior,
+    '--next-config',f.nextConfig,'--next-journal-dir',f.next,'--state-dir',f.state];
+  const preview=run([]);assert.equal(preview.status,0);assert.equal(JSON.parse(preview.stdout).executionAuthorized,false);
+  const result=run([...args,'--plan']);assert.equal(result.status,0,result.stderr);
+  assert.equal(JSON.parse(result.stdout).mode,'offline-first-rotation-plan');
+  assert.equal(result.stdout.includes(f.parent),false);assert.equal(result.stdout.includes('MSG-Q'),false);
+  assert.equal(run(args).status,1);assert.equal(run([...args,'--plan','--execute']).status,1);
+  assert.deepEqual(readdirSync(f.next),[]);assert.equal(f.journal.read().posts,1);
+ }finally{f.cleanup();}
+});
+
+test('B.2 protocol consumes exact B.1 plan and journal bytes without modifying private files',()=>{
+ const f=rotationFixture();try{
+  const path=join(f.prior,'di-relay-diagnostic-journal.json'),prior=readFileSync(path),plan=planDiagnosticRotation(f.input,f.root);
+  const github=f.oldConfig.github;
+  const r=appendDiagnosticRotationRecord([],null,{kind:'intent',observedAt:new Date(+time+1000).toISOString(),
+   operatorConsentDigest:'e'.repeat(64),provider:{repository:github.repository,appId:github.appId,appSlug:github.appSlug,installationId:github.installationId},
+   plan,priorBinding:github.binding,nextBinding:f.nextBinding,priorJournalRaw:prior.toString('utf8')});
+  assert.equal(r.recovery.state,'intent-recorded');assert.equal(r.recovery.executionAuthorized,false);
+  assert.deepEqual(readFileSync(path),prior);assert.deepEqual(readdirSync(f.next),[]);
+ }finally{f.cleanup();}
 });
