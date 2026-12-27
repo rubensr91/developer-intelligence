@@ -100,6 +100,10 @@ ni una atribución de gasto.
 - `foreign-or-unknown-port`: identifica quién usa 3000, 4200 o 49166.
   Detén por su método original solo los servicios que reconoces como propios.
   No ejecutes `pnpm dev:*` en paralelo con DI supervisado.
+- `ci-not-found`, `ci-pending` o `ci-not-successful`: revisa el workflow de
+  push de `develop` para el candidato exacto. `github-rate-limited` muestra
+  `retryAt`; el supervisor conserva el release sano y no consulta antes de
+  esa fecha. Véase [diagnóstico de la verificación](docs/reconcile.md#verificación-de-ci-y-cuota-de-github).
 - `journal-capacity` o `candidate-blocked`: revisa [capacidad del stage](docs/reconcile.md#recuperación-de-capacidad-de-staging-167).
   Se conservan el SHA activo, el candidato de rollback y los registros
   históricos, incluidos candidatos fallidos que ya no pueden reservarse.

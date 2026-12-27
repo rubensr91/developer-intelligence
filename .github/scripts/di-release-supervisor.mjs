@@ -4,7 +4,7 @@ import { createServer } from 'node:net';
 import { dirname, join } from 'node:path';
 import { fileURLToPath,pathToFileURL } from 'node:url';
 import { setTimeout as sleep } from 'node:timers/promises';
-import { attestPublicRelease, readReleaseConfig, requireFreshPublicRelease } from './di-release-attestation.mjs';
+import { attestPublicRelease, readReleaseConfig, releaseFailureDetails, requireFreshPublicRelease } from './di-release-attestation.mjs';
 import { archivePreviousBootLock, openStageJournal, openSupervisorJournal, reconcileInterruptedStage, rotationCandidate, rotateStageJournal, verifyReleaseDirectory, withSupervisorLock, within } from './di-release-state.mjs';
 import { prepareRelease, stageFailureReport, verifyPreparedRelease } from './di-release-stage.mjs';
 import { loopbackProbe, readDiagnosticRecord } from './di-doctor.mjs';
@@ -19,7 +19,11 @@ const cliNeed=(ok,reason='invalid-arguments')=>{if(!ok)throw new SupervisorArgum
 export function supervisorFailureReport(error){
   return {schemaVersion:1,mode:'local-release-supervisor',state:'blocked',reason:error instanceof SupervisorArgumentFailure&&cliReasons.includes(error.reason)?error.reason:'state-or-configuration-unverified',activationAuthorized:false};
 }
-const status=(state,sha=null,error=null)=>{const d=error?stageFailureReport(error):null;console.log(JSON.stringify({schemaVersion:1,mode:'local-release-supervisor',state,sha,...(d?{reason:d.reason,...(d.detail?{detail:d.detail}:{})}:{})}));};
+const status=(state,sha=null,error=null)=>{
+  const d=error?stageFailureReport(error):null;
+  console.log(JSON.stringify({schemaVersion:1,mode:'local-release-supervisor',state,sha,
+    ...(d?{reason:d.reason,...(d.detail?{detail:d.detail}:{}),...(d.retryAt?{retryAt:d.retryAt}:{})}:{})}));
+};
 export function parseSupervisorArgs(args){
   if(!args.length||(args.length===1&&args[0]==='--help'))return null;
   const values=new Map(),val=['--config','--state-dir','--diagnostic-dir','--pnpm'],optional=['--history-dir','--agent-registry-dir','--task-metrics-dir'],flags=['--allow-network-install','--allow-start','--execute'],optionalFlags=['--allow-journal-rotation','--recover-after-boot'];
@@ -100,6 +104,11 @@ export function selectCandidate(head,stage,current,allowRotation=false){
 export function linuxBootTime(){
   const value=Number(/^btime (\d+)$/m.exec(readFileSync('/proc/stat','utf8'))?.[1])*1000;
   return Number.isSafeInteger(value)&&value>0&&value<=Date.now()?value:null;
+}
+
+export function releasePollAction(now,next,notBefore,requested){
+  if(now<notBefore)return requested?'report-deferred':'wait';
+  return requested||now>=next?'poll':'wait';
 }
 
 async function supervise(opts,signal,requested){
@@ -191,7 +200,7 @@ async function supervise(opts,signal,requested){
         let first;try{first=await newRelease();if(first)requireFreshPublicRelease(first.proof,config);}catch(e){status('update-unverified',null,e);return 1;}
         if(!first||!await activate(first.release,null))return 1;
       }
-      let next=Date.now()+(opts.allowJournalRotation?0:POLL),failures=0;
+      let next=Date.now()+(opts.allowJournalRotation?0:POLL),failures=0,deferred=null;
       while(!signal.aborted){
         await sleep(HEALTH);if(signal.aborted)break;
         const j=journal.read();
@@ -203,10 +212,19 @@ async function supervise(opts,signal,requested){
           failures=0;next=Date.now()+POLL;continue;
         }
         failures=0;
-        if(!requested()&&Date.now()<next)continue;
+        const action=releasePollAction(Date.now(),next,deferred?.until??0,requested());
+        if(action==='report-deferred')status('update-unverified',j.active,deferred.error);
+        if(action!=='poll')continue;
+        deferred=null;
         next=Date.now()+POLL;
         let release;
-        try{release=await newRelease();}catch(e){status('update-unverified',j.active,e);continue;}
+        try{release=await newRelease();}
+        catch(error){
+          const evidence=releaseFailureDetails(error);
+          if(evidence?.reason==='github-rate-limited')deferred={until:Date.parse(evidence.retryAt),error};
+          status('update-unverified',j.active,error);
+          continue;
+        }
         if(!release||signal.aborted)continue;
         // Recheck the old release and health before switching. Unknown means keep old alive.
         try{await verify(j.active);}catch(e){status('update-unverified',j.active,e);continue;}

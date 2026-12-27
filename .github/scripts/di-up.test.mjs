@@ -9,7 +9,7 @@ import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { archivePreviousBootLock, rotationCandidate } from './di-release-state.mjs';
 import { portsFree } from './di-release-supervisor.mjs';
-import { ownsLoopbackListener, registryEvidence, relayEvidence } from './di-up.mjs';
+import { ownsLoopbackListener, registryEvidence, relayEvidence, releaseStatusFromEvent } from './di-up.mjs';
 import { dependencyEvidence } from './di-doctor.mjs';
 
 const bash = fileURLToPath(new URL('./di-up.sh', import.meta.url));
@@ -147,4 +147,16 @@ test('dependency evidence differentiates a stale installed lockfile from a match
   assert.equal(dependencyEvidence(dir).lock, 'different');
   await writeFile(join(dir, 'node_modules/.pnpm/lock.yaml'), "lockfileVersion: '9.0'\n");
   assert.equal(dependencyEvidence(dir).lock, 'match');
+});
+
+test('startup preserves the running release and exposes only validated verification reasons', () => {
+  const update = { state: 'update-unverified', reason: 'github-rate-limited', retryAt: iso(120000) };
+  assert.deepEqual(releaseStatusFromEvent(update, 'a'.repeat(40)),
+    { state: 'degraded', reason: 'github-rate-limited', retryAt: update.retryAt });
+  assert.deepEqual(releaseStatusFromEvent({ ...update, retryAt: 'untrusted text' }, null),
+    { state: 'blocked', reason: 'github-rate-limited' });
+  assert.deepEqual(releaseStatusFromEvent({ ...update, reason: 'ci-pending' }, 'a'.repeat(40)),
+    { state: 'degraded', reason: 'ci-pending' });
+  assert.deepEqual(releaseStatusFromEvent({ ...update, reason: 'secret from provider' }, 'a'.repeat(40)),
+    { state: 'degraded', reason: 'update-unverified' });
 });

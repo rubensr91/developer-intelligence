@@ -88,6 +88,25 @@ El piloto local detectó un ejecutable pnpm con permisos 775: el gestor y Node e
 
 El CLI supervisor diferencia `invalid-arguments` (por ejemplo un flag desconocido), `missing-opt-in-or-argument` y `state-or-configuration-unverified`. En errores de stage muestra la causa saneada en `update-unverified` o `release-unverified`. No repite los argumentos introducidos ni permite adoptar procesos ajenos. El formato de journal y la política de CI/stop/rollback permanecen iguales. La actualización de un release cambia los procesos API/web que el supervisor posee; el proceso supervisor que ya está en memoria no se auto-reemplaza. Para usar esta nueva versión de sus mensajes posteriormente se requiere una nueva ejecución local explícita, no se confunde con la comprobación de SHA de API/web.
 
+### Verificación de CI y cuota de GitHub
+
+El estado y los eventos distinguen `ci-not-found` (sin ejecución para el SHA
+exacto), `ci-pending` (ejecución exacta todavía abierta) y `ci-not-successful`
+(ejecución exacta terminada sin éxito). `release-evidence-unverified` indica
+que no pudo verificarse la identidad, los checks o la forma de la evidencia;
+`github-unavailable` indica fallo de transporte o del servicio. Ninguno
+autoriza preparar o activar un candidato. Si DI ya sirve un release sano,
+continúa sirviéndolo.
+
+`github-rate-limited` incluye `retryAt` en UTC. El supervisor en ejecución
+no consulta otra vez antes de esa fecha, aunque se solicite `update`.
+Usa el límite más tardío de `Retry-After` y del reset de cuota válidos
+([contrato REST de GitHub](https://docs.github.com/en/rest/using-the-rest-api/rate-limits-for-the-rest-api#exceeding-the-rate-limit));
+si faltan, aplica 15 minutos. El sondeo normal puede ejecutarse más tarde.
+No se introducen credenciales ni se imprimen cabeceras, cuerpos o mensajes
+del proveedor. En un arranque frío sin release verificado, el estado
+bloquea el arranque en vez de adoptar un release sin evidencia.
+
 ### Directorios opcionales de observación
 
 Al iniciar explícitamente el supervisor, se pueden añadir `--agent-registry-dir PATH`, `--history-dir PATH` y/o `--task-metrics-dir PATH` (#192) para conectar fuentes locales de lectura al API propio. El último flag selecciona explícitamente el directorio de eventos de métricas por tarea documentado en [metrics-import.md](metrics-import.md); se transmite exclusivamente al API como `DI_TASK_METRICS_DIR`, sin seleccionar ni leer la fuente durante stage y sin inferencia ni atribución a agentes. No se hereda de la variable ambiente si se omite el flag. Deben ser canónicos, dedicados, privados del UID y no solaparse con el checkout, estado, diagnósticos, configuración ni entre sí. No se pasan al frontend ni se heredan credenciales, puertos de interrupción o permisos adicionales. No se modifica un supervisor ya iniciado; el operador decide cuándo pararlo y relanzarlo. Sin flags, comportamiento anterior intacto. Los observadores siguen ejecutándose por separado. La nueva opción requiere relanzar el supervisor desde código validado y un release con el endpoint #186; no acredita que el PC esté actualizado ni activa automáticamente ningún origen de datos.

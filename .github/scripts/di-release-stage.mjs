@@ -3,7 +3,7 @@ import { spawn } from 'node:child_process';
 import { accessSync, constants, lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, statfsSync } from 'node:fs';
 import { dirname, isAbsolute, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { attestPublicRelease, readReleaseConfig, requireFreshPublicRelease } from './di-release-attestation.mjs';
+import { attestPublicRelease, readReleaseConfig, releaseFailureDetails, requireFreshPublicRelease } from './di-release-attestation.mjs';
 import { compatibleNode, dependencyEvidence } from './di-doctor.mjs';
 import { openStageJournal, releaseSha, verifyReleaseDirectory, withStageLock, within, stageReasons } from './di-release-state.mjs';
 
@@ -14,6 +14,8 @@ const runtimeDetails=Object.freeze(['unsupported-node','pnpm-version-unavailable
 class StageFailure extends Error {constructor(reason,unknown=false,detail=null){super('DI stage blocked');this.reason=reason;this.unknown=unknown;this.detail=reason==='runtime'&&runtimeDetails.includes(detail)?detail:null;}}
 const need=(ok,reason,detail)=>{if(!ok)throw new StageFailure(reason,false,detail);};
 export function stageFailureReport(error){
+  const evidence=releaseFailureDetails(error);
+  if(evidence)return {state:'blocked',...evidence,activationAuthorized:false};
   const reason=error instanceof StageFailure&&stageReasons.includes(error.reason)&&!['reserved','ready'].includes(error.reason)?error.reason:'unknown';
   const detail=reason==='runtime'&&runtimeDetails.includes(error.detail)?error.detail:null;
   return {state:'blocked',reason,...(detail?{detail}:{}),activationAuthorized:false};

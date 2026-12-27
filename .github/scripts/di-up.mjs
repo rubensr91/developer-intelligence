@@ -10,7 +10,7 @@ import { createInterface } from 'node:readline';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { compatibleNode, loopbackProbe } from './di-doctor.mjs';
-import { readReleaseConfig } from './di-release-attestation.mjs';
+import { readReleaseConfig, releaseFailureCodes } from './di-release-attestation.mjs';
 import { requirePinnedPnpmVersion, verifyRuntimeExecutable } from './di-release-stage.mjs';
 import { archivePreviousBootLock, releaseSha, verifyReleaseDirectory } from './di-release-state.mjs';
 import { linuxBootTime, portsFree } from './di-release-supervisor.mjs';
@@ -31,12 +31,25 @@ const supervisorEvents = [
 const stageErrors = [
   'runtime', 'lock-or-dependency', 'install', 'disk-limit', 'journal-capacity', 'source-changed',
   'cancelled', 'unknown', 'project-policy', 'candidate-moved', 'checkout', 'build', 'git-clone', 'tree-policy',
-  'state-or-configuration-unverified'
+  'state-or-configuration-unverified', ...releaseFailureCodes
 ];
 const childEvents = ['started', 'exited', 'retry', 'stop-unconfirmed', 'mailbox-checked', 'posted'];
 const status = (state, reason, extra = {}) => ({ state, reason, ...extra });
 const blocked = reason => { throw new LocalError(reason); };
 class LocalError extends Error {}
+
+export function releaseStatusFromEvent(event, active) {
+  if (!supervisorEvents.includes(event.state) || ['journal-rotated', 'stopped'].includes(event.state)) return null;
+  if (['running', 'rolled-back', 'up-to-date'].includes(event.state)) {
+    return releaseSha(event.sha) ? status(event.state === 'rolled-back' ? 'degraded' : 'healthy', event.state) : null;
+  }
+  const reason = stageErrors.includes(event.reason) ? event.reason : event.state;
+  const hasFallback = active && ['update-unverified', 'journal-capacity', 'candidate-blocked'].includes(event.state);
+  const retryAt = typeof event.retryAt === 'string' ? Date.parse(event.retryAt) : NaN;
+  const cooldown = reason === 'github-rate-limited' && Number.isFinite(retryAt) &&
+    new Date(retryAt).toISOString() === event.retryAt ? { retryAt: event.retryAt } : {};
+  return status(hasFallback ? 'degraded' : 'blocked', reason, cooldown);
+}
 
 function isPrivate(info, mode) {
   return info.uid === process.getuid() && (info.mode & 0o7777) === mode;
@@ -324,19 +337,14 @@ function startController(paths) {
 
   function releaseEvent(event) {
     if (event.mode !== 'local-release-supervisor' || !supervisorEvents.includes(event.state)) return;
-    const reason = stageErrors.includes(event.reason) ? event.reason : event.state;
-    log('supervisor', event.state, reason);
+    const observed = releaseStatusFromEvent(event, active);
+    log('supervisor', event.state, observed?.reason ?? event.state);
+    if (!observed) return;
+    releaseState = observed;
     if (['running', 'rolled-back', 'up-to-date'].includes(event.state) && releaseSha(event.sha)) {
       active = event.sha;
-      releaseState = status(event.state === 'rolled-back' ? 'degraded' : 'healthy', event.state);
-      if (event.state !== 'running') updatePending = false;
-      return;
     }
-    if (!['journal-rotated', 'stopped'].includes(event.state)) {
-      const liveRelease = active && ['update-unverified', 'journal-capacity', 'candidate-blocked'].includes(event.state);
-      releaseState = status(liveRelease ? 'degraded' : 'blocked', reason);
-      updatePending = false;
-    }
+    if (event.state !== 'running') updatePending = false;
   }
 
   async function openCodeHealth() {

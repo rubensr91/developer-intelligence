@@ -12,8 +12,22 @@ const MAX=2_000_000, TIMEOUT=10000;
 const runtimes=Object.freeze(['22.22.3','24.24.0','26.15.1']);
 const gates=Object.freeze({scope:'DI self-check on exact materialized revision',secrets:'Secret scan tree and commit range',lint:'Lint',test:'Test',build:'Build',postgres:'Validate Compose PostgreSQL and run database tests',smoke:'Smoke API and web',browser:'Web E2E tests'});
 const verified=new WeakSet();
-const bad=()=>new Error('DI release evidence unavailable or unverified');
+export const releaseFailureCodes=Object.freeze([
+  'release-evidence-unverified','github-unavailable','github-rate-limited','ci-not-found','ci-pending','ci-not-successful'
+]);
+class ReleaseEvidenceError extends Error {
+  constructor(reason,retryAt=null){
+    super('DI release evidence unavailable or unverified');
+    this.reason=reason;
+    this.retryAt=retryAt;
+  }
+}
+const bad=(reason='release-evidence-unverified',retryAt=null)=>new ReleaseEvidenceError(reason,retryAt);
 const requireFact=ok=>{if(!ok)throw bad();};
+export function releaseFailureDetails(error){
+  if(!(error instanceof ReleaseEvidenceError)||!releaseFailureCodes.includes(error.reason))return null;
+  return {reason:error.reason,...(error.retryAt?{retryAt:error.retryAt}:{})};
+}
 const obj=v=>v!==null&&typeof v==='object'&&!Array.isArray(v);
 const id=v=>typeof v==='string'&&ID.test(v)&&Number.isSafeInteger(Number(v));
 const numberId=v=>Number.isSafeInteger(v)&&v>0;
@@ -31,18 +45,42 @@ export function readReleaseConfig(path){
   try{const s=fstatSync(fd);requireFact(s.isFile()&&s.uid===process.getuid()&&(s.mode&0o077)===0&&s.nlink===1&&s.size>0&&s.size<=8192);const b=Buffer.alloc(s.size);requireFact(readSync(fd,b,0,b.length,null)===b.length&&fstatSync(fd).size===b.length);return parseReleaseConfig(JSON.parse(b.toString('utf8')));}
   finally{closeSync(fd);}
 }
+function retryAfter(header,now){
+  if(typeof header!=='string')return NaN;
+  if(/^\d{1,5}$/.test(header))return now+Number(header)*1000;
+  const date=new Date(header);
+  return date.toUTCString()===header?+date:NaN;
+}
+
+export function githubResponseFailure(code,headers,now=Date.now()){
+  if(code===200)return null;
+  const retryTime=retryAfter(headers['retry-after'],now);
+  const quotaEmpty=headers['x-ratelimit-remaining']==='0';
+  if(code===429||code===403&&(quotaEmpty||Number.isFinite(retryTime))){
+    const reset=headers['x-ratelimit-reset'];
+    const primary=quotaEmpty&&typeof reset==='string'&&/^\d{1,12}$/.test(reset)?Number(reset)*1000:NaN;
+    const acceptable=[retryTime,primary].filter(t=>t>now&&t-now<=86400000);
+    const retryAt=new Date(acceptable.length?Math.max(...acceptable):now+900000).toISOString();
+    return bad('github-rate-limited',retryAt);
+  }
+  return bad(code>=500?'github-unavailable':'release-evidence-unverified');
+}
+
 // All URLs are constructed in this module using strict config values. No auth, redirects, proxy or raw output.
 function githubGet(path){
   return new Promise((resolveResponse,reject)=>{
     let completed=false,timer;
-    const finish=(error,value)=>{if(completed)return;completed=true;clearTimeout(timer);if(error)reject(bad());else resolveResponse(value);};
+    const finish=(error,value)=>{if(completed)return;completed=true;clearTimeout(timer);if(error)reject(error);else resolveResponse(value);};
+    const unavailable=()=>finish(bad('github-unavailable'));
     const req=get({hostname:'api.github.com',port:443,path,agent:false,headers:{accept:'application/vnd.github+json','user-agent':'Developer-Intelligence-Release','x-github-api-version':'2022-11-28'}},res=>{
-      if(res.statusCode!==200||/rel="next"/.test(String(res.headers.link??''))){finish(true);res.destroy();return;}
+      const error=githubResponseFailure(res.statusCode,res.headers);
+      if(error||/rel="next"/.test(String(res.headers.link??''))){finish(error??bad());res.destroy();return;}
       let size=0;const chunks=[];
-      res.on('data',chunk=>{size+=chunk.length;if(size>MAX){finish(true);res.destroy();}else chunks.push(chunk);});
-      res.on('end',()=>{try{finish(false,JSON.parse(Buffer.concat(chunks).toString('utf8')));}catch{finish(true);}});res.on('error',()=>finish(true));res.on('aborted',()=>finish(true));
+      res.on('data',chunk=>{size+=chunk.length;if(size>MAX){finish(bad());res.destroy();}else chunks.push(chunk);});
+      res.on('end',()=>{try{finish(null,JSON.parse(Buffer.concat(chunks).toString('utf8')));}catch{finish(bad());}});
+      res.on('error',unavailable);res.on('aborted',unavailable);
     });
-    timer=setTimeout(()=>{finish(true);req.destroy();},TIMEOUT);req.on('error',()=>finish(true));
+    timer=setTimeout(()=>{unavailable();req.destroy();},TIMEOUT);req.on('error',unavailable);
   });
 }
 const time=v=>{requireFact(typeof v==='string'&&Number.isFinite(Date.parse(v)));return new Date(v).toISOString();};
@@ -50,7 +88,13 @@ function validateRepo(r,c){requireFact(obj(r)&&numberId(r.id)&&String(r.id)===c.
 function validateRef(r,c){requireFact(obj(r)&&r.ref===`refs/heads/${c.branch}`&&obj(r.object)&&r.object.type==='commit'&&sha(r.object.sha));return r.object.sha;}
 function validateWorkflow(w,c){requireFact(obj(w)&&numberId(w.id)&&String(w.id)===c.workflowId&&w.path===WORKFLOW&&w.name==='CI'&&w.state==='active');}
 function validateRun(r,c,head){
-  requireFact(obj(r)&&numberId(r.id)&&numberId(r.workflow_id)&&String(r.workflow_id)===c.workflowId&&r.path===WORKFLOW&&r.head_branch===c.branch&&r.head_sha===head&&r.event==='push'&&r.status==='completed'&&r.conclusion==='success'&&numberId(r.run_attempt)&&r.run_attempt<=100&&obj(r.repository)&&numberId(r.repository.id)&&String(r.repository.id)===c.repositoryId&&r.repository.full_name===c.repository&&obj(r.head_repository)&&numberId(r.head_repository.id)&&String(r.head_repository.id)===c.repositoryId&&r.head_repository.full_name===c.repository);
+  requireFact(obj(r)&&numberId(r.id)&&numberId(r.workflow_id)&&String(r.workflow_id)===c.workflowId&&r.path===WORKFLOW&&r.head_branch===c.branch&&r.head_sha===head&&r.event==='push'&&numberId(r.run_attempt)&&r.run_attempt<=100&&obj(r.repository)&&numberId(r.repository.id)&&String(r.repository.id)===c.repositoryId&&r.repository.full_name===c.repository&&obj(r.head_repository)&&numberId(r.head_repository.id)&&String(r.head_repository.id)===c.repositoryId&&r.head_repository.full_name===c.repository);
+  if(['queued','in_progress','requested','waiting','pending'].includes(r.status)&&r.conclusion===null)throw bad('ci-pending');
+  requireFact(r.status==='completed');
+  if(['failure','cancelled','timed_out','action_required','neutral','skipped','stale','startup_failure'].includes(r.conclusion)){
+    throw bad('ci-not-successful');
+  }
+  requireFact(r.conclusion==='success');
   return {runId:String(r.id),attempt:r.run_attempt,completedAt:time(r.updated_at)};
 }
 function validateJobs(v,head,run,c){
@@ -70,7 +114,9 @@ async function inspect(input,reader,clock,mode){
   const size=validateRepo(await reader(base),c);const refPath=`${base}/git/ref/heads/${c.branch}`,head=validateRef(await reader(refPath),c);
   validateWorkflow(await reader(`${base}/actions/workflows/${c.workflowId}`),c);
   const runs=await reader(`${base}/actions/workflows/${c.workflowId}/runs?branch=develop&event=push&head_sha=${head}&per_page=20&page=1`);
-  requireFact(obj(runs)&&runs.total_count===1&&Array.isArray(runs.workflow_runs)&&runs.workflow_runs.length===1);
+  requireFact(obj(runs)&&Array.isArray(runs.workflow_runs));
+  if(runs.total_count===0&&runs.workflow_runs.length===0)throw bad('ci-not-found');
+  requireFact(runs.total_count===1&&runs.workflow_runs.length===1);
   const run=validateRun(runs.workflow_runs[0],c,head);
   const jobs=validateJobs(await reader(`${base}/actions/runs/${run.runId}/attempts/${run.attempt}/jobs?per_page=100&page=1`),head,run,c);
   // Ref and run attempt can advance while inspecting. Recheck both; future staging must still pin SHA.
@@ -88,6 +134,6 @@ export function requireFreshPublicRelease(result,config,now=new Date()){
 }
 if(process.argv[1]&&pathToFileURL(process.argv[1]).href===import.meta.url){
   const args=process.argv.slice(2);if(!args.length||(args.length===1&&args[0]==='--help'))console.log(JSON.stringify({mode:'preview',usage:'node .github/scripts/di-release-attestation.mjs --config /absolute/private/release.json --execute',executionAuthorized:false,network:false}));
-  else if(args.length===3&&args[0]==='--config'&&args[2]==='--execute')Promise.resolve().then(()=>attestPublicRelease(readReleaseConfig(args[1]))).then(v=>console.log(JSON.stringify(v,null,2))).catch(()=>{console.error('DI release evidence unavailable or unverified.');process.exitCode=1;});
+  else if(args.length===3&&args[0]==='--config'&&args[2]==='--execute')Promise.resolve().then(()=>attestPublicRelease(readReleaseConfig(args[1]))).then(v=>console.log(JSON.stringify(v,null,2))).catch(error=>{console.error(JSON.stringify({state:'unverified',...(releaseFailureDetails(error)??{reason:'release-evidence-unverified'}),executionAuthorized:false}));process.exitCode=1;});
   else {console.error('DI release check requires explicit read-only configuration.');process.exitCode=1;}
 }
