@@ -8,7 +8,7 @@ import { test } from 'node:test';
 import { NestFactory } from '@nestjs/core';
 import { AppModule } from './app';
 import { AgentRegistry } from './delivery/agent-registry';
-import { observeOpenCode } from './delivery/opencode-observer';
+import { OpenCodeInterrupt, observeOpenCode } from './delivery/opencode-observer';
 
 const source = {instanceId:'INSTANCE-OPENCODE', adapter:'opencode', version:'2.6.6', mode:'external'};
 const first = 'ses_fixture1';
@@ -214,5 +214,127 @@ test('only an authenticated operator can interrupt the selected active execution
     await app?.close();
     await new Promise<void>(resolve => server.close(() => resolve()));
     rmSync(root, {recursive:true,force:true});
+  }
+});
+
+test('selected-session omissions preserve siblings and recover monotonically across observer and reader restarts', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'di-opencode-coverage-'));
+  const credential = randomUUID();
+  const filename = join(root, `${source.instanceId}.json`);
+  const requests:string[] = [];
+  const started = Date.now() - 10_000;
+  type Fault = 'missing'|'malformed'|'bad-json'|'foreign'|'unauthorized'|'disconnect';
+  const faults = new Map<string,Fault>([[first,'missing'],[second,'missing']]);
+  let brokenWorkload = false;
+  const server = createServer((req,res)=>{
+    requests.push(`${req.method} ${req.url}`);
+    if(req.headers.authorization!==`Basic ${Buffer.from(`opencode:${credential}`).toString('base64')}`) {
+      res.statusCode=401;return res.end();
+    }
+    res.setHeader('content-type','application/json');
+    if(req.url==='/api/info')return res.end(JSON.stringify({version:source.version}));
+    if(req.url==='/api/session/active')return res.end(JSON.stringify({data:{
+      [first]:{type:brokenWorkload?'invalid':'running'},[second]:{type:'running'}
+    }}));
+    if(req.url==='/api/shell')return res.end(JSON.stringify({data:[]}));
+    const id=req.url?.split('/').at(-1)??'';
+    const fault=faults.get(id);
+    if(fault==='missing'){res.statusCode=404;return res.end('ignored private error body');}
+    if(fault==='unauthorized'){res.statusCode=401;return res.end();}
+    if(fault==='disconnect'){req.socket.destroy();return;}
+    if(fault==='malformed')return res.end(JSON.stringify({data:{id,private:'private malformed field'}}));
+    if(fault==='bad-json')return res.end('private malformed JSON');
+    return res.end(JSON.stringify({data:{id:fault==='foreign'?'ses_foreign':id,
+      title:'private title',time:{created:started,updated:started,busy:started},tokens:{input:120,output:20}}}));
+  });
+  const readFile=()=>JSON.parse(readFileSync(filename,'utf8'));
+  try{
+    writeFileSync(join(root,'registry.json'),JSON.stringify({schemaVersion:1,sources:[source]}),{mode:0o600});
+    writeFileSync(join(root,'opencode-observer.json'),JSON.stringify({instanceId:source.instanceId,sessions:[
+      {openCodeSessionId:first,agentId:'AGENT-DEV',binding,allowInterrupt:true},
+      {openCodeSessionId:second,agentId:'AGENT-QA',binding:null}
+    ]}),{mode:0o600});
+    await new Promise<void>(resolve=>server.listen(0,'127.0.0.1',resolve));
+    const address=server.address();assert.ok(address&&typeof address!=='string');
+    const observe=()=>observeOpenCode(root,address.port,credential);
+    const registry=new AgentRegistry(root);
+    const row=(agentId:string,reader=registry)=>reader.snapshot().sessions.find(s=>s.agentId===agentId);
+    const interrupt=new OpenCodeInterrupt(root,address.port,credential);
+    // All fail on the first observation: no invented identities or fresh state.
+    await assert.rejects(observe(),/observation unavailable/);
+    const empty=registry.snapshot();assert.equal(empty.status,'unavailable');
+    assert.deepEqual(empty.sessions,[]);
+    assert.deepEqual(empty.sources[0].coverage,{selected:2,unavailable:2});
+    // Initial failure counts as unavailable but never fabricates a session.
+    faults.delete(second);assert.equal(await observe(),1);
+    let feed=registry.snapshot();
+    assert.equal(feed.status,'partial');
+    assert.equal(feed.sources[0].status,'observed');
+    assert.deepEqual(feed.sources[0].coverage,{selected:2,unavailable:1});
+    assert.equal(feed.sessions.length,1);
+    assert.equal(row('AGENT-QA')?.effectiveState,'active');
+    assert.equal(row('AGENT-DEV'),undefined);
+    assert.deepEqual(readFile().coverage.omittedSessionIds,[]);
+
+    faults.clear();assert.equal(await observe(),2);
+    const firstObserved=row('AGENT-DEV')!;
+    const original=readFile().sessions.find((s:{agentId:string})=>s.agentId==='AGENT-DEV');
+    let siblingRev=row('AGENT-QA')!.revision;
+    assert.equal(registry.snapshot().status,'ok');
+    assert.deepEqual(interrupt.available(registry.snapshot().sessions),[`${source.instanceId}:${firstObserved.sessionId}`]);
+    for(const fault of ['missing','malformed','bad-json','foreign'] as const){
+      faults.set(first,fault);
+      assert.equal(await observe(),1);
+      feed=registry.snapshot();
+      assert.equal(feed.status,'partial');
+      assert.equal(row('AGENT-QA')?.revision,++siblingRev);
+      assert.equal(row('AGENT-DEV')?.effectiveState,'stale');
+      assert.deepEqual(interrupt.available(registry.snapshot().sessions),[]);
+      assert.equal(row('AGENT-DEV')?.heartbeatAt,firstObserved.heartbeatAt);
+      assert.equal(row('AGENT-DEV')?.revision,firstObserved.revision);
+      assert.deepEqual(readFile().sessions.find((s:{agentId:string})=>s.agentId==='AGENT-DEV'),original);
+      assert.deepEqual(readFile().coverage.omittedSessionIds,[firstObserved.sessionId]);
+      // A new API reader and next observer invocation only have the on-disk snapshot.
+      const reopened=new AgentRegistry(root);
+      assert.equal(reopened.snapshot().status,'partial');
+      assert.equal(row('AGENT-DEV',reopened)?.effectiveState,'stale');
+      assert.equal(row('AGENT-DEV',reopened)?.revision,firstObserved.revision);
+    }
+
+    faults.set(second,'missing');
+    await assert.rejects(observe(),/observation unavailable/);
+    feed=registry.snapshot();assert.equal(feed.status,'unavailable');
+    assert.equal(feed.sources[0].status,'unknown');
+    assert.deepEqual(feed.sources[0].coverage,{selected:2,unavailable:2});
+    assert.deepEqual(feed.sessions.map(s=>s.effectiveState),['unknown','unknown']);
+    assert.equal(row('AGENT-QA')?.revision,siblingRev);
+    assert.equal(row('AGENT-DEV')?.heartbeatAt,firstObserved.heartbeatAt);
+    assert.equal(new AgentRegistry(root).snapshot().status,'unavailable');
+
+    // Full recovery advances each prior revision and retains overlap in history.
+    faults.clear();assert.equal(await observe(),2);
+    assert.equal(registry.snapshot().status,'ok');
+    assert.equal(row('AGENT-DEV')?.revision,firstObserved.revision+1);
+    assert.equal(row('AGENT-QA')?.revision,siblingRev+1);
+    assert.deepEqual(row('AGENT-DEV')?.events.slice(0,-1),firstObserved.events);
+    assert.equal(row('AGENT-DEV')?.effectiveState,'active');
+    const previous=readFileSync(filename,'utf8');
+
+    // An auth failure on a selected read is not a local malformed/missing row.
+    faults.set(first,'missing');faults.set(second,'unauthorized');
+    await assert.rejects(observe());
+    assert.equal(readFileSync(filename,'utf8'),previous);
+    faults.set(second,'disconnect');await assert.rejects(observe());
+    assert.equal(readFileSync(filename,'utf8'),previous);
+    // The global workload must be validated even for an unavailable session.
+    faults.delete(second);brokenWorkload=true;
+    await assert.rejects(observe());
+    assert.equal(readFileSync(filename,'utf8'),previous);
+    assert.doesNotMatch(previous,/private|ses_fixture|ses_foreign/);
+    assert.equal(previous.includes(credential),false);
+    assert.ok(requests.every(request=>request.startsWith('GET ')));
+  }finally{
+    await new Promise<void>(resolve=>server.close(()=>resolve()));
+    rmSync(root,{recursive:true,force:true});
   }
 });

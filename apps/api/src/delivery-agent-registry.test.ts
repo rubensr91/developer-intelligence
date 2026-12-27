@@ -66,5 +66,58 @@ test('HTTP agent registry is guarded and no-store, with no mutation route',async
     assert.equal((await fetch(base+'/api/agents',{headers:{Origin:'https://example.invalid'}})).status,403);
     assert.notEqual((await fetch(base+'/api/agents',{method:'POST'})).status,200);
     assert.equal(JSON.stringify(body).includes(f.root),false);
+    const prior=body.sessions[0];
+    const retained={...session,startedAt:t,heartbeatAt:t,lastActivityAt:t,events:[{...session.events[0],at:t}]};
+    const fresh={...retained,sessionId:'SESSION-SECOND',agentId:'AGENT-SECOND'};
+    f.put({...snapshot(2,[retained,fresh],'snapshot',t),coverage:{selected:2,unavailable:1,omittedSessionIds:[session.sessionId]}});
+    const partial=await (await fetch(base+'/api/agents')).json();
+    assert.equal(partial.status,'partial');assert.deepEqual(partial.sources[0].coverage,{selected:2,unavailable:1});
+    assert.equal(partial.sessions[0].effectiveState,'stale');assert.equal(partial.sessions[0].heartbeatAt,prior.heartbeatAt);
+    assert.deepEqual(partial.interruptible,[]);
+    const health=await (await fetch(base+'/api/agents/health')).json();
+    assert.equal(health.registry.status,'partial');assert.equal(health.registry.fixture.byState.active,1);
+    assert.equal(health.registry.fixture.byState.stale,1);
   }finally{await app.close();f.clean();}
+});
+
+test('partial snapshot coverage retains stale historical evidence across restart and requires fresh recovery',()=>{
+  const f=fixture();try{
+    const second={...session,sessionId:'SESSION-SECOND',agentId:'AGENT-SECOND'};
+    f.put(snapshot(1,[session,second]));assert.equal(f.registry.snapshot().status,'ok');
+    f.advance(1000);
+    const t=new Date(Date.parse(at)+1000).toISOString();
+    const update=(s:typeof session)=>({...s,revision:2,heartbeatAt:t,events:[...s.events,{revision:2,at:t,state:'active',kind:'heartbeat',referenceId:null}]});
+    const secondFresh=update(second);
+    const valid={...snapshot(2,[session,secondFresh],'snapshot',t),coverage:{selected:2,unavailable:1,omittedSessionIds:[session.sessionId]}};
+    f.put(valid);
+    let r=f.registry.snapshot();assert.equal(r.status,'partial');assert.equal(r.sources[0].status,'observed');
+    assert.equal(r.sessions[0].effectiveState,'stale');assert.equal(r.sessions[0].heartbeatAt,at);assert.equal(r.sessions[1].effectiveState,'active');
+    const restarted=new AgentRegistry(f.root,()=>new Date(t));
+    assert.deepEqual(restarted.snapshot(),r);
+    // Reject malformed coverage and changed content at the omitted revision.
+    for(const invalid of [
+      {...valid,sequence:3,coverage:{...valid.coverage,omittedSessionIds:['SESSION-OTHER']}},
+      {...valid,sequence:3,coverage:{...valid.coverage,omittedSessionIds:[session.sessionId,session.sessionId]}},
+      {...valid,sequence:3,coverage:{...valid.coverage,selected:1}},
+      {...valid,sequence:3,kind:'delta'},
+      {...valid,sequence:3,sessions:[{...session,model:'fake-model'},secondFresh]},
+      snapshot(3,[session,secondFresh],'snapshot',t),
+      snapshot(3,[],'delta',t)
+    ]){
+      f.put(invalid);assert.equal(f.registry.snapshot().status,'unavailable');
+    }
+    // A missed earlier successful observation may be retained by a newer
+    // producer snapshot, but it never becomes a current/active reading.
+    const allUnavailable={...snapshot(3,[update(session),secondFresh],'snapshot',t),
+      coverage:{selected:2,unavailable:2,omittedSessionIds:[session.sessionId,second.sessionId]}};
+    f.put(allUnavailable);
+    r=f.registry.snapshot();assert.equal(r.status,'unavailable');
+    assert.deepEqual(r.sessions.map(s=>s.effectiveState),['unknown','unknown']);
+    assert.equal(r.sessions[0].revision,2);
+    assert.equal(new AgentRegistry(f.root,()=>new Date(t)).snapshot().status,'unavailable');
+    f.advance(2000);const now=new Date(Date.parse(at)+2000).toISOString();
+    const recover=(s:typeof secondFresh)=>({...s,revision:3,heartbeatAt:now,events:[...s.events,{revision:3,at:now,state:'active',kind:'heartbeat',referenceId:null}]});
+    f.put(snapshot(4,[recover(update(session)),recover(secondFresh)],'snapshot',now));
+    r=f.registry.snapshot();assert.equal(r.status,'ok');assert.deepEqual(r.sessions.map(s=>s.revision),[3,3]);
+  }finally{f.clean();}
 });

@@ -164,8 +164,20 @@ visible cuando hay una fuente; múltiples fuentes quedan desglosadas en el
 detalle. El panel de detalle conserva la última señal y prioriza cambios
 sobre los heartbeats repetidos. En pantallas anchas queda al lado de la
 lista; en móvil se apila sin ocultar campos.
-La publicación es atómica y conserva la última observación ante errores;
-el registro la marca caducada tras 120 s. Detener con Ctrl+C. Si una interrupción durante la
+La publicación es atómica y conserva la última observación ante errores
+globales (autenticación, versión, respuesta de actividad o shells inválida,
+redirecciones, límites de respuesta o transporte); el registro la marca
+caducada tras 120 s. Una sesión seleccionada puede desaparecer (404) o dar
+datos de sesión malformados sin impedir que avancen las demás. El snapshot
+incluye cobertura de selección parcial: la fila conocida se conserva con
+su revisión, heartbeat e historial originales y se presenta como
+`stale`, nunca parada ni fresca. Una sesión aún no observada solo cuenta
+como ausente. Si ninguna se observa, el registro queda `unavailable`,
+las filas anteriores `unknown` y la CLI indica indisponibilidad. Al
+recuperarse, las revisiones continúan desde la última evidencia, incluso
+tras reiniciar el lector. No se publica texto ni cuerpo de errores.
+Actualiza el observador y la API juntos para interpretar este nuevo campo
+opcional; una API anterior rechazará la cobertura de forma conservadora. Detener con Ctrl+C. Si una interrupción durante la
 consulta deja el directorio de bloqueo `INSTANCE-OPENCODE.lock`, retirarlo
 solo tras comprobar que no queda un observador para esa fuente. Mantener el
 vínculo de la sesión fijo; para una nueva asignación, usar una nueva sesión.
@@ -223,10 +235,18 @@ No se inspeccionan otras carpetas ni procesos. La configuración se
 carga al iniciar la API, por lo que cambiar el registro exige reinicio.
 La primera observación debe ser un snapshot completo. Después se
 aceptan deltas consecutivos y snapshots completos de revisión mayor;
-duplicados exactos son idempotentes, un hueco requiere snapshot.
+duplicados exactos son idempotentes, un hueco requiere snapshot. El campo
+opcional de snapshot `coverage` contiene `selected`, `unavailable` y
+`omittedSessionIds` (IDs de filas retenidas, no observaciones nuevas).
+Debe ser coherente con la selección y no admite deltas hasta otro snapshot
+completo. Se exponen solamente los dos recuentos en la fuente. Una
+resurrección de filas omitidas exige avanzar su revisión; la evidencia
+anterior y sus eventos solapados permanecen inmutables. Los productores v1
+que no informan cobertura siguen siendo válidos.
 Las revisiones y bindings no retroceden dentro del proceso API.
-No persistimos un ledger de recepción: tras reiniciar, solo un nuevo
-snapshot válido puede volver a poblarlo. La fuente y el heartbeat
+No persistimos un ledger de recepción: tras reiniciar, solo un snapshot
+válido puede volver a poblarlo; los snapshots con cobertura conservan
+explícitamente la evidencia histórica de las filas omitidas. La fuente y el heartbeat
 caducan en 120 s; fallo de lectura => unknown, no stopped.
 Una observación sintética se etiqueta fixture, nunca un agente real.
 Las capacidades declaradas no habilitan control, únicamente se admite

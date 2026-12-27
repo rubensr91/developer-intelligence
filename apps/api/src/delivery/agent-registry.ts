@@ -35,8 +35,13 @@ const session = z.strictObject({sessionId:id('SESSION'),agentId:id('AGENT'),bind
   const last=s.events.at(-1)!;
   if(last.revision!==s.revision||last.state!==s.state)bad();
 });
+// Optional snapshot-only coverage for an explicitly selected source. Omitted
+// IDs refer to retained historical rows, not refreshed observations. A failed
+// selection with no prior row is counted without inventing its identity.
+const coverage = z.strictObject({selected:z.number().int().min(1).max(64),unavailable:z.number().int().min(1).max(64),
+  omittedSessionIds:z.array(id('SESSION')).max(64)});
 const envelope = z.strictObject({schemaVersion:z.literal(1),instanceId:id('INSTANCE'),adapter:label,version:label,sequence,observedAt:utc,
-  kind:z.enum(['snapshot','delta']),sessions:z.array(session).max(64)});
+  kind:z.enum(['snapshot','delta']),sessions:z.array(session).max(64),coverage:coverage.optional()});
 type Registration = z.infer<typeof registration>;
 type Session = z.infer<typeof session>;
 type Envelope = z.infer<typeof envelope>;
@@ -81,17 +86,35 @@ type SourceState={last:Envelope; sessions:Map<string,Session>;present:Set<string
 function apply(reg:Registration,previous:SourceState|undefined,input:unknown,now:Date):SourceState {
   const e=envelope.parse(input);
   if(e.instanceId!==reg.instanceId||e.adapter!==reg.adapter||e.version!==reg.version||Date.parse(e.observedAt)>now.getTime()||new Set(e.sessions.map(s=>s.sessionId)).size!==e.sessions.length||e.sessions.some(s=>s.heartbeatAt>e.observedAt))return invalid();
+  const omitted=new Set(e.coverage?.omittedSessionIds??[]);
+  if(e.coverage&&(e.kind!=='snapshot'||omitted.size!==e.coverage.omittedSessionIds.length||
+      omitted.size>e.coverage.unavailable||e.coverage.unavailable>e.coverage.selected||
+      e.sessions.length-omitted.size+e.coverage.unavailable!==e.coverage.selected||
+      [...omitted].some(s=>!e.sessions.some(row=>row.sessionId===s))))return invalid();
   if(previous){
     if(e.sequence===previous.last.sequence){if(!same(e,previous.last))return invalid();return previous;}
     if(e.sequence<previous.last.sequence||e.observedAt<previous.last.observedAt)return invalid();
-    if(e.kind==='delta'&&e.sequence!==previous.last.sequence+1)return invalid();
+    // Coverage is a complete selection snapshot. A delta cannot silently
+    // erase missing/unavailable coverage; reconcile by full snapshot instead.
+    if(e.kind==='delta'&&(previous.last.coverage||e.sequence!==previous.last.sequence+1))return invalid();
   }else if(e.kind!=='snapshot')return invalid();
   const sessions=new Map(previous?.sessions);
-  for(const s of e.sessions){const old=sessions.get(s.sessionId);if(old)checkSessionChange(old,s);sessions.set(s.sessionId,s);}
+  for(const s of e.sessions){
+    const old=sessions.get(s.sessionId);
+    if(old){
+      // A polling consumer can miss an earlier successful snapshot. A newer
+      // retained observation is historical only; immutable identity, revision and
+      // overlapping history checks still apply below, never a fresh state.
+      if(!omitted.has(s.sessionId)&&previous?.last.coverage?.omittedSessionIds.includes(s.sessionId)&&s.revision<=old.revision)return invalid();
+      checkSessionChange(old,s);
+    }
+    sessions.set(s.sessionId,s);
+  }
   if(sessions.size>64)return invalid();
   // A full snapshot can omit ended sessions but cannot mark them active again.
   // Keep history/identity until a new explicit instance is registered.
-  const present=e.kind==='snapshot'?new Set(e.sessions.map(s=>s.sessionId)):new Set([...previous!.present,...e.sessions.map(s=>s.sessionId)]);
+  const present=e.kind==='snapshot'?new Set(e.sessions.filter(s=>!omitted.has(s.sessionId)).map(s=>s.sessionId)):
+    new Set([...previous!.present,...e.sessions.map(s=>s.sessionId)]);
   return {last:e,sessions,present};
 }
 
@@ -121,15 +144,21 @@ export class AgentRegistry {
     const now=this.clock(), checkedAt=now.toISOString();
     if(!this.configured||this.invalidConfig||!this.root)return {schemaVersion:1,checkedAt,status:this.configured?'unavailable':'not-configured',sources:[],sessions:[],readOnly:true};
     const sources=[],sessions=[];
+    let incomplete=false;
     for(const reg of this.sources){
       let sourceStatus:'observed'|'unknown'|'stale'='unknown';
       try{
         const next=apply(reg,this.cache.get(reg.instanceId),read(this.root,reg.instanceId+'.json'),now);
         this.cache.set(reg.instanceId,next);
-        sourceStatus=now.getTime()-Date.parse(next.last.observedAt)>ttl?'stale':'observed';
+        const coverage=next.last.coverage;
+        sourceStatus=coverage&&coverage.unavailable===coverage.selected?'unknown':
+          now.getTime()-Date.parse(next.last.observedAt)>ttl?'stale':'observed';
+        if(coverage)incomplete=true;
       }catch{ /* Fail closed; do not expose error details or paths. */ }
       const cached=this.cache.get(reg.instanceId);
-      sources.push({...reg,status:sourceStatus,observedAt:cached?.last.observedAt??null});
+      const coverage=cached?.last.coverage;
+      sources.push({...reg,status:sourceStatus,observedAt:cached?.last.observedAt??null,
+        ...(coverage?{coverage:{selected:coverage.selected,unavailable:coverage.unavailable}}:{})});
       for(const s of cached?.sessions.values()??[]){
         const omitted=!cached?.present.has(s.sessionId);
         const terminal=s.state==='stopped'||s.state==='failed';
@@ -137,7 +166,8 @@ export class AgentRegistry {
         sessions.push({...s,instanceId:reg.instanceId,adapter:reg.adapter,adapterVersion:reg.version,mode:reg.mode,effectiveState,readOnly:true});
       }
     }
-    const status=sources.some(s=>s.status!=='observed')?(sources.some(s=>s.status==='observed')?'partial':'unavailable'):'ok';
+    const status=incomplete||sources.some(s=>s.status!=='observed')?
+      (sources.some(s=>s.status==='observed')?'partial':'unavailable'):'ok';
     return {schemaVersion:1,checkedAt,status,sources,sessions,readOnly:true};
   }
 }
