@@ -1,9 +1,9 @@
-import { ChangeDetectionStrategy,Component,computed,input,linkedSignal,signal } from '@angular/core';
+import { ChangeDetectionStrategy,Component,computed,inject,input,linkedSignal,signal } from '@angular/core';
 import type { AgentFeed,AgentRow } from './agent-console.component';
 import type { BudgetDimension } from '../../api/src/delivery/budget-thresholds';
 import { dimensions,isDimension,parseLimit } from './task-usage';
-import { isLegacyOpenCodeSubtotal,parseSessionBudgets,sessionBudgetKey,sessionSelection,sessionStorageKey,sessionThreshold,sessionUsageLabels,sessionUsageState,updateSessionBudget,
-  type SessionBudget } from './session-budget';
+import { isLegacyOpenCodeSubtotal,sessionBudgetKey,sessionSelection,sessionThreshold,sessionUsageLabels,sessionUsageState } from './session-budget';
+import { SessionBudgetPreferences } from './session-budget-preferences';
 import { panelStyles } from './panel-ui';
 
 @Component({
@@ -32,7 +32,7 @@ import { panelStyles } from './panel-ui';
           </select></div>
       </div>
       @if (legacySubtotal()) {
-        <p role="status" aria-label="Presupuesto de subtotal no acreditado">Umbral indeterminado: subtotal OpenCode input + salida visible, no total normalizado. Los límites guardados para este stream no generan alertas.</p>
+        <p role="status" aria-label="Presupuesto de subtotal no acreditado">Umbral indeterminado: subtotal OpenCode input + salida visible, no total normalizado. Los límites guardados para este stream quedan indeterminados en la bandeja; no generan avisos de umbral.</p>
       }
       @if (selection();as key) {
         <label for="session-budget-limit">Límite de sesión ({{ key.dimension==='totalTokens'?'tokens':'microUSD; 1 USD = 1 000 000 microUSD' }})</label>
@@ -59,8 +59,9 @@ export class AgentSessionBudget {
   readonly labels=dimensions;
   readonly dimensionOptions=Object.keys(dimensions) as BudgetDimension[];
   readonly draft=signal('');
-  readonly preferences=signal<SessionBudget[]>([]);
-  readonly storageError=signal('');
+  private readonly budgets=inject(SessionBudgetPreferences);
+  readonly preferences=this.budgets.preferences;
+  readonly storageError=this.budgets.storageError;
   readonly state=computed(()=>sessionUsageState(this.row(),this.feed()));
   private readonly identity=computed(()=>{const r=this.row();return JSON.stringify([r.mode,r.instanceId,r.sessionId,r.adapter,r.adapterVersion]);});
   // Reset dependent selection synchronously with a new target or lost observation.
@@ -94,25 +95,12 @@ export class AgentSessionBudget {
     return {'observed-at-or-over':'Subtotal de sesión alcanzó o superó el 100 % del límite','observed-critical':'Subtotal de sesión alcanzó el 90 % del límite',
       'observed-warning':'Subtotal de sesión alcanzó el 70 % del límite','observed-below':'Subtotal de sesión inferior al 70 %; no garantiza margen'}[c.status];
   });
-  constructor(){
-    try{this.preferences.set(parseSessionBudgets(localStorage.getItem(sessionStorageKey)));}catch{this.storageError.set('Presupuestos de sesión locales no disponibles o inválidos.');}
-  }
   chooseStream(v:string){this.streamId.set(v);this.chooseDimension('');}
   chooseDimension(v:string){this.dimensionId.set(isDimension(v)?v:'');this.draft.set(String(this.currentBudget()?.limit??''));}
-  private persist(next:SessionBudget[]){
-    if(this.row().mode!=='external')return;
-    try{localStorage.setItem(sessionStorageKey,JSON.stringify({schemaVersion:1,entries:next}));this.preferences.set(next);this.storageError.set('');}
-    catch{this.storageError.set('No se pudo guardar el presupuesto de sesión.');}
-  }
   save(){
     const key=this.selection(),limit=parseLimit(this.draft());if(!key||limit===null)return;
-    try{this.persist(updateSessionBudget(this.preferences(),key,limit));}
-    catch{this.storageError.set('Máximo de 32 presupuestos de sesión. Borra uno antes de continuar.');}
+    this.budgets.update(key,limit);
   }
-  remove(){const key=this.selection();if(key){this.persist(updateSessionBudget(this.preferences(),key,null));this.draft.set('');}}
-  clear(){
-    if(this.row().mode!=='external')return;
-    try{localStorage.removeItem(sessionStorageKey);this.preferences.set([]);this.draft.set('');this.storageError.set('');}
-    catch{this.storageError.set('No se pudieron borrar los presupuestos de sesión.');}
-  }
+  remove(){const key=this.selection();if(key&&this.budgets.update(key,null))this.draft.set('');}
+  clear(){if(this.row().mode==='external'&&this.budgets.clear())this.draft.set('');}
 }

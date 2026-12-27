@@ -1,5 +1,7 @@
 import { ChangeDetectionStrategy, Component, computed, input } from '@angular/core';
 import { panelStyles } from './panel-ui';
+import type { AgentFeed } from './agent-console.component';
+import { AgentBudgetAttention } from './agent-budget-attention.component';
 
 type Mode='external'|'fixture';
 type RegistryStatus='ok'|'partial'|'unavailable'|'not-configured';
@@ -68,7 +70,7 @@ function parseProjection(value:unknown,checkedAt:string,status:RegistryStatus):P
   return value as Projection;
 }
 
-@Component({selector:'app-agent-attention',changeDetection:ChangeDetectionStrategy.OnPush,styles:[panelStyles,`
+@Component({selector:'app-agent-attention',imports:[AgentBudgetAttention],changeDetection:ChangeDetectionStrategy.OnPush,styles:[panelStyles,`
   section.queue{margin:16px 0;background:var(--raised);box-shadow:none;padding:14px;}
   .queue h2{font-size:1.04rem;margin-bottom:4px;}
   .group{margin-top:12px;min-width:0;}
@@ -134,14 +136,16 @@ function parseProjection(value:unknown,checkedAt:string,status:RegistryStatus):P
       }
     }
     @if (data.registryStatus==='ok'&&!data.coverage.alerts.external.total&&!data.coverage.alerts.fixture.total){
-      <p class="meta">Sin alertas observadas en esta consulta.</p>
+      <p class="meta">Registro: <span>Sin alertas observadas en esta consulta.</span></p>
     }
   } @else {
     <p role="status" aria-label="Estado de la bandeja de atención" class="meta">Bandeja no disponible. No se confirman alertas ni resoluciones actuales.</p>
   }
+  <app-agent-budget-attention [feed]="feed()" [connectionFailed]="connectionFailed()" />
 </section>
 `})
 export class AgentAttention {
+  readonly feed=input.required<AgentFeed|null>();
   readonly value=input<unknown>();
   readonly checkedAt=input.required<string>();
   readonly registryStatus=input.required<RegistryStatus>();
