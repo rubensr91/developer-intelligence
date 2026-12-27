@@ -1,0 +1,149 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
+import { appendDiagnosticRotationRecord, checkDiagnosticRotationTransactionRequest, inspectDiagnosticRotationTransaction } from './delivery/diagnostic-rotation-transaction';
+import { parseRelayBinding } from './delivery/relay';
+import { decodeDeliveryJson } from './delivery/snapshots';
+
+const hash=(v:string)=>createHash('sha256').update(v).digest('hex');
+const t=(n:number)=>new Date(Date.UTC(2026,0,1,10,0,n)).toISOString();
+const binding=(n:number)=>parseRelayBinding({schemaVersion:1,mailboxId:'MAILBOX-E'+n,
+  sessionId:'SESSION-TEST',taskId:'TASK-TEST',runId:'RUN-TEST',attempt:1,repositoryId:'101',
+  pullRequestNumber:n+1,dotPrincipalId:'11',agentPrincipalId:'22'});
+const bindingHash=(n:number)=>hash(JSON.stringify(binding(n)));
+const provider={repository:'fixture/private',appId:'51',appSlug:'fixture-app',installationId:'61'};
+function fixture(epoch=1,requestId='MSG-OLD-'+epoch){
+  const priorBinding=binding(epoch),nextBinding=binding(epoch+1);
+  const old={schemaVersion:1,bindingDigest:bindingHash(epoch),lastFingerprint:'a'.repeat(64),lastPostAt:t(epoch*10),
+    posts:1,requests:[{id:requestId,digest:hash(requestId)}]};
+  // Keep exact bytes, including whitespace, retained in canonical record.
+  const priorJournalRaw=JSON.stringify(old,null,1)+'\n';
+  const nextJournalRaw=JSON.stringify({...old,bindingDigest:bindingHash(epoch+1),posts:0,requests:[]});
+  const plan={schemaVersion:1,mode:'offline-first-rotation-plan',planDigest:hash('plan'+epoch),
+    priorJournalSha256:hash(priorJournalRaw),priorConfigSha256:hash('config'+epoch),nextConfigSha256:hash('config'+(epoch+1)),
+    priorBindingDigest:bindingHash(epoch),nextBindingDigest:bindingHash(epoch+1),priorPosts:1,priorReservedRequests:1,
+    priorJournalRetained:true,providerVerified:false,executionAuthorized:false,externalNetworkUsed:false};
+  const intent={kind:'intent',observedAt:t(epoch*10+1),operatorConsentDigest:hash('consent'+epoch),
+    provider:structuredClone(provider),plan,priorBinding,nextBinding,priorJournalRaw};
+  const retirement=(intentDigest:string)=>({kind:'retirement-evidence',observedAt:t(epoch*10+2),intentDigest,
+    evidenceDigest:hash('retire'+epoch),priorJournalSha256:plan.priorJournalSha256,declaration:'operator-reported-source-retired-and-restart-blocked'});
+  const destination=(intentDigest:string)=>({kind:'destination-evidence',observedAt:t(epoch*10+3),intentDigest,
+    evidenceDigest:hash('stage'+epoch),priorJournalSha256:plan.priorJournalSha256,nextConfigSha256:plan.nextConfigSha256,nextJournalRaw,
+    declaration:'operator-reported-target-staged-not-started'});
+  const reconcile=(intentDigest:string)=>({kind:'reconciliation-evidence',observedAt:t(epoch*10+4),intentDigest,
+    evidenceDigest:hash('reconcile'+epoch),priorJournalSha256:plan.priorJournalSha256,nextConfigSha256:plan.nextConfigSha256,
+    nextJournalSha256:hash(nextJournalRaw),declaration:'operator-reported-retention-and-target-review'});
+  return {intent,retirement,destination,reconcile};
+}
+type Chain={records:unknown[];head:string|null};
+const empty=():Chain=>({records:[],head:null});
+function add(chain:Chain,event:unknown){
+  const r=appendDiagnosticRotationRecord(chain.records,chain.head,event);
+  chain.records.push(decodeDeliveryJson(Buffer.from(r.recordJson)));chain.head=r.recordDigest;return r;
+}
+function complete(chain=empty(),epoch=1,requestId='MSG-OLD-'+epoch){
+  const f=fixture(epoch,requestId),i=add(chain,f.intent).recordDigest;
+  add(chain,f.retirement(i));add(chain,f.destination(i));add(chain,f.reconcile(i));return chain;
+}
+function request(epoch:number,id:string){
+  const b=binding(epoch);
+  return JSON.stringify({schemaVersion:2,mailboxId:b.mailboxId,sessionId:b.sessionId,taskId:b.taskId,runId:b.runId,
+    attempt:b.attempt,messageId:id,sender:'dot',receiver:'agent',createdAt:t(10),expiresAt:t(20),
+    kind:'diagnostic-request',request:'di-health'});
+}
+
+test('recovery matrix: every pinned crash prefix blocks automatic execution and replay',()=>{
+  const chain=empty(),f=fixture();
+  const states=['empty','intent-recorded','retirement-declared','destination-declared','reconciliation-declared'];
+  const reviews=['explicit-intent','verify-source-retirement','verify-destination-staging','reconcile-retained-evidence','independent-activation-gates'];
+  function check(n:number){
+    const r=inspectDiagnosticRotationTransaction(chain.records,chain.head);
+    assert.equal(r.state,states[n]);assert.equal(r.requiredReview,reviews[n]);assert.equal(r.executionAuthorized,false);
+    assert.equal(r.retirementVerified,false);assert.equal(r.providerVerified,false);assert.equal(r.automaticActivation,false);assert.equal(r.automaticReplay,false);
+    if(n){assert.equal(r.retainedRequests,1);assert.equal(r.lastPriorPostAt,t(10));
+      assert.equal(checkDiagnosticRotationTransactionRequest(chain.records,chain.head,request(2,'MSG-OLD-1')).state,'blocked-ancestor-request');
+      assert.equal(checkDiagnosticRotationTransactionRequest(chain.records,chain.head,request(2,'MSG-FRESH')).state,
+        n===4?'unverified-candidate':'blocked-unreconciled');}
+  }
+  check(0);const i=add(chain,f.intent);check(1);
+  assert.ok(i.recordJson.includes('priorJournalRaw'));assert.equal(i.recovery.evidence,'caller-declared-unverified');
+  add(chain,f.retirement(i.recordDigest));check(2);
+  add(chain,f.destination(i.recordDigest));check(3);
+  add(chain,f.reconcile(i.recordDigest));check(4);
+  // Round-trip durable record representation without recomputing expected head.
+  const restored=JSON.parse(JSON.stringify(chain.records));
+  assert.deepEqual(inspectDiagnosticRotationTransaction(restored,chain.head),inspectDiagnosticRotationTransaction(chain.records,chain.head));
+});
+
+test('missing/torn/altered records, stale pinned head, fork and out-of-order evidence reject',()=>{
+  const chain=complete(),records=chain.records as Array<{recordDigest:string;event:Record<string,unknown>}>;
+  assert.throws(()=>inspectDiagnosticRotationTransaction(records.slice(0,-1),chain.head));
+  assert.throws(()=>inspectDiagnosticRotationTransaction(records.slice(1),chain.head));
+  assert.throws(()=>inspectDiagnosticRotationTransaction([records[0],records[2]],records[2].recordDigest));
+  assert.throws(()=>inspectDiagnosticRotationTransaction(records,records[0].recordDigest));
+  assert.throws(()=>inspectDiagnosticRotationTransaction([...records,'{torn'],chain.head));
+  assert.throws(()=>inspectDiagnosticRotationTransaction([records[0],records[1],structuredClone(records[1])],records[1].recordDigest));
+  const altered=structuredClone(records);altered[0].event.priorJournalRaw='{}';
+  assert.throws(()=>inspectDiagnosticRotationTransaction(altered,chain.head));
+  const f=fixture(),i=add(empty(),f.intent),partial:Chain={records:[JSON.parse(i.recordJson)],head:i.recordDigest};
+  assert.throws(()=>appendDiagnosticRotationRecord(partial.records,partial.head,f.destination(i.recordDigest)));
+  assert.throws(()=>appendDiagnosticRotationRecord(partial.records,null,f.retirement(i.recordDigest)));
+  const fork=appendDiagnosticRotationRecord(partial.records,partial.head,{...f.retirement(i.recordDigest),evidenceDigest:hash('fork')});
+  assert.throws(()=>inspectDiagnosticRotationTransaction([...partial.records,JSON.parse(fork.recordJson)],records[1].recordDigest));
+});
+
+test('prior exact journal bytes, reservations, binding and operator consent cannot be altered or substituted',()=>{
+  const f=fixture(),p=f.intent.plan;
+  for(const event of [
+    {...f.intent,priorJournalRaw:f.intent.priorJournalRaw+' '},
+    {...f.intent,plan:{...p,priorReservedRequests:0}},
+    {...f.intent,plan:{...p,priorPosts:2}},
+    {...f.intent,plan:{...p,priorBindingDigest:bindingHash(2)}},
+    {...f.intent,operatorConsentDigest:'invalid'},
+    {...f.intent,nextBinding:{...f.intent.nextBinding,agentPrincipalId:'23'}},
+    {...f.intent,nextBinding:{...f.intent.nextBinding,mailboxId:f.intent.priorBinding.mailboxId}},
+    {...f.intent,nextBinding:{...f.intent.nextBinding,pullRequestNumber:f.intent.priorBinding.pullRequestNumber}},
+  ])assert.throws(()=>appendDiagnosticRotationRecord([],null,event));
+});
+
+test('destination evidence preserves cooldown and fingerprint and cannot stage a reset or changed config',()=>{
+  const f=fixture(),chain=empty(),i=add(chain,f.intent).recordDigest;
+  add(chain,f.retirement(i));const d=f.destination(i);
+  for(const e of [
+    {...d,nextConfigSha256:hash('wrong-config')},
+    {...d,priorJournalSha256:hash('wrong-journal')},
+    {...d,nextJournalRaw:JSON.stringify({...JSON.parse(d.nextJournalRaw),lastPostAt:null})},
+    {...d,nextJournalRaw:JSON.stringify({...JSON.parse(d.nextJournalRaw),lastFingerprint:null})},
+    {...d,nextJournalRaw:JSON.stringify({...JSON.parse(d.nextJournalRaw),posts:1})},
+  ])assert.throws(()=>appendDiagnosticRotationRecord(chain.records,chain.head,e));
+  add(chain,d);
+  assert.throws(()=>appendDiagnosticRotationRecord(chain.records,chain.head,{...f.reconcile(i),nextJournalSha256:hash('different-bytes')}));
+  add(chain,f.reconcile(i));
+  assert.equal(inspectDiagnosticRotationTransaction(chain.records,chain.head).requiredReview,'independent-activation-gates');
+});
+
+test('ancestor history retains all old reservations, denies reused ID even with changed envelope, and forbids prior mailbox reuse',()=>{
+  const chain=complete(),f=fixture(2);
+  assert.throws(()=>appendDiagnosticRotationRecord(chain.records,chain.head,fixture(2,'MSG-OLD-1').intent));
+  assert.throws(()=>appendDiagnosticRotationRecord(chain.records,chain.head,{...f.intent,provider:{...provider,installationId:'62'}}));
+  const oldTarget={...f.intent.nextBinding,mailboxId:binding(1).mailboxId,pullRequestNumber:binding(1).pullRequestNumber};
+  assert.throws(()=>appendDiagnosticRotationRecord(chain.records,chain.head,{...f.intent,nextBinding:oldTarget,
+    plan:{...f.intent.plan,nextBindingDigest:hash(JSON.stringify(parseRelayBinding(oldTarget)))}}));
+  complete(chain,2);
+  const r=inspectDiagnosticRotationTransaction(chain.records,chain.head);
+  assert.equal(r.epochs,2);assert.equal(r.retainedRequests,2);assert.equal(r.lastPriorPostAt,t(20));
+  for(const id of ['MSG-OLD-1','MSG-OLD-2'])assert.equal(checkDiagnosticRotationTransactionRequest(chain.records,chain.head,request(3,id)).state,'blocked-ancestor-request');
+  assert.equal(checkDiagnosticRotationTransactionRequest(chain.records,chain.head,request(3,'MSG-NEW')).state,'unverified-candidate');
+  assert.throws(()=>checkDiagnosticRotationTransactionRequest(chain.records,chain.head,request(2,'MSG-NEW')));
+});
+
+test('epoch chain bound and strict JSON fail closed; no unlimited throughput or injected actions',()=>{
+  const chain=empty();
+  for(let i=1;i<=8;i++)complete(chain,i);
+  assert.equal(inspectDiagnosticRotationTransaction(chain.records,chain.head).epochs,8);
+  assert.throws(()=>appendDiagnosticRotationRecord(chain.records,chain.head,fixture(9).intent));
+  assert.throws(()=>appendDiagnosticRotationRecord([],null,{...fixture().intent,command:'activate'}));
+  let called=false;
+  const unsafe=Object.defineProperty({...fixture().intent},'provider',{enumerable:true,get(){called=true;return provider;}});
+  assert.throws(()=>appendDiagnosticRotationRecord([],null,unsafe));assert.equal(called,false);
+});
