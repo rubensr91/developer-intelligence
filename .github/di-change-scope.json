@@ -1,32 +1,36 @@
 {
   "schemaVersion": 1,
-  "taskId": "TASK-DI-192",
+  "taskId": "TASK-DI-185",
   "base": {
     "algorithm": "sha1",
-    "hash": "5408e0ee28e1ffa155adf3dcdb9d1c9545079961"
+    "hash": "03bea72c5884e4a2c384123ad9c25bc95659d5f1"
   },
   "allowedPrefixes": [
     ".github/di-change-scope.json",
-    ".github/scripts/di-release-supervisor.mjs",
-    ".github/scripts/di-release-supervisor.test.mjs",
-    "docs/reconcile.md",
-    "docs/metrics-import.md"
+    "apps/web/src/agent-console.component.ts",
+    "apps/web/src/agent-console.component.html",
+    "apps/web/src/agent-session-budget.component.ts",
+    "apps/web/src/session-budget.ts",
+    "apps/web/e2e/agent-session-budget.spec.ts",
+    "docs/budget-observation.md",
+    "apps/web/e2e/agent-console.spec.ts"
   ],
   "sensitivePrefixes": [
     ".github",
-    ".github/scripts/di-release-supervisor.test.mjs"
+    "apps/web/e2e/agent-session-budget.spec.ts",
+    "apps/web/e2e/agent-console.spec.ts"
   ],
   "trace": {
     "revision": 1,
-    "objective": "Allow explicit local supervisor opt-in for the private task metrics source, only for the owned API child, without ambient inheritance or provider access.",
+    "objective": "Show separately scoped advisory budget observations for external agent sessions, never imported task totals.",
     "requirements": [
       {
-        "id": "REQ-METRICS-SCOPE",
-        "statement": "The supervisor accepts a dedicated canonical private task metrics directory only by explicit optional argument, validates disjoint scope and passes one environment value exclusively to the owned API.",
+        "id": "REQ-SESSION-BUDGET",
+        "statement": "Session budget uses only current observed registry metrics, scoped local configuration and shared exact thresholds; unknown/stale/simulation never imply enforceable spend.",
         "criteria": [
           {
-            "id": "AC-METRICS-SCOPE",
-            "expected": "Targeted tests demonstrate optional CLI and preview semantics, missing and repeated values rejected without echo, private canonical directory checks, collisions with all reserved directories and checkout, symlink and nonprivate modes rejected, no ambient inheritance, API-only environment and no new authority; docs describe the opt-in and its limits.",
+            "id": "AC-SESSION-BUDGET",
+            "expected": "Explicit session scope/stream/dimension; current, partial, unknown, stale and fixture distinct; omitted terminal rows under partial source never current; bounded local storage, exact 70/90/100 thresholds, no attribution/fixture persistence/network transmission; accessible responsive keyboard E2E; switching session resets selections and next selection works.",
             "checks": [
               "scope",
               "test",
@@ -37,10 +41,13 @@
             ],
             "paths": [
               ".github/di-change-scope.json",
-              ".github/scripts/di-release-supervisor.mjs",
-              ".github/scripts/di-release-supervisor.test.mjs",
-              "docs/reconcile.md",
-              "docs/metrics-import.md"
+              "apps/web/src/agent-console.component.ts",
+              "apps/web/src/agent-console.component.html",
+              "apps/web/src/agent-session-budget.component.ts",
+              "apps/web/src/session-budget.ts",
+              "apps/web/e2e/agent-session-budget.spec.ts",
+              "docs/budget-observation.md",
+              "apps/web/e2e/agent-console.spec.ts"
             ]
           }
         ]

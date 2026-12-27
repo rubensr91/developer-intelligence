@@ -111,3 +111,26 @@ El subtotal observado usa la misma comparación exacta que #171, incluso
 si la cobertura es parcial. La fecha de lectura no acredita frescura de
 ejecución: el aviso solo se refiere al subtotal importado, no a una sesión
 activa, una factura ni el gasto completo. No hay control de ejecución.
+
+## Presupuestos separados por sesión (#185, segundo corte)
+
+En el detalle de una sesión externa observada, selecciona su stream y
+dimensión de consumo. Los límites de sesión se guardan explícitamente con
+una clave distinta de las tareas importadas (modo externo, instancia,
+sesión, adaptador y versión, stream, dimensión). El panel solo usa métricas
+del registro de esa sesión, no importa ni atribuye totales de tareas. No
+convierte ninguna simulación en datos reales ni guarda límites para
+fixtures. La fuente y heartbeat deben estar observados y dentro del
+intervalo del registro (120 s); las observaciones caducadas/desconocidas
+no generan aviso actual, incluso si se conserva el último detalle
+histórico. Si se pierde observación, vuelve a seleccionar stream y
+dimensión después de recuperar la conexión. La aritmética exacta de #171
+se aplica al subtotal observado, con información parcial y sin certificar
+gasto completo, saldo ni ejecución. El almacenamiento de navegador tiene
+máximo 32 límites de sesión, separado del almacenamiento de tareas;
+el usuario puede quitar un límite o borrar todos los de sesión.
+
+Si el registro conserva una sesión terminal bajo cobertura parcial de su
+fuente (#193), su último estado es histórico: como no se distingue cuál
+terminal se observó en la consulta, no se emite un aviso de presupuesto
+actual para ella. Otras sesiones observadas de la fuente siguen separadas.

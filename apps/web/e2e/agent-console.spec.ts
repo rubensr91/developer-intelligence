@@ -56,7 +56,7 @@ test('OpenCode activity separates idle from a running execution without recent p
   const idle:AgentRow={...stale,mode:'external',adapter:local.adapter,effectiveState:'idle'};
   let interrupted=false;
   await installApiMocks(page,{agents:()=>({...feed(interrupted?[{...idle,agentId:active.agentId,sessionId:active.sessionId},idle]:[active,idle]),
-    sources:[local],interruptible:interrupted?[]:[`${active.instanceId}:${active.sessionId}`]})});
+    checkedAt:heartbeatAt,sources:[{...local,observedAt:heartbeatAt}],interruptible:interrupted?[]:[`${active.instanceId}:${active.sessionId}`]})});
   await page.route('**/api/agents/opencode/interrupt',async route=>{
     expect(route.request().headers()['x-di-operator-action']).toBe('1');
     expect(route.request().postDataJSON()).toEqual({instanceId:active.instanceId,sessionId:active.sessionId,executionRef,confirmed:true});
