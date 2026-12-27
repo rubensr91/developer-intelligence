@@ -1,51 +1,50 @@
 {
   "schemaVersion": 1,
-  "taskId": "TASK-DI-148",
+  "taskId": "TASK-DI-229",
   "base": {
     "algorithm": "sha1",
-    "hash": "386be99ce6ab6a9be1ca33c5ba45c0b58a477ae4"
+    "hash": "534acadf2bf2534d54c3fa68e8cec71f2cd62606"
   },
   "allowedPrefixes": [
     ".github/di-change-scope.json",
-    ".github/scripts/di-release-attestation.mjs",
-    ".github/scripts/di-release-attestation.test.mjs",
-    ".github/scripts/di-release-stage.mjs",
-    ".github/scripts/di-release-supervisor.mjs",
-    ".github/scripts/di-release-supervisor.test.mjs",
-    ".github/scripts/di-up.mjs",
-    ".github/scripts/di-up.test.mjs",
-    "docs/reconcile.md",
-    "README.md"
+    "apps/web/src/main.ts",
+    "apps/web/src/learning-catalog.ts",
+    "apps/web/src/learning-intelligence.component.ts",
+    "apps/web/e2e/learning-intelligence.spec.ts",
+    "apps/web/e2e/job-intelligence.spec.ts"
   ],
   "sensitivePrefixes": [
     ".github",
-    ".github/scripts/di-release-attestation.test.mjs",
-    ".github/scripts/di-release-supervisor.test.mjs",
-    ".github/scripts/di-up.test.mjs"
+    "apps/web/e2e/learning-intelligence.spec.ts",
+    "apps/web/e2e/job-intelligence.spec.ts"
   ],
   "trace": {
     "revision": 1,
-    "objective": "Distinguish release attestation failures in local startup and respect GitHub quota cooldown without changing release authority.",
+    "objective": "Interactive learning MVP with local progress and introductory catalog; no paid inference or verified freshness claim.",
     "requirements": [
       {
-        "id": "REQ-ATTESTATION-STATUS",
-        "statement": "Classify exact CI missing, pending and non-successful runs, provider limits and unverifiable evidence through the existing release attestation, stage, supervisor and startup interfaces.",
+        "id": "REQ-LEARNING-MVP",
+        "statement": "Integrate accessible learning navigation, twelve modules, exercises, candidate resources and local progress.",
         "criteria": [
           {
-            "id": "AC-ATTESTATION-STATUS",
-            "expected": "Fixture tests exercise exact run identity before status reporting, closed HTTP reasons and retry windows, conservative redaction and no permission to activate without full CI evidence.",
-            "checks": ["scope", "test", "lint", "build", "secrets"],
+            "id": "AC-LEARNING-MVP",
+            "expected": "Catalog and progress validation, navigation and reload regression tests; scope and CI gates pass. Resource freshness remains unverified. Existing keyboard navigation regression updated for new link; initial scope declaration was late and is not independent approval.",
+            "checks": [
+              "scope",
+              "test",
+              "lint",
+              "build",
+              "smoke",
+              "browser",
+              "secrets"
+            ],
             "paths": [
               ".github/di-change-scope.json",
-              ".github/scripts/di-release-attestation.mjs",
-              ".github/scripts/di-release-attestation.test.mjs",
-              ".github/scripts/di-release-stage.mjs",
-              ".github/scripts/di-release-supervisor.mjs",
-              ".github/scripts/di-release-supervisor.test.mjs",
-              ".github/scripts/di-up.mjs",
-              ".github/scripts/di-up.test.mjs",
-              "docs/reconcile.md",
-              "README.md"
+              "apps/web/src/main.ts",
+              "apps/web/src/learning-catalog.ts",
+              "apps/web/src/learning-intelligence.component.ts",
+              "apps/web/e2e/learning-intelligence.spec.ts",
+              "apps/web/e2e/job-intelligence.spec.ts"
             ]
           }
         ]
