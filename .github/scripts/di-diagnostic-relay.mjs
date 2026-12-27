@@ -108,6 +108,18 @@ export function openPinnedAgentObservation(opts,root,cfg,state=openAgentObservat
 export function revokeManagedMailboxMismatch(error,managed,event){
  if(managed&&error instanceof GitHubRelayMailboxMismatchError){managed.revoke();event('agent-observation-revoked');}
 }
+// Production polling must preserve definitive identity evidence for the
+// outer durable revocation handler, unlike unknown or transient errors.
+export async function pollDiagnosticInbox(transport,retries){
+ try{return {inbox:await transport.inbox(),delay:60000,retries:0};}
+ catch(error){
+  if(error instanceof GitHubRelayMailboxMismatchError)throw error;
+  if(!(error instanceof GitHubRelayTransientError)||retries>=3)throw invalid();
+  const next=retries+1,delay=Math.max(60000*2**next,error.retryAfterMs);
+  if(delay>900000)throw invalid();
+  return {inbox:undefined,delay,retries:next};
+ }
+}
 function args(values){
  if(values.length===0||(values.length===1&&values[0]==='--help'))return null;
  const flags=['--agent-observation-dir','--agent-observation-base-ref','--agent-observation-head-ref'];
@@ -177,8 +189,8 @@ async function main(){
   }
   while(!control.signal.aborted){
    verifyMailbox();refreshGrant();
-   let inbox,delay=60000;
-   try{inbox=await transport.inbox();retries=0;}catch(e){if(!(e instanceof GitHubRelayTransientError)||retries++>=3)throw invalid();delay=Math.max(60000*2**retries,e.retryAfterMs);if(delay>900000)throw invalid();}
+   const {inbox:observedInbox,delay,retries:nextRetries}=await pollDiagnosticInbox(transport,retries);
+   let inbox=observedInbox;retries=nextRetries;
    if(control.signal.aborted)break;
    if(inbox){
     // If the grant shrank or was revoked during the poll, do not deliver

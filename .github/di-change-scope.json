@@ -20,7 +20,9 @@
   ],
   "sensitivePrefixes": [
     ".github",
-    "apps/api/src/delivery-relay-github.test.ts"
+    "apps/api/src/delivery-relay-github.test.ts",
+    ".github/scripts/di-up.test.mjs",
+    ".github/scripts/di-diagnostic-relay.test.mjs"
   ],
   "trace": {
     "revision": 1,

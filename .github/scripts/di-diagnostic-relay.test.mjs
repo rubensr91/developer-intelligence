@@ -7,7 +7,7 @@ import { openAgentObservationState, lockDiagnosticState, revokeStoppedAgentObser
 import { localRelayConfig } from '../../apps/api/src/delivery/relay-local-config.ts';
 import { spawnSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
-import { diagnosticTick,diagnosticCapacity,openDiagnosticJournal,previewAgentObservation,openPinnedAgentObservation,revokeManagedMailboxMismatch } from './di-diagnostic-relay.mjs';
+import { diagnosticTick,diagnosticCapacity,openDiagnosticJournal,previewAgentObservation,openPinnedAgentObservation,revokeManagedMailboxMismatch,pollDiagnosticInbox } from './di-diagnostic-relay.mjs';
 import { relayEnvelopeConfirmation, GitHubRelayMailboxMismatchError, GitHubRelayTransientError } from '../../apps/api/src/delivery/relay-github.ts';
 import { planDiagnosticRotation, verifyDiagnosticRotationPlan, checkDiagnosticRotationRequest } from './di-diagnostic-rotation.mjs';
 import { appendDiagnosticRotationRecord } from '../../apps/api/src/delivery/diagnostic-rotation-transaction.ts';
@@ -404,16 +404,21 @@ test('explicit stopped removal needs exact original state and exclusive existing
  }finally{f.cleanup();}
 });
 
-test('definitive remote mailbox mismatch durably revokes; transient and unknown failures do not renew or revoke',()=>{
+test('production poll preserves definitive mailbox mismatch for durable revocation, not transient/unknown failure',async()=>{
  const f=pinnedFixture();
  try{
   const pin=f.preview(),opts=f.pinned(pin),events=[];
   const grant=openPinnedAgentObservation(opts,f.root,f.cfg());assert(grant);
-  for(const error of [new GitHubRelayTransientError(),new Error('unverified response')]){
-   revokeManagedMailboxMismatch(error,grant,event=>events.push(event));assert(openPinnedAgentObservation(opts,f.root,f.cfg()));
-  }
-  assert.deepEqual(events,[]);
-  revokeManagedMailboxMismatch(new GitHubRelayMailboxMismatchError(),grant,event=>events.push(event));
+  const poll=error=>pollDiagnosticInbox({inbox:async()=>{throw error;}},0);
+  assert.deepEqual(await poll(new GitHubRelayTransientError()),{inbox:undefined,delay:120000,retries:1});
+  assert(openPinnedAgentObservation(opts,f.root,f.cfg()));
+  await assert.rejects(poll(new Error('unverified response')),error=>{
+   revokeManagedMailboxMismatch(error,grant,event=>events.push(event));return !(error instanceof GitHubRelayMailboxMismatchError);
+  });
+  assert(openPinnedAgentObservation(opts,f.root,f.cfg()));assert.deepEqual(events,[]);
+  await assert.rejects(poll(new GitHubRelayMailboxMismatchError()),error=>{
+   revokeManagedMailboxMismatch(error,grant,event=>events.push(event));return error instanceof GitHubRelayMailboxMismatchError;
+  });
   assert.deepEqual(events,['agent-observation-revoked']);
   assert.equal(openPinnedAgentObservation(opts,f.root,f.cfg()),null);
   assert.equal(openDiagnosticJournal(f.prior,f.root,b).read().posts,1);
