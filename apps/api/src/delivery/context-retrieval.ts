@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { z } from 'zod';
-import { ContextPackInputV1Schema, ContextPathV1Schema, buildContextPack, isContextTextAllowed, type ContextPackInputV1 } from './context-pack';
+import { ContextPackInputV1Schema, ContextPathV1Schema, buildContextPack, ContextPackError, requiredEvidenceRanges, isContextTextAllowed, type ContextPackInputV1 } from './context-pack';
 import { ContextRetrievalError, CONTEXT_RETRIEVAL_LIMITS, openCommittedContext, withinContextPrefix } from './context-git';
 import { canonicalDeliveryJson, decodeDeliveryJson } from './snapshots';
 
@@ -27,7 +27,7 @@ function input(value: unknown): ContextRetrievalInputV1 {
   try { decoded = decodeDeliveryJson(Buffer.from(canonicalDeliveryJson(value), 'utf8')); }
   catch { throw new ContextRetrievalError('invalid-input'); }
   const parsed = retrievalSchema.safeParse(decoded);
-  if (!parsed.success || parsed.data.task.focusPaths.some(path =>
+  if (!parsed.success || [...parsed.data.task.focusPaths, ...(parsed.data.task.requiredEvidence ?? []).map(r => r.path)].some(path =>
     !parsed.data.allowedPrefixes.some(prefix => withinContextPrefix(path, prefix))))
     throw new ContextRetrievalError('invalid-input');
   return parsed.data;
@@ -93,22 +93,28 @@ export function retrieveCommittedContext(raw: unknown) {
   const parsed = input(raw);
   const request = {schemaVersion: 1 as const, task: parsed.task, maxOutputBytes: parsed.maxOutputBytes, fragments: [] as Fragment[]};
   // Reject impossible mandatory requirements before touching the checkout.
-  buildContextPack(request);
+  const {requiredEvidence, ...baseTask} = parsed.task;
+  buildContextPack({...request, task: baseTask});
+  const required = requiredEvidenceRanges(parsed.task);
+  const requiredPaths = new Set(required.map(r => r.path));
+  const unavailable = () => { throw new ContextPackError('required-evidence-unavailable'); };
   const snapshot = openCommittedContext(parsed.checkout, parsed.task.revision, parsed.allowedPrefixes);
   const query = queryTerms(parsed.task), focus = new Set(parsed.task.focusPaths);
   const candidates = snapshot.entries.map(entry => ({
-    entry, focused: focus.has(entry.path), pathScore: matches(entry.path, query),
-  })).sort((a, b) => Number(b.focused) - Number(a.focused) || b.pathScore - a.pathScore || compare(a.entry.path, b.entry.path));
+    entry, required: requiredPaths.has(entry.path), focused: focus.has(entry.path), pathScore: matches(entry.path, query),
+  })).sort((a, b) => Number(b.required) - Number(a.required) || Number(b.focused) - Number(a.focused) || b.pathScore - a.pathScore || compare(a.entry.path, b.entry.path));
+  if ([...requiredPaths].some(path => !candidates.some(c => c.entry.path === path))) unavailable();
   const stats = {
     admittedRegularFiles: candidates.length, attemptedFiles: 0, readBlobFiles: 0, readBlobBytes: 0,
     consideredTextFiles: 0, consideredTextBytes: 0, relevantFiles: 0,
     skipped: { ...snapshot.skipped, oversized: 0, readLimit: 0, byteLimit: 0, unsafeText: 0, irrelevant: 0, noWindow: 0, candidateLimit: 0 },
   };
   const ranked: RankedFragment[] = [];
-  for (const {entry, focused, pathScore} of candidates) {
+  for (const {entry, required: requiredFile, focused, pathScore} of candidates) {
     const read = snapshot.readBlob(entry);
     if (read.status !== 'read-limit') stats.attemptedFiles++;
     if (read.status !== 'read') {
+      if (requiredFile) unavailable();
       if (read.status === 'oversized') stats.skipped.oversized++;
       else if (read.status === 'read-limit') stats.skipped.readLimit++;
       else stats.skipped.byteLimit++;
@@ -118,14 +124,38 @@ export function retrieveCommittedContext(raw: unknown) {
     stats.readBlobBytes += read.bytes.length;
     let text: string;
     try { text = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(read.bytes); }
-    catch { stats.skipped.unsafeText++; continue; }
+    catch { if (requiredFile) unavailable(); stats.skipped.unsafeText++; continue; }
     if (!isContextTextAllowed(text, CONTEXT_RETRIEVAL_LIMITS.blobBytes) ||
-        !Buffer.from(text, 'utf8').equals(read.bytes)) { stats.skipped.unsafeText++; continue; }
+        !Buffer.from(text, 'utf8').equals(read.bytes)) { if (requiredFile) unavailable(); stats.skipped.unsafeText++; continue; }
     stats.consideredTextFiles++;
     stats.consideredTextBytes += read.bytes.length;
     // Keep every original line terminator. CRLF and LF remain byte-exact;
     // no normalization of source content or inferred provenance.
     const lines = text.match(/[^\n]*\n|[^\n]+$/g) ?? [];
+    if (requiredFile) {
+      // Read one verified regular blob under the existing hard limits.
+      // Merge overlapping exact operator ranges, then verify each digest
+      // against its own complete original lines (not normalized text).
+      for (const declaration of requiredEvidence ?? []) {
+        if (declaration.path !== entry.path) continue;
+        if (declaration.endLine > lines.length ||
+            createHash('sha256').update(lines.slice(declaration.startLine - 1, declaration.endLine).join(''), 'utf8').digest('hex') !== declaration.contentSha256)
+          unavailable();
+      }
+      stats.relevantFiles++;
+      for (const range of required.filter(r => r.path === entry.path)) {
+        const content = lines.slice(range.startLine - 1, range.endLine).join('');
+        if (!isContextTextAllowed(content, 8192)) unavailable();
+        ranked.push({fragment: {
+          source: {path: range.path, startLine: range.startLine, endLine: range.endLine,
+            revision: {...parsed.task.revision}, contentSha256: createHash('sha256').update(content, 'utf8').digest('hex')},
+          priority: 'high', kind: kind(entry.path), content,
+        }, score: 100000});
+      }
+      // Never duplicate required intervals with lexical windows of the same
+      // file. Unselected surrounding text stays optional and omitted.
+      continue;
+    }
     const scores = lines.map(line => matches(line, query));
     const contentScore = Math.min(20, scores.reduce((sum, score) => sum + score, 0));
     if (!focused && !pathScore && !contentScore) { stats.skipped.irrelevant++; continue; }
@@ -167,6 +197,7 @@ export function retrieveCommittedContext(raw: unknown) {
       limits: CONTEXT_RETRIEVAL_LIMITS,
       ...stats,
       suppliedFragments: request.fragments.length, selectedFragments: pack.metrics.selectedFragments,
+      ...(requiredEvidence ? {requiredEvidence: {status: 'complete' as const, declared: requiredEvidence.length, mergedRanges: required.length}} : {}),
       selectedContentBytes: pack.metrics.selectedContentBytes,
       selectedSerializedBytes: pack.budget.serializedBytes,
       // Relative to only the verified and admitted text actually considered,

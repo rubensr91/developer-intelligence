@@ -1,6 +1,7 @@
 import { test, type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -285,4 +286,74 @@ test('excluded oversized gold evidence and small render budget remain visible, n
   assert.equal(r.coverage,'bounded-partial');assert.equal(r.omissions.retrieval.oversized,1);
   assert.ok(r.recall.naive.hit<r.recall.naive.total&&r.recall.render.hit<r.recall.naive.hit);
   assert.ok(r.omissions.render>0);
+});
+
+// #213 explicitly declare the existing independent gold labels, including
+// their exact source-line digest and revision. This is an oracle-assisted
+// opt-in experiment, not evidence that lexical retrieval improved unaided.
+function requiredRequest(fixture:Fixture,repo:ReturnType<typeof checkout>,s:Scenario):ContextRetrievalInputV1{
+  const revision={algorithm:'sha1' as const,hash:repo.hash};
+  return {schemaVersion:1,checkout:repo.root,allowedPrefixes:['src'],maxOutputBytes:16384,
+    task:{taskId:'TASK-BENCHMARK',revision:{...revision},objective:s.objective,
+      requirements:structuredClone(s.requirements).sort((a,b)=>a.id.localeCompare(b.id)),focusPaths:[...s.focusPaths].sort(),
+      requiredEvidence:s.gold.map(g=>({path:g.path,startLine:g.start,endLine:g.end,revision:{...revision},
+        contentSha256:createHash('sha256').update(exactLines(fixture.files[g.path]).slice(g.start-1,g.end).join(''),'utf8').digest('hex')}))}};
+}
+test('all eight complete #211 cases preserve explicitly reviewed gold evidence before optional lexical context',t=>{
+  const fixtures=[frontend,backend,larger(frontend),larger(backend)];
+  const rows=fixtures.flatMap(f=>{
+    const repo=checkout(t,f.files);
+    return f.scenarios.map(s=>{
+      const required=requiredRequest(f,repo,s);
+      const {requiredEvidence,...task}=required.task;
+      const previous=retrieveCommittedContext({...required,task});
+      const previousRender=renderContextPack(previous.pack,8192);
+      const next=retrieveCommittedContext(required), rendered=renderContextPack(next.pack,8192);
+      assert.deepEqual(next,retrieveCommittedContext(required));
+      assert.deepEqual(rendered,renderContextPack(next.pack,8192));
+      assert.equal(verifyContextRender(next.pack,rendered.rendered,rendered.sidecar),true);
+      assert.equal(next.report.requiredEvidence?.status,'complete');
+      assert.equal(next.report.coverage,'admitted-scope-scanned');
+      const oldRecall=exactRecall(JSON.parse(previousRender.rendered).untrustedData,f,s);
+      const nextParsed=JSON.parse(rendered.rendered);
+      const newRecall=exactRecall(nextParsed.untrustedData,f,s);
+      const packRecall=exactRecall(next.pack.fragments.map((x,i)=>['F'+i,x.source.path,x.source.startLine,x.source.endLine,x.content]),f,s);
+      assert.equal(packRecall.hit,packRecall.total);assert.equal(newRecall.hit,newRecall.total);
+      assert.equal(nextParsed.requiredEvidenceRefs.length,requiredEvidence?.length);
+      assert.ok(next.pack.budget.serializedBytes<=16384&&rendered.sidecar.renderBytes<=8192);
+      const row={case:f.domain+'-'+f.size+'-'+s.id,eligibleRawBytes:next.report.consideredTextBytes,
+        oldPackBytes:previous.pack.budget.serializedBytes,requiredPackBytes:next.pack.budget.serializedBytes,
+        packDeltaBytes:next.pack.budget.serializedBytes-previous.pack.budget.serializedBytes,
+        oldRenderBytes:previousRender.sidecar.renderBytes,requiredRenderBytes:rendered.sidecar.renderBytes,
+        renderDeltaBytes:rendered.sidecar.renderBytes-previousRender.sidecar.renderBytes,
+        oldRecall,newRecall,packRecall,requiredDeclared:requiredEvidence?.length,
+        localSidecarBytes:bytes(canonicalDeliveryJson(rendered.sidecar)+'\n'),actualTokenSavings:null};
+      t.diagnostic(JSON.stringify(row));
+      return row;
+    });
+  });
+  assert.equal(rows.length,8);
+  const old=rows.find(r=>r.case==='frontend-large-menu')!;
+  assert.equal(old.oldRecall.hit,3); assert.equal(old.newRecall.hit,4);
+});
+test('ninth #211 case fails closed with oversized gold; independently verify 720-byte render gate',t=>{
+  const fixture:Fixture={...backend,size:'partial',files:{...backend.files,
+    'src/orders/huge.ts':lines('export const validateQuantityLimit = 12;')+lines(...Array.from({length:1100},(_,i)=>'export const rule_'+i+' = {low:0, high:12};'))},
+    excluded:{...backend.excluded,'src/orders/huge.ts':'oversized-unread'},scenarios:[]};
+  const s={...backend.scenarios[0],gold:[...backend.scenarios[0].gold,gold('src/orders/huge.ts',1,1)]};
+  const repo=checkout(t,fixture.files), required=requiredRequest(fixture,repo,s);
+  const {requiredEvidence,...task}=required.task;
+  const previous=retrieveCommittedContext({...required,task}), previousRender=renderContextPack(previous.pack,720);
+  const oldRecall=exactRecall(JSON.parse(previousRender.rendered).untrustedData,fixture,s);
+  assert.throws(()=>retrieveCommittedContext(required),e=>e instanceof Error&&e.message==='required-evidence-unavailable');
+  // The original ninth case blocks before rendering. Isolate the render
+  // gate using only its six available gold lines, not as a ninth success.
+  const available=retrieveCommittedContext({...required,task:{...task,
+    requiredEvidence:requiredEvidence!.filter(r=>r.path!=='src/orders/huge.ts')}});
+  assert.throws(()=>renderContextPack(available.pack,720),e=>e instanceof Error&&e.message==='required-evidence-over-budget');
+  t.diagnostic(JSON.stringify({case:'backend-partial-quantity',eligibleRawBytes:previous.report.consideredTextBytes,
+    oldPackBytes:previous.pack.budget.serializedBytes,oldRenderBytes:previousRender.sidecar.renderBytes,oldRecall,
+    requiredPackBytes:null,requiredRenderBytes:null,newRecall:null,requiredDeclared:requiredEvidence?.length,
+    status:'blocked-required-evidence-unavailable',availableSubset720Status:'blocked-required-evidence-over-budget',
+    executionAuthorized:false,actualTokenSavings:null}));
 });
