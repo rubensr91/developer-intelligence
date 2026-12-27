@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { closeSync, mkdirSync, openSync, renameSync, rmSync, rmdirSync, writeFileSync } from 'node:fs';
-import { request as httpRequest, type IncomingMessage } from 'node:http';
+import { request as httpRequest, type IncomingMessage, type Agent } from 'node:http';
 import { join } from 'node:path';
 import { z } from 'zod';
 import {
@@ -53,9 +53,9 @@ class MalformedOpenCodeObservation extends Error {
 }
 
 async function exchange(port: number, path: string, signal: AbortSignal, authorization: string,
-                       method: 'GET'|'POST'|'DELETE' = 'GET'): Promise<unknown> {
+                       method: 'GET'|'POST'|'DELETE' = 'GET', agent?:Agent): Promise<unknown> {
   const response = await new Promise<IncomingMessage>((resolve, reject) => {
-    httpRequest({host:'127.0.0.1', port, path, method, agent:false, signal, headers:{authorization}}, resolve).once('error', reject).end();
+    httpRequest({host:'127.0.0.1', port, path, method, agent:agent??false, signal, headers:{authorization}}, resolve).once('error', reject).end();
   });
   if (method === 'DELETE' && response.statusCode === 204) {
     response.resume();
@@ -83,12 +83,12 @@ async function exchange(port: number, path: string, signal: AbortSignal, authori
   }
 }
 
-function connect(port: number, credential: string) {
+function connect(port: number, credential: string, agent?:Agent) {
   if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error('Invalid loopback port');
   if (!credential || credential.length > 1024) throw new Error('Invalid OpenCode credentials');
   const authorization = `Basic ${Buffer.from(`opencode:${credential}`).toString('base64')}`;
   const signal = AbortSignal.timeout(8_000);
-  return (path:string, method?:'GET'|'POST'|'DELETE') => exchange(port, path, signal, authorization, method);
+  return (path:string, method?:'GET'|'POST'|'DELETE') => exchange(port, path, signal, authorization, method, agent);
 }
 
 function sessionKey(instanceId:string, openCodeSessionId:string) {
@@ -168,7 +168,7 @@ function registeredSelection(directory:string) {
 
 const serverInfo = z.object({version:z.literal(supportedVersion)});
 
-export async function observeOpenCode(directory: string, port: number, credential: string): Promise<number> {
+export async function observeOpenCode(directory: string, port: number, credential: string, agent?:Agent): Promise<number> {
   const {root, selection, source} = registeredSelection(directory);
   const name = `${source.instanceId}.json`;
   const lock = join(directory, `${source.instanceId}.lock`);
@@ -176,7 +176,7 @@ export async function observeOpenCode(directory: string, port: number, credentia
   try {
     const saved = optionalSnapshot(root, name);
     const previous = saved === undefined ? undefined : applyAgentSnapshot(source, undefined, saved, new Date());
-    const read = connect(port, credential);
+    const read = connect(port, credential, agent);
     serverInfo.parse(await read('/api/info'));
     const current = await workloads(read);
     // A selected session may disappear entirely, but a malformed global active

@@ -13,12 +13,16 @@
     ".github/scripts/di-opencode-service.test.mjs",
     ".github/workflows/ci.yml",
     "README.md",
-    "docs/agent-console.md"
+    "docs/agent-console.md",
+    "apps/api/src/opencode-observer-cli.ts",
+    "apps/api/src/delivery/opencode-observer.ts",
+    "apps/api/src/delivery-opencode-observer.test.ts"
   ],
   "sensitivePrefixes": [
     ".github",
     ".github/scripts/di-up.test.mjs",
-    ".github/scripts/di-opencode-service.test.mjs"
+    ".github/scripts/di-opencode-service.test.mjs",
+    "apps/api/src/delivery-opencode-observer.test.ts"
   ],
   "trace": {
     "revision": 1,
@@ -30,8 +34,14 @@
         "criteria": [
           {
             "id": "AC-SHARED-OPENCODE",
-            "expected": "Fixtures verify private descriptor, PID executable and listener identity, API PID and version, redacted errors, credential renewal, refusal of unexpected ports or files, and no restart or control of shared agents.",
-            "checks": ["scope", "test", "lint", "build", "secrets"],
+            "expected": "Synthetic fixtures verify private descriptor, PID executable/start and listener identity, authenticated peer ownership before sending credentials, API PID and version, redacted errors and renewal. Shared mode never starts/stops the shared or dedicated server and only observes selected sessions via the guarded HTTP connection.",
+            "checks": [
+              "scope",
+              "test",
+              "lint",
+              "build",
+              "secrets"
+            ],
             "paths": [
               ".github/di-change-scope.json",
               ".github/scripts/di-up.mjs",
@@ -40,7 +50,10 @@
               ".github/scripts/di-opencode-service.test.mjs",
               ".github/workflows/ci.yml",
               "README.md",
-              "docs/agent-console.md"
+              "docs/agent-console.md",
+              "apps/api/src/opencode-observer-cli.ts",
+              "apps/api/src/delivery/opencode-observer.ts",
+              "apps/api/src/delivery-opencode-observer.test.ts"
             ]
           }
         ]

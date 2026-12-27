@@ -1,3 +1,6 @@
+import { resolve } from 'node:path';
+import { createRequire } from 'node:module';
+import type { Agent } from 'node:http';
 import { setTimeout as delay } from 'node:timers/promises';
 import { observeOpenCode } from './delivery/opencode-observer';
 import { initializeOpenCodeInterruptJournal } from './delivery/opencode-interrupt-journal';
@@ -26,14 +29,23 @@ async function main(args: string[]) {
     process.once('SIGINT', () => stop.abort());
     process.once('SIGTERM', () => stop.abort());
   }
+  const peer = process.env.DI_OPENCODE_OBSERVER_PEER;
+  const sharedAgent = peer === undefined ? undefined : (() => {
+    const identity = JSON.parse(peer);
+    if (!identity || identity.port !== Number(portValue)) throw new Error('Invalid shared observer identity');
+    const module = createRequire(__filename)(resolve(__dirname, '../../../.github/scripts/di-opencode-service.mjs')) as { sharedOpenCodeAgent(identity:unknown):Agent };
+    return () => module.sharedOpenCodeAgent(identity);
+  })();
   do {
+    let agent:Agent|undefined;
     try {
-      const sessions = await observeOpenCode(directory, Number(portValue), credential);
+      agent=sharedAgent?.();
+      const sessions = await observeOpenCode(directory, Number(portValue), credential, agent);
       console.log(JSON.stringify({status:'observed', sessions}));
     } catch {
       if (!watch) throw new Error('Observation unavailable');
       console.error(JSON.stringify({status:'unavailable'}));
-    }
+    } finally {agent?.destroy();}
     if (watch) await delay(15_000, undefined, {signal:stop.signal}).catch(error => {
       if (!stop.signal.aborted) throw error;
     });

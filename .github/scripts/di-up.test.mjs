@@ -85,6 +85,22 @@ test('Bash refuses a foreign well-known port without touching its listener', asy
   assert.equal(server.listening, true);
 });
 
+test('shared mode ignores an unused dedicated port and retains its foreign listener', async t=>{
+  if (!await portsFree([3000,4200])) return t.skip('requires unused DI ports');
+  const server=createServer();
+  try {await new Promise((resolve,reject)=>server.once('error',reject).listen(49166,'127.0.0.1',resolve));}
+  catch(error){if(error.code==='EADDRINUSE')return t.skip('requires unused fixture port');throw error;}
+  t.after(()=>new Promise(resolve=>server.close(resolve)));
+  const dir=await stateDir(t),control=join(dir,'di-up');
+  await mkdir(control,{mode:0o700});
+  await writeFile(join(control,'settings.json'),JSON.stringify({observerSource:'shared'}),{mode:0o600});
+  try {
+    assert.equal((await invoke(dir,'start')).value.reason,'set-up-release-config');
+    assert.equal(server.listening,true);
+  } finally {await invoke(dir,'stop');}
+  assert.equal(server.listening,true);
+});
+
 test('Bash fails closed on state directory permissions without fixing them', async t => {
   const dir = await stateDir(t);
   const control = join(dir, 'di-up');

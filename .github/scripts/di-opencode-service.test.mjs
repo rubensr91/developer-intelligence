@@ -1,15 +1,16 @@
 import assert from 'node:assert/strict';
-import { chmod, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises';
+import { chmod, mkdtemp, rm, symlink, realpath, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { createServer } from 'node:http';
+import { createServer, get } from 'node:http';
 import { createHash } from 'node:crypto';
 import { test } from 'node:test';
-import { readSharedOpenCodeService } from './di-opencode-service.mjs';
+import { readSharedOpenCodeService, sharedOpenCodeIdentity, sharedOpenCodeAgent } from './di-opencode-service.mjs';
 
 const key = createHash('sha256').update('shared service fixture').digest('hex');
 const sample = { id: 'service-fixture', version: '2.6.6', url: 'http://127.0.0.1:49100', pid: 123, password: key };
-const ok = { verifyProcess: () => true, probe: async () => ({ version: '2.6.6', pid: 123 }) };
+const witness={pid:123,port:49100,binary:'/trusted/opencode',started:'1',boot:'fixture',listener:'2'};
+const ok = { verifyProcess: () => witness, probe: async () => ({ version: '2.6.6', pid: 123 }) };
 
 async function fixture(t) {
   const dir=await mkdtemp(join(tmpdir(),'di-shared-service-'));
@@ -49,19 +50,27 @@ test('unsafe file, process or server mismatch blocks without exposing credential
 
 test('real HTTP probe requires authentication and matching server identity',async t=>{
   const {file}=await fixture(t);
-  let allowAnonymous=false;
+  let allowAnonymous=false, authenticated=0;
   const server=createServer((req,res)=>{
     if(!req.headers.authorization&&!allowAnonymous){res.writeHead(401);res.end();return;}
+    if(req.headers.authorization)authenticated++;
     res.writeHead(200,{'content-type':'application/json'});
-    res.end(JSON.stringify({version:sample.version,pid:sample.pid}));
+    res.end(JSON.stringify({version:sample.version,pid:process.pid}));
   });
   await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
   t.after(()=>new Promise(resolve=>server.close(resolve)));
-  await writeFile(file,JSON.stringify({...sample,url:`http://127.0.0.1:${server.address().port}`}));
-  const options={verifyProcess:()=>true};
-  assert.equal((await readSharedOpenCodeService(file,'/trusted/opencode',options)).pid,sample.pid);
+  const binary=await realpath(process.execPath), port=server.address().port;
+  await writeFile(file,JSON.stringify({...sample,pid:process.pid,url:`http://127.0.0.1:${port}`}));
+  const target=await readSharedOpenCodeService(file,binary);
+  assert.equal(target.pid,process.pid);assert.equal(authenticated,1);
+  assert.throws(()=>sharedOpenCodeAgent({...target.identity,started:'0'}),/unverified/);
+  const agent=sharedOpenCodeAgent(target.identity);
+  t.after(()=>agent.destroy());
+  await new Promise((resolve,reject)=>get({host:'127.0.0.1',port,path:'/api/info',agent,headers:{authorization:'Basic fixture'}},res=>{res.resume();res.on('end',resolve);}).on('error',reject));
+  assert.equal(authenticated,2);
   allowAnonymous=true;
-  await assert.rejects(readSharedOpenCodeService(file,'/trusted/opencode',options),/unavailable/);
+  await assert.rejects(readSharedOpenCodeService(file,binary),/unavailable/);
+  assert.equal(authenticated,2);
 });
 
 test('descriptor replacement during a probe fails closed and later reads pick up new credentials',async t=>{
@@ -69,9 +78,33 @@ test('descriptor replacement during a probe fails closed and later reads pick up
   const key=createHash('sha256').update('second fixture').digest('hex');
   const next={...sample,password:key};
   await assert.rejects(readSharedOpenCodeService(file,'/trusted/opencode',{
-    verifyProcess:()=>true,
+    verifyProcess:()=>witness,
     probe:async()=>{await writeFile(file,JSON.stringify(next));return {pid:sample.pid,version:sample.version};}
   }),/unavailable/);
   const result=await readSharedOpenCodeService(file,'/trusted/opencode',ok);
   assert.equal(result.credential,next.password);
+});
+
+test('same PID with a changed process lifetime fails closed',async t=>{
+  const {file}=await fixture(t);let calls=0;
+  await assert.rejects(readSharedOpenCodeService(file,'/trusted/opencode',{
+    verifyProcess:()=>({...witness,started:String(++calls)}),probe:ok.probe
+  }),/unavailable/);
+});
+
+test('guard refuses reused listener before any credential can be sent',async t=>{
+  const binary=await realpath(process.execPath);
+  const old=createServer((req,res)=>{res.end();});
+  await new Promise(resolve=>old.listen(0,'127.0.0.1',resolve));
+  const port=old.address().port, identity=sharedOpenCodeIdentity(process.pid,port,binary);
+  assert(identity);
+  const agent=sharedOpenCodeAgent(identity);
+  t.after(()=>agent.destroy());
+  await new Promise(resolve=>old.close(resolve));
+  let received=0;
+  const replacement=createServer((req,res)=>{received++;res.end();});
+  await new Promise(resolve=>replacement.listen(port,'127.0.0.1',resolve));
+  t.after(()=>new Promise(resolve=>replacement.close(resolve)));
+  await assert.rejects(new Promise((resolve,reject)=>get({host:'127.0.0.1',port,path:'/api/info',agent,headers:{authorization:'Basic fixture'}},resolve).on('error',reject)),/unverified/);
+  assert.equal(received,0);
 });
