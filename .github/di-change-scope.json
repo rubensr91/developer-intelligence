@@ -1,44 +1,46 @@
 {
   "schemaVersion": 1,
-  "taskId": "TASK-DI-169",
+  "taskId": "TASK-DI-241",
   "base": {
     "algorithm": "sha1",
-    "hash": "e00a322cfd5243f69c2ddbc66e4e50bcb068aa3c"
+    "hash": "d0ff4a454c889e1763925d4f3683060d446272c5"
   },
   "allowedPrefixes": [
     ".github/di-change-scope.json",
-    ".github/scripts/di-diagnostic-relay.mjs",
-    ".github/scripts/di-diagnostic-relay.test.mjs",
     ".github/scripts/di-up.mjs",
     ".github/scripts/di-up.test.mjs",
-    "docs/diagnostic-rotation.md",
-    "README.md"
+    ".github/scripts/di-opencode-service.mjs",
+    ".github/scripts/di-opencode-service.test.mjs",
+    ".github/workflows/ci.yml",
+    "README.md",
+    "docs/agent-console.md"
   ],
   "sensitivePrefixes": [
     ".github",
-    ".github/scripts/di-diagnostic-relay.test.mjs",
-    ".github/scripts/di-up.test.mjs"
+    ".github/scripts/di-up.test.mjs",
+    ".github/scripts/di-opencode-service.test.mjs"
   ],
   "trace": {
     "revision": 1,
-    "objective": "Preserve diagnostic mailbox capacity and expose low capacity without altering rotation, identity or replay controls.",
+    "objective": "Observe explicitly selected sessions in the already running OpenCode shared service with verified local service identity and without restarting agents.",
     "requirements": [
       {
-        "id": "REQ-DIAGNOSTIC-CAPACITY",
-        "statement": "Suppress unsolicited diagnostic status updates at near capacity, retain explicit validated request handling and report fresh, low, full or unverified capacity without private data.",
+        "id": "REQ-SHARED-OPENCODE",
+        "statement": "Extend the existing DI controller to opt in to a strictly authenticated shared OpenCode observer while retaining the dedicated server and existing registry selection.",
         "criteria": [
           {
-            "id": "AC-DIAGNOSTIC-CAPACITY",
-            "expected": "Synthetic 21/20/1/0 boundaries prove no automatic reservation at low capacity, explicit requests remain bounded and deduplicated, unavailable or stale observations never imply a healthy channel, and no journals are reset.",
+            "id": "AC-SHARED-OPENCODE",
+            "expected": "Fixtures verify private descriptor, PID executable and listener identity, API PID and version, redacted errors, credential renewal, refusal of unexpected ports or files, and no restart or control of shared agents.",
             "checks": ["scope", "test", "lint", "build", "secrets"],
             "paths": [
               ".github/di-change-scope.json",
-              ".github/scripts/di-diagnostic-relay.mjs",
-              ".github/scripts/di-diagnostic-relay.test.mjs",
               ".github/scripts/di-up.mjs",
               ".github/scripts/di-up.test.mjs",
-              "docs/diagnostic-rotation.md",
-              "README.md"
+              ".github/scripts/di-opencode-service.mjs",
+              ".github/scripts/di-opencode-service.test.mjs",
+              ".github/workflows/ci.yml",
+              "README.md",
+              "docs/agent-console.md"
             ]
           }
         ]

@@ -1,7 +1,7 @@
 import { spawn, spawnSync } from 'node:child_process';
 import {
   appendFileSync, closeSync, constants, fstatSync, lstatSync, mkdirSync, openSync,
-  readFileSync, readlinkSync, readSync, readdirSync, realpathSync, renameSync, rmSync, unlinkSync, writeFileSync
+  readFileSync, readlinkSync, readSync, readdirSync, realpathSync, renameSync, rmSync, statSync, unlinkSync, writeFileSync
 } from 'node:fs';
 import { randomUUID } from 'node:crypto';
 import { createServer, request } from 'node:http';
@@ -14,6 +14,7 @@ import { readReleaseConfig, releaseFailureCodes } from './di-release-attestation
 import { requirePinnedPnpmVersion, verifyRuntimeExecutable } from './di-release-stage.mjs';
 import { archivePreviousBootLock, releaseSha, verifyReleaseDirectory } from './di-release-state.mjs';
 import { linuxBootTime, portsFree } from './di-release-supervisor.mjs';
+import { readSharedOpenCodeService } from './di-opencode-service.mjs';
 
 const script = fileURLToPath(import.meta.url);
 const root = realpathSync(resolve(dirname(script), '../..'));
@@ -102,12 +103,13 @@ function layout(base) {
   };
 }
 
-function settings(paths) {
+export function settings(paths) {
   const value = JSON.parse(privateFile(join(paths.control, 'settings.json'), 8192, true) ?? '{}');
   const validRef = ref => typeof ref === 'string' && /^[A-Za-z0-9][A-Za-z0-9._/-]{0,127}$/.test(ref);
   if (!value || Array.isArray(value) || typeof value !== 'object' ||
-      Object.keys(value).some(key => !['historyBaseRef', 'historyHeadRef', 'taskMetricsDir', 'allowJournalRotation'].includes(key)) ||
+      Object.keys(value).some(key => !['historyBaseRef', 'historyHeadRef', 'taskMetricsDir', 'allowJournalRotation', 'observerSource'].includes(key)) ||
       ('allowJournalRotation' in value && typeof value.allowJournalRotation !== 'boolean') ||
+      ('observerSource' in value && !['dedicated', 'shared'].includes(value.observerSource)) ||
       ('taskMetricsDir' in value && (typeof value.taskMetricsDir !== 'string' || !isAbsolute(value.taskMetricsDir))) ||
       (('historyBaseRef' in value || 'historyHeadRef' in value) &&
         (!validRef(value.historyBaseRef) || !validRef(value.historyHeadRef) || value.historyBaseRef === value.historyHeadRef))) {
@@ -179,6 +181,13 @@ export function ownsLoopbackListener(pid, port) {
       try { return readlinkSync(join(directory, fd)) === `socket:[${inode}]`; }
       catch { return false; }
     });
+  } catch { return false; }
+}
+
+function sharedServiceProcess(pid,port,binary) {
+  try {
+    return statSync(`/proc/${pid}`).uid===process.getuid() &&
+      readlinkSync(`/proc/${pid}/exe`)===binary && ownsLoopbackListener(pid,port);
   } catch { return false; }
 }
 
@@ -296,6 +305,8 @@ function startController(paths) {
   let capacity = null;
   let credential = null;
   let instance = null;
+  let observerTarget = null;
+  let sharedCheckedAt = 0;
   let updatePending = false;
   let busy = false;
   let config = {};
@@ -474,8 +485,8 @@ function startController(paths) {
     diagnostics: join(paths.diagnostics, 'di-relay-diagnostic-journal.lock')
   };
   const watchers = {
-    observer: ['apps/api/dist/opencode-observer-cli.js', () => ['--execute', '--port', String(port), '--watch'],
-      () => ({ DI_AGENT_REGISTRY_DIR: paths.registry, [serverCredentialKey]: credential })],
+    observer: ['apps/api/dist/opencode-observer-cli.js', () => ['--execute', '--port', String(observerTarget.port), '--watch'],
+      () => ({ DI_AGENT_REGISTRY_DIR: paths.registry, [serverCredentialKey]: observerTarget.credential })],
     history: ['apps/api/dist/relay-conversation-history-cli.js',
       () => [...relayArgs(), '--history-dir', paths.history, '--base-ref', config.historyBaseRef, '--head-ref', config.historyHeadRef, '--watch', '--execute']],
     inbox: ['apps/api/dist/relay-local-cli.js', () => ['watch', ...relayArgs(), '--spool', paths.spool, '--execute']],
@@ -483,6 +494,22 @@ function startController(paths) {
   };
   const retry = new Map();
   let diagnosticsRelease = null;
+
+  async function refreshObserverTarget() {
+    if (config.observerSource !== 'shared') {
+      if ((await openCodeHealth()).state !== 'healthy') return null;
+      return {port,credential,id:'dedicated'};
+    }
+    if (Date.now()-sharedCheckedAt<15000) return observerTarget;
+    sharedCheckedAt=Date.now();
+    const binary=executable('opencode');
+    if (!binary) return null;
+    try {
+      const stateHome=resolve(process.env.XDG_STATE_HOME || join(process.env.HOME,'.local/state'));
+      return await readSharedOpenCodeService(join(stateHome,'opencode','service.json'),binary,
+        {verifyProcess:sharedServiceProcess});
+    } catch { return null; }
+  }
 
   function ensureWatcher(name) {
     if (alive(name) || outcomes.has(name)) return;
@@ -520,7 +547,17 @@ function startController(paths) {
     if (!enabled || busy || !alive('supervisor') || !active) return;
     busy = true;
     try {
-      if (!alive('observer') && !outcomes.has('observer') && (await openCodeHealth()).state === 'healthy') {
+      const nextTarget=await refreshObserverTarget();
+      const targetChanged=observerTarget && (!nextTarget || observerTarget.id!==nextTarget.id ||
+        observerTarget.port!==nextTarget.port || observerTarget.credential!==nextTarget.credential);
+      const observerReady=!targetChanged || await stopOwned('observer');
+      if (!observerReady) {
+        outcomes.set('observer',status('blocked','observer-stop-unconfirmed'));
+      }
+      if (observerReady) observerTarget=nextTarget;
+      if (observerReady && !nextTarget && !outcomes.has('observer')) outcomes.set('observer',status('degraded','observer-source-unavailable'));
+      if (observerReady && nextTarget && ['observer-source-unavailable','observer-stop-unconfirmed'].includes(outcomes.get('observer')?.reason)) outcomes.delete('observer');
+      if (observerReady && !alive('observer') && !outcomes.has('observer') && nextTarget) {
         try {
           const selected = privateFile(paths.selection, 32768, true);
           if (!selected || !privateFile(paths.manifest, 32768, true)) {
@@ -579,9 +616,9 @@ function startController(paths) {
       try { return JSON.parse(privateFile(path, snapshotLimit, true)); } catch { return null; }
     };
     const selected = instance && alive('observer') ? children.get('observer') : null;
-    const observer = stateFor('observer', selected ?
+    const observer = outcomes.get('observer')?.reason === 'observer-stop-unconfirmed' ? outcomes.get('observer') : stateFor('observer', selected ?
       registryEvidence(api?.registry, readJson(join(paths.registry, `${instance}.json`)), instance, selected.startedAt) : stopped,
-    oc.state === 'healthy' ? stopped : status(oc.state, 'requires-opencode'));
+    observerTarget ? stopped : status('degraded', 'observer-source-unavailable'));
     const historyRecord = readJson(join(paths.history, 'di-relay-conversation-history.json'));
     const history = stateFor('history', api?.history?.status === 'fresh' && api.history.source === 'github-provider-observation' &&
       Date.parse(api.history.observedAt) >= children.get('history')?.startedAt ?
@@ -599,7 +636,8 @@ function startController(paths) {
       usage?.value?.schemaVersion === 1 && usage.value.readOnly === true && usage.value.executionAuthorized === false &&
       usage.value.status === 'ok' && Number.isSafeInteger(totalTasks) && totalTasks >= 0 ?
         status('healthy', 'local-task-snapshot-readable', { tasks: totalTasks }) : status('degraded', 'task-metrics-unverified');
-    return { enabled, updatePending, release: { ...releaseState, sha: active }, ui, opencode: oc, observer, history, inbox,
+    return { enabled, updatePending, release: { ...releaseState, sha: active }, ui, opencode: oc,
+      observer: {...observer,source:config.observerSource??'dedicated'}, history, inbox,
       diagnostics, relay: inbox.state === 'not-configured' ? inbox : relay, metrics,
       logs: outcomes.get('logs') ?? status('healthy', 'redacted-event-log') };
   }
