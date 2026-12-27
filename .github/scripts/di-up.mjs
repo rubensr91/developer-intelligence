@@ -15,6 +15,7 @@ import { requirePinnedPnpmVersion, verifyRuntimeExecutable } from './di-release-
 import { archivePreviousBootLock, releaseSha, verifyReleaseDirectory } from './di-release-state.mjs';
 import { linuxBootTime, portsFree } from './di-release-supervisor.mjs';
 import { readSharedOpenCodeService, sameSharedOpenCodeIdentity } from './di-opencode-service.mjs';
+import { agentObservationGrantId, openAgentObservationState, revokeStoppedAgentObservation } from './di-agent-observation-grant.mjs';
 
 const script = fileURLToPath(import.meta.url);
 const root = realpathSync(resolve(dirname(script), '../..'));
@@ -34,7 +35,7 @@ const stageErrors = [
   'cancelled', 'unknown', 'project-policy', 'candidate-moved', 'checkout', 'build', 'git-clone', 'tree-policy',
   'state-or-configuration-unverified', ...releaseFailureCodes
 ];
-const childEvents = ['started', 'exited', 'retry', 'stop-unconfirmed', 'mailbox-checked', 'posted'];
+const childEvents = ['started', 'exited', 'retry', 'stop-unconfirmed', 'mailbox-checked', 'posted', 'agent-observation-ready', 'agent-observation-revoked'];
 const status = (state, reason, extra = {}) => ({ state, reason, ...extra });
 const blocked = reason => { throw new LocalError(reason); };
 class LocalError extends Error {}
@@ -103,11 +104,35 @@ function layout(base) {
   };
 }
 
+function validAgentObservation(value) {
+  const validRef = ref => typeof ref === 'string' && /^[A-Za-z0-9][A-Za-z0-9._/-]{0,127}$/.test(ref) &&
+    !ref.includes('..') && !ref.includes('//') && !/[/.]$/.test(ref) &&
+    ref.split('/').every(part => !part.startsWith('.') && !part.endsWith('.lock'));
+  return value && typeof value === 'object' && !Array.isArray(value) &&
+    Object.keys(value).sort().join(',') === 'baseRef,grantDigest,grantId,headRef,stateDigest' &&
+    validRef(value.baseRef) && validRef(value.headRef) && value.baseRef !== value.headRef &&
+    typeof value.grantId === 'string' && agentObservationGrantId.test(value.grantId) &&
+    [value.grantDigest,value.stateDigest].every(digest=>typeof digest==='string'&&/^[a-f0-9]{64}$/.test(digest));
+}
+
+export function diagnosticWorkerPlan(paths, active, grant, supported) {
+  if (grant !== undefined && !validAgentObservation(grant)) blocked('settings-invalid');
+  const args = ['--config', paths.relayConfig, '--state-dir', paths.diagnostics, '--expect', 'api,web', '--execute'];
+  const key = JSON.stringify([active,grant ? [grant.baseRef,grant.headRef,grant.grantId,grant.grantDigest,grant.stateDigest] : null]);
+  if (!grant) return {key,args,observation:status('not-configured','optional-agent-observation')};
+  if (!supported) return {key,args,observation:status('degraded','agent-observation-release-unavailable')};
+  args.push('--agent-observation-dir',paths.registry,'--agent-observation-base-ref',grant.baseRef,
+    '--agent-observation-head-ref',grant.headRef,'--agent-observation-grant-id',grant.grantId,
+    '--agent-observation-expected-digest',grant.grantDigest,'--agent-observation-state-digest',grant.stateDigest);
+  return {key,args,observation:status('degraded','agent-observation-awaiting-proof')};
+}
+
 export function settings(paths) {
   const value = JSON.parse(privateFile(join(paths.control, 'settings.json'), 8192, true) ?? '{}');
   const validRef = ref => typeof ref === 'string' && /^[A-Za-z0-9][A-Za-z0-9._/-]{0,127}$/.test(ref);
   if (!value || Array.isArray(value) || typeof value !== 'object' ||
-      Object.keys(value).some(key => !['historyBaseRef', 'historyHeadRef', 'taskMetricsDir', 'allowJournalRotation', 'observerSource'].includes(key)) ||
+      Object.keys(value).some(key => !['historyBaseRef', 'historyHeadRef', 'taskMetricsDir', 'allowJournalRotation', 'observerSource', 'agentObservation'].includes(key)) ||
+      ('agentObservation' in value && !validAgentObservation(value.agentObservation)) ||
       ('allowJournalRotation' in value && typeof value.allowJournalRotation !== 'boolean') ||
       ('observerSource' in value && !['dedicated', 'shared'].includes(value.observerSource)) ||
       ('taskMetricsDir' in value && (typeof value.taskMetricsDir !== 'string' || !isAbsolute(value.taskMetricsDir))) ||
@@ -304,6 +329,7 @@ function startController(paths) {
   let updatePending = false;
   let busy = false;
   let config = {};
+  let agentObservation = status('not-configured','optional-agent-observation');
   const log = (name, event, reason) => {
     try { recordLog(paths, name, event, reason); }
     catch { outcomes.set('logs', status('blocked', 'logs-unavailable')); }
@@ -430,7 +456,48 @@ function startController(paths) {
   }
 
   async function start() {
-    const nextConfig = settings(paths);
+    let nextConfig;
+    try { nextConfig=settings(paths); }
+    catch (error) {
+      // An invalid replacement must not leave the previous explicit grant
+      // active. No diagnostic retry on unknown stop or uncertain journal.
+      if (config.agentObservation) {
+        agentObservation=status('blocked','agent-observation-settings-invalid');
+        outcomes.set('diagnostics',status('blocked','agent-observation-settings-invalid'));
+        if (await stopOwned('diagnostics')) {
+          try {
+            revokeStoppedAgentObservation(paths.diagnostics,config.agentObservation);
+            config={...config,agentObservation:undefined};
+          } catch { /* No retry or replacement while revocation is unverified. */ }
+        }
+      }
+      throw error;
+    }
+    const before=diagnosticWorkerPlan(paths,null,config.agentObservation,false).key;
+    const after=diagnosticWorkerPlan(paths,null,nextConfig.agentObservation,false).key;
+    if (before!==after) {
+      if (!await stopOwned('diagnostics')) {
+        outcomes.set('diagnostics',status('blocked','diagnostic-stop-unconfirmed'));
+        agentObservation=status('blocked','diagnostic-stop-unconfirmed');
+        return status('blocked','diagnostic-stop-unconfirmed');
+      }
+      // Explicit removal/change revokes the prior grant under the existing
+      // journal lock, even if other startup checks later fail. Keep the
+      // old grant reference if its physical state cannot be reconciled.
+      if (config.agentObservation) {
+        try { revokeStoppedAgentObservation(paths.diagnostics,config.agentObservation); }
+        catch {
+          outcomes.set('diagnostics',status('blocked','agent-observation-revocation-unverified'));
+          agentObservation=status('blocked','agent-observation-revocation-unverified');
+          return status('blocked','agent-observation-revocation-unverified');
+        }
+      }
+      // Keep diagnostic outcomes (including uncertain sends) and the journal.
+      config={...config,agentObservation:nextConfig.agentObservation};
+      diagnosticsRelease=null;
+      capacity=null;
+      agentObservation=diagnosticWorkerPlan(paths,null,nextConfig.agentObservation,true).observation;
+    }
     const existing = nextConfig.observerSource === 'shared' ? null : opencodePid();
     if (!await portsFree([...(alive('supervisor') ? [] : [3000, 4200]),
       ...(nextConfig.observerSource === 'shared' || existing && ownsLoopbackListener(existing, port) ? [] : [port])])) {
@@ -498,7 +565,7 @@ function startController(paths) {
     history: ['apps/api/dist/relay-conversation-history-cli.js',
       () => [...relayArgs(), '--history-dir', paths.history, '--base-ref', config.historyBaseRef, '--head-ref', config.historyHeadRef, '--watch', '--execute']],
     inbox: ['apps/api/dist/relay-local-cli.js', () => ['watch', ...relayArgs(), '--spool', paths.spool, '--execute']],
-    diagnostics: ['.github/scripts/di-diagnostic-relay.mjs', () => [...relayArgs(), '--state-dir', paths.diagnostics, '--expect', 'api,web', '--execute']]
+    diagnostics: ['.github/scripts/di-diagnostic-relay.mjs', () => diagnosticWorkerPlan(paths,active,config.agentObservation,false).args]
   };
   const retry = new Map();
   let diagnosticsRelease = null;
@@ -526,12 +593,38 @@ function startController(paths) {
     const prior = retry.get(name);
     if (prior && now < prior.next) return;
     const [relative, args, extra] = watchers[name];
+    if (name==='diagnostics'&&config.agentObservation) {
+      // Even unsupported releases cannot start a V2 journal in a replacement
+      // state directory under an existing explicit observation grant.
+      if(openAgentObservationState(paths.diagnostics).stateDigest!==config.agentObservation.stateDigest){
+        agentObservation=status('blocked','agent-observation-state-unverified');blocked('agent-observation-state-unverified');
+      }
+    }
     if (locks[name]) archivePreviousBootLock(locks[name], linuxBootTime());
     const repo = watcherRoot();
     const target = join(repo, relative);
     if (realpathSync(target) !== target || !lstatSync(target).isFile()) blocked('release-worker-unavailable');
+    let workerArgs=args();
+    if (name==='diagnostics') {
+      // A rollback may select a release before pinned V3 existed. Help is
+      // a bounded no-network capability preview, never a grant renewal.
+      let supported=false;
+      if (config.agentObservation) {
+        const preview=spawnSync(process.execPath,['--import','tsx',target,'--help'],{
+          cwd:join(repo,'apps/api'),env,encoding:'utf8',timeout:8000,maxBuffer:8192,stdio:['ignore','pipe','ignore']
+        });
+        try {
+          const info=JSON.parse(preview.stdout);
+          supported=preview.status===0&&info.mode==='preview'&&info.externalNetworkUsed===false&&
+            info.executionAuthorized===false&&info.capabilities?.persistentAgentObservation===1;
+        }catch { /* Unsupported release remains V2 only. */ }
+      }
+      const plan=diagnosticWorkerPlan(paths,active,config.agentObservation,supported);
+      workerArgs=plan.args;
+      agentObservation=plan.observation;
+    }
     const owned = own(name, process.execPath, [
-      ...(name === 'diagnostics' ? ['--import', 'tsx'] : []), target, ...args()
+      ...(name === 'diagnostics' ? ['--import', 'tsx'] : []), target, ...workerArgs
     ], name === 'diagnostics' ? join(repo, 'apps/api') : repo, extra?.(), name === 'diagnostics' ? event => {
       if (event.state === 'mailbox-checked' && event.executionAuthorized === false &&
           Number.isInteger(event.remaining) && event.remaining >= 0 && event.remaining <= 100) {
@@ -539,6 +632,15 @@ function startController(paths) {
         log(name, 'mailbox-checked');
       }
       if (event.state === 'posted' && event.executionAuthorized === false) log(name, 'posted');
+      if (event.executionAuthorized===false && config.agentObservation) {
+        if (event.state==='agent-observation-revoked') {
+          agentObservation=status('degraded','agent-observation-grant-revoked');
+          log(name,event.state);
+        } else if (event.state==='agent-observation-ready' && agentObservation.reason==='agent-observation-awaiting-proof') {
+          agentObservation=status('healthy','agent-observation-grant-authenticated');
+          log(name,event.state);
+        }
+      }
     } : null);
     void owned.done.then(({code}) => {
       if (owned.closing) return;
@@ -602,13 +704,18 @@ function startController(paths) {
         try { ensureWatcher(name); }
         catch { outcomes.set(name, status('blocked', 'release-worker-unavailable')); }
       }
-      if (diagnosticsRelease !== active) {
-        if (!await stopOwned('diagnostics')) return;
+      const diagnosticKey=diagnosticWorkerPlan(paths,active,config.agentObservation,false).key;
+      if (diagnosticsRelease !== diagnosticKey) {
+        if (!await stopOwned('diagnostics')) {
+          outcomes.set('diagnostics',status('blocked','diagnostic-stop-unconfirmed'));
+          agentObservation=status('blocked','diagnostic-stop-unconfirmed');
+          return;
+        }
         capacity = null;
-        diagnosticsRelease = active;
+        diagnosticsRelease = diagnosticKey;
       }
       try { ensureWatcher('diagnostics'); }
-      catch { outcomes.set('diagnostics', status('blocked', 'release-worker-unavailable')); }
+      catch (error) { outcomes.set('diagnostics', status('blocked',error instanceof LocalError?error.message:'release-worker-unavailable')); }
     } finally { busy = false; }
   }
 
@@ -647,6 +754,11 @@ function startController(paths) {
     const observedCapacity = diagnosticCapacityStatus(capacity);
     const diagnostics = !alive('diagnostics') && observedCapacity.reason === 'diagnostic-mailbox-capacity' ?
       observedCapacity : stateFor('diagnostics', observedCapacity, stopped);
+    const observation=(!config.agentObservation && agentObservation.reason!=='agent-observation-settings-invalid')?
+      agentObservation : !alive('diagnostics')&&outcomes.has('diagnostics')?
+        status('blocked','agent-observation-worker-blocked') :
+        agentObservation.state==='healthy'&&observedCapacity.reason==='diagnostic-mailbox-unverified'?
+          status('degraded','agent-observation-awaiting-proof') : agentObservation;
     const totalTasks = usage?.value?.snapshot?.totalTasks;
     const metrics = !config.taskMetricsDir ? status('not-configured', 'optional-task-metrics') :
       usage?.value?.schemaVersion === 1 && usage.value.readOnly === true && usage.value.executionAuthorized === false &&
@@ -654,7 +766,7 @@ function startController(paths) {
         status('healthy', 'local-task-snapshot-readable', { tasks: totalTasks }) : status('degraded', 'task-metrics-unverified');
     return { enabled, updatePending, release: { ...releaseState, sha: active }, ui, opencode: oc,
       observer: {...observer,source:config.observerSource??'dedicated'}, history, inbox,
-      diagnostics, relay: inbox.state === 'not-configured' ? inbox : relay, metrics,
+      diagnostics, agentObservation:observation, relay: inbox.state === 'not-configured' ? inbox : relay, metrics,
       logs: outcomes.get('logs') ?? status('healthy', 'redacted-event-log') };
   }
 
@@ -788,6 +900,7 @@ async function main(command) {
   console.log(JSON.stringify(result));
   const required = ['release', 'ui', 'opencode', 'observer', 'history', 'inbox', 'diagnostics', 'relay', 'logs'];
   if (result.metrics?.state !== 'not-configured') required.push('metrics');
+  if (result.agentObservation && result.agentObservation.state !== 'not-configured') required.push('agentObservation');
   const states = result.state ? [result.state] : required.map(name => result[name]?.state ?? 'degraded');
   process.exitCode = states.includes('blocked') ? 1 :
     states.every(state => state === 'healthy') && !result.updatePending ? 0 : 2;

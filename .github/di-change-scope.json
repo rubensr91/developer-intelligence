@@ -3,45 +3,38 @@
   "taskId": "TASK-DI-241",
   "base": {
     "algorithm": "sha1",
-    "hash": "4fc3f2ac95ffd9815f43d3ea942eda9bc67eb876"
+    "hash": "6fb98dff85c95e8dec5029904a4eb6dfeace961d"
   },
   "allowedPrefixes": [
     ".github/di-change-scope.json",
-    "apps/api/src/delivery/relay-agent-observation.ts",
-    "apps/api/src/delivery/relay.ts",
-    "apps/api/src/delivery/relay-github.ts",
-    "apps/api/src/delivery/relay-conversation-history.ts",
-    "apps/api/src/delivery/diagnostic-rotation-transaction.ts",
-    "apps/api/src/delivery-relay-agent-observation.test.ts",
-    "apps/api/src/delivery-relay-github.test.ts",
-    "apps/api/src/delivery-relay-conversation-history.test.ts",
-    "apps/api/src/delivery-diagnostic-rotation-transaction.test.ts",
+    ".github/scripts/di-up.mjs",
+    ".github/scripts/di-up.test.mjs",
     ".github/scripts/di-diagnostic-relay.mjs",
     ".github/scripts/di-diagnostic-relay.test.mjs",
-    ".github/scripts/di-diagnostic-rotation.mjs",
+    "apps/api/src/delivery/relay-agent-observation.ts",
+    "README.md",
     "docs/diagnostics.md",
-    "docs/agent-relay.md",
-    "apps/api/src/delivery/opencode-observer.ts"
+    ".github/scripts/di-agent-observation-grant.mjs",
+    "apps/api/src/delivery/relay-github.ts",
+    "apps/api/src/delivery-relay-github.test.ts"
   ],
   "sensitivePrefixes": [
     ".github",
-    "apps/api/src/delivery-relay-agent-observation.test.ts",
     "apps/api/src/delivery-relay-github.test.ts",
-    "apps/api/src/delivery-relay-conversation-history.test.ts",
-    "apps/api/src/delivery-diagnostic-rotation-transaction.test.ts",
+    ".github/scripts/di-up.test.mjs",
     ".github/scripts/di-diagnostic-relay.test.mjs"
   ],
   "trace": {
     "revision": 1,
-    "objective": "Allow explicit fixed read-only agent-observation request/result on authenticated private mailbox, preserving existing diagnostic capacity and replay guards.",
+    "objective": "Persist explicit operator-pinned read-only V3 observation across DI-owned worker restarts without expanding authorization.",
     "requirements": [
       {
-        "id": "REQ-MOBILE-AGENT-READ",
-        "statement": "Only explicit local registry grant and approved draft mailbox refs permit a strictly bounded v3 read-only result; no raw provider IDs, names, text, paths, prompts, arbitrary selectors or control.",
+        "id": "REQ-PERSISTED-AGENT-READ",
+        "statement": "Default V2 remains unchanged; private explicit grant binds exact registry selection, mailbox identity and refs; mismatches and unsupported releases never implicitly enable V3.",
         "criteria": [
           {
-            "id": "AC-MOBILE-AGENT-READ",
-            "expected": "Synthetic registry and authenticated provider fixtures validate external-only projection, explicit task binding or null, non-expanding pinned session/observer selection and permanent revocation, stale/unknown/unavailable, v3 strict request/result and correlation, capacity/cooldown and durable replay reservations, history omission, no legacy regressions; real mobile/PC acceptance remains pending.",
+            "id": "AC-PERSISTED-AGENT-READ",
+            "expected": "Synthetic tests verify offline preview, exact registry/mailbox/state pin, draft identity mismatch versus transient failure, bounded durable revocation, strict absent/default and explicit removal, owned diagnostic reconciliation without resetting journal or shared OpenCode. No real mobile or PC acceptance.",
             "checks": [
               "scope",
               "test",
@@ -51,21 +44,16 @@
             ],
             "paths": [
               ".github/di-change-scope.json",
-              "apps/api/src/delivery/relay-agent-observation.ts",
-              "apps/api/src/delivery/relay.ts",
-              "apps/api/src/delivery/relay-github.ts",
-              "apps/api/src/delivery/relay-conversation-history.ts",
-              "apps/api/src/delivery/diagnostic-rotation-transaction.ts",
-              "apps/api/src/delivery-relay-agent-observation.test.ts",
-              "apps/api/src/delivery-relay-github.test.ts",
-              "apps/api/src/delivery-relay-conversation-history.test.ts",
-              "apps/api/src/delivery-diagnostic-rotation-transaction.test.ts",
+              ".github/scripts/di-up.mjs",
+              ".github/scripts/di-up.test.mjs",
               ".github/scripts/di-diagnostic-relay.mjs",
               ".github/scripts/di-diagnostic-relay.test.mjs",
-              ".github/scripts/di-diagnostic-rotation.mjs",
+              "apps/api/src/delivery/relay-agent-observation.ts",
+              "README.md",
               "docs/diagnostics.md",
-              "docs/agent-relay.md",
-              "apps/api/src/delivery/opencode-observer.ts"
+              ".github/scripts/di-agent-observation-grant.mjs",
+              "apps/api/src/delivery/relay-github.ts",
+              "apps/api/src/delivery-relay-github.test.ts"
             ]
           }
         ]

@@ -89,6 +89,10 @@ enlaces. Arranque requiere `node`, `pnpm` y `/usr/bin/flock`.
    refs exactas aprobadas del borrador privado en `di-up/settings.json`.
    Para métricas privadas, añade `taskMetricsDir` con la ruta absoluta de la
    [fuente autorizada](docs/metrics-import.md). Los tres campos son opcionales.
+   Para responder a solicitudes remotas de **observación de agentes** mediante
+   el mismo buzón privado, sigue la
+   [concesión persistente explícita](docs/diagnostics.md#concesión-persistente-en-di-up).
+   No se activa al configurar el histórico ni al seleccionar una sesión.
    `allowJournalRotation: false` desactiva el archivado automático de
    registros terminales no protegidos. Aplica cambios de configuración con
    `stop` y el comando habitual.
@@ -104,7 +108,7 @@ enlaces. Arranque requiere `node`, `pnpm` y `/usr/bin/flock`.
 
 Salida `0` si todos los componentes requeridos son saludables, `2` para
 degradación o configuración pendiente, `1` si se detecta un bloqueo. La
-configuración opcional de métricas no afecta la salida si se omite. La salud
+configuración opcional de métricas y observación remota no afecta la salida si se omite. La salud
 de UI/API incluye el proxy y `/api/agents/health`; el total de tareas del
 endpoint de métricas solo atestigua una lectura del snapshot, no su vigencia
 ni una atribución de gasto.
@@ -133,6 +137,10 @@ ni una atribución de gasto.
   [renovación del relay](docs/diagnostic-rotation.md). No borres el diario
   ni reenvíes un POST incierto. `logs` solo muestra eventos operativos
   rotados, sin salida bruta de subprocesos.
+- `agent-observation-grant-authenticated`: configuración de lectura fijada y
+  buzón privado comprobado; **no** confirma una respuesta correlacionada desde
+  el móvil ni la actividad de una sesión. Si el release no soporta el pin o
+  este se revoca, no se activa V3; el diagnóstico V2 continúa cuando es seguro.
 - `diagnostic-mailbox-near-capacity`: quedan 20 plazas o menos verificadas.
   El worker deja de publicar estados espontáneos y conserva respuestas
   validadas mientras quede capacidad. No es una reserva exclusiva frente a

@@ -109,5 +109,5 @@ export function openRelayAgentObservationGrant(directory:string,clock=()=>new Da
     const report=collectRelayAgentObservations({snapshot:()=>snapshot});
     return check()?report:unavailable(clock());
   };
-  return Object.assign(read,{grantDigest});
+  return Object.assign(read,{grantDigest,isRevoked:()=>revoked});
 }

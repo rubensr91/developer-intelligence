@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { closeSync, constants, fstatSync, fsyncSync, lstatSync, openSync, readSync, realpathSync, renameSync, rmSync, unlinkSync, writeFileSync } from 'node:fs';
+import { closeSync, constants, fstatSync, fsyncSync, lstatSync, openSync, readSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { setTimeout as sleep } from 'node:timers/promises';
@@ -7,9 +7,10 @@ import { collectDoctor } from './di-doctor.mjs';
 import { parseDiagnosticReport, diagnosticStatusProjection, expectedServicesSchema } from '../../apps/api/src/delivery/relay-diagnostics.ts';
 import { openRelayAgentObservationGrant, relayAgentObservationReportSchema } from '../../apps/api/src/delivery/relay-agent-observation.ts';
 import { parseRelayBinding, parseRelayEnvelope } from '../../apps/api/src/delivery/relay.ts';
-import { createGitHubRelayTransport, relayEnvelopeConfirmation, GitHubRelayTransientError, GITHUB_RELAY_MAILBOX_LIMIT, relayAgentObservationRefsSchema } from '../../apps/api/src/delivery/relay-github.ts';
+import { createGitHubRelayTransport, relayEnvelopeConfirmation, GitHubRelayTransientError, GitHubRelayMailboxMismatchError, GITHUB_RELAY_MAILBOX_LIMIT, relayAgentObservationRefsSchema } from '../../apps/api/src/delivery/relay-github.ts';
 import { localRelayConfig, privateRelayFile, withLocalRelaySendLock } from '../../apps/api/src/delivery/relay-local-config.ts';
-import { decodeDeliveryJson } from '../../apps/api/src/delivery/snapshots.ts';
+import { canonicalDeliveryJson, decodeDeliveryJson } from '../../apps/api/src/delivery/snapshots.ts';
+import { agentObservationGrantId, openAgentObservationState, lockDiagnosticState } from './di-agent-observation-grant.mjs';
 
 const ROOT=resolve(dirname(fileURLToPath(import.meta.url)),'../..'), minRequestMs=60_000,minStatusMs=300_000;
 const hex=/^[a-f0-9]{64}$/, msg=/^MSG-[A-Z0-9_-]{1,59}$/;
@@ -20,12 +21,12 @@ const inside=(root,p)=>{const r=relative(root,p);return r===''||(!r.startsWith('
 function directory(dir,root){if(process.getuid===undefined||!isAbsolute(dir)||resolve(dir)!==dir||realpathSync(dir)!==dir||inside(root,dir)||inside(dir,root))throw invalid();const s=lstatSync(dir);if(!s.isDirectory()||s.uid!==process.getuid()||(s.mode&0o077)!==0)throw invalid();}
 function exists(path){try{const s=lstatSync(path);if(!s.isFile()||s.uid!==process.getuid()||(s.mode&0o077)!==0||s.nlink!==1||s.size>16384)throw invalid();return true;}catch(e){if(e.code==='ENOENT')return false;throw e;}}
 function validJournal(j,bind){return j&&Object.keys(j).sort().join(',')==='bindingDigest,lastFingerprint,lastPostAt,posts,requests,schemaVersion'&&j.schemaVersion===1&&j.bindingDigest===bind&&Number.isInteger(j.posts)&&j.posts>=0&&j.posts<=GITHUB_RELAY_MAILBOX_LIMIT&&(j.lastPostAt===null||iso(j.lastPostAt))&&(j.lastFingerprint===null||(typeof j.lastFingerprint==='string'&&hex.test(j.lastFingerprint)))&&Array.isArray(j.requests)&&j.requests.length<=j.posts&&new Set(j.requests.map(r=>r.id)).size===j.requests.length&&j.requests.every(r=>r&&Object.keys(r).sort().join(',')==='digest,id'&&typeof r.id==='string'&&msg.test(r.id)&&typeof r.digest==='string'&&hex.test(r.digest));}
-export function openDiagnosticJournal(dir,root,binding){directory(dir,root);const path=join(dir,'di-relay-diagnostic-journal.json'),bind=digest(parseRelayBinding(binding));let current={schemaVersion:1,bindingDigest:bind,lastFingerprint:null,lastPostAt:null,posts:0,requests:[]};
+export function openDiagnosticJournal(dir,root,binding,state){state?.assertCurrent();directory(dir,root);const path=join(dir,'di-relay-diagnostic-journal.json'),bind=digest(parseRelayBinding(binding));let current={schemaVersion:1,bindingDigest:bind,lastFingerprint:null,lastPostAt:null,posts:0,requests:[]};
  if(exists(path)){const fd=openSync(path,constants.O_RDONLY|constants.O_NOFOLLOW|constants.O_NONBLOCK);try{const s=fstatSync(fd);if(!s.isFile()||s.uid!==process.getuid()||(s.mode&0o077)!==0||s.nlink!==1||s.size<=0||s.size>16384)throw invalid();const b=Buffer.alloc(s.size);if(readSync(fd,b,0,b.length,null)!==s.size||fstatSync(fd).size!==s.size)throw invalid();current=decodeDeliveryJson(b);}finally{closeSync(fd);}}
  if(!validJournal(current,bind))throw invalid();return {read:()=>structuredClone(current),reserve(next){if(!validJournal(next,bind)||next.posts!==current.posts+1||next.lastPostAt===null||next.lastFingerprint===null||
    (current.lastPostAt!==null&&Date.parse(next.lastPostAt)<=Date.parse(current.lastPostAt))||
    next.requests.length<current.requests.length||next.requests.length>current.requests.length+1||
-   !current.requests.every((r,i)=>r.id===next.requests[i]?.id&&r.digest===next.requests[i]?.digest)||Buffer.byteLength(JSON.stringify(next))>16384)throw invalid();directory(dir,root);exists(path);const tmp=join(dir,'.di-telemetry-'+randomUUID()+'.tmp');let fd;try{fd=openSync(tmp,constants.O_WRONLY|constants.O_CREAT|constants.O_EXCL|constants.O_NOFOLLOW,0o600);writeFileSync(fd,JSON.stringify(next));fsyncSync(fd);closeSync(fd);fd=undefined;exists(path);renameSync(tmp,path);const parent=openSync(dir,constants.O_RDONLY|constants.O_DIRECTORY);try{fsyncSync(parent);}finally{closeSync(parent);}current=structuredClone(next);}finally{if(fd!==undefined)closeSync(fd);rmSync(tmp,{force:true});}}};}
+   !current.requests.every((r,i)=>r.id===next.requests[i]?.id&&r.digest===next.requests[i]?.digest)||Buffer.byteLength(JSON.stringify(next))>16384)throw invalid();state?.assertCurrent();directory(dir,root);exists(path);const tmp=join(dir,'.di-telemetry-'+randomUUID()+'.tmp');let fd;try{fd=openSync(tmp,constants.O_WRONLY|constants.O_CREAT|constants.O_EXCL|constants.O_NOFOLLOW,0o600);writeFileSync(fd,JSON.stringify(next));fsyncSync(fd);closeSync(fd);fd=undefined;state?.assertCurrent();exists(path);renameSync(tmp,path);const parent=openSync(dir,constants.O_RDONLY|constants.O_DIRECTORY);try{fsyncSync(parent);}finally{closeSync(parent);}state?.assertCurrent();current=structuredClone(next);}finally{if(fd!==undefined)closeSync(fd);rmSync(tmp,{force:true});}}};}
 function matches(m,b){return ['mailboxId','sessionId','taskId','runId','attempt'].every(k=>m[k]===b[k]);}
 // The per-pilot lifetime ceiling is retired. The binding is still bounded by
 // the complete, verified mailbox and durable reservations (including uncertain
@@ -65,25 +66,158 @@ export async function diagnosticTick({binding,expectedServices,journal,inbox,col
  // Durable reservation before POST; even failed/uncertain POST is not automatically repeated after restart.
  if(signal?.aborted)return {state:'stopped',sent:false};journal.reserve(next);if(signal?.aborted)return {state:'stopped',sent:false};await send(body,confirmation);return {state:'posted',sent:true,request:!!request};
 }
-function args(values){if(values.length===0||(values.length===1&&values[0]==='--help'))return null;const m=new Map();for(let i=0;i<values.length;i++){const k=values[i];if(m.has(k))throw invalid();if(k==='--execute'){m.set(k,true);continue;}if(!['--config','--state-dir','--expect','--agent-observation-dir','--agent-observation-base-ref','--agent-observation-head-ref'].includes(k)||!values[i+1]||values[i+1].startsWith('--'))throw invalid();m.set(k,values[++i]);}if(!m.has('--execute')||!m.has('--config')||!m.has('--state-dir'))throw invalid();const agentFlags=['--agent-observation-dir','--agent-observation-base-ref','--agent-observation-head-ref'];
- if(agentFlags.some(flag=>m.has(flag))&&!agentFlags.every(flag=>m.has(flag)))throw invalid();
- const agentGrant=m.has(agentFlags[0])?{directory:m.get(agentFlags[0]),refs:relayAgentObservationRefsSchema.parse({baseRef:m.get(agentFlags[1]),headRef:m.get(agentFlags[2])})}:null;
- return {config:m.get('--config'),dir:m.get('--state-dir'),expected:expectedServicesSchema.parse(m.has('--expect')?m.get('--expect').split(','):[]),agentGrant};}
-async function main(){const opts=args(process.argv.slice(2));if(!opts){console.log(JSON.stringify({mode:'preview',usage:'--config /absolute/private/relay.json --state-dir /absolute/private/di-diagnostics [--expect api,web] [--agent-observation-dir /absolute/private/registry --agent-observation-base-ref BASE --agent-observation-head-ref HEAD] --execute',externalNetworkUsed:false,executionAuthorized:false}));return;}
+// A persistent grant is different from a manual three-flag start. The
+// operator's local preview binds the exact registry scope and mailbox, and
+// a fresh nonce makes explicit renewal distinguishable from a restart.
+function mailboxDigest(path,cfg){
+ const parent=dirname(path),info=lstatSync(parent);
+ if(!info.isDirectory()||info.uid!==process.getuid()||(info.mode&0o077)!==0||realpathSync(parent)!==parent)throw invalid();
+ return createHash('sha256').update('di-agent-observation-mailbox-v1\0').update(canonicalDeliveryJson({
+  path,parent:{dev:info.dev,ino:info.ino,uid:info.uid},cfg
+ })).digest('hex');
+}
+function pinnedGrant(opts,root,cfg,grantId,state=openAgentObservationState(opts.dir)){
+ const dir=opts.agentGrant.directory;directory(dir,root);
+ if([opts.dir,dirname(opts.config),dirname(cfg.privateKeyPath)].some(p=>inside(p,dir)||inside(dir,p)))throw invalid();
+ const read=openRelayAgentObservationGrant(dir);
+ // Refuse to pin a currently inconsistent snapshot, not merely its manifest.
+ read();if(read.isRevoked())throw invalid();
+ const mailbox=mailboxDigest(opts.config,cfg);
+ const grantDigest=createHash('sha256').update('di-managed-agent-observation-v1\0').update(canonicalDeliveryJson({
+  grantId,registryDigest:read.grantDigest,mailbox,refs:opts.agentGrant.refs,stateDigest:state.stateDigest
+ })).digest('hex');
+ state.assertCurrent();return {read,grantDigest,mailbox,state};
+}
+export function previewAgentObservation(opts,root,cfg){
+ const grantId=randomUUID(),{grantDigest,state}=pinnedGrant(opts,root,cfg,grantId);
+ return {mode:'local-agent-observation-grant-preview',agentObservation:{...opts.agentGrant.refs,grantId,grantDigest,stateDigest:state.stateDigest},
+  externalNetworkUsed:false,executionAuthorized:false};
+}
+// Called under the existing diagnostic journal lock. Each rejection is
+// durable; bounded exhaustion disables V3 rather than deleting history.
+export function openPinnedAgentObservation(opts,root,cfg,state=openAgentObservationState(opts.dir)){
+ const {grantId,grantDigest,stateDigest}=opts.agentGrant.pin;
+ if(!agentObservationGrantId.test(grantId)||!hex.test(grantDigest)||state.stateDigest!==stateDigest)throw invalid();
+ if(state.revoked(grantId))return null;
+ const revoke=()=>state.revoke(grantId);
+ let pinned;
+ try{pinned=pinnedGrant(opts,root,cfg,grantId,state);}catch{revoke();return null;}
+ if(pinned.grantDigest!==grantDigest){revoke();return null;}
+ return {read:pinned.read,revoke,mailbox:pinned.mailbox,state};
+}
+export function revokeManagedMailboxMismatch(error,managed,event){
+ if(managed&&error instanceof GitHubRelayMailboxMismatchError){managed.revoke();event('agent-observation-revoked');}
+}
+// Production polling must preserve definitive identity evidence for the
+// outer durable revocation handler, unlike unknown or transient errors.
+export async function pollDiagnosticInbox(transport,retries){
+ try{return {inbox:await transport.inbox(),delay:60000,retries:0};}
+ catch(error){
+  if(error instanceof GitHubRelayMailboxMismatchError)throw error;
+  if(!(error instanceof GitHubRelayTransientError)||retries>=3)throw invalid();
+  const next=retries+1,delay=Math.max(60000*2**next,error.retryAfterMs);
+  if(delay>900000)throw invalid();
+  return {inbox:undefined,delay,retries:next};
+ }
+}
+function args(values){
+ if(values.length===0||(values.length===1&&values[0]==='--help'))return null;
+ const flags=['--agent-observation-dir','--agent-observation-base-ref','--agent-observation-head-ref'];
+ const pinFlags=['--agent-observation-grant-id','--agent-observation-expected-digest','--agent-observation-state-digest'];
+ const m=new Map();
+ for(let i=0;i<values.length;i++){
+  const k=values[i];if(m.has(k))throw invalid();
+  if(['--execute','--preview-agent-observation'].includes(k)){m.set(k,true);continue;}
+  if(!['--config','--state-dir','--expect',...flags,...pinFlags].includes(k)||!values[i+1]||values[i+1].startsWith('--'))throw invalid();
+  m.set(k,values[++i]);
+ }
+ const preview=m.has('--preview-agent-observation');
+ if(preview===m.has('--execute')||!m.has('--config')||!m.has('--state-dir'))throw invalid();
+ if(flags.some(flag=>m.has(flag))&&!flags.every(flag=>m.has(flag)))throw invalid();
+ if(pinFlags.some(flag=>m.has(flag))&&(!pinFlags.every(flag=>m.has(flag))||!flags.every(flag=>m.has(flag))||preview))throw invalid();
+ const pin=m.has(pinFlags[0])?{grantId:m.get(pinFlags[0]),grantDigest:m.get(pinFlags[1]),stateDigest:m.get(pinFlags[2])}:null;
+ if(pin&&(!agentObservationGrantId.test(pin.grantId)||!hex.test(pin.grantDigest)||!hex.test(pin.stateDigest)))throw invalid();
+ const agentGrant=m.has(flags[0])?{directory:m.get(flags[0]),refs:relayAgentObservationRefsSchema.parse({
+  baseRef:m.get(flags[1]),headRef:m.get(flags[2])}),pin}:null;
+ if(preview&&!agentGrant)throw invalid();
+ return {config:m.get('--config'),dir:m.get('--state-dir'),expected:expectedServicesSchema.parse(m.has('--expect')?m.get('--expect').split(','):[]),agentGrant,preview};
+}
+async function main(){
+ const opts=args(process.argv.slice(2));
+ if(!opts){console.log(JSON.stringify({mode:'preview',usage:'--config /absolute/private/relay.json --state-dir /absolute/private/di-diagnostics [--expect api,web] [--agent-observation-dir /absolute/private/registry --agent-observation-base-ref BASE --agent-observation-head-ref HEAD] --execute | --preview-agent-observation',capabilities:{persistentAgentObservation:1},externalNetworkUsed:false,executionAuthorized:false}));return;}
  const root=realpathSync(ROOT);directory(opts.dir,root);const cfg=localRelayConfig(opts.config);
- // No env inheritance: all three grant flags are independently selected by
- // the local operator. The registry cannot overlap logs, key/config or repo.
- let collectAgents;
- if(opts.agentGrant){const dir=opts.agentGrant.directory;directory(dir,root);
-  if([opts.dir,dirname(opts.config),dirname(cfg.privateKeyPath)].some(p=>inside(p,dir)||inside(dir,p)))throw invalid();
-  collectAgents=openRelayAgentObservationGrant(dir);}
- const lock=join(opts.dir,'di-relay-diagnostic-journal.lock');const fd=openSync(lock,constants.O_WRONLY|constants.O_CREAT|constants.O_EXCL|constants.O_NOFOLLOW,0o600);closeSync(fd);
+ if(opts.preview){console.log(JSON.stringify(previewAgentObservation(opts,root,cfg)));return;}
+ // Standalone manual start still requires three explicit flags. Managed
+ // starts must present the preview pin and never generate one themselves.
+ let collectAgents,managed;
+ const observationState=openAgentObservationState(opts.dir);
+ // A new physical journal directory cannot inherit old capacity or grant.
+ if(opts.agentGrant?.pin&&opts.agentGrant.pin.stateDigest!==observationState.stateDigest){
+  console.log(JSON.stringify({state:'agent-observation-revoked',executionAuthorized:false}));throw invalid();
+ }
+ const releaseLock=lockDiagnosticState(opts.dir,observationState);
  const control=new AbortController(),stop=()=>control.abort();process.on('SIGINT',stop);process.on('SIGTERM',stop);let key;
- try{const journal=openDiagnosticJournal(opts.dir,root,cfg.github.binding);key=privateRelayFile(cfg.privateKeyPath);const transport=createGitHubRelayTransport(cfg.github,key,{diagnosticsEnabled:true,...(opts.agentGrant?{agentObservationRefs:opts.agentGrant.refs}:{})});let retries=0,warned=false;
-  while(!control.signal.aborted){let inbox,delay=60000;try{inbox=await transport.inbox();retries=0;}catch(e){if(!(e instanceof GitHubRelayTransientError)||retries++>=3)throw invalid();delay=Math.max(60000*2**retries,e.retryAfterMs);if(delay>900000)throw invalid();}
-   if(control.signal.aborted)break;if(inbox){const capacity=diagnosticCapacity(inbox,journal.read());console.log(JSON.stringify({state:'mailbox-checked',remaining:capacity.remaining,executionAuthorized:false}));if(capacity.nearCapacity&&!warned){console.log(JSON.stringify({state:'mailbox-near-capacity',remaining:capacity.remaining,executionAuthorized:false}));warned=true;}const r=await diagnosticTick({binding:cfg.github.binding,expectedServices:opts.expected,journal,inbox,signal:control.signal,collect:()=>collectDoctor(root,{stateDir:opts.dir}),collectAgentObservations:collectAgents,send:(body,confirm)=>withLocalRelaySendLock(opts.config,()=>{if(control.signal.aborted)throw invalid();return transport.send(body,confirm);})});if(r.state==='limit-reached'){console.error('DI diagnostic relay mailbox capacity reached; rotate mailbox explicitly.');break;}if(r.sent)console.log(JSON.stringify({state:r.state,request:r.request,executionAuthorized:false}));}
+ const event=state=>console.log(JSON.stringify({state,executionAuthorized:false}));
+ try{
+  const journal=openDiagnosticJournal(opts.dir,root,cfg.github.binding,opts.agentGrant?.pin?observationState:undefined);
+  if(opts.agentGrant?.pin){
+   managed=openPinnedAgentObservation(opts,root,cfg,observationState);
+   if(!managed)event('agent-observation-revoked');
+   else collectAgents=managed.read;
+  }else if(opts.agentGrant)collectAgents=pinnedGrant(opts,root,cfg,null).read;
+  // No key or transport exists before checking the pinned scope.
+  key=privateRelayFile(cfg.privateKeyPath);
+  const connect=()=>createGitHubRelayTransport(cfg.github,key,{diagnosticsEnabled:true,...(collectAgents?{agentObservationRefs:opts.agentGrant.refs}:{})});
+  let transport=connect(),retries=0,warned=false;
+  function verifyMailbox(){
+   if(opts.agentGrant?.pin){
+    try{observationState.assertCurrent();}catch{event('agent-observation-revoked');throw invalid();}
+   }
+   if(!managed)return;
+   let current;
+   try{current=mailboxDigest(opts.config,localRelayConfig(opts.config));}catch{ /* no authority from unavailable config */ }
+   if(current!==managed.mailbox){
+    managed.revoke();event('agent-observation-revoked');throw invalid();
+   }
+  }
+  function refreshGrant(){
+   if(!managed||!collectAgents)return;
+   verifyMailbox();managed.read();
+   if(managed.read.isRevoked()){
+    managed.revoke();collectAgents=undefined;transport=connect();event('agent-observation-revoked');
+   }
+  }
+  while(!control.signal.aborted){
+   verifyMailbox();refreshGrant();
+   const {inbox:observedInbox,delay,retries:nextRetries}=await pollDiagnosticInbox(transport,retries);
+   let inbox=observedInbox;retries=nextRetries;
+   if(control.signal.aborted)break;
+   if(inbox){
+    // If the grant shrank or was revoked during the poll, do not deliver
+    // pending V3 rows to the V2 collector; fetch next cycle under V2.
+    const before=collectAgents;verifyMailbox();refreshGrant();
+    if(before&&!collectAgents)inbox={...inbox,messages:inbox.messages.filter(row=>row.envelope.schemaVersion===2)};
+    const capacity=diagnosticCapacity(inbox,journal.read());console.log(JSON.stringify({state:'mailbox-checked',remaining:capacity.remaining,executionAuthorized:false}));
+    if(managed&&collectAgents)event('agent-observation-ready');
+    if(capacity.nearCapacity&&!warned){console.log(JSON.stringify({state:'mailbox-near-capacity',remaining:capacity.remaining,executionAuthorized:false}));warned=true;}
+    const r=await diagnosticTick({binding:cfg.github.binding,expectedServices:opts.expected,journal,inbox,signal:control.signal,
+     collect:()=>collectDoctor(root,{stateDir:opts.dir}),collectAgentObservations:collectAgents,
+     send:(body,confirm)=>withLocalRelaySendLock(opts.config,()=>{
+      if(control.signal.aborted)throw invalid();
+      verifyMailbox();
+      if(managed&&parseRelayEnvelope(body).schemaVersion===3){
+       refreshGrant();if(!collectAgents)throw invalid(); // reserved, never replay after ambiguous stop
+      }
+      return transport.send(body,confirm);
+     })});
+    if(r.state==='limit-reached'){console.error('DI diagnostic relay mailbox capacity reached; rotate mailbox explicitly.');break;}
+    if(r.sent)console.log(JSON.stringify({state:r.state,request:r.request,executionAuthorized:false}));
+   }
    try{await sleep(delay,undefined,{signal:control.signal});}catch(e){if(!control.signal.aborted)throw e;}
   }
- }finally{key?.fill(0);process.off('SIGINT',stop);process.off('SIGTERM',stop);unlinkSync(lock);}
+ }catch(error){
+  revokeManagedMailboxMismatch(error,managed,event);
+  throw error;
+ }finally{key?.fill(0);process.off('SIGINT',stop);process.off('SIGTERM',stop);releaseLock();}
 }
 if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href)main().catch(()=>{console.error('DI diagnostic relay stopped or unknown. Do not retry an uncertain post automatically.');process.exitCode=1;});
