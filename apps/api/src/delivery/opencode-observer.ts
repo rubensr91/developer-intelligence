@@ -7,6 +7,8 @@ import {
   agentBindingSchema, agentManifestSchema, agentModelSchema, applyAgentSnapshot,
   checkAgentRegistryRoot, openAgentRegistryRoot, readAgentRegistryFile, type AgentRegistry
 } from './agent-registry';
+import { OpenCodeInterruptJournal, type InterruptJournalCandidate, type InterruptOutcome } from './opencode-interrupt-journal';
+import { canonicalDeliveryJson } from './snapshots';
 
 const supportedVersion = '2.6.6';
 const openCodeId = z.string().regex(/^ses_[A-Za-z0-9]{1,96}$/);
@@ -38,7 +40,7 @@ const shellSchema = z.object({
 });
 const requestSchema = z.strictObject({
   instanceId:localId('INSTANCE'), sessionId:localId('SESSION'), executionRef:localId('REF'),
-  confirmed:z.literal(true)
+  revision:z.number().int().min(1).max(Number.MAX_SAFE_INTEGER), confirmed:z.literal(true)
 });
 const absentMetric = {knownSubtotal:null, knownObservations:0, missingObservations:1};
 // These typed failures are only isolated at a selected session read. Auth,
@@ -261,42 +263,50 @@ export async function observeOpenCode(directory: string, port: number, credentia
 type ObservedSession = ReturnType<AgentRegistry['snapshot']>['sessions'][number];
 
 export class OpenCodeInterrupt {
-  private readonly attempts = new Set<string>();
+  private readonly journal:OpenCodeInterruptJournal|undefined;
   private pending = false;
 
-  constructor(private readonly directory:string|undefined, private readonly port:number, private readonly credential:string|undefined) {}
-
-  get enabled() {
-    return !!this.directory && !!this.credential && this.credential.length <= 1024 &&
-      Number.isInteger(this.port) && this.port >= 1 && this.port <= 65535;
+  constructor(private readonly directory:string|undefined, private readonly port:number, private readonly credential:string|undefined) {
+    if (directory && credential && credential.length<=1024 && Number.isInteger(port) && port>=1 && port<=65535) {
+      // Explicit operator initialization only; a missing/unsafe journal leaves
+      // the pre-existing opt-in route disabled until local setup and restart.
+      try { this.journal=new OpenCodeInterruptJournal(directory); } catch { /* Fail closed. */ }
+    }
   }
+  get enabled() { return this.journal!==undefined; }
 
   private targets(rows:ObservedSession[]) {
-    if (!this.directory || !this.enabled) return [];
+    if (!this.directory || !this.journal) return [];
     const {source, selection} = registeredSelection(this.directory);
+    const journal=this.journal;
     return selection.sessions.flatMap(selected => {
       if (!selected.allowInterrupt) return [];
       const sessionId = sessionKey(source.instanceId, selected.openCodeSessionId);
-      const row = rows.find(row => row.mode==='external' && row.instanceId===source.instanceId && row.sessionId===sessionId);
-      return row?.effectiveState === 'active' && row.executionRef && Date.now() - Date.parse(row.heartbeatAt) <= 30_000 &&
-        !this.attempts.has(row.executionRef) ? [{row, id:selected.openCodeSessionId, ref:row.executionRef}] : [];
+      const row = rows.find(row => row.mode==='external' && row.instanceId===source.instanceId && row.sessionId===sessionId &&
+        row.adapter===source.adapter && row.adapterVersion===source.version && row.agentId===selected.agentId &&
+        canonicalDeliveryJson(row.binding)===canonicalDeliveryJson(selected.binding));
+      if (!row || row.effectiveState!=='active' || !row.executionRef || !row.executionStartedAt) return [];
+      const age=Date.now()-Date.parse(row.heartbeatAt);
+      if (age<0 || age>30_000) return [];
+      const candidate:InterruptJournalCandidate={instanceId:row.instanceId,sessionId:row.sessionId,executionRef:row.executionRef,
+        executionStartedAt:row.executionStartedAt,revision:row.revision};
+      return journal.canReserve(candidate)?[{row,id:selected.openCodeSessionId,candidate}]:[];
     });
   }
 
   available(rows:ObservedSession[]) {
-    if (this.attempts.size >= 128) return [];
-    try {
-      return this.targets(rows).map(({row}) => `${row.instanceId}:${row.sessionId}`);
-    } catch {
-      return [];
-    }
+    if (this.pending) return [];
+    try { return this.targets(rows).map(({row}) => `${row.instanceId}:${row.sessionId}`); }
+    catch { return []; }
   }
 
   async interrupt(value:unknown, registry:AgentRegistry) {
     const request = requestSchema.parse(value);
-    if (!this.credential || this.pending || this.attempts.size >= 128) throw new Error('Interruption unavailable');
-    const target = this.targets(registry.snapshot().sessions).find(({row,ref}) =>
-      row.instanceId===request.instanceId && row.sessionId===request.sessionId && ref===request.executionRef);
+    const journal=this.journal;
+    if (!this.credential || !journal || this.pending) throw new Error('Interruption unavailable');
+    const resolveTarget=()=>this.targets(registry.snapshot().sessions).find(({candidate})=>candidate.instanceId===request.instanceId &&
+      candidate.sessionId===request.sessionId && candidate.executionRef===request.executionRef && candidate.revision===request.revision);
+    const target=resolveTarget();
     if (!target) throw new Error('Interruption target unavailable');
     this.pending = true;
     try {
@@ -304,24 +314,37 @@ export class OpenCodeInterrupt {
       serverInfo.parse(await transport('/api/info'));
       const data = await readSession(transport,target.id);
       const live = runningWork(data,await workloads(transport));
-      if (evidence(data,live,Date.now()).executionRef !== target.ref) throw new Error('Execution changed');
-      this.attempts.add(target.ref);
+      const observed=evidence(data,live,Date.now());
+      if (observed.executionRef!==target.candidate.executionRef || observed.executionStartedAt!==target.candidate.executionStartedAt)
+        throw new Error('Execution changed');
+      // Re-read selection, exact revision and effective observation after the
+      // live HTTP preflight. There is no await between this check, durable
+      // reservation, and initiating the sole mutating request. OpenCode itself
+      // does not expose a native CAS for a turn, so this is not atomic there.
+      const current=resolveTarget();
+      if (!current || current.id!==target.id || canonicalDeliveryJson(current.candidate)!==canonicalDeliveryJson(target.candidate))
+        throw new Error('Interruption target changed');
+      const reservation=journal.reserve({...current.candidate,scope:live.shell?'shell':'turn'});
+      let outcome:InterruptOutcome='unconfirmed';
       try {
         if (live.shell) {
           await transport(`/api/shell/${live.shell}`, 'DELETE');
         } else {
           const result = z.object({interrupted:z.boolean()}).parse(await transport(`/api/session/${target.id}/interrupt`, 'POST'));
-          if (!result.interrupted) return {status:'not-interrupted'};
+          if (!result.interrupted) outcome='not-interrupted';
         }
-        const remaining = await workloads(transport);
-        const stillRunning = live.shell ? remaining.shells.some(shell => shell.id===live.shell) :
-          remaining.active[target.id] !== undefined;
-        return {status:stillRunning ? 'unconfirmed' : 'interrupted'};
-      } catch {
-        return {status:'unconfirmed'};
-      }
-    } finally {
-      this.pending = false;
-    }
+        if (outcome!=='not-interrupted') {
+          const remaining = await workloads(transport);
+          const stillRunning = live.shell ? remaining.shells.some(shell => shell.id===live.shell) :
+            remaining.active[target.id]!==undefined;
+          // Narrow acknowledgment + no longer observed scoped workload, never
+          // a proof of process-tree termination or a registry state mutation.
+          outcome=stillRunning?'unconfirmed':'interrupted';
+        }
+      } catch { /* Lost response or post-check: preserve uncertainty. */ }
+      try { journal.complete(reservation,outcome); }
+      catch { return {status:'unconfirmed'}; } // Persisted reservation is never redispatched.
+      return {status:outcome};
+    } finally { this.pending=false; }
   }
 }

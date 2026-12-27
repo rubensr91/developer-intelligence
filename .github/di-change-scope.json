@@ -1,31 +1,42 @@
 {
   "schemaVersion": 1,
-  "taskId": "TASK-DI-174",
+  "taskId": "TASK-DI-179",
   "base": {
     "algorithm": "sha1",
-    "hash": "21a77a7e919d330646f61521f80cfead3b39e352"
+    "hash": "a711f83f8e17654f9f2fa48dee9f1ede5035c919"
   },
   "allowedPrefixes": [
     ".github/di-change-scope.json",
-    "apps/api/src/delivery/cache-efficiency.ts",
-    "apps/api/src/delivery-cache-efficiency.test.ts",
-    "docs/cache-efficiency.md"
+    "apps/api/src/delivery/opencode-interrupt-journal.ts",
+    "apps/api/src/delivery-opencode-interrupt-journal.test.ts",
+    "apps/api/src/delivery/opencode-observer.ts",
+    "apps/api/src/delivery-opencode-observer.test.ts",
+    "apps/api/src/opencode-observer-cli.ts",
+    "apps/web/src/agent-console.component.ts",
+    "apps/web/e2e/agent-console.spec.ts",
+    "docs/agent-console.md"
   ],
   "sensitivePrefixes": [
     ".github",
-    "apps/api/src/delivery-cache-efficiency.test.ts"
+    "apps/api/src/delivery/opencode-interrupt-journal.ts",
+    "apps/api/src/delivery-opencode-interrupt-journal.test.ts",
+    "apps/api/src/delivery/opencode-observer.ts",
+    "apps/api/src/delivery-opencode-observer.test.ts",
+    "apps/api/src/opencode-observer-cli.ts",
+    "apps/web/src/agent-console.component.ts",
+    "apps/web/e2e/agent-console.spec.ts"
   ],
   "trace": {
     "revision": 1,
-    "objective": "Provide portable read-only evidence of cache usage and efficiency without fabricating savings or combining streams.",
+    "objective": "Require explicitly initialized private durable exact-control reservations for the existing opt-in OpenCode interruption, without adding permissions or controls.",
     "requirements": [
       {
-        "id": "REQ-CACHE",
-        "statement": "Select exactly one explicit linked current source and stream, report cache-read ratio only with complete valid input observations, separate output/reasoning and preserve unknown or stale status.",
+        "id": "REQ-JOURNAL",
+        "statement": "Store an immutable opaque exact execution target before dispatch, atomically persist outcome with compare and swap, and fail closed on missing/corrupt/unsafe/full storage or repeated executions.",
         "criteria": [
           {
-            "id": "AC-CACHE",
-            "expected": "Synthetic known ratio, zero-input, missing data, overlap, stale and conflicting snapshots, safe overflow arithmetic, invalid selection, no monetized savings without tariffs; documented semantics.",
+            "id": "AC-JOURNAL",
+            "expected": "Tests verify owner-only root/files, explicit one-time initialization, bounded strict data, no links, atomic reserve and exact completion, replay/conflict rejection, restart preservation, concurrent exclusion, lost completion, full/corrupt fail-closed. Document limitations.",
             "checks": [
               "scope",
               "test",
@@ -36,9 +47,36 @@
             ],
             "paths": [
               ".github/di-change-scope.json",
-              "apps/api/src/delivery/cache-efficiency.ts",
-              "apps/api/src/delivery-cache-efficiency.test.ts",
-              "docs/cache-efficiency.md"
+              "apps/api/src/delivery/opencode-interrupt-journal.ts",
+              "apps/api/src/delivery-opencode-interrupt-journal.test.ts",
+              "apps/api/src/opencode-observer-cli.ts",
+              "docs/agent-console.md"
+            ]
+          }
+        ]
+      },
+      {
+        "id": "REQ-CONTROL",
+        "statement": "Existing local authenticated opt-in control requires exact current revision, selected binding and freshly reread execution; reserve durably before mutating HTTP; persist uncertainty without retries or process-stop claims.",
+        "criteria": [
+          {
+            "id": "AC-CONTROL",
+            "expected": "Synthetic HTTP tests verify no mutation before durable reservation, exact revision and selection reread, missing/corrupt journal, lost reply and restart dedupe, fresh new execution only, stale/malformed preflight, sibling isolation; browser tests invalidate changed revision/ref and preserve explicit confirmation. No live control.",
+            "checks": [
+              "scope",
+              "test",
+              "lint",
+              "build",
+              "smoke",
+              "browser",
+              "secrets"
+            ],
+            "paths": [
+              "apps/api/src/delivery/opencode-observer.ts",
+              "apps/api/src/delivery-opencode-observer.test.ts",
+              "apps/web/src/agent-console.component.ts",
+              "apps/web/e2e/agent-console.spec.ts",
+              "docs/agent-console.md"
             ]
           }
         ]

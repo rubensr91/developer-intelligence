@@ -18,7 +18,7 @@ type Binding={projectId:string;taskId:string;runId:string;attempt:number;roleId:
 type Event={revision:number;at:string;state:State;kind:'registered'|'heartbeat'|'state-changed'|'milestone'|'evidence';referenceId:string|null};
 export type AgentRow={instanceId:string;sessionId:string;agentId:string;adapter:string;adapterVersion:string;mode:'external'|'fixture';binding:Binding|null;model:string|null;
   startedAt:string;heartbeatAt:string;lastActivityAt:string;executionStartedAt?:string;executionRef?:string;
-  effectiveState:State;usage:Stream[]|null;events:Event[];readOnly:true};
+  effectiveState:State;revision?:number;usage:Stream[]|null;events:Event[];readOnly:true};
 type Source={instanceId:string;adapter:string;version:string;mode:'external'|'fixture';status:'observed'|'unknown'|'stale';observedAt:string|null;coverage?:{selected:number;unavailable:number}};
 export type AgentFeed={schemaVersion:1;checkedAt:string;status:'ok'|'partial'|'unavailable'|'not-configured';sources:Source[];sessions:AgentRow[];readOnly:true;interruptible?:string[]};
 const obj=(v:unknown):v is Record<string,unknown>=>!!v&&typeof v==='object'&&!Array.isArray(v);
@@ -37,7 +37,8 @@ const row=(v:unknown)=>obj(v)&&['instanceId','sessionId','agentId','adapter','ad
   (v.binding===null||binding(v.binding))&&(v.model===null||text(v.model))&&date(v.startedAt)&&date(v.heartbeatAt)&&date(v.lastActivityAt)&&
   (v.executionStartedAt===undefined?v.executionRef===undefined:date(v.executionStartedAt)&&text(v.executionRef))&&
   state(v.effectiveState)&&v.readOnly===true&&(v.usage===null||Array.isArray(v.usage)&&v.usage.length<=16&&v.usage.every(stream))&&
-  Array.isArray(v.events)&&v.events.length<=32&&v.events.every(event);
+  Array.isArray(v.events)&&v.events.length<=32&&v.events.every(event)&&
+  (v.revision===undefined||count(v.revision)&&v.revision>0&&v.events.at(-1)?.revision===v.revision);
 const source=(v:unknown)=>obj(v)&&text(v.instanceId)&&text(v.adapter)&&text(v.version)&&mode(v.mode)&&
   ['observed','unknown','stale'].includes(String(v.status))&&(v.observedAt===null||date(v.observedAt))&&
   (v.coverage===undefined||obj(v.coverage)&&count(v.coverage.selected)&&v.coverage.selected>=1&&v.coverage.selected<=64&&
@@ -61,7 +62,7 @@ const groups=[
   {title:'Sin conexión fiable',states:['stale','unknown']}
 ];
 const key=(r:AgentRow)=>r.instanceId+':'+r.sessionId;
-type InterruptTarget={key:string;agentId:string;taskId:string|null;ref:string};
+type InterruptTarget={key:string;agentId:string;taskId:string|null;ref:string;revision:number};
 type InterruptReceipt=InterruptTarget&{state:'pending'|'confirmed'|'unconfirmed'|'rejected';message:string};
 
 @Component({
@@ -102,7 +103,7 @@ export class AgentConsole {
   readonly confirmable=computed(()=>{
     const target=this.choice();
     if(!target)return null;
-    const row=this.feed()?.sessions.find(row=>key(row)===target.key&&row.executionRef===target.ref);
+    const row=this.feed()?.sessions.find(row=>key(row)===target.key&&row.executionRef===target.ref&&row.revision===target.revision);
     return row&&this.canInterrupt(row)?row:null;
   });
   readonly statusText=computed(()=>this.failed()?'No se pudo actualizar; conexión desconocida':!this.feed()?'Consultando registro…':
@@ -187,13 +188,13 @@ export class AgentConsole {
   }
   canInterrupt(row:AgentRow) {
     const receipt=this.receipt();
-    return !this.failed() && row.effectiveState==='active' && !!row.executionRef && !!this.feed()?.interruptible?.includes(key(row)) &&
+    return !this.failed() && row.effectiveState==='active' && !!row.executionRef && row.revision!==undefined && !!this.feed()?.interruptible?.includes(key(row)) &&
       !(receipt?.key===key(row)&&receipt.ref===row.executionRef);
   }
   askForInterrupt(row:AgentRow, dialog:HTMLDialogElement, fallback:HTMLButtonElement) {
-    if(!this.canInterrupt(row)||this.interrupting()||dialog.open||!row.executionRef)return;
+    if(!this.canInterrupt(row)||this.interrupting()||dialog.open||!row.executionRef||row.revision===undefined)return;
     this.interruptFallback=fallback;
-    this.choice.set({key:key(row),agentId:row.agentId,taskId:row.binding?.taskId??null,ref:row.executionRef});
+    this.choice.set({key:key(row),agentId:row.agentId,taskId:row.binding?.taskId??null,ref:row.executionRef,revision:row.revision});
     dialog.showModal();
   }
   resetConfirmation() {
@@ -214,11 +215,11 @@ export class AgentConsole {
     this.receipt.set({...target,state:'pending',message:'Solicitando interrupción…'});
     dialog.close();
     this.interruptFallback?.focus();
-    const body = {instanceId:row.instanceId, sessionId:row.sessionId, executionRef:target.ref, confirmed:true};
+    const body = {instanceId:row.instanceId, sessionId:row.sessionId, executionRef:target.ref,revision:target.revision, confirmed:true};
     this.interruptRequest = this.http.post<{status:string}>('/api/agents/opencode/interrupt',body,{headers:{'X-DI-Operator-Action':'1'}})
       .pipe(timeout(10_000)).subscribe({
         next:result=>{
-          if(result?.status==='interrupted')this.interruptFinished(target,'confirmed','OpenCode confirmó que la ejecución dejó de estar activa.');
+          if(result?.status==='interrupted')this.interruptFinished(target,'confirmed','OpenCode confirmó la interrupción y ya no reporta esa ejecución activa. No confirma el fin del proceso.');
           else if(result?.status==='not-interrupted')this.interruptFinished(target,'rejected','OpenCode no interrumpió la sesión.');
           else this.interruptFinished(target,'unconfirmed','Interrupción sin confirmar. Comprueba el estado antes de actuar.');
         },

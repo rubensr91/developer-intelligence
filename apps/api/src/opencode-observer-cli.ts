@@ -1,13 +1,20 @@
 import { setTimeout as delay } from 'node:timers/promises';
 import { observeOpenCode } from './delivery/opencode-observer';
+import { initializeOpenCodeInterruptJournal } from './delivery/opencode-interrupt-journal';
 
 async function main(args: string[]) {
   if (!args.length || args.length === 1 && args[0] === '--help') {
     console.log('opencode-observer-cli --execute --port PORT [--watch] (requires DI_AGENT_REGISTRY_DIR and OPENCODE_SERVER_PASSWORD)');
+    console.log('opencode-observer-cli --initialize-interrupt-journal --execute (explicit local setup; requires DI_AGENT_REGISTRY_DIR only)');
     return;
   }
   const [execute, portFlag, portValue, watch] = args;
   const directory = process.env.DI_AGENT_REGISTRY_DIR;
+  if (args.length===2 && args[0]==='--initialize-interrupt-journal' && args[1]==='--execute' && directory) {
+    initializeOpenCodeInterruptJournal(directory);
+    console.log(JSON.stringify({status:'interrupt-journal-initialized',executionAuthorized:false}));
+    return;
+  }
   const credential = process.env.OPENCODE_SERVER_PASSWORD;
   if (execute !== '--execute' || portFlag !== '--port' || !/^[1-9]\d{0,4}$/.test(portValue ?? '') ||
       args.length > 4 || watch !== undefined && watch !== '--watch' || !directory || !credential || Number(portValue) > 65535) {
