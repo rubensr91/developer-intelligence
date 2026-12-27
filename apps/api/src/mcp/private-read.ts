@@ -20,15 +20,16 @@ export async function privateDirectory(path: string): Promise<string> {
 }
 export async function readPrivateSnapshot(dir: string, name: string): Promise<string | null> {
   // Callers construct fixed, validated basenames; never accept filenames from a client.
-  if (!/^(?:daily-\d{4}-\d{2}-\d{2}\.json|learning-plan\.json)$/.test(name)) throw invalid();
+  if (!/^(?:daily-\d{4}-\d{2}-\d{2}\.json|learning-plan\.json|context-selection\.json)$/.test(name)) throw invalid();
   await privateDirectory(dir);
   const path = join(dir, name);
+  const maxBytes = name === 'context-selection.json' ? 2048 : MAX_BYTES;
   const info = await lstat(path).catch((err: NodeJS.ErrnoException) => {
     if (err.code === 'ENOENT') return null;
     throw invalid();
   });
   if (info === null) return null;
-  if (!info.isFile() || !privateOwner(info) || info.nlink !== 1 || info.size > MAX_BYTES || await realpath(path) !== path) throw invalid();
+  if (!info.isFile() || !privateOwner(info) || info.nlink !== 1 || info.size > maxBytes || await realpath(path) !== path) throw invalid();
   const handle = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
   try {
     const stat = await handle.stat();
@@ -41,7 +42,7 @@ export async function readPrivateSnapshot(dir: string, name: string): Promise<st
       offset += bytesRead;
     }
     if (offset !== info.size || (await handle.stat()).mtimeMs !== stat.mtimeMs) throw invalid();
-    return new TextDecoder('utf-8', { fatal: true }).decode(buffer.subarray(0, offset));
+    return new TextDecoder('utf-8', { fatal: true, ignoreBOM: name === 'context-selection.json' }).decode(buffer.subarray(0, offset));
   } finally { await handle.close(); }
 }
 export async function boundedStdin(input: AsyncIterable<Buffer | string>): Promise<string> {

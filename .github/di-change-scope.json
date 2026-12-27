@@ -1,52 +1,34 @@
 {
   "schemaVersion": 1,
-  "taskId": "TASK-DI-180",
+  "taskId": "TASK-DI-197",
   "base": {
     "algorithm": "sha1",
-    "hash": "3cdf1fa85fa3df006e7867e1ecac1dbe90009698"
+    "hash": "499e7c8bd40af5d798ce80fcb098beb10f30db56"
   },
   "allowedPrefixes": [
     ".github/di-change-scope.json",
-    "apps/web/src/task-budget-state.ts",
-    "apps/web/src/task-budget-attention.ts",
-    "apps/web/src/agent-task-budget-attention.component.ts",
-    "apps/web/src/task-usage.ts",
-    "apps/web/src/agent-task-usage.component.ts",
-    "apps/web/src/agent-console.component.ts",
-    "apps/web/src/agent-console.component.html",
-    "apps/web/src/agent-attention.component.ts",
-    "apps/web/e2e/agent-task-budget-attention.spec.ts",
-    "apps/web/e2e/task-budget-attention.pure.spec.ts",
-    "apps/web/e2e/agent-task-usage.spec.ts",
-    "docs/agent-console.md",
-    "apps/web/e2e/agent-budget-attention.spec.ts"
+    "apps/api/src/mcp/context-selection.ts",
+    "apps/api/src/mcp/private-read.ts",
+    "apps/api/src/mcp/server.ts",
+    "apps/api/src/mcp-cli.ts",
+    "apps/api/src/mcp-context-selection.test.ts",
+    "docs/mcp-context-selection.md"
   ],
   "sensitivePrefixes": [
     ".github",
-    "apps/web/src/task-budget-state.ts",
-    "apps/web/src/task-budget-attention.ts",
-    "apps/web/src/agent-task-budget-attention.component.ts",
-    "apps/web/src/task-usage.ts",
-    "apps/web/src/agent-task-usage.component.ts",
-    "apps/web/src/agent-console.component.ts",
-    "apps/web/src/agent-console.component.html",
-    "apps/web/src/agent-attention.component.ts",
-    "apps/web/e2e/agent-task-budget-attention.spec.ts",
-    "apps/web/e2e/task-budget-attention.pure.spec.ts",
-    "apps/web/e2e/agent-task-usage.spec.ts",
-    "apps/web/e2e/agent-budget-attention.spec.ts"
+    "apps/api/src/mcp-context-selection.test.ts"
   ],
   "trace": {
     "revision": 1,
-    "objective": "Compose local-only advisory imported-task budget observations into the attention queue using the existing single task feed and exact saved preferences; no session attribution or execution.",
+    "objective": "Offer optional IDE-neutral MCP context-selection metadata from an operator-approved, digest-pinned private snapshot, with locally explicit reviewed pack export; no repo access from MCP. Compose a locally reviewed digest-bound compact export with optional explicit checkpoint notes, complete required evidence and one combined byte ceiling.",
     "requirements": [
       {
-        "id": "REQ-TASK-ALERT",
-        "statement": "Project exact adapter/version/task/stream/dimension budgets from validated bounded imported task readings; preserve partial, unlinked, unknown freshness and stale/lost read distinctions, deterministic priority and no false resolution.",
+        "id": "REQ-CONTEXT-MCP",
+        "statement": "Local opt-in prepares exact selected committed context summary from bounded typed task and scope; fixed metadata-only MCP tool exposes a digest-pinned snapshot without arbitrary path or source access. Local explicit digest-bound pack export preserves original verified bytes.",
         "criteria": [
           {
-            "id": "AC-TASK-ALERT",
-            "expected": "Pure tests cover exact identity and dimension, inherited thresholds and lower bounds, cached reading validity, missing/invalid/stale/lost and unlinked semantics, bounds and deterministic order without task-session attribution. Document limitations.",
+            "id": "AC-CONTEXT-MCP",
+            "expected": "Synthetic Git and MCP stdio fixtures demonstrate explicit configuration, strict private file and digest pins, no caller root/path expansion, no raw context in tool outputs, invalid and stale requests blocked, exact reviewed local export and redacted errors without inference.",
             "checks": [
               "scope",
               "test",
@@ -57,41 +39,39 @@
             ],
             "paths": [
               ".github/di-change-scope.json",
-              "apps/web/src/task-budget-attention.ts",
-              "apps/web/src/task-usage.ts",
-              "apps/web/e2e/task-budget-attention.pure.spec.ts",
-              "docs/agent-console.md"
+              "apps/api/src/mcp/context-selection.ts",
+              "apps/api/src/mcp/private-read.ts",
+              "apps/api/src/mcp/server.ts",
+              "apps/api/src/mcp-cli.ts",
+              "apps/api/src/mcp-context-selection.test.ts",
+              "docs/mcp-context-selection.md"
             ]
           }
         ]
       },
       {
-        "id": "REQ-SHARED-TASK",
-        "statement": "Share local-only task budget preferences and already fetched task snapshot between existing inspector and read-only queue; preserve sole HTTP owner, local save/remove/clear, no uploads or controls.",
+        "id": "REQ-CONTEXT-COMPACT-EXPORT",
+        "statement": "Operator explicitly chooses compact mode and optional matching task checkpoint, reviews exact locally previewed payload and summary; bound envelope and checkpoint/render together, preserve required evidence and omit only optional rows, no source or checkpoint content in MCP.",
         "criteria": [
           {
-            "id": "AC-SHARED-TASK",
-            "expected": "Browser fixtures configure actual task budget, update queue same-tab, reload/clear, stale and lost read show indeterminate, invalid storage requires explicit clear, task source independent of agent registry. Verify one existing fetch per refresh and screenshot configured alert. Session and task alert element screenshots use retained dashboard artifact naming.",
+            "id": "AC-CONTEXT-COMPACT-EXPORT",
+            "expected": "Synthetic CLI/MCP fixtures verify deterministic and exact digest-bound compact export, mandatory checkpoint and required evidence preserved, reject stale task/revision/objective/requirement, wrong pin, impossible combined budget, missing required evidence, checkpoint tamper; private audit sidecar, bounded metadata-only queries and responses.",
             "checks": [
               "scope",
               "test",
               "lint",
               "build",
               "smoke",
-              "browser",
               "secrets"
             ],
             "paths": [
-              "apps/web/src/task-budget-state.ts",
-              "apps/web/src/agent-task-budget-attention.component.ts",
-              "apps/web/src/agent-task-usage.component.ts",
-              "apps/web/src/agent-console.component.ts",
-              "apps/web/src/agent-console.component.html",
-              "apps/web/src/agent-attention.component.ts",
-              "apps/web/e2e/agent-task-budget-attention.spec.ts",
-              "apps/web/e2e/agent-task-usage.spec.ts",
-              "docs/agent-console.md",
-              "apps/web/e2e/agent-budget-attention.spec.ts"
+              ".github/di-change-scope.json",
+              "apps/api/src/mcp/context-selection.ts",
+              "apps/api/src/mcp/private-read.ts",
+              "apps/api/src/mcp/server.ts",
+              "apps/api/src/mcp-cli.ts",
+              "apps/api/src/mcp-context-selection.test.ts",
+              "docs/mcp-context-selection.md"
             ]
           }
         ]
