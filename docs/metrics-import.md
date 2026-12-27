@@ -117,8 +117,18 @@ adaptador no cambian. Sin variable no se lee ningún directorio. Un despliegue
 con origen HTTPS configurado devuelve `remote-disabled` incluso con
 autenticación válida y no accede al origen. Se conserva el guard de
 autenticación/origen, no-store y ningún método de mutación; no hay parámetros
-de consulta ni selección de ruta por HTTP. La activación en el supervisor,
-UI o vinculación con tareas registradas se entregará aparte.
+de consulta ni selección de ruta por HTTP. UI y vinculación con tareas registradas se entregarán aparte.
+
+En el supervisor local (#192), el operador añade explícitamente a su comando
+de arranque `--task-metrics-dir PATH`, sustituyendo PATH por el directorio
+privado de eventos ya existente. Debe ser canónico, del UID, sin permisos de
+grupo/otros y separado del checkout, estado, diagnósticos, configuración y
+otros directorios de observación. Solo se pasa `DI_TASK_METRICS_DIR` al API
+propio, no al frontend ni a stage; no se hereda de la variable ambiente al
+omitir el flag. Se valida antes de arrancar y en lanzamientos posteriores,
+sin crear ni modificar ese directorio. Requiere un relanzamiento explícito
+del supervisor actualizado y un release verificado con #186; no reinicia ni
+modifica el supervisor ya iniciado. Sin flag no se activa la lectura.
 
 El endpoint proyecta como máximo 100 tareas, ordenadas por las fechas
 disponibles de inicio/fin descendentes y después por ID opaco, con totales
