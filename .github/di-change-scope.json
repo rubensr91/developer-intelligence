@@ -1,41 +1,51 @@
 {
   "schemaVersion": 1,
-  "taskId": "TASK-DI-224",
+  "taskId": "TASK-DI-237",
   "base": {
     "algorithm": "sha1",
-    "hash": "c40f7a005ee8ed4ec3b8562fba7f0aa056505642"
+    "hash": "25a2f200658f5af5ef7485a2888ecb30dea861ce"
   },
   "allowedPrefixes": [
     ".github/di-change-scope.json",
+    ".github/scripts/di-up.mjs",
+    ".github/scripts/di-up.test.mjs",
+    ".github/scripts/di-release-supervisor.mjs",
+    ".github/scripts/di-release-state.mjs",
+    ".github/scripts/di-release-stage.mjs",
+    ".github/scripts/di-diagnostic-relay.mjs",
+    ".github/workflows/ci.yml",
+    ".github/scripts/di-up.sh",
     "README.md",
-    "docs/efficiency-quickstart.md"
+    "AGENTS.md"
   ],
   "sensitivePrefixes": [
-    ".github"
+    ".github",
+    ".github/scripts/di-up.test.mjs"
   ],
   "trace": {
     "revision": 1,
-    "objective": "Spanish operator quickstart for observed vs unknown metrics, advisory budgets, safe synthetic context/MCP workflow, advisor/paired comparison/cache tariff CLI, task link preview, privacy no-go and synthetic-only capabilities. Distinguish offline diagnostic renewal from operational continuity.",
+    "objective": "Launch and reconcile local DI through the existing verified release and relay interfaces.",
     "requirements": [
       {
-        "id": "REQ-EFFICIENCY-GUIDE",
-        "statement": "Link guide from README; document dashboard and explicit task metrics grant; reproduce required source/checkpoint/compact review/export/metadata-only MCP; clarify USD display, advisor/comparison/tariff outputs, unlinked preview, occupancy/form/permission privacy no-go, batch reject and fixture-only lifecycle. Note diagnostic renewal is offline only.",
+        "id": "REQ-DI-LOCAL-UP",
+        "statement": "Provide a repeatable Linux entry point with owned process lifecycle, verified release fast-forward, bounded recovery, metadata-only health and private logs; preserve unrelated processes, sessions, journals and quotas.",
         "criteria": [
           {
-            "id": "AC-EFFICIENCY-GUIDE",
-            "expected": "Relative links and exact synthetic commands pass; fake advisor/comparison/tariff examples checked, no real data, provider calls, token savings, hard cap, attribution, permission effects or installed engine claims. Scope, regression tests and build verified. No live rotation/retirement/continuity claim.",
-            "checks": [
-              "scope",
-              "test",
-              "lint",
-              "build",
-              "smoke",
-              "secrets"
-            ],
+            "id": "AC-DI-LOCAL-UP",
+            "expected": "Cold start and repeat start, conflicting ports, stale dependencies and snapshots, watcher interruption and relay failure have observable safe outcomes; documented prerequisites and no inference or private output.",
+            "checks": ["scope", "test", "lint", "build", "smoke", "secrets"],
             "paths": [
               ".github/di-change-scope.json",
+              ".github/scripts/di-up.mjs",
+              ".github/scripts/di-up.test.mjs",
+              ".github/scripts/di-release-supervisor.mjs",
+              ".github/scripts/di-release-state.mjs",
+              ".github/scripts/di-release-stage.mjs",
+              ".github/scripts/di-diagnostic-relay.mjs",
+              ".github/workflows/ci.yml",
+              ".github/scripts/di-up.sh",
               "README.md",
-              "docs/efficiency-quickstart.md"
+              "AGENTS.md"
             ]
           }
         ]

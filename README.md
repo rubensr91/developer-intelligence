@@ -10,7 +10,115 @@ Plataforma modular de inteligencia profesional para desarrolladores. MVP: radar 
 
 Node.js **22.22.3+ de la rama 22, 24.15.0+ de la rama 24 o 26.x**, según [compatibilidad oficial de Angular 22](https://angular.dev/reference/versions) y `engines.node` del manifiesto raíz. Se usa la instalación de Node existente si cumple uno de estos rangos; no se exige cambiar a una versión exacta ni se instala Node automáticamente. En caso de versión no soportada, usa una versión mantenida de la lista con el gestor de versiones que prefieras. pnpm 10.28.0 se fija en `packageManager`; el CI valida Node 22.22.3, 24.24.0 y 26.15.1 con la instalación frozen y las pruebas completas. PostgreSQL 17 es opcional y se levanta con Compose.
 
-## Arranque
+## Arranque local de DI (Linux)
+
+Desde el repositorio, después de la configuración inicial:
+
+```bash
+bash .github/scripts/di-up.sh
+```
+
+Es el preflight que deben ejecutar también los agentes locales antes de trabajar
+en DI. Arranca o reutiliza el supervisor; `update` solicita una comprobación
+inmediata adicional. `status` consulta el estado, `logs` muestra eventos
+redactados y `stop` detiene API, UI y observadores propios. `stop` conserva el
+servidor OpenCode dedicado: su API no ofrece una operación para impedir de
+forma atómica que una sesión inicie trabajo justo antes de apagarlo. El
+servidor conserva su base privada y se reconoce por boot, PID, inicio,
+ejecutable y propietario del listener en el siguiente arranque de DI.
+
+El supervisor trae `origin/develop` al clon privado del release, exige CI de
+push verde para el SHA exacto y verifica que avanza por fast-forward desde el
+último release. Usa `pnpm install --frozen-lockfile` con scripts de instalación
+deshabilitados al preparar un release nuevo o reparar dependencias obsoletas de
+uno detenido. No actualiza ramas ni archivos del checkout de trabajo, limpio
+o sucio. Conserva el release servido durante el staging y revierte como
+máximo una vez si una activación falla y la parada es comprobable. No instala
+servicios de sistema, cron ni versiones de Node/pnpm.
+
+### Configuración inicial
+
+Los nombres siguientes son relativos a `${XDG_STATE_HOME:-$HOME/.local/state}`.
+Mantén los directorios dedicados canónicos, fuera de Git y con modo `0700`;
+archivos de configuración y credenciales con modo `0600`, de tu UID y sin
+enlaces. Arranque requiere `node`, `pnpm` y `/usr/bin/flock`.
+
+1. **Release:** reutiliza `di-release-control/release.json`. Si no existe,
+   crea el directorio privado y prepara el manifiesto con repositorio público,
+   `origin`, IDs reales de repositorio y workflow y rama `develop`, como
+   indica la [configuración de releases](docs/reconcile.md#evidencia-github-verificable-151-primer-corte).
+2. **OpenCode:** instala la versión **2.6.6** y conserva su credencial local
+   en `di-opencode-observer/password`. Para una instalación nueva, crea el
+   directorio `0700` y genera la credencial con `(umask 077; set -C; openssl rand -hex 32 > "$STATE/di-opencode-observer/password")`,
+   después de asignar `STATE="${XDG_STATE_HOME:-$HOME/.local/state}"`. El
+   servidor escucha en `127.0.0.1:49166`; guarda datos y configuración en
+   `di-opencode-observer/server/`, separados del servicio compartido.
+   Para abrir el cliente en tu proyecto, usa:
+
+   ```bash
+   STATE="${XDG_STATE_HOME:-$HOME/.local/state}"
+   OPENCODE_SERVER_PASSWORD="$(< "$STATE/di-opencode-observer/password")" \
+     opencode --server http://127.0.0.1:49166
+   ```
+
+   Selecciona después el ID exacto de la sesión de **ese** servidor en
+   `di-agent-registry/opencode-observer.json` y registra su fuente en
+   `di-agent-registry/registry.json` siguiendo el
+   [piloto OpenCode](docs/agent-console.md#piloto-114-observar-sesiones-reales-de-opencode).
+   Una sesión del servicio compartido, iniciada independientemente, o una
+   sesión dedicada sin seleccionar no se importa automáticamente. Para
+   incorporar el registro tras crearlo por primera vez, usa `stop` y luego
+   el comando habitual. Cero agentes activos es compatible con sesiones
+   observadas en reposo. El observador no envía prompts ni concede
+   capacidades de interrupción.
+3. **Relay:** reutiliza `di-relay/relay.json` y su PEM según la
+   [configuración del buzón privado](docs/agent-relay.md#configuración-futura-solo-una-vez-por-el-operador).
+   Para el histórico, añade `historyBaseRef` y `historyHeadRef` con las dos
+   refs exactas aprobadas del borrador privado en `di-up/settings.json`.
+   Para métricas privadas, añade `taskMetricsDir` con la ruta absoluta de la
+   [fuente autorizada](docs/metrics-import.md). Los tres campos son opcionales.
+   `allowJournalRotation: false` desactiva el archivado automático de
+   registros terminales no protegidos. Aplica cambios de configuración con
+   `stop` y el comando habitual.
+
+### Estado y recuperación
+
+| Estado | Significado |
+| --- | --- |
+| `healthy` | Comprobación real superada. El relay completo requiere una respuesta o ACK correlacionados y aún vigentes. |
+| `degraded` | Arranque pendiente, versión anterior conservada, proceso caído, snapshot viejo o falta de evidencia actual. |
+| `not-configured` | Falta una configuración concreta, indicada en `reason`. |
+| `blocked` | Error de identidad, permisos, capacidad, puerto ajeno u otro estado que impide avanzar con seguridad. |
+
+Salida `0` si todos los componentes requeridos son saludables, `2` para
+degradación o configuración pendiente, `1` si se detecta un bloqueo. La
+configuración opcional de métricas no afecta la salida si se omite. La salud
+de UI/API incluye el proxy y `/api/agents/health`; el total de tareas del
+endpoint de métricas solo atestigua una lectura del snapshot, no su vigencia
+ni una atribución de gasto.
+
+- `foreign-or-unknown-port`: identifica quién usa 3000, 4200 o 49166.
+  Detén por su método original solo los servicios que reconoces como propios.
+  No ejecutes `pnpm dev:*` en paralelo con DI supervisado.
+- `journal-capacity` o `candidate-blocked`: revisa [capacidad del stage](docs/reconcile.md#recuperación-de-capacidad-de-staging-167).
+  Se conservan el SHA activo, el candidato de rollback y los registros
+  históricos, incluidos candidatos fallidos que ya no pueden reservarse.
+  Tras reinicio solo se archivan locks privados con evidencia anterior al
+  arranque Linux; si un stage quedó reservado se marca cancelado y conserva
+  su registro. Un lock del mismo boot o una activación ambigua se bloquean
+  para reconciliación manual, sin matar procesos ni descartar diarios.
+- `history-stale-or-unavailable` o `inbox-unverified`: comprueba repositorio
+  privado, identidad de GitHub App, refs y conectividad. Los watchers
+  respetan sus propios backoffs; el lanzador hace un reinicio adicional de
+  los watchers de lectura cuando salen con fallo. `no-current-round-trip`
+  pide evidencia del interlocutor real; el arranque no envía un prompt ni
+  fabrica un ACK.
+- `mailbox-capacity` o diagnóstico detenido: revisa cuota, binding y
+  [renovación del relay](docs/diagnostic-rotation.md). No borres el diario
+  ni reenvíes un POST incierto. `logs` solo muestra eventos operativos
+  rotados, sin salida bruta de subprocesos.
+
+### Comprobaciones de desarrollo
 
 ```bash
 pnpm install --frozen-lockfile

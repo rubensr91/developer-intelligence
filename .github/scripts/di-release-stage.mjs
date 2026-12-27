@@ -92,6 +92,7 @@ export async function prepareRelease({configPath,stateDir,pnpmPath,execute,allow
       const run=(s,reason)=>runBounded(s.cmd,s.args,s.cwd,env,s.ms,reason,signal);
       const git=(cwd,args,reason)=>runBounded(GIT,[...gitArgs,...args],cwd,env,10000,reason,signal);
       requireFreshPublicRelease(proof,config);await run(plan.clone,'git-clone');checkSize(release);
+      await git(repo,['fetch','--no-tags','--no-recurse-submodules','origin','refs/heads/develop:refs/remotes/origin/develop'],'git-clone');
       const ref=(await git(repo,['rev-parse','--verify','refs/remotes/origin/develop'],'candidate-moved')).trim();need(ref===sha,'candidate-moved');
       need((await git(repo,['config','--local','--get','remote.origin.url'],'candidate-moved')).trim()===proof.origin,'candidate-moved');
       validateReleaseTree(await git(repo,['ls-tree','-r','-z',sha],'tree-policy'));
@@ -110,7 +111,7 @@ export async function prepareRelease({configPath,stateDir,pnpmPath,execute,allow
 }
 // Future supervisor rechecks a privately staged release before any proposed start.
 // This is read-only and does not infer a process is active or healthy.
-export async function verifyPreparedRelease({configPath,stateDir,sha,signal}){
+export async function verifyPreparedRelease({configPath,stateDir,sha,signal,repairWith=null}){
   const root=realpathSync(ROOT),dir=verifyReleaseDirectory(stateDir,root),config=readReleaseConfig(configPath);
   need(releaseSha(sha),'checkout');const records=openStageJournal(dir,root,config).read().records;need(!records.some(r=>r.state==='unknown'||r.state==='preparing'),'unknown');const record=records.find(r=>r.sha===sha&&r.state==='ready');need(record,'checkout');verifyRuntimeExecutable(GIT,'git');
   const release=join(dir,`release-${sha}`),repo=join(release,'repo'),home=join(release,'home');
@@ -118,7 +119,21 @@ export async function verifyPreparedRelease({configPath,stateDir,sha,signal}){
   const env=cleanEnv(home),git=(cwd,args,reason)=>runBounded(GIT,[...gitArgs,...args],cwd,env,10000,reason,signal);
   need((await git(repo,['config','--local','--get','remote.origin.url'],'source-changed')).trim()===config.origin,'source-changed');
   need(await verifyCheckout(repo,sha,git)===record.tree&&validateProject(repo)===record.lockDigest,'source-changed');
-  const deps=dependencyEvidence(repo);need(deps.managerExpected===PIN&&deps.managerInstalled===PIN&&deps.lock==='match'&&Object.values(deps.files).every(s=>s==='present'),'lock-or-dependency');
+  const ready=()=>{const deps=dependencyEvidence(repo);return deps.managerExpected===PIN&&deps.managerInstalled===PIN&&deps.lock==='match'&&Object.values(deps.files).every(s=>s==='present');};
+  if(!ready()&&repairWith){
+    await withStageLock(dir,root,async()=>{
+      const store=join(release,'store');
+      verifyReleaseDirectory(store,root);
+      checkDisk(release);
+      const pnpm=verifyRuntimeExecutable(repairWith,'pnpm');
+      requirePinnedPnpmVersion(await runBounded(pnpm,['--version'],repo,env,10000,'runtime',signal));
+      const plan=stageCommandPlan({sha,origin:config.origin,branch:config.branch},{release,repo,home,store},pnpm);
+      if(!ready())await runBounded(pnpm,plan.install.args,repo,env,plan.install.ms,'install',signal);
+      checkSize(release);
+      need(await verifyCheckout(repo,sha,git)===record.tree&&validateProject(repo)===record.lockDigest,'source-changed');
+    });
+  }
+  need(ready(),'lock-or-dependency');
   return Object.freeze({schemaVersion:1,sha,tree:record.tree,lockDigest:record.lockDigest,repo,stageVerified:true,activationAuthorized:false});
 }
 if(process.argv[1]&&pathToFileURL(process.argv[1]).href===import.meta.url){
