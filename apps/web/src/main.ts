@@ -1,6 +1,7 @@
 import { ChangeDetectionStrategy, Component, computed, signal, viewChild, provideZonelessChangeDetection, afterNextRender, inject, Injector } from '@angular/core';
 import { HttpErrorResponse, httpResource, provideHttpClient, withFetch } from '@angular/common/http';
 import { bootstrapApplication } from '@angular/platform-browser';
+import { LearningIntelligence } from './learning-intelligence.component';
 import { JobIntelligence } from './job-intelligence.component';
 import { AiRadar } from './ai-radar.component';
 import { AgentConsole } from './agent-console.component';
@@ -13,7 +14,7 @@ import { defaultPublicConfig, validPublicConfig, languageLabel, roleLabel } from
 @Component({
   selector: 'app-root',
   changeDetection: ChangeDetectionStrategy.OnPush,
-  imports: [JobIntelligence, AiRadar, SkillGap, AgentConsole, CvProfilePanel],
+  imports: [JobIntelligence, AiRadar, SkillGap, AgentConsole, CvProfilePanel, LearningIntelligence],
   host: { '(window:hashchange)': 'updateHash()' },
   template: `
     <div class="workspace" [class.light]="lightTheme()">
@@ -41,6 +42,7 @@ import { defaultPublicConfig, validPublicConfig, languageLabel, roleLabel } from
               <a href="#habilidades" [attr.aria-current]="active('habilidades') ? 'location' : null">
                 <svg aria-hidden="true" focusable="false" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20V4m0 16h16M8 16v-4m4 4V8m4 8v-6m4 6V5"/></svg>Skill Gap Analyzer
               </a>
+              <a href="#aprendizaje" [attr.aria-current]="active('aprendizaje') ? 'location' : null">Learning Intelligence</a>
               <a href="#perfil" [attr.aria-current]="active('perfil') ? 'location' : null"><svg aria-hidden="true" focusable="false" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><circle cx="12" cy="8" r="3"/><path d="M5 21v-3a7 7 0 0 1 14 0v3"/></svg>Mi perfil / CV</a>
             </nav>
           </div>
@@ -111,6 +113,8 @@ import { defaultPublicConfig, validPublicConfig, languageLabel, roleLabel } from
                   </section>
                 }
               </div>
+            } @else if (active('aprendizaje')) {
+              <section id="aprendizaje" tabindex="-1"><app-learning-intelligence /></section>
             } @else if (active('agentes')) {
               <section class="agent-section" id="agentes" tabindex="-1" aria-labelledby="agents-heading">
                 <h1 id="agents-heading">Centro de control de agentes</h1>
@@ -182,7 +186,7 @@ class App {
   readonly jobPanel = viewChild(JobIntelligence);
   readonly radarPanel = viewChild(AiRadar);
   readonly skillsPanel = viewChild(SkillGap);
-  readonly navigationLabel = computed(() => (({ ofertas: 'Job Intelligence', radar: 'AI Radar', habilidades: 'Skill Gap Analyzer', agentes:'Centro de control de agentes',perfil:'Mi perfil / CV' } as Record<string,string>)[this.activeHash()] ?? 'Resumen'));
+  readonly navigationLabel = computed(() => (({ ofertas: 'Job Intelligence', radar: 'AI Radar', habilidades: 'Skill Gap Analyzer', agentes:'Centro de control de agentes',perfil:'Mi perfil / CV',aprendizaje:'Learning Intelligence' } as Record<string,string>)[this.activeHash()] ?? 'Resumen'));
   readonly summaries = computed(() => [
     { id: 'ofertas', label: 'Ofertas en vista', ...(this.jobPanel()?.summaryMetric() ?? {count:null,note:'Consultando datos'}) },
     { id: 'radar', label: 'Novedades en vista', ...(this.radarPanel()?.summaryMetric() ?? {count:null,note:'Consultando datos'}) },
@@ -192,7 +196,7 @@ class App {
   updateHash(): void {
     const previous=this.activeHash(), next=location.hash.slice(1) || 'agentes';
     this.activeHash.set(next);
-    if ((['agentes','perfil'].includes(previous)||['agentes','perfil'].includes(next))&&['agentes','perfil','resumen','ofertas','radar','habilidades'].includes(next)) {
+    if ((['agentes','perfil','aprendizaje'].includes(previous)||['agentes','perfil','aprendizaje'].includes(next))&&['agentes','perfil','aprendizaje','resumen','ofertas','radar','habilidades'].includes(next)) {
       afterNextRender(()=>document.getElementById(next)?.focus(),{injector:this.injector});
     }
   }
