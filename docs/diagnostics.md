@@ -90,11 +90,10 @@ accesible se invalida para el resto de vida del worker. La respuesta
 V3 es entonces `unavailable`, `knownTotal: null`, sin filas. Una configuración
 inválida de partida bloquea el arranque antes de hacer red. Reiniciar y renovar
 la concesión exige acción local explícita; no duplicar el worker ni reiniciar
-el journal existente. Este PR no cambia el arranque automático ni habilita la
-concesión en ningún equipo. Un digest del alcance se mantiene solo en memoria
-para futura comparación contra una concesión explícita: no se persisten IDs
-de proveedor, no se autoriza renovar automáticamente ni reiniciar con una
-selección distinta.
+el journal existente. El arranque manual de tres argumentos no persiste el
+permiso. El arranque supervisado puede comprobar una concesión explícita
+previamente fijada como se describe a continuación; no se habilita en ningún
+equipo por defecto.
 
 La respuesta `agent-observation-result` tiene `replyTo` exacto, lectura nueva
 posterior a la solicitud, caducidad no posterior a la solicitud (TTL <=15 min),
@@ -125,3 +124,76 @@ verificar que la conversación móvil prevista recibe una respuesta fresca
 correlacionada de la sesión real observada, no del diagnóstico de salud.
 Enviar una instrucción y recibir una respuesta de esa sesión sigue siendo
 otra aceptación: V3 no despierta, asigna, pausa ni ejecuta nada.
+
+
+### Concesión persistente en di-up
+
+Solo el operador local puede aprobar el alcance para reinicios supervisados.
+No se reutilizan automáticamente las refs de histórico ni se agregan sesiones.
+Primero actualiza el checkout a una revisión validada, prepara el registro
+privado con las sesiones exactas y verifica el borrador privado y sus refs,
+la configuración del relay y los permisos locales. Si estás migrando un
+controlador anterior, detén **solo DI** mediante
+`bash .github/scripts/di-up.sh stop` y confirma la parada. No detengas ni
+reinicies OpenCode compartido; no arranques un segundo worker de diagnóstico.
+
+Desde la raíz del checkout, sustituye las dos refs de ejemplo por las
+aprobadas. El preview **no** abre la clave, accede a GitHub, instala, inicia
+procesos ni toca el journal; requiere las dependencias congeladas ya
+instaladas y los directorios privados existentes.
+
+```bash
+STATE="$(realpath "${XDG_STATE_HOME:-$HOME/.local/state}")"
+(
+  cd apps/api
+  node --import tsx ../../.github/scripts/di-diagnostic-relay.mjs \
+    --config "$STATE/di-relay/relay.json" \
+    --state-dir "$STATE/di-diagnostics" \
+    --agent-observation-dir "$STATE/di-agent-registry" \
+    --agent-observation-base-ref develop \
+    --agent-observation-head-ref relay/private \
+    --preview-agent-observation
+)
+```
+
+Revisa localmente el alcance de tu selección y del buzón. Si lo autorizas,
+copia exclusivamente el objeto `agentObservation` del resultado dentro
+del JSON privado `$STATE/di-up/settings.json` (0600, dueño local, sin enlaces);
+conserva los demás campos. Ese objeto contiene `baseRef`, `headRef`,
+`grantId` y `grantDigest`. No copies el objeto de preview completo ni
+publiques el registro, el resultado o la configuración. El digest opaco
+vincula el directorio, manifiesto, selección e identidades aprobadas, la
+ruta/configuración e identidad del buzón y refs exactas, y un identificador
+aleatorio de esta autorización. No se guarda ningún ID de proveedor ni
+clave en los settings de DI.
+
+Arranca con el comando habitual `bash .github/scripts/di-up.sh`. Si ya
+ejecutas un controlador que admite este ajuste, `bash .github/scripts/di-up.sh update`
+lo relee incluso si el SHA del release no cambia. Solo reemplaza el worker
+de diagnóstico que posee DI y espera su parada; conserva su journal,
+lock, cooldown y capacidad. No se fabrican nuevos permisos automáticamente.
+Para desactivar, elimina el campo completo `agentObservation` y aplica
+`update` o `stop` y arranque, confirmando el estado.
+
+Al arrancar desde cualquier release, DI exige soporte explícito al pin
+persistente. Una versión anterior usa solo V2. Con soporte, el worker
+compara el digest antes de leer la clave o hacer red. Una discrepancia
+revoca V3 y continúa V2 únicamente si el journal y el buzón lo permiten.
+El worker comprueba el alcance también durante el sondeo y antes de enviar.
+Un cambio de buzón detectado durante el proceso bloquea la entrega. Un
+envío ya iniciado no se puede retirar; no se repite una reserva incierta.
+La revocación se registra de forma durable en el estado privado de
+diagnóstico, bajo el lock existente; restaurar la selección original o
+reiniciar no renueva ese permiso. El máximo de 100 marcadores de revocación
+bloquea nuevos permisos V3 sin descartar historial ni afectar reservas V2.
+No borres marcadores ni journal. Para renovar tras cambiar de selección o
+buzón, repite el preview local y aprueba el nuevo objeto; nunca actualices
+el digest automáticamente. Si no se confirma la parada del worker, no se
+inicia otro.
+
+`di-up status` muestra `agentObservation` como no configurada,
+pendiente de evidencia, release incompatible, revocada o grant y buzón
+autenticados. Este último estado no prueba que exista una sesión actual
+ni que una solicitud desde el móvil haya recibido respuesta: comprueba
+una correlación V3 concreta y vigente con el interlocutor real. El
+permiso no autoriza prompts, instrucciones, ejecución ni control.
