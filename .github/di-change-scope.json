@@ -1,31 +1,34 @@
 {
   "schemaVersion": 1,
-  "taskId": "TASK-DI-186",
+  "taskId": "TASK-DI-182",
   "base": {
     "algorithm": "sha1",
-    "hash": "4926d276c4a357cfd37ac5d45f5c576ee1d813d2"
+    "hash": "3e59c628974836394b059b8b189823bf8196d100"
   },
   "allowedPrefixes": [
     ".github/di-change-scope.json",
-    "apps/api/src/delivery/task-usage-link.ts",
-    "apps/api/src/delivery-task-usage-link.test.ts",
-    "docs/task-usage-link.md"
+    "apps/api/src/delivery/opencode-question-metadata.ts",
+    "apps/api/src/delivery-opencode-question-metadata.test.ts",
+    "apps/api/src/delivery/opencode-question-contract.ts",
+    "apps/api/src/delivery-opencode-question-contract.test.ts",
+    "docs/opencode-question-metadata.md"
   ],
   "sensitivePrefixes": [
     ".github",
-    "apps/api/src/delivery-task-usage-link.test.ts"
+    "apps/api/src/delivery-opencode-question-metadata.test.ts",
+    "apps/api/src/delivery-opencode-question-contract.test.ts"
   ],
   "trace": {
     "revision": 1,
-    "objective": "Offline preview of exact operator-declared task-level link with corroborated local DI target, no source-proven attribution.",
+    "objective": "Read-only synthetic question and permission metadata with exact OpenCode 2.6.6 privacy and denial-scope no-go, no provider mutation or private content.",
     "requirements": [
       {
-        "id": "REQ-TASK-USAGE-LINK",
-        "statement": "Validate bounded explicit source identity and exact payload/target digests, replay DI execution and validate selected registry evidence, abstain on uncertainty and never allocate task aggregate to runs or actors.",
+        "id": "REQ-QUESTION-METADATA",
+        "statement": "Validate exact selected identity, version, capabilities and correlation; separate ordinary question metadata from permission request; document pinned unsafe read and rejection-batch scope, and keep source-proven availability and response authority absent.",
         "criteria": [
           {
-            "id": "AC-TASK-USAGE-LINK",
-            "expected": "Synthetic writer/import, verified plan journal replay and registry fixtures exercise exact link declaration, replay, mismatch, duplicate, stale and missing cases; no HTTP/config/actual binding or private data.",
+            "id": "AC-QUESTION-METADATA",
+            "expected": "Synthetic fixtures test count/privacy, unsupported version/capability, foreign session, stale expiry/revision, strict bounds, batch rejection including absent source message and partial/disconnected uncertainty; no provider connection, answer or approval.",
             "checks": [
               "scope",
               "test",
@@ -36,9 +39,11 @@
             ],
             "paths": [
               ".github/di-change-scope.json",
-              "apps/api/src/delivery/task-usage-link.ts",
-              "apps/api/src/delivery-task-usage-link.test.ts",
-              "docs/task-usage-link.md"
+              "apps/api/src/delivery/opencode-question-metadata.ts",
+              "apps/api/src/delivery-opencode-question-metadata.test.ts",
+              "apps/api/src/delivery/opencode-question-contract.ts",
+              "apps/api/src/delivery-opencode-question-contract.test.ts",
+              "docs/opencode-question-metadata.md"
             ]
           }
         ]
