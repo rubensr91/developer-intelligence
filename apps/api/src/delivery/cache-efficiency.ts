@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import type { UsageV1 } from '../metrics/contract';
 import { metricsView } from './metrics';
+import { cacheReadShare, type CacheAdvice } from './cache-efficiency-math';
 
 const selectionSchema=z.strictObject({
   sourceKey:z.string().regex(/^[0-9a-f]{64}$/),
@@ -8,7 +9,7 @@ const selectionSchema=z.strictObject({
   model:z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._:#-]{0,63}(?:\/[A-Za-z0-9][A-Za-z0-9._:#-]{0,63})?$/).optional(),
 });
 type Reason='source-not-observed'|'stream-not-observed'|'conflict'|'stale'|'unlinked'|'model-not-observed'|'input-incomplete'|'no-observed-input';
-type Advice='verify-observation-coverage'|'review-stable-prefix'|'review-cache-write-pricing';
+type Advice=CacheAdvice;
 export interface CacheEfficiencyV1 {
   schemaVersion:1;
   status:'observed'|'unknown';
@@ -65,22 +66,5 @@ export function cacheEfficiency(
     tokenBreakdown:{uncachedInput,cacheRead,cacheWrite,outputIncludingReasoning,reasoningIncludedInOutput},
     reason:'input-incomplete',
   };
-  // The upstream contract validates counts, numeric observations and hash
-  // chain. Require all three input metrics to cover every observed row. A
-  // known subtotal with unknown contributors is not an exact denominator.
-  const inputs=[uncachedInput,cacheRead,cacheWrite];
-  if(usage.observations===0||inputs.some(m=>m.observedValue===null||m.missingObservations!==0||
-      m.knownObservations!==usage.observations||!Number.isSafeInteger(m.observedValue)))return observed;
-  const [uncached,read,write]=inputs.map(m=>BigInt(m.observedValue!));
-  const denominator=uncached+read+write;
-  if(denominator===0n)return {...observed,reason:'no-observed-input'};
-  const advice:Advice[]=[];
-  if(uncached>0n)advice.push('review-stable-prefix');
-  if(write>0n)advice.push('review-cache-write-pricing');
-  // Integer arithmetic preserves the exact combined denominator even where
-  // addition as IEEE-754 would exceed Number.MAX_SAFE_INTEGER.
-  return {...observed,status:'observed',reason:null,ratio:{
-    cacheReadTokens:read.toString(),inputTokens:denominator.toString(),
-    basisPoints:Number(read*10000n/denominator),
-  },advice};
+  return {...observed,...cacheReadShare(usage)};
 }

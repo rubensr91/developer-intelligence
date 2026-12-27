@@ -4,6 +4,8 @@ import { timeout, type Subscription } from 'rxjs';
 import { AgentControlPanel } from './agent-control-panel.component';
 import { AgentAttention } from './agent-attention.component';
 import { AgentQuestionInbox } from './agent-question-inbox.component';
+import { AgentCacheEfficiency } from './agent-cache-efficiency.component';
+import { validSessionCache,type SessionCacheBreakdown } from './session-cache';
 import { AgentSessionBudget } from './agent-session-budget.component';
 import { sessionUsageState } from './session-budget';
 import { AgentTaskUsage } from './agent-task-usage.component';
@@ -14,7 +16,7 @@ export const agentStates = {active:'Activo',idle:'Inactivo', 'waiting-for-human'
   'stop-requested':'Parada solicitada',stopped:'Terminado',failed:'Fallido',unknown:'Desconocido',stale:'Desconectado'} as const;
 type State = keyof typeof agentStates;
 type Metric<T>={knownSubtotal:T|null;knownObservations:number;missingObservations:number};
-type Stream={id:string;tokens:Metric<number>;estimatedCostUsd:Metric<string>;listPriceUsd:Metric<string>;balanceChargeUsd:Metric<string>;allowanceConsumptionUsd:Metric<string>};
+type Stream={id:string;tokens:Metric<number>;estimatedCostUsd:Metric<string>;listPriceUsd:Metric<string>;balanceChargeUsd:Metric<string>;allowanceConsumptionUsd:Metric<string>;cacheBreakdown?:SessionCacheBreakdown};
 type Binding={projectId:string;taskId:string;runId:string;attempt:number;roleId:string};
 type Event={revision:number;at:string;state:State;kind:'registered'|'heartbeat'|'state-changed'|'milestone'|'evidence';referenceId:string|null};
 export type AgentRow={instanceId:string;sessionId:string;agentId:string;adapter:string;adapterVersion:string;mode:'external'|'fixture';binding:Binding|null;model:string|null;
@@ -31,13 +33,15 @@ const mode=(v:unknown)=>v==='external'||v==='fixture';
 const finiteMoney=(v:unknown)=>typeof v==='string'&&v.length<=64&&Number.isFinite(Number(v))&&Number(v)>=0&&String(Number(v))===v;
 const metric=(v:unknown,check:(x:unknown)=>boolean)=>obj(v)&&count(v.knownObservations)&&count(v.missingObservations)&&
   (v.knownSubtotal===null?v.knownObservations===0:check(v.knownSubtotal)&&v.knownObservations>0);
-const stream=(v:unknown)=>obj(v)&&text(v.id)&&metric(v.tokens,count)&&['estimatedCostUsd','listPriceUsd','balanceChargeUsd','allowanceConsumptionUsd'].every(k=>metric(v[k],finiteMoney));
+const stream=(v:unknown)=>obj(v)&&text(v.id)&&metric(v.tokens,count)&&['estimatedCostUsd','listPriceUsd','balanceChargeUsd','allowanceConsumptionUsd'].every(k=>metric(v[k],finiteMoney))&&
+  (v.cacheBreakdown===undefined||validSessionCache(v.cacheBreakdown)&&obj(v.tokens)&&count(v.tokens.knownObservations)&&count(v.tokens.missingObservations)&&
+   v.cacheBreakdown.aggregate.observations===v.tokens.knownObservations+v.tokens.missingObservations);
 const event=(v:unknown)=>obj(v)&&count(v.revision)&&date(v.at)&&state(v.state)&&['registered','heartbeat','state-changed','milestone','evidence'].includes(String(v.kind))&&(v.referenceId===null||text(v.referenceId));
 const binding=(v:unknown)=>obj(v)&&['projectId','taskId','runId','roleId'].every(k=>text(v[k]))&&count(v.attempt)&&v.attempt>0;
 const row=(v:unknown)=>obj(v)&&['instanceId','sessionId','agentId','adapter','adapterVersion'].every(k=>text(v[k]))&&mode(v.mode)&&
   (v.binding===null||binding(v.binding))&&(v.model===null||text(v.model))&&date(v.startedAt)&&date(v.heartbeatAt)&&date(v.lastActivityAt)&&
   (v.executionStartedAt===undefined?v.executionRef===undefined:date(v.executionStartedAt)&&text(v.executionRef))&&
-  state(v.effectiveState)&&v.readOnly===true&&(v.usage===null||Array.isArray(v.usage)&&v.usage.length<=16&&v.usage.every(stream))&&
+  state(v.effectiveState)&&v.readOnly===true&&(v.usage===null||Array.isArray(v.usage)&&v.usage.length<=16&&v.usage.every(stream)&&v.usage.every(u=>!u.cacheBreakdown||v.binding!==null&&u.cacheBreakdown.asOf<=String(v.heartbeatAt)))&&
   Array.isArray(v.events)&&v.events.length<=32&&v.events.every(event)&&
   (v.revision===undefined||count(v.revision)&&v.revision>0&&v.events.at(-1)?.revision===v.revision);
 const source=(v:unknown)=>obj(v)&&text(v.instanceId)&&text(v.adapter)&&text(v.version)&&mode(v.mode)&&
@@ -67,7 +71,7 @@ type InterruptTarget={key:string;agentId:string;taskId:string|null;ref:string;re
 type InterruptReceipt=InterruptTarget&{state:'pending'|'confirmed'|'unconfirmed'|'rejected';message:string};
 
 @Component({
-  selector:'app-agent-console',imports:[AgentQuestionInbox,AgentControlPanel,RelayHistory,AgentTaskUsage,AgentSessionBudget,AgentAttention],changeDetection:ChangeDetectionStrategy.OnPush,
+  selector:'app-agent-console',imports:[AgentQuestionInbox,AgentControlPanel,RelayHistory,AgentTaskUsage,AgentSessionBudget,AgentAttention,AgentCacheEfficiency],changeDetection:ChangeDetectionStrategy.OnPush,
   templateUrl:'./agent-console.component.html',
   styleUrl:'./agent-console.component.css',
   styles:[panelStyles]

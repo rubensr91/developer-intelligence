@@ -4,6 +4,7 @@ import { z } from 'zod';
 import { canonicalDeliveryJson, decodeDeliveryJson } from './snapshots';
 import { AgentQuestionSchema } from './agent-interaction';
 import { metricsView } from './metrics';
+import type { CacheUsage } from './cache-efficiency-math';
 
 const id = (prefix: string) => z.string().regex(new RegExp('^'+prefix+'-[A-Z0-9][A-Z0-9_-]{0,62}$'));
 const label = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$/);
@@ -19,7 +20,20 @@ const metric = z.strictObject({knownSubtotal:z.number().int().min(0).max(Number.
   .refine(m=>(m.knownObservations===0)===(m.knownSubtotal===null));
 const money = z.strictObject({knownSubtotal:z.string().max(64).refine(v=>Number.isFinite(Number(v))&&Number(v)>=0&&Number(v)<=Number.MAX_SAFE_INTEGER&&String(Number(v))===v).nullable(),missingObservations:z.number().int().min(0).max(1000000),knownObservations:z.number().int().min(0).max(1000000)})
   .refine(m=>(m.knownObservations===0)===(m.knownSubtotal===null));
-const stream = z.strictObject({id:label, tokens:metric, estimatedCostUsd:money, listPriceUsd:money, balanceChargeUsd:money, allowanceConsumptionUsd:money});
+const cacheCount=z.number().int().min(0).max(1_000_000);
+const cacheMetric=z.strictObject({knownSubtotal:z.number().int().min(0).max(Number.MAX_SAFE_INTEGER).nullable(),
+  observedValue:z.number().int().min(0).max(Number.MAX_SAFE_INTEGER).nullable(),knownObservations:cacheCount,missingObservations:cacheCount});
+const cacheUsage=z.strictObject({observations:cacheCount,tokens:z.strictObject({
+  uncachedInput:cacheMetric,cacheRead:cacheMetric,cacheWrite:cacheMetric,outputIncludingReasoning:cacheMetric,reasoningIncludedInOutput:cacheMetric,
+})}).refine(u=>Object.values(u.tokens).every(m=>m.knownObservations+m.missingObservations===u.observations&&
+  (m.knownObservations!==0||m.knownSubtotal===null)&&
+  (m.missingObservations!==0?m.observedValue===null:m.observedValue===m.knownSubtotal)));
+const cacheBreakdown=z.strictObject({kind:z.literal('actor-bound-usage-v1'),asOf:utc,aggregate:cacheUsage,
+  models:z.array(z.strictObject({model,usage:cacheUsage})).max(4),omittedModels:z.number().int().min(0).max(256)})
+  .refine(c=>new Set(c.models.map(m=>m.model)).size===c.models.length&&c.models.length+c.omittedModels<=256&&
+    c.models.reduce((n,m)=>n+m.usage.observations,0)<=c.aggregate.observations);
+const stream = z.strictObject({id:label, tokens:metric, estimatedCostUsd:money, listPriceUsd:money, balanceChargeUsd:money, allowanceConsumptionUsd:money,
+  cacheBreakdown:cacheBreakdown.optional()}).refine(s=>!s.cacheBreakdown||s.cacheBreakdown.aggregate.observations===s.tokens.knownObservations+s.tokens.missingObservations);
 // Only opaque IDs and typed metadata. No messages, arbitrary activity text, paths or prompts.
 const event = z.strictObject({revision:sequence,at:utc,state,kind:z.enum(['registered','heartbeat','state-changed','milestone','evidence']),referenceId:id('REF').nullable()});
 const session = z.strictObject({sessionId:id('SESSION'),agentId:id('AGENT'),binding:binding.nullable(),model:model.nullable(),
@@ -30,6 +44,7 @@ const session = z.strictObject({sessionId:id('SESSION'),agentId:id('AGENT'),bind
   if(s.startedAt>s.lastActivityAt||s.lastActivityAt>s.heartbeatAt||!!s.executionStartedAt!==!!s.executionRef||s.executionStartedAt&&
     (s.state!=='active'||s.executionStartedAt<s.startedAt||s.executionStartedAt>s.heartbeatAt)||new Set(s.declaredCapabilities).size!==s.declaredCapabilities.length||
     s.probedCapabilities.some(c=>!s.declaredCapabilities.includes(c))||s.usage&&new Set(s.usage.map(u=>u.id)).size!==s.usage.length)bad();
+  if(s.usage?.some(u=>u.cacheBreakdown&&(!s.binding||u.cacheBreakdown.asOf>s.heartbeatAt)))bad();
   if(s.events.some((e,i)=>e.at<s.startedAt||e.at>s.heartbeatAt||i>0&&(e.revision!==s.events[i-1].revision+1||e.at<s.events[i-1].at)))bad();
   if(s.questions&&(!s.binding||!s.declaredCapabilities.includes('questions')||new Set(s.questions.map(q=>q.id)).size!==s.questions.length||s.questions.some(q=>q.createdAt>s.heartbeatAt)))bad();
   const last=s.events.at(-1)!;
@@ -183,8 +198,20 @@ export function projectAgentUsage(history:readonly unknown[],presence:readonly u
     b.projectId!==expected.projectId||b.taskId!==expected.taskId||b.runId!==expected.runId||b.attempt!==expected.attempt||b.roleId!==expected.roleId)return null;
   const strip=<T>(m:{knownSubtotal:T|null;knownObservations:number;missingObservations:number})=>({
     knownSubtotal:m.knownSubtotal,knownObservations:m.knownObservations,missingObservations:m.missingObservations});
-  const result=row.streams.filter(s=>s.linkedCurrent&&s.state==='current').map(({stream:s})=>stream.parse({
-    id:s.id,tokens:strip(s.tokens.totalExcludingDoubleCount),estimatedCostUsd:strip(s.money.estimatedCost),
-    listPriceUsd:strip(s.money.listPrice),balanceChargeUsd:strip(s.money.balanceCharge),allowanceConsumptionUsd:strip(s.money.allowanceConsumption)}));
+  const tokenEvidence=(u:CacheUsage):CacheUsage=>({observations:u.observations,tokens:{
+    uncachedInput:u.tokens.uncachedInput,cacheRead:u.tokens.cacheRead,cacheWrite:u.tokens.cacheWrite,
+    outputIncludingReasoning:u.tokens.outputIncludingReasoning,reasoningIncludedInOutput:u.tokens.reasoningIncludedInOutput}});
+  const result=row.streams.filter(s=>s.linkedCurrent&&s.state==='current').map(({stream:s,asOf})=>{
+    // #80 is already the reconciled, explicitly actor-bound observation. Never
+    // derive its cache semantics from the raw IDE total or combine model rows.
+    const models=s.byModel.flatMap(m=>{const parsed=model.safeParse(m.model);return parsed.success?[{model:parsed.data,usage:tokenEvidence(m.usage)}]:[];})
+      .sort((a,b)=>a.model<b.model?-1:a.model>b.model?1:0).slice(0,4);
+    const cache=cacheBreakdown.safeParse({kind:'actor-bound-usage-v1',asOf,aggregate:tokenEvidence(s),models,omittedModels:s.byModel.length-models.length});
+    return stream.parse({
+      id:s.id,tokens:strip(s.tokens.totalExcludingDoubleCount),estimatedCostUsd:strip(s.money.estimatedCost),
+      listPriceUsd:strip(s.money.listPrice),balanceChargeUsd:strip(s.money.balanceCharge),allowanceConsumptionUsd:strip(s.money.allowanceConsumption),
+      ...(cache.success?{cacheBreakdown:cache.data}:{})
+    });
+  });
   return result.length&&result.length<=16?result:null;
 }

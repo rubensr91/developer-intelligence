@@ -141,6 +141,15 @@ test('detailed adapter may bind a demonstrated actor/run; cannot relabel a task 
     assert.equal(usage?.length,2);
     assert.equal(usage?.find(s=>s.id==='native')?.tokens.knownSubtotal,165);
     assert.equal(usage?.find(s=>s.id==='go')?.balanceChargeUsd.knownSubtotal,'0');
+    const cache=usage?.find(s=>s.id==='native')?.cacheBreakdown;
+    assert.equal(cache?.kind,'actor-bound-usage-v1');assert.equal(cache?.asOf,time(6));
+    assert.equal(cache?.aggregate.tokens.uncachedInput.observedValue,100);
+    assert.equal(cache?.aggregate.tokens.cacheRead.observedValue,20);
+    assert.equal(cache?.aggregate.tokens.cacheWrite.observedValue,5);
+    assert.equal(cache?.aggregate.tokens.outputIncludingReasoning.observedValue,40);
+    assert.equal(cache?.models[0].model,'opencode-go/deepseek-v4.1-flash');
+    assert.equal(cache?.models[0].usage.tokens.reasoningIncludedInOutput.observedValue,10);
+    assert.equal(cache?.omittedModels,0);
     assert.equal(projectAgentUsage(history,[],{...selection,actorId:'ACTOR-OTHER'}),null);
     assert.equal(projectAgentUsage(history,[],selection,[key]),null);
     assert.throws(()=>projectExplicitUsage(input,{...binding,actorId:'ACTOR-OTHER'},run),/Invalid/);
