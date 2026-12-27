@@ -1,0 +1,162 @@
+import assert from 'node:assert/strict';
+import { execFile } from 'node:child_process';
+import { chmod, mkdir, mkdtemp, rm, stat, writeFile } from 'node:fs/promises';
+import { createServer } from 'node:net';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { test } from 'node:test';
+import { fileURLToPath } from 'node:url';
+import { promisify } from 'node:util';
+import { archivePreviousBootLock, rotationCandidate } from './di-release-state.mjs';
+import { portsFree } from './di-release-supervisor.mjs';
+import { ownsLoopbackListener, registryEvidence, relayEvidence, releaseStatusFromEvent } from './di-up.mjs';
+import { dependencyEvidence } from './di-doctor.mjs';
+
+const bash = fileURLToPath(new URL('./di-up.sh', import.meta.url));
+const run = promisify(execFile);
+const now = Date.parse('2026-01-01T12:00:00Z');
+const iso = offset => new Date(now + offset).toISOString();
+
+async function stateDir(t) {
+  const dir = await mkdtemp(join(tmpdir(), 'di-up-test-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  return dir;
+}
+
+async function invoke(dir, command) {
+  try {
+    const { stdout } = await run('/bin/bash', [bash, command], { env: { ...process.env, XDG_STATE_HOME: dir }, timeout: 10000 });
+    return { code: 0, value: JSON.parse(stdout) };
+  } catch (error) {
+    if (!error.stdout) throw error;
+    return { code: error.code, value: JSON.parse(error.stdout) };
+  }
+}
+
+test('cold preflight and simultaneous Bash entry points share one private controller', async t => {
+  if (!await portsFree([3000, 4200, 49166])) return t.skip('requires unused DI ports');
+  const dir = await stateDir(t);
+  assert.equal((await invoke(dir, 'status')).value.reason, 'di-not-running');
+  try {
+    const results = await Promise.all([invoke(dir, 'start'), invoke(dir, 'start')]);
+    for (const result of results) assert.deepEqual(result, {
+      code: 2, value: { state: 'not-configured', reason: 'set-up-release-config' }
+    });
+    const socket = join(dir, 'di-up', 'control.sock');
+    const first = await stat(socket);
+    assert.equal(first.mode & 0o777, 0o700);
+    assert.equal((await invoke(dir, 'start')).value.reason, 'set-up-release-config');
+    assert.equal((await stat(socket)).ino, first.ino);
+    assert.equal((await stat(join(dir, 'di-up', 'control.lock'))).mode & 0o777, 0o600);
+  } finally {
+    assert.equal((await invoke(dir, 'stop')).value.reason, 'di-stopped');
+  }
+});
+
+test('Bash refuses a foreign well-known port without touching its listener', async t => {
+  const server = createServer();
+  try {
+    await new Promise((ok, fail) => server.once('error', fail).listen(49166, '127.0.0.1', ok));
+  } catch (error) {
+    if (error.code === 'EADDRINUSE') return t.skip('requires unused OpenCode port');
+    throw error;
+  }
+  t.after(() => new Promise(ok => server.close(ok)));
+  const dir = await stateDir(t);
+  try {
+    assert.deepEqual(await invoke(dir, 'start'), { code: 1, value: { state: 'blocked', reason: 'foreign-or-unknown-port' } });
+    assert.equal(server.listening, true);
+    assert.equal(ownsLoopbackListener(process.pid, 49166), true);
+    assert.equal(ownsLoopbackListener(process.ppid, 49166), false);
+  } finally { await invoke(dir, 'stop'); }
+  assert.equal(server.listening, true);
+});
+
+test('Bash fails closed on state directory permissions without fixing them', async t => {
+  const dir = await stateDir(t);
+  const control = join(dir, 'di-up');
+  await mkdir(control);
+  await chmod(control, 0o755);
+  assert.deepEqual(await invoke(dir, 'start'), { code: 1, value: { state: 'blocked', reason: 'directory-ownership-or-mode' } });
+  assert.equal((await stat(control)).mode & 0o777, 0o755);
+});
+
+test('registry distinguishes fresh idle observations, missing selections and old snapshots', () => {
+  const instance = 'INSTANCE-DEMO';
+  const api = { status: 'ok', sources: { observed: 1 } };
+  const snapshot = { instanceId: instance, adapter: 'opencode', version: '2.6.6', observedAt: iso(-1000),
+    sessions: [{ state: 'idle' }] };
+  assert.deepEqual(registryEvidence(api, snapshot, instance, now - 2000, now), {
+    state: 'healthy', reason: 'registry-observed', observed: 1
+  });
+  assert.equal(registryEvidence(api, snapshot, instance, now, now).reason, 'registry-observation-unverified');
+  assert.equal(registryEvidence(api, { ...snapshot, observedAt: iso(-121000) }, instance, 0, now).state, 'degraded');
+  assert.equal(registryEvidence({ status: 'unavailable' },
+    { ...snapshot, sessions: [], coverage: { selected: 1, unavailable: 1 } }, instance, 0, now).reason,
+  'selected-session-unavailable');
+});
+
+test('fresh private relay requires a current correlated reply and capacity; stale or unavailable is not healthy', () => {
+  const inbox = { kind: 'relay-local-spool', state: 'observed', checkedAt: iso(-1000), snapshot: {
+    mode: 'github-provider-observation', privateMailboxVerified: true, executionAuthorized: false, mailboxCount: 40, mailboxLimit: 100
+  } };
+  const entries = [
+    { messageId: 'MSG-A', direction: 'agent-to-dot', acknowledgedBy: 'MSG-B', sentAt: iso(-5000), expiresAt: iso(1000) },
+    { messageId: 'MSG-B', direction: 'dot-to-agent', sentAt: iso(-4000), expiresAt: iso(1000),
+      payload: { kind: 'ack', replyTo: 'MSG-A' } }
+  ];
+  const history = { state: 'observed', reportedSource: 'github-provider-observation', checkedAt: inbox.checkedAt, history: { entries } };
+  assert.equal(relayEvidence(null, history, null, now).reason, 'inbox-unverified');
+  assert.equal(relayEvidence(inbox, { ...history, checkedAt: iso(-181000) }, null, now).reason, 'history-unverified');
+  assert.equal(relayEvidence(inbox, { ...history, history: { entries: [entries[0]] } }, null, now).reason, 'no-current-round-trip');
+  assert.deepEqual(relayEvidence(inbox, history, null, now),
+    { state: 'healthy', reason: 'correlated-round-trip', remaining: 60 });
+  assert.deepEqual(relayEvidence(inbox, history, { at: iso(-1000), remaining: 0 }, now),
+    { state: 'blocked', reason: 'mailbox-capacity', remaining: 0 });
+});
+
+test('pre-boot lock archival preserves evidence and refuses locks from the current boot', async t => {
+  const dir = await stateDir(t);
+  const lock = join(dir, 'witness.lock');
+  await writeFile(lock, 'fixture', { mode: 0o600 });
+  const info = await stat(lock);
+  assert.equal(archivePreviousBootLock(lock, Math.floor(info.ctimeMs) - 1), false);
+  await new Promise(ok => setTimeout(ok, 20));
+  assert.equal(archivePreviousBootLock(lock, Date.now()), true);
+  await assert.rejects(stat(lock), { code: 'ENOENT' });
+});
+
+test('a completed failed stage can be archived; active, rollback and unknown remain protected', () => {
+  const [failed, active, rollback, protectedStage, head] = ['a', 'b', 'c', 'd', 'e'].map(c => c.repeat(40));
+  const current = { phase: 'running', active, previous: rollback, failed: [], candidate: null };
+  const stage = { records: [
+    { sha: failed, state: 'failed' }, { sha: active, previous: protectedStage, state: 'ready' },
+    { sha: rollback, state: 'ready' }, { sha: protectedStage, state: 'ready' }
+  ] };
+  assert.equal(rotationCandidate(stage, current, head), failed);
+  assert.equal(rotationCandidate(stage, current, failed), null);
+  stage.records[0].state = 'unknown';
+  assert.equal(rotationCandidate(stage, current, head), null);
+});
+
+test('dependency evidence differentiates a stale installed lockfile from a matching one', async t => {
+  const dir = await stateDir(t);
+  await mkdir(join(dir, 'node_modules/.pnpm'), { recursive: true });
+  await writeFile(join(dir, 'pnpm-lock.yaml'), "lockfileVersion: '9.0'\n");
+  await writeFile(join(dir, 'node_modules/.pnpm/lock.yaml'), "lockfileVersion: '8.0'\n");
+  assert.equal(dependencyEvidence(dir).lock, 'different');
+  await writeFile(join(dir, 'node_modules/.pnpm/lock.yaml'), "lockfileVersion: '9.0'\n");
+  assert.equal(dependencyEvidence(dir).lock, 'match');
+});
+
+test('startup preserves the running release and exposes only validated verification reasons', () => {
+  const update = { state: 'update-unverified', reason: 'github-rate-limited', retryAt: iso(120000) };
+  assert.deepEqual(releaseStatusFromEvent(update, 'a'.repeat(40)),
+    { state: 'degraded', reason: 'github-rate-limited', retryAt: update.retryAt });
+  assert.deepEqual(releaseStatusFromEvent({ ...update, retryAt: 'untrusted text' }, null),
+    { state: 'blocked', reason: 'github-rate-limited' });
+  assert.deepEqual(releaseStatusFromEvent({ ...update, reason: 'ci-pending' }, 'a'.repeat(40)),
+    { state: 'degraded', reason: 'ci-pending' });
+  assert.deepEqual(releaseStatusFromEvent({ ...update, reason: 'secret from provider' }, 'a'.repeat(40)),
+    { state: 'degraded', reason: 'update-unverified' });
+});

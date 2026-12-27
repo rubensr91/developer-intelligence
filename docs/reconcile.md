@@ -88,6 +88,25 @@ El piloto local detectó un ejecutable pnpm con permisos 775: el gestor y Node e
 
 El CLI supervisor diferencia `invalid-arguments` (por ejemplo un flag desconocido), `missing-opt-in-or-argument` y `state-or-configuration-unverified`. En errores de stage muestra la causa saneada en `update-unverified` o `release-unverified`. No repite los argumentos introducidos ni permite adoptar procesos ajenos. El formato de journal y la política de CI/stop/rollback permanecen iguales. La actualización de un release cambia los procesos API/web que el supervisor posee; el proceso supervisor que ya está en memoria no se auto-reemplaza. Para usar esta nueva versión de sus mensajes posteriormente se requiere una nueva ejecución local explícita, no se confunde con la comprobación de SHA de API/web.
 
+### Verificación de CI y cuota de GitHub
+
+El estado y los eventos distinguen `ci-not-found` (sin ejecución para el SHA
+exacto), `ci-pending` (ejecución exacta todavía abierta) y `ci-not-successful`
+(ejecución exacta terminada sin éxito). `release-evidence-unverified` indica
+que no pudo verificarse la identidad, los checks o la forma de la evidencia;
+`github-unavailable` indica fallo de transporte o del servicio. Ninguno
+autoriza preparar o activar un candidato. Si DI ya sirve un release sano,
+continúa sirviéndolo.
+
+`github-rate-limited` incluye `retryAt` en UTC. El supervisor en ejecución
+no consulta otra vez antes de esa fecha, aunque se solicite `update`.
+Usa el límite más tardío de `Retry-After` y del reset de cuota válidos
+([contrato REST de GitHub](https://docs.github.com/en/rest/using-the-rest-api/rate-limits-for-the-rest-api#exceeding-the-rate-limit));
+si faltan, aplica 15 minutos. El sondeo normal puede ejecutarse más tarde.
+No se introducen credenciales ni se imprimen cabeceras, cuerpos o mensajes
+del proveedor. En un arranque frío sin release verificado, el estado
+bloquea el arranque en vez de adoptar un release sin evidencia.
+
 ### Directorios opcionales de observación
 
 Al iniciar explícitamente el supervisor, se pueden añadir `--agent-registry-dir PATH`, `--history-dir PATH` y/o `--task-metrics-dir PATH` (#192) para conectar fuentes locales de lectura al API propio. El último flag selecciona explícitamente el directorio de eventos de métricas por tarea documentado en [metrics-import.md](metrics-import.md); se transmite exclusivamente al API como `DI_TASK_METRICS_DIR`, sin seleccionar ni leer la fuente durante stage y sin inferencia ni atribución a agentes. No se hereda de la variable ambiente si se omite el flag. Deben ser canónicos, dedicados, privados del UID y no solaparse con el checkout, estado, diagnósticos, configuración ni entre sí. No se pasan al frontend ni se heredan credenciales, puertos de interrupción o permisos adicionales. No se modifica un supervisor ya iniciado; el operador decide cuándo pararlo y relanzarlo. Sin flags, comportamiento anterior intacto. Los observadores siguen ejecutándose por separado. La nueva opción requiere relanzar el supervisor desde código validado y un release con el endpoint #186; no acredita que el PC esté actualizado ni activa automáticamente ningún origen de datos.
@@ -97,8 +116,22 @@ Al iniciar explícitamente el supervisor, se pueden añadir `--agent-registry-di
 
 Si un candidato nuevo tiene CI verde pero hay cuatro registros en el journal, el supervisor conserva la versión sana y emite `journal-capacity` en lugar de omitirlo silenciosamente. El CLI de stage también devuelve `journal-capacity`. **No borrar el journal ni los releases a mano para liberar huecos.**
 
-El operador puede permitir rotación acotada al relanzar el supervisor con sus flags habituales, añadiendo `--allow-journal-rotation`. El supervisor anterior debe haberse parado normalmente y los puertos deben estar libres; la comprobación de puertos y de identidad/CI sigue siendo obligatoria. Tras arrancar el último release comprobado, el primer poll se hace en la siguiente ronda de salud, después continúa cada 15 minutos. Si la nueva revisión no se acredita, no se rota.
+El arranque local `di-up` habilita esta rotación acotada salvo que el operador
+configure `allowJournalRotation: false`. Al invocar el supervisor directamente,
+se habilita con `--allow-journal-rotation`. Al arrancar el último release
+comprobado se solicita una comprobación temprana y, después, se mantiene el
+sondeo cada 15 minutos sujeto a límites del proveedor. Si la nueva revisión no
+se acredita, no se rota.
 
-En la ventana llena, solo se puede archivar un registro antiguo `ready` no protegido por el release activo, su anterior de rollback, su vínculo anterior de stage o la lista de fallos. El lock de supervisor y el de stage siguen vigentes; se relee el supervisor y se conserva la evidencia original en el mismo JSON. La transición de esquema 1 a 2 es una única sustitución atómica y conserva el historial en `archive` (máximo 32 registros históricos). Un SHA archivado no se puede volver a reservar ni activar como candidato; los stages fallidos permanecen en la ventana y un estado desconocido/preparando bloquea la rotación. Si no queda capacidad elegible se mantiene la versión sana. No se toca ni elimina ninguna carpeta de release, y siguen aplicándose los límites de espacio libre, tamaño, tiempo y número de archivos del stage.
+En la ventana llena se archiva primero un intento de staging terminal `failed`
+o, si no hay ninguno elegible, un registro antiguo `ready`. No se archivan el
+release activo, su anterior de rollback, su vínculo anterior de stage ni los
+SHA de la lista de activaciones fallidas del supervisor. Se mantienen los
+locks, se relee el supervisor y se conserva el registro original en `archive`
+(máximo 32), mediante sustitución atómica del JSON. El SHA archivado no puede
+volver a reservarse ni activarse. `unknown` o `preparing` bloquean la rotación.
+Si se agota la capacidad elegible, se conserva la versión sana. Los releases
+no se eliminan y siguen vigentes los límites de espacio libre, tamaño, tiempo
+y número de archivos del stage.
 
 La salida `journal-rotated` informa de la transición, no de un deploy; hacen falta nuevos intentos correlacionados de API/web con SHA exacto y los tres checks de salud. La rotación conserva evidencia y deja los artefactos antiguos en disco, por tanto requiere planificación de capacidad y una política separada de limpieza explícita si se agota el espacio o el archivo de historial. No habilita acciones desde el buzón y no libera presupuestos de inferencia. El binario supervisor que ya estaba en memoria sigue siendo anterior: el operador debe parar sus propios procesos y relanzar desde el código validado. No arrancar el supervisor junto a API/web lanzados manualmente.

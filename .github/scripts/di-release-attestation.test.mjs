@@ -4,7 +4,10 @@ import { mkdtempSync, realpathSync, writeFileSync, chmodSync, symlinkSync, rmSyn
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
-import { parseReleaseConfig, readReleaseConfig, inspectReleaseFixture, requireFreshPublicRelease } from './di-release-attestation.mjs';
+import {
+  githubResponseFailure, inspectReleaseFixture, parseReleaseConfig, readReleaseConfig,
+  releaseFailureDetails, requireFreshPublicRelease
+} from './di-release-attestation.mjs';
 const config={schemaVersion:1,repository:'fixture/di',repositoryId:'101',origin:'https://github.com/fixture/di.git',branch:'develop',workflowId:'200'};
 const head='a'.repeat(40),other='b'.repeat(40),now='2026-01-01T10:00:00.000Z',base='/repos/fixture/di';
 const refs=()=>({ref:'refs/heads/develop',object:{type:'commit',sha:head}});
@@ -28,5 +31,44 @@ test('deny public repository mismatch, private/archive/size, wrong ref/workflow,
  for(const f of failures)await assert.rejects(inspect(fixture(f)));
 });
 test('reject missing/skipped/duplicate gate or runtime and wrong attempt, SHA or paginated count',async()=>{
- for(const mutate of [v=>{v.total_count=4;},v=>{v.jobs.pop();},v=>{v.jobs[1].name=v.jobs[0].name;},v=>{v.jobs[0].steps.pop();},v=>{v.jobs[0].steps[0].conclusion='skipped';},v=>{v.jobs[0].steps.push(v.jobs[0].steps[0]);},v=>{v.jobs[0].run_attempt=2;},v=>{v.jobs[0].head_sha=other;},v=>{v.jobs[0].conclusion=null;}])await assert.rejects(inspect(fixture(v=>{if(v.jobs)mutate(v);return v;})));
+  for(const mutate of [v=>{v.total_count=4;},v=>{v.jobs.pop();},v=>{v.jobs[1].name=v.jobs[0].name;},v=>{v.jobs[0].steps.pop();},v=>{v.jobs[0].steps[0].conclusion='skipped';},v=>{v.jobs[0].steps.push(v.jobs[0].steps[0]);},v=>{v.jobs[0].run_attempt=2;},v=>{v.jobs[0].head_sha=other;},v=>{v.jobs[0].conclusion=null;}])await assert.rejects(inspect(fixture(v=>{if(v.jobs)mutate(v);return v;})));
+});
+
+test('only an exact release run gets a precise CI outcome before jobs or activation', async () => {
+  const cases = [
+    [{ total_count: 0, workflow_runs: [] }, 'ci-not-found'],
+    [{ total_count: 1, workflow_runs: [{ ...run, status: 'queued', conclusion: null }] }, 'ci-pending'],
+    [{ total_count: 1, workflow_runs: [{ ...run, conclusion: 'failure' }] }, 'ci-not-successful'],
+    [{ total_count: 1, workflow_runs: [{ ...run, conclusion: 'cancelled' }] }, 'ci-not-successful'],
+    [{ total_count: 1, workflow_runs: [{ ...run, head_sha: other, status: 'queued', conclusion: null }] }, 'release-evidence-unverified'],
+    [{ total_count: 1, workflow_runs: [{ ...run, status: 'queued', conclusion: 'success' }] }, 'release-evidence-unverified'],
+    [{ total_count: 2, workflow_runs: [run] }, 'release-evidence-unverified']
+  ];
+  for (const [result, reason] of cases) {
+    const f = fixture(v => v.workflow_runs ? result : v);
+    await assert.rejects(inspect(f), error => {
+      assert.deepEqual(releaseFailureDetails(error), { reason });
+      return true;
+    });
+    assert.equal(f.paths.some(path => path.includes('/attempts/')), false);
+  }
+});
+
+test('GitHub cooldown uses the later provider bound and never exposes HTTP bodies or headers', () => {
+  const at = Date.parse(now);
+  const retryAt = seconds => new Date(at + seconds * 1000).toISOString();
+  const failure = (status, headers) => releaseFailureDetails(githubResponseFailure(status, headers, at));
+  assert.deepEqual(failure(403, {
+    'x-ratelimit-remaining': '0', 'x-ratelimit-reset': String(at / 1000 + 2400), 'retry-after': '60'
+  }), { reason: 'github-rate-limited', retryAt: retryAt(2400) });
+  assert.deepEqual(failure(403, { 'retry-after': new Date(at + 120000).toUTCString() }),
+    { reason: 'github-rate-limited', retryAt: retryAt(120) });
+  assert.deepEqual(failure(429, { 'retry-after': 'arbitrary text' }),
+    { reason: 'github-rate-limited', retryAt: retryAt(900) });
+  assert.deepEqual(failure(403, { 'x-ratelimit-remaining': '31', 'x-ratelimit-reset': String(at / 1000 + 60) }),
+    { reason: 'release-evidence-unverified' });
+  assert.deepEqual(failure(403, {}), { reason: 'release-evidence-unverified' });
+  assert.deepEqual(failure(503, {}), { reason: 'github-unavailable' });
+  assert.equal(failure(200, {}), null);
+  assert.equal(releaseFailureDetails({ reason: 'github-rate-limited', retryAt: 'anything' }), null);
 });

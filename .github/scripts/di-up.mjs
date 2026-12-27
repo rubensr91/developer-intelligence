@@ -1,0 +1,729 @@
+import { spawn, spawnSync } from 'node:child_process';
+import {
+  appendFileSync, closeSync, constants, fstatSync, lstatSync, mkdirSync, openSync,
+  readFileSync, readlinkSync, readSync, readdirSync, realpathSync, renameSync, rmSync, unlinkSync, writeFileSync
+} from 'node:fs';
+import { randomUUID } from 'node:crypto';
+import { createServer, request } from 'node:http';
+import { dirname, isAbsolute, join, resolve } from 'node:path';
+import { createInterface } from 'node:readline';
+import { setTimeout as sleep } from 'node:timers/promises';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import { compatibleNode, loopbackProbe } from './di-doctor.mjs';
+import { readReleaseConfig, releaseFailureCodes } from './di-release-attestation.mjs';
+import { requirePinnedPnpmVersion, verifyRuntimeExecutable } from './di-release-stage.mjs';
+import { archivePreviousBootLock, releaseSha, verifyReleaseDirectory } from './di-release-state.mjs';
+import { linuxBootTime, portsFree } from './di-release-supervisor.mjs';
+
+const script = fileURLToPath(import.meta.url);
+const root = realpathSync(resolve(dirname(script), '../..'));
+const port = 49166;
+const opencodeVersion = '2.6.6';
+const serverCredentialKey = 'OPENCODE_SERVER_PASSWORD';
+const interval = 5000;
+const snapshotLimit = 256 * 1024;
+const commands = ['start', 'update', 'status', 'stop', 'logs'];
+const processNames = ['supervisor', 'opencode', 'observer', 'history', 'inbox', 'diagnostics'];
+const supervisorEvents = [
+  'running', 'rolled-back', 'stopped', 'blocked', 'foreign-or-unknown-port', 'release-unverified',
+  'update-unverified', 'journal-capacity', 'journal-rotated', 'up-to-date', 'candidate-blocked'
+];
+const stageErrors = [
+  'runtime', 'lock-or-dependency', 'install', 'disk-limit', 'journal-capacity', 'source-changed',
+  'cancelled', 'unknown', 'project-policy', 'candidate-moved', 'checkout', 'build', 'git-clone', 'tree-policy',
+  'state-or-configuration-unverified', ...releaseFailureCodes
+];
+const childEvents = ['started', 'exited', 'retry', 'stop-unconfirmed', 'mailbox-checked', 'posted'];
+const status = (state, reason, extra = {}) => ({ state, reason, ...extra });
+const blocked = reason => { throw new LocalError(reason); };
+class LocalError extends Error {}
+
+export function releaseStatusFromEvent(event, active) {
+  if (!supervisorEvents.includes(event.state) || ['journal-rotated', 'stopped'].includes(event.state)) return null;
+  if (['running', 'rolled-back', 'up-to-date'].includes(event.state)) {
+    return releaseSha(event.sha) ? status(event.state === 'rolled-back' ? 'degraded' : 'healthy', event.state) : null;
+  }
+  const reason = stageErrors.includes(event.reason) ? event.reason : event.state;
+  const hasFallback = active && ['update-unverified', 'journal-capacity', 'candidate-blocked'].includes(event.state);
+  const retryAt = typeof event.retryAt === 'string' ? Date.parse(event.retryAt) : NaN;
+  const cooldown = reason === 'github-rate-limited' && Number.isFinite(retryAt) &&
+    new Date(retryAt).toISOString() === event.retryAt ? { retryAt: event.retryAt } : {};
+  return status(hasFallback ? 'degraded' : 'blocked', reason, cooldown);
+}
+
+function isPrivate(info, mode) {
+  return info.uid === process.getuid() && (info.mode & 0o7777) === mode;
+}
+
+function privateDirectory(path, create = false) {
+  if (create) {
+    try { mkdirSync(path, { mode: 0o700 }); }
+    catch (error) { if (error.code !== 'EEXIST') throw error; }
+  }
+  const info = lstatSync(path);
+  if (!info.isDirectory() || !isPrivate(info, 0o700) || realpathSync(path) !== path) blocked('directory-ownership-or-mode');
+  return path;
+}
+
+function privateFile(path, limit = snapshotLimit, optional = false) {
+  return withPrivateFile(path, limit, optional, (fd, info) => {
+    const bytes = Buffer.alloc(info.size);
+    if (readSync(fd, bytes, 0, bytes.length, null) !== info.size || fstatSync(fd).size !== info.size) blocked('file-changed');
+    return bytes.toString('utf8');
+  });
+}
+
+function withPrivateFile(path, limit, optional, use) {
+  let fd;
+  try { fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK); }
+  catch (error) { if (optional && error.code === 'ENOENT') return null; throw error; }
+  try {
+    const info = fstatSync(fd);
+    if (!info.isFile() || !isPrivate(info, 0o600) || info.nlink !== 1 || info.size > limit || realpathSync(path) !== path) {
+      blocked('file-ownership-or-mode');
+    }
+    return use(fd, info);
+  } finally { closeSync(fd); }
+}
+
+function layout(base) {
+  const control = join(base, 'di-up');
+  const relay = join(base, 'di-relay');
+  const registry = join(base, 'di-agent-registry');
+  const opencode = join(base, 'di-opencode-observer');
+  return {
+    base, control, socket: join(control, 'control.sock'), lock: join(control, 'control.lock'),
+    release: join(base, 'di-releases'), releaseConfig: join(base, 'di-release-control', 'release.json'),
+    diagnostics: join(base, 'di-diagnostics'), history: join(base, 'di-relay-history'),
+    registry, selection: join(registry, 'opencode-observer.json'), manifest: join(registry, 'registry.json'),
+    relay, relayConfig: join(relay, 'relay.json'), spool: join(relay, 'relay-inbox.json'),
+    opencode, password: join(opencode, 'password'), serverData: join(opencode, 'server'),
+    serverIdentity: join(opencode, 'di-up-server.json')
+  };
+}
+
+function settings(paths) {
+  const value = JSON.parse(privateFile(join(paths.control, 'settings.json'), 8192, true) ?? '{}');
+  const validRef = ref => typeof ref === 'string' && /^[A-Za-z0-9][A-Za-z0-9._/-]{0,127}$/.test(ref);
+  if (!value || Array.isArray(value) || typeof value !== 'object' ||
+      Object.keys(value).some(key => !['historyBaseRef', 'historyHeadRef', 'taskMetricsDir', 'allowJournalRotation'].includes(key)) ||
+      ('allowJournalRotation' in value && typeof value.allowJournalRotation !== 'boolean') ||
+      ('taskMetricsDir' in value && (typeof value.taskMetricsDir !== 'string' || !isAbsolute(value.taskMetricsDir))) ||
+      (('historyBaseRef' in value || 'historyHeadRef' in value) &&
+        (!validRef(value.historyBaseRef) || !validRef(value.historyHeadRef) || value.historyBaseRef === value.historyHeadRef))) {
+    blocked('settings-invalid');
+  }
+  return value;
+}
+
+function executable(name) {
+  for (const dir of (process.env.PATH ?? '').split(':').filter(isAbsolute)) {
+    try {
+      const path = realpathSync(join(dir, name));
+      const info = lstatSync(path);
+      if (info.isFile() && [0, process.getuid()].includes(info.uid) &&
+          (info.mode & 0o022) === 0 && (info.mode & 0o100) !== 0) return path;
+    } catch (error) {
+      if (error.code !== 'ENOENT' && error.code !== 'ENOTDIR') throw error;
+    }
+  }
+  return null;
+}
+
+function toolVersion(path, env) {
+  return spawnSync(path, ['--version'], {
+    cwd: '/', encoding: 'utf8', env, timeout: 8000, maxBuffer: 1024, stdio: ['ignore', 'pipe', 'ignore']
+  }).stdout?.trim();
+}
+
+function wire(options, accept = 'application/json', timeout = 2500) {
+  return new Promise((ok, fail) => {
+    const parsed = (body, contentType) => contentType?.startsWith('application/json') ? JSON.parse(body) : null;
+    const req = request({ agent: false, ...options, headers: { accept, ...options.headers } }, res => {
+      let size = 0;
+      const chunks = [];
+      res.on('error', fail);
+      res.on('data', chunk => {
+        size += chunk.length;
+        if (size > snapshotLimit) { req.destroy(new Error('response-limit')); return; }
+        chunks.push(chunk);
+      });
+      res.on('end', () => {
+        try {
+          const value = res.statusCode === 200 ? parsed(Buffer.concat(chunks).toString('utf8'), res.headers['content-type']) : null;
+          ok({ code: res.statusCode, value });
+        } catch { fail(new Error('invalid-response')); }
+      });
+    });
+    const timer = setTimeout(() => req.destroy(new Error('timeout')), timeout);
+    req.once('close', () => clearTimeout(timer));
+    req.once('error', fail);
+    req.end();
+  });
+}
+
+async function localGet(port, path, headers) {
+  return wire({ host: '127.0.0.1', port, path, headers }).catch(() => null);
+}
+
+export function ownsLoopbackListener(pid, port) {
+  const suffix = ':' + port.toString(16).padStart(4, '0').toUpperCase();
+  try {
+    const listeners = readFileSync('/proc/net/tcp', 'utf8').trim().split('\n').slice(1)
+      .map(line => line.trim().split(/\s+/))
+      .filter(fields => fields[1]?.endsWith(suffix) && fields[3] === '0A');
+    if (listeners.length !== 1 || listeners[0][1] !== '0100007F' + suffix) return false;
+    const inode = listeners[0][9];
+    const directory = `/proc/${pid}/fd`;
+    return readdirSync(directory).some(fd => {
+      try { return readlinkSync(join(directory, fd)) === `socket:[${inode}]`; }
+      catch { return false; }
+    });
+  } catch { return false; }
+}
+
+function serverIdentity(pid, executable) {
+  try {
+    if (!Number.isSafeInteger(pid) || pid <= 1 || readlinkSync(`/proc/${pid}/exe`) !== executable) return null;
+    const stat = readFileSync(`/proc/${pid}/stat`, 'utf8');
+    const fields = stat.slice(stat.lastIndexOf(')') + 2).split(' ');
+    if (fields[0] === 'Z' || !/^\d+$/.test(fields[19] ?? '')) return null;
+    const boot = readFileSync('/proc/sys/kernel/random/boot_id', 'utf8').trim();
+    return { pid, started: fields[19], boot, executable };
+  } catch { return null; }
+}
+
+function existingServer(paths) {
+  const saved = JSON.parse(privateFile(paths.serverIdentity, 4096, true) ?? 'null');
+  if (!saved) return null;
+  const current = serverIdentity(saved.pid, saved.executable);
+  if (current?.boot !== saved.boot || current?.started !== saved.started) return null;
+  return current;
+}
+
+function saveServer(paths, identity) {
+  privateFile(paths.serverIdentity, 4096, true);
+  const temporary = join(paths.opencode, `server-${randomUUID()}.tmp`);
+  try {
+    writeFileSync(temporary, JSON.stringify(identity), { flag: 'wx', mode: 0o600 });
+    renameSync(temporary, paths.serverIdentity);
+  } finally { rmSync(temporary, { force: true }); }
+}
+
+function recordLog(paths, component, event, reason) {
+  const path = join(paths.control, 'events.log');
+  const previous = path + '.1';
+  const current = privateFile(path, 65536, true);
+  if (current !== null && Buffer.byteLength(current) >= 60000) {
+    privateFile(previous, 65536, true);
+    renameSync(path, previous);
+  }
+  appendFileSync(path, JSON.stringify({ at: new Date().toISOString(), component, event, ...(reason ? { reason } : {}) }) + '\n',
+    { flag: constants.O_APPEND | constants.O_CREAT | constants.O_WRONLY | constants.O_NOFOLLOW, mode: 0o600 });
+}
+
+export function relayEvidence(inbox, history, capacity, now = Date.now()) {
+  const fresh = (at, ttl) => Date.parse(at) <= now && now - Date.parse(at) <= ttl;
+  const snapshot = inbox?.snapshot;
+  if (inbox?.kind !== 'relay-local-spool' || inbox.state !== 'observed' || !fresh(inbox.checkedAt, 120000) ||
+      snapshot?.mode !== 'github-provider-observation' || snapshot.privateMailboxVerified !== true ||
+      snapshot.executionAuthorized !== false || !Number.isSafeInteger(snapshot.mailboxCount) ||
+      !Number.isSafeInteger(snapshot.mailboxLimit) || snapshot.mailboxCount < 0 ||
+      snapshot.mailboxLimit < snapshot.mailboxCount || snapshot.mailboxLimit === 0) {
+    return status('degraded', 'inbox-unverified');
+  }
+  const rawRemaining = snapshot.mailboxLimit - snapshot.mailboxCount;
+  const workerRemaining = capacity && fresh(capacity.at, 120000) ? capacity.remaining : null;
+  const remaining = workerRemaining === null ? rawRemaining : Math.min(rawRemaining, workerRemaining);
+  if (remaining === 0) return status('blocked', 'mailbox-capacity', { remaining });
+  if (history?.state !== 'observed' || history.reportedSource !== 'github-provider-observation' ||
+      !fresh(history.checkedAt, 180000) || !Array.isArray(history.history?.entries)) {
+    return status('degraded', 'history-unverified', { remaining });
+  }
+  const entries = history.history.entries;
+  const byId = new Map(entries.map(row => [row.messageId, row]));
+  const roundTrip = entries.some(row => {
+    if (!['ack', 'response', 'diagnostic-result'].includes(row.payload?.kind)) return false;
+    const sent = byId.get(row.payload.replyTo);
+    return sent && ['dot-to-agent', 'agent-to-dot'].includes(row.direction) && row.direction !== sent.direction &&
+      [sent, row].every(item => Date.parse(item.sentAt) <= now && Date.parse(item.expiresAt) > now) &&
+      (sent.acknowledgedBy === row.messageId || sent.answeredBy === row.messageId);
+  });
+  return roundTrip ? status('healthy', 'correlated-round-trip', { remaining }) :
+    status('degraded', 'no-current-round-trip', { remaining });
+}
+
+export function registryEvidence(api, observation, instance, startedAt, now = Date.now()) {
+  if (api?.status === 'not-configured') return status('not-configured', 'api-registry-not-configured');
+  const at = Date.parse(observation?.observedAt);
+  if (!['ok', 'partial', 'unavailable'].includes(api?.status) || observation?.instanceId !== instance || observation.adapter !== 'opencode' ||
+      observation.version !== opencodeVersion || !Number.isFinite(at) || at < startedAt ||
+      at > now || now - at > 120000 || !Array.isArray(observation.sessions)) {
+    return status('degraded', 'registry-observation-unverified');
+  }
+  const unavailable = observation.coverage?.unavailable ?? 0;
+  const observed = observation.sessions.length - (observation.coverage?.omittedSessionIds?.length ?? 0);
+  if (!Number.isSafeInteger(observed) || observed < 0 || !Number.isSafeInteger(unavailable) || unavailable < 0) {
+    return status('degraded', 'registry-observation-unverified');
+  }
+  if (unavailable > 0) return status('degraded', 'selected-session-unavailable', { observed, unavailable });
+  if (api.sources?.observed < 1 || !Number.isSafeInteger(api.sources?.observed)) return status('degraded', 'api-registry-unverified');
+  return status('healthy', 'registry-observed', { observed });
+}
+
+function startController(paths) {
+  const env = {
+    PATH: `${dirname(process.execPath)}:/usr/bin:/bin`, HOME: process.env.HOME, LC_ALL: 'C',
+    COREPACK_ENABLE_NETWORK: '0', npm_config_manage_package_manager_versions: 'false'
+  };
+  const children = new Map();
+  const outcomes = new Map();
+  let enabled = false;
+  let active = null;
+  let releaseState = status('not-configured', 'not-started');
+  let capacity = null;
+  let credential = null;
+  let instance = null;
+  let updatePending = false;
+  let busy = false;
+  let config = {};
+  const log = (name, event, reason) => {
+    try { recordLog(paths, name, event, reason); }
+    catch { outcomes.set('logs', status('blocked', 'logs-unavailable')); }
+  };
+  const alive = name => {
+    const owned = children.get(name);
+    return owned && owned.child.exitCode === null && owned.child.signalCode === null;
+  };
+  const opencodePid = () => alive('opencode') ? children.get('opencode').child.pid : existingServer(paths)?.pid;
+  const stateFor = (name, previous, fallback) => alive(name) ? previous : outcomes.get(name) ?? fallback;
+
+  function own(name, command, args, cwd, extra = {}, onLine = null) {
+    const persistent = name === 'opencode';
+    const child = spawn(command, args, {
+      cwd, env: { ...env, ...extra }, detached: persistent, stdio: ['ignore', onLine ? 'pipe' : 'ignore', 'ignore']
+    });
+    if (persistent) child.unref();
+    const owned = { child, startedAt: Date.now(), done: null, closing: false };
+    children.set(name, owned);
+    if (onLine) createInterface({ input: child.stdout }).on('line', line => {
+      try { onLine(JSON.parse(line)); } catch { /* No raw output. */ }
+    });
+    owned.done = new Promise(done => {
+      child.once('error', () => {});
+      child.once('close', (code, signal) => {
+        log(name, 'exited');
+        if (!owned.closing && name === 'supervisor') {
+          if (releaseState.state !== 'blocked') releaseState = status('blocked', 'supervisor-exited');
+          updatePending = false;
+        }
+        if (children.get(name) === owned) children.delete(name);
+        done({code, signal});
+      });
+    });
+    log(name, 'started');
+    return owned;
+  }
+
+  async function stopOwned(name) {
+    const owned = children.get(name);
+    if (!owned) return true;
+    owned.closing = true;
+    if (alive(name)) owned.child.kill('SIGTERM');
+    const closed = await Promise.race([owned.done.then(() => true), sleep(15000, false, { ref: false })]);
+    if (!closed) log(name, 'stop-unconfirmed');
+    return closed;
+  }
+
+  function releaseEvent(event) {
+    if (event.mode !== 'local-release-supervisor' || !supervisorEvents.includes(event.state)) return;
+    const observed = releaseStatusFromEvent(event, active);
+    log('supervisor', event.state, observed?.reason ?? event.state);
+    if (!observed) return;
+    releaseState = observed;
+    if (['running', 'rolled-back', 'up-to-date'].includes(event.state) && releaseSha(event.sha)) {
+      active = event.sha;
+    }
+    if (event.state !== 'running') updatePending = false;
+  }
+
+  async function openCodeHealth() {
+    const pid = opencodePid();
+    if (!pid || !credential) return outcomes.get('opencode') ?? status('degraded', 'server-not-running');
+    if (!ownsLoopbackListener(pid, port)) return status('degraded', 'server-listener-unverified');
+    const authenticated = { authorization: `Basic ${Buffer.from(`opencode:${credential}`).toString('base64')}` };
+    const guest = await localGet(port, '/api/info');
+    if (![401, 403].includes(guest?.code) || opencodePid() !== pid || !ownsLoopbackListener(pid, port)) {
+      return status('degraded', 'server-auth-or-version-unverified');
+    }
+    const member = await localGet(port, '/api/info', authenticated);
+    if (member?.value?.version !== opencodeVersion || opencodePid() !== pid) {
+      return status('degraded', 'server-auth-or-version-unverified');
+    }
+    return status('healthy', 'authenticated-loopback', { version: opencodeVersion });
+  }
+
+  async function startOpenCode() {
+    privateDirectory(paths.opencode);
+    credential = privateFile(paths.password, 1024)?.replace(/\r?\n$/, '');
+    if (!credential || [...credential].some(char => char.charCodeAt(0) < 32 || char.charCodeAt(0) === 127)) {
+      blocked('opencode-password-invalid');
+    }
+    if (opencodePid()) return;
+    const binary = executable('opencode');
+    if (!binary) blocked('install-opencode-2.6.6');
+    const data = privateDirectory(paths.serverData, true);
+    const isolated = {
+      XDG_DATA_HOME: privateDirectory(join(data, 'data'), true),
+      XDG_CONFIG_HOME: privateDirectory(join(data, 'config'), true),
+      XDG_STATE_HOME: privateDirectory(join(data, 'state'), true),
+      XDG_CACHE_HOME: privateDirectory(join(data, 'cache'), true),
+      OPENCODE_DB: join(data, 'opencode.db')
+    };
+    for (const suffix of ['', '-wal', '-shm']) {
+      try {
+        const path = isolated.OPENCODE_DB + suffix;
+        const info = lstatSync(path);
+        if (!info.isFile() || !isPrivate(info, 0o600) || info.nlink !== 1 || realpathSync(path) !== path) {
+          blocked('opencode-db-ownership-or-mode');
+        }
+      } catch (error) { if (error.code !== 'ENOENT') throw error; }
+    }
+    if (toolVersion(binary, { ...env, ...isolated }) !== `opencode v${opencodeVersion}`) blocked('install-opencode-2.6.6');
+    outcomes.delete('opencode');
+    const owned = own('opencode', binary, ['serve', '--hostname', '127.0.0.1', '--port', String(port), '--log-level', 'none'],
+      data, { ...isolated, [serverCredentialKey]: credential });
+    for (let attempt = 0; attempt < 30 && alive('opencode'); attempt++) {
+      const identity = serverIdentity(owned.child.pid, binary);
+      if (identity) { saveServer(paths, identity); return; }
+      await sleep(30);
+    }
+    blocked('server-identity-unverified');
+  }
+
+  async function start() {
+    const existing = opencodePid();
+    if (!await portsFree([...(alive('supervisor') ? [] : [3000, 4200]),
+      ...(existing && ownsLoopbackListener(existing, port) ? [] : [port])])) {
+      return status('blocked', 'foreign-or-unknown-port');
+    }
+    config = settings(paths);
+    if (alive('supervisor')) {
+      if (!updatePending) {
+        updatePending = true;
+        children.get('supervisor').child.kill('SIGHUP');
+      }
+      enabled = true;
+      return status('degraded', 'reconciling');
+    }
+    if (!privateFile(paths.releaseConfig, 8192, true)) return status('not-configured', 'set-up-release-config');
+    privateDirectory(dirname(paths.releaseConfig));
+    readReleaseConfig(paths.releaseConfig);
+    const pnpm = executable('pnpm');
+    if (!pnpm) return status('blocked', 'install-pinned-pnpm');
+    try { requirePinnedPnpmVersion(toolVersion(verifyRuntimeExecutable(pnpm, 'pnpm'), env)); }
+    catch { return status('blocked', 'install-pinned-pnpm'); }
+    for (const dir of [paths.release, paths.diagnostics, paths.history, paths.registry]) privateDirectory(dir, true);
+    if (config.taskMetricsDir) verifyReleaseDirectory(privateDirectory(config.taskMetricsDir), root);
+    const args = ['--config', paths.releaseConfig, '--state-dir', paths.release, '--diagnostic-dir', paths.diagnostics,
+      '--agent-registry-dir', paths.registry, '--history-dir', paths.history,
+      '--pnpm', pnpm, '--allow-network-install', '--allow-start', '--recover-after-boot', '--execute'];
+    if (config.taskMetricsDir) args.push('--task-metrics-dir', config.taskMetricsDir);
+    if (config.allowJournalRotation !== false) args.push('--allow-journal-rotation');
+    try {
+      if (privateFile(paths.password, 1024, true) === null) {
+        outcomes.set('opencode', status('not-configured', 'set-up-opencode-password'));
+      } else await startOpenCode();
+    } catch (error) {
+      outcomes.set('opencode', status('blocked', error instanceof LocalError ? error.message : 'opencode-configuration-invalid'));
+    }
+    releaseState = status('degraded', 'starting');
+    active = null;
+    enabled = true;
+    let first = true;
+    updatePending = true;
+    own('supervisor', process.execPath, [join(root, '.github/scripts/di-release-supervisor.mjs'), ...args], root, {}, event => {
+      releaseEvent(event);
+      if (first && event.state === 'running') {
+        first = false;
+        children.get('supervisor')?.child.kill('SIGHUP');
+      } else if (event.state === 'running') {
+        updatePending = false;
+      }
+    });
+    return status('degraded', 'reconciling');
+  }
+
+  const relayArgs = () => ['--config', paths.relayConfig];
+  const watcherRoot = () => join(paths.release, `release-${active}`, 'repo');
+  const locks = {
+    history: join(paths.history, 'di-relay-conversation-history.json.lock'),
+    inbox: paths.spool + '.lock',
+    diagnostics: join(paths.diagnostics, 'di-relay-diagnostic-journal.lock')
+  };
+  const watchers = {
+    observer: ['apps/api/dist/opencode-observer-cli.js', () => ['--execute', '--port', String(port), '--watch'],
+      () => ({ DI_AGENT_REGISTRY_DIR: paths.registry, [serverCredentialKey]: credential })],
+    history: ['apps/api/dist/relay-conversation-history-cli.js',
+      () => [...relayArgs(), '--history-dir', paths.history, '--base-ref', config.historyBaseRef, '--head-ref', config.historyHeadRef, '--watch', '--execute']],
+    inbox: ['apps/api/dist/relay-local-cli.js', () => ['watch', ...relayArgs(), '--spool', paths.spool, '--execute']],
+    diagnostics: ['.github/scripts/di-diagnostic-relay.mjs', () => [...relayArgs(), '--state-dir', paths.diagnostics, '--expect', 'api,web', '--execute']]
+  };
+  const retry = new Map();
+  let diagnosticsRelease = null;
+
+  function ensureWatcher(name) {
+    if (alive(name) || outcomes.has(name)) return;
+    const now = Date.now();
+    const prior = retry.get(name);
+    if (prior && now < prior.next) return;
+    const [relative, args, extra] = watchers[name];
+    if (locks[name]) archivePreviousBootLock(locks[name], linuxBootTime());
+    const repo = watcherRoot();
+    const target = join(repo, relative);
+    if (realpathSync(target) !== target || !lstatSync(target).isFile()) blocked('release-worker-unavailable');
+    const owned = own(name, process.execPath, [
+      ...(name === 'diagnostics' ? ['--import', 'tsx'] : []), target, ...args()
+    ], name === 'diagnostics' ? join(repo, 'apps/api') : repo, extra?.(), name === 'diagnostics' ? event => {
+      if (event.state === 'mailbox-checked' && event.executionAuthorized === false &&
+          Number.isInteger(event.remaining) && event.remaining >= 0 && event.remaining <= 100) {
+        capacity = { remaining: event.remaining, at: new Date().toISOString() };
+        log(name, 'mailbox-checked');
+      }
+      if (event.state === 'posted' && event.executionAuthorized === false) log(name, 'posted');
+    } : null);
+    void owned.done.then(({code}) => {
+      if (owned.closing) return;
+      if (name === 'history' && code === 0 && Date.now() - owned.startedAt >= 7000000) {
+        retry.delete(name);
+      } else if (['observer', 'history', 'inbox'].includes(name) && (prior?.count ?? 0) < 1) {
+        retry.set(name, { next: Date.now() + 15000, count: 1 });
+        log(name, 'retry');
+      } else outcomes.set(name, status(name === 'diagnostics' ? 'blocked' : 'degraded',
+        name === 'diagnostics' ? 'diagnostic-exit-check-journal-or-capacity' : 'watcher-exited'));
+    });
+  }
+
+  async function reconcile() {
+    if (!enabled || busy || !alive('supervisor') || !active) return;
+    busy = true;
+    try {
+      if (!alive('observer') && !outcomes.has('observer') && (await openCodeHealth()).state === 'healthy') {
+        try {
+          const selected = privateFile(paths.selection, 32768, true);
+          if (!selected || !privateFile(paths.manifest, 32768, true)) {
+            outcomes.set('observer', status('not-configured', 'select-opencode-sessions'));
+          } else {
+            instance = JSON.parse(selected).instanceId;
+            if (!/^INSTANCE-[A-Z0-9][A-Z0-9_-]{0,62}$/.test(instance ?? '')) blocked('registry-selection-invalid');
+            archivePreviousBootLock(join(paths.registry, `${instance}.lock`), linuxBootTime());
+            ensureWatcher('observer');
+          }
+        } catch (error) { outcomes.set('observer', status('blocked', error instanceof LocalError ? error.message : 'registry-configuration-invalid')); }
+      }
+      try {
+        if (!privateFile(paths.relayConfig, 32768, true)) {
+          for (const name of ['history', 'inbox', 'diagnostics']) outcomes.set(name, status('not-configured', 'set-up-private-relay'));
+          return;
+        }
+        privateDirectory(paths.relay);
+        const pem = JSON.parse(privateFile(paths.relayConfig, 32768)).privateKeyPath;
+        if (typeof pem !== 'string' || !isAbsolute(pem)) blocked('relay-configuration-invalid');
+        privateDirectory(dirname(pem));
+        withPrivateFile(pem, 32768, false, (_fd, info) => { if (info.size === 0) blocked('relay-configuration-invalid'); });
+      } catch {
+        for (const name of ['history', 'inbox', 'diagnostics']) outcomes.set(name, status('blocked', 'relay-configuration-invalid'));
+        return;
+      }
+      if (!config.historyBaseRef) outcomes.set('history', status('not-configured', 'set-up-history-refs'));
+      for (const name of ['inbox', 'history']) {
+        try { ensureWatcher(name); }
+        catch { outcomes.set(name, status('blocked', 'release-worker-unavailable')); }
+      }
+      if (diagnosticsRelease !== active) {
+        if (!await stopOwned('diagnostics')) return;
+        capacity = null;
+        diagnosticsRelease = active;
+      }
+      try { ensureWatcher('diagnostics'); }
+      catch { outcomes.set('diagnostics', status('blocked', 'release-worker-unavailable')); }
+    } finally { busy = false; }
+  }
+
+  async function current() {
+    const stopped = status('degraded', 'not-running');
+    const ownedRelease = alive('supervisor') && active;
+    const [oc, checks, health, usage] = await Promise.all([
+      openCodeHealth(),
+      ownedRelease ? Promise.all(['api', 'web', 'proxy'].map(loopbackProbe)) : [],
+      ownedRelease ? localGet(3000, '/api/agents/health') : null,
+      ownedRelease && config.taskMetricsDir ? localGet(3000, '/api/agents/task-usage') : null
+    ]);
+    const api = health?.value?.schemaVersion === 1 && health.value.status === 'local' &&
+      health.value.readOnly === true && health.value.executionAuthorized === false ? health.value : null;
+    const ui = ownedRelease && checks.every(x => x === 'healthy') && api ?
+      status('healthy', 'api-ui-proxy-agents-health') : status('degraded', 'owned-health-unverified');
+    const readJson = path => {
+      try { return JSON.parse(privateFile(path, snapshotLimit, true)); } catch { return null; }
+    };
+    const selected = instance && alive('observer') ? children.get('observer') : null;
+    const observer = stateFor('observer', selected ?
+      registryEvidence(api?.registry, readJson(join(paths.registry, `${instance}.json`)), instance, selected.startedAt) : stopped,
+    oc.state === 'healthy' ? stopped : status(oc.state, 'requires-opencode'));
+    const historyRecord = readJson(join(paths.history, 'di-relay-conversation-history.json'));
+    const history = stateFor('history', api?.history?.status === 'fresh' && api.history.source === 'github-provider-observation' &&
+      Date.parse(api.history.observedAt) >= children.get('history')?.startedAt ?
+      status('healthy', 'history-fresh') : status('degraded', 'history-stale-or-unavailable'), stopped);
+    const inboxRecord = alive('inbox') ? readJson(paths.spool) : null;
+    const relay = relayEvidence(Date.parse(inboxRecord?.checkedAt) >= children.get('inbox')?.startedAt ? inboxRecord : null,
+      history.state === 'healthy' ? historyRecord : null, capacity);
+    const inbox = stateFor('inbox', relay.reason === 'inbox-unverified' ? status('degraded', relay.reason) :
+      status('healthy', 'private-inbox-observed'), stopped);
+    const diagnostics = stateFor('diagnostics', capacity && Date.now() - Date.parse(capacity.at) <= 120000 ?
+      status(capacity.remaining === 0 ? 'blocked' : 'healthy', 'diagnostic-mailbox-checked') :
+      status('degraded', 'diagnostic-mailbox-unverified'), stopped);
+    const totalTasks = usage?.value?.snapshot?.totalTasks;
+    const metrics = !config.taskMetricsDir ? status('not-configured', 'optional-task-metrics') :
+      usage?.value?.schemaVersion === 1 && usage.value.readOnly === true && usage.value.executionAuthorized === false &&
+      usage.value.status === 'ok' && Number.isSafeInteger(totalTasks) && totalTasks >= 0 ?
+        status('healthy', 'local-task-snapshot-readable', { tasks: totalTasks }) : status('degraded', 'task-metrics-unverified');
+    return { enabled, updatePending, release: { ...releaseState, sha: active }, ui, opencode: oc, observer, history, inbox,
+      diagnostics, relay: inbox.state === 'not-configured' ? inbox : relay, metrics,
+      logs: outcomes.get('logs') ?? status('healthy', 'redacted-event-log') };
+  }
+
+  let operation = Promise.resolve();
+  async function handle(command) {
+    if (command === 'status') return current();
+    if (command === 'start' || command === 'update') {
+      if (command === 'start' && enabled && alive('supervisor')) return status('degraded', 'already-running');
+      for (const [name, outcome] of outcomes) if (outcome.state === 'not-configured' || name !== 'diagnostics') outcomes.delete(name);
+      retry.clear();
+      return start();
+    }
+    enabled = false;
+    while (busy) await sleep(50);
+    const stopped = await Promise.all(['observer', 'history', 'inbox', 'diagnostics', 'supervisor'].map(stopOwned));
+    active = null;
+    updatePending = false;
+    releaseState = status('degraded', 'stopped');
+    if (!stopped.every(Boolean)) return status('blocked', 'stop-unconfirmed');
+    if (opencodePid()) return status('healthy', 'di-stopped-opencode-retained');
+    return status('healthy', 'di-stopped');
+  }
+
+  const server = createServer((req, res) => {
+    const command = req.url?.slice(1);
+    if (req.method !== 'POST' || !commands.includes(command) || command === 'logs') { res.writeHead(404).end(); return; }
+    const work = command === 'status' ? handle(command) : (operation = operation.catch(() => {}).then(() => handle(command)));
+    void work.then(value => {
+      if (command === 'stop' && value.state === 'healthy') {
+        res.once('finish', () => { if (!enabled) { clearInterval(timer); server.close(); } });
+      }
+      res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(value));
+    },
+      error => res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(
+        status('blocked', error instanceof LocalError ? error.message : 'configuration-or-state-invalid'))));
+  });
+  server.on('error', () => { process.exitCode = 1; });
+  server.listen(paths.socket);
+  const timer = setInterval(() => { void reconcile().catch(() => {}); }, interval);
+  server.once('error', () => clearInterval(timer));
+}
+
+async function controlRequest(paths, command) {
+  const socket = lstatSync(paths.socket);
+  if (!socket.isSocket() || !isPrivate(socket, 0o700)) blocked('control-socket-unverified');
+  return (await wire({ socketPath: paths.socket, path: `/${command}`, method: 'POST' }, 'application/json', 25000)).value;
+}
+
+async function controller(paths) {
+  try { return await controlRequest(paths, 'status'); }
+  catch (error) {
+    if (error.code !== 'ENOENT' && error.code !== 'ECONNREFUSED') throw error;
+  }
+  return null;
+}
+
+async function main(command) {
+  const base = resolve(process.env.XDG_STATE_HOME || join(process.env.HOME, '.local/state'));
+  const paths = layout(base);
+  if (!compatibleNode(process.versions.node)) blocked('unsupported-node');
+  if (command === '_controller') {
+    privateDirectory(paths.control);
+    verifyReleaseDirectory(paths.control, root);
+    if (await controller(paths)) return;
+    try { unlinkSync(paths.socket); } catch (error) { if (error.code !== 'ENOENT') throw error; }
+    startController(paths);
+    return;
+  }
+  if (!commands.includes(command)) blocked('invalid-command');
+  mkdirSync(base, { recursive: true, mode: 0o700 });
+  privateDirectory(paths.control, true);
+  verifyReleaseDirectory(paths.control, root);
+  if (command === 'logs') {
+    for (const suffix of ['.1', '']) {
+      const text = privateFile(join(paths.control, `events.log${suffix}`), 65536, true);
+      for (const line of (text ?? '').split('\n')) {
+        try {
+          const { at, component, event, reason } = JSON.parse(line);
+          if (new Date(at).toISOString() === at && processNames.includes(component) &&
+              [...supervisorEvents, ...childEvents].includes(event)) {
+            console.log(JSON.stringify({ at, component, event, ...(stageErrors.includes(reason) ? { reason } : {}) }));
+          }
+        } catch { /* No raw output. */ }
+      }
+    }
+    return;
+  }
+  let snapshot = await controller(paths);
+  if (!snapshot && ['status', 'stop'].includes(command)) {
+    const retained = existingServer(paths);
+    const ownsServer = retained && ownsLoopbackListener(retained.pid, port);
+    const free = await portsFree(ownsServer ? [3000, 4200] : [3000, 4200, port]);
+    console.log(JSON.stringify(status(free ? 'degraded' : 'blocked', free ?
+      (ownsServer ? 'di-stopped-opencode-retained' : 'di-not-running') : 'foreign-or-unknown-port')));
+    process.exitCode = free && command === 'stop' ? 0 : free ? 2 : 1;
+    return;
+  }
+  if (!snapshot) {
+    privateFile(paths.lock, 1024, true);
+    const daemon = spawn('/usr/bin/flock', ['-n', '-F', paths.lock, process.execPath, script, '_controller'], {
+      detached: true, stdio: 'ignore'
+    });
+    daemon.once('error', () => {});
+    daemon.unref();
+    for (let attempt = 0; attempt < 30 && !snapshot; attempt++) {
+      await sleep(100);
+      snapshot = await controller(paths);
+    }
+    if (!snapshot) blocked('controller-lock-or-startup');
+  }
+  let result = command === 'status' ? snapshot : await controlRequest(paths, command);
+  if (['start', 'update'].includes(command) && result.state === 'degraded') {
+    const deadline = Date.now() + 480000;
+    do {
+      result = await controlRequest(paths, 'status');
+      if (result.release.state === 'blocked' ||
+          (result.ui.state === 'healthy' && !result.updatePending &&
+           (!['server-auth-or-version-unverified', 'server-listener-unverified', 'inbox-unverified',
+             'history-stale-or-unavailable', 'registry-observation-unverified', 'diagnostic-mailbox-unverified']
+             .some(reason => [result.opencode, result.inbox, result.history, result.observer, result.diagnostics]
+               .some(component => component.reason === reason)) || Date.now() >= deadline - 450000))) break;
+      await sleep(2000);
+    } while (Date.now() < deadline);
+  }
+  console.log(JSON.stringify(result));
+  const required = ['release', 'ui', 'opencode', 'observer', 'history', 'inbox', 'diagnostics', 'relay', 'logs'];
+  if (result.metrics?.state !== 'not-configured') required.push('metrics');
+  const states = result.state ? [result.state] : required.map(name => result[name]?.state ?? 'degraded');
+  process.exitCode = states.includes('blocked') ? 1 :
+    states.every(state => state === 'healthy') && !result.updatePending ? 0 : 2;
+}
+
+if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) {
+  main(process.argv[2]).catch(error => {
+    console.log(JSON.stringify(status('blocked', error instanceof LocalError ? error.message : 'configuration-or-state-invalid')));
+    process.exitCode = 1;
+  });
+}

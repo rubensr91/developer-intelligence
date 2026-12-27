@@ -5,6 +5,7 @@ import { parseReleaseConfig } from './di-release-attestation.mjs';
 
 const MAX=16384, MAX_ATTEMPTS=4, MAX_ARCHIVED=32;
 const supervisorLeases=new WeakMap();
+const rebootLeases=new WeakSet();
 export const releaseSha=v=>typeof v==='string'&&/^[a-f0-9]{40}$/.test(v)&&v!=='0'.repeat(40);
 const digest=v=>typeof v==='string'&&/^[a-f0-9]{64}$/.test(v);
 const id=v=>typeof v==='string'&&/^[1-9][0-9]{0,15}$/.test(v)&&Number.isSafeInteger(Number(v));
@@ -17,6 +18,16 @@ export function verifyReleaseDirectory(path,checkoutRoot){
   const root=realpathSync(checkoutRoot);need(process.getuid!==undefined&&typeof path==='string'&&isAbsolute(path)&&resolve(path)===path&&realpathSync(path)===path&&!within(root,path)&&!within(path,root));
   const s=lstatSync(path);need(s.isDirectory()&&s.uid===process.getuid()&&(s.mode&0o077)===0);return path;
 }
+export function archivePreviousBootLock(path, bootTime){
+  if(!Number.isSafeInteger(bootTime)||bootTime<=0||bootTime>Date.now())return false;
+  try{
+    const stat=lstatSync(path);
+    if(realpathSync(path)!==path||stat.uid!==process.getuid()||(stat.mode&0o777)!==(stat.isDirectory()?0o700:0o600)||
+      (!stat.isDirectory()&&(!stat.isFile()||stat.nlink!==1))||stat.ctimeMs>=bootTime)return false;
+    renameSync(path,`${path}.preboot-${bootTime}-${randomUUID()}`);
+    return true;
+  }catch(error){if(error.code==='ENOENT')return false;throw error;}
+}
 function exists(path){try{const s=lstatSync(path);need(s.isFile()&&s.uid===process.getuid()&&(s.mode&0o077)===0&&s.nlink===1&&s.size<=MAX);return true;}catch(e){if(e.code==='ENOENT')return false;throw e;}}
 function read(path){const fd=openSync(path,constants.O_RDONLY|constants.O_NOFOLLOW|constants.O_NONBLOCK);try{const s=fstatSync(fd);need(s.isFile()&&s.uid===process.getuid()&&(s.mode&0o077)===0&&s.nlink===1&&s.size>0&&s.size<=MAX);const b=Buffer.alloc(s.size);need(readSync(fd,b,0,b.length,null)===b.length&&fstatSync(fd).size===b.length);return JSON.parse(b.toString('utf8'));}finally{closeSync(fd);}}
 function write(dir,dest,value){need(Buffer.byteLength(JSON.stringify(value))<=MAX);exists(dest);const tmp=join(dir,`.di-stage-${randomUUID()}.tmp`);let fd;try{fd=openSync(tmp,constants.O_WRONLY|constants.O_CREAT|constants.O_EXCL|constants.O_NOFOLLOW,0o600);writeFileSync(fd,JSON.stringify(value));fsyncSync(fd);closeSync(fd);fd=undefined;exists(dest);renameSync(tmp,dest);const parent=openSync(dir,constants.O_RDONLY|constants.O_DIRECTORY);try{fsyncSync(parent);}finally{closeSync(parent);}}finally{if(fd!==undefined)closeSync(fd);rmSync(tmp,{force:true});}}
@@ -25,7 +36,7 @@ const validRecord=r=>r&&Object.keys(r).sort().join(',')==='lockDigest,previous,r
 function validate(j,b){
   need(j&&j.bindingDigest===b&&Array.isArray(j.records)&&j.records.length<=MAX_ATTEMPTS&&j.records.every(validRecord));
   if(j.schemaVersion===1)need(Object.keys(j).sort().join(',')==='bindingDigest,records,schemaVersion');
-  else need(j.schemaVersion===2&&Object.keys(j).sort().join(',')==='archive,bindingDigest,records,schemaVersion'&&Array.isArray(j.archive)&&j.archive.length<=MAX_ARCHIVED&&j.archive.every(r=>validRecord(r)&&r.state==='ready'));
+  else need(j.schemaVersion===2&&Object.keys(j).sort().join(',')==='archive,bindingDigest,records,schemaVersion'&&Array.isArray(j.archive)&&j.archive.length<=MAX_ARCHIVED&&j.archive.every(r=>validRecord(r)&&['ready','failed'].includes(r.state)));
   const all=[...j.records,...(j.archive??[])];need(new Set(all.map(r=>r.sha)).size===all.length);return j;
 }
 // Only historical, ready attempts are eligible for archival. Failed and
@@ -42,7 +53,8 @@ export function rotationCandidate(stage,supervisor,head){
   const current=ready(supervisor.active);
   if(!current||(supervisor.previous!==null&&!ready(supervisor.previous)))return null;
   const protectedShas=new Set([supervisor.active,supervisor.previous,current.previous,...supervisor.failed]);
-  return records.find(r=>r.state==='ready'&&!protectedShas.has(r.sha))?.sha??null;
+  const eligible=state=>records.find(r=>r.state===state&&!protectedShas.has(r.sha));
+  return (eligible('failed')??eligible('ready'))?.sha??null;
 }
 export function openStageJournal(dir,root,config){
   verifyReleaseDirectory(dir,root);const b=bind(parseReleaseConfig(config)),path=join(dir,'di-release-stage.json');let j=exists(path)?validate(read(path),b):{schemaVersion:1,bindingDigest:b,records:[]};
@@ -61,7 +73,7 @@ export async function withStageLock(dir,root,fn){verifyReleaseDirectory(dir,root
 // Supervisor state never contains a PID, command, credential or mutable process handle.
 // Ownership survives only in memory; a crash is deliberately not recovered automatically.
 const supervisorPhases=['stopped','starting','running','stopping','rollback','blocked'];
-const supervisorReason=['initial','operator-stop','starting','verified','switch','candidate-failed','rollback','stop-unknown','health-failed','state-unknown'];
+const supervisorReason=['initial','operator-stop','starting','verified','switch','candidate-failed','rollback','stop-unknown','health-failed','state-unknown','host-reboot'];
 function validateSupervisor(j,b){
   need(j&&Object.keys(j).sort().join(',')==='active,bindingDigest,candidate,failed,phase,previous,reason,schemaVersion,updatedAt'&&j.schemaVersion===1&&j.bindingDigest===b&&supervisorPhases.includes(j.phase)&&supervisorReason.includes(j.reason)&&iso(j.updatedAt)&&[j.active,j.candidate,j.previous].every(v=>v===null||releaseSha(v))&&Array.isArray(j.failed)&&j.failed.length<=MAX_ATTEMPTS&&j.failed.every(releaseSha)&&new Set(j.failed).size===j.failed.length);
   need(j.previous===null||j.previous!==j.active);
@@ -74,19 +86,37 @@ export function openSupervisorJournal(dir,root,config){
   verifyReleaseDirectory(dir,root);const b=bind(parseReleaseConfig(config)),path=join(dir,'di-release-supervisor.json');
   let j=exists(path)?validateSupervisor(read(path),b):{schemaVersion:1,bindingDigest:b,phase:'stopped',active:null,previous:null,candidate:null,failed:[],reason:'initial',updatedAt:new Date().toISOString()};
   const transitions={stopped:['starting','blocked'],starting:['running','rollback','stopping','blocked'],running:['stopping','blocked'],stopping:['stopped','starting','rollback','blocked'],rollback:['running','stopping','blocked'],blocked:[]};
-  return {read:()=>structuredClone(j),set(phase,reason,fields={}){
-    need(transitions[j.phase].includes(phase)&&Object.keys(fields).every(k=>['active','previous','candidate','failed'].includes(k)));
+  const save=(phase,reason,fields={})=>{
     const next={...j,...fields,phase,reason,updatedAt:new Date().toISOString()};
     need(j.failed.every(s=>next.failed.includes(s)));validateSupervisor(next,b);verifyReleaseDirectory(dir,root);write(dir,path,next);j=next;return structuredClone(next);
+  };
+  return {read:()=>structuredClone(j),set(phase,reason,fields={}){
+    need(transitions[j.phase].includes(phase)&&Object.keys(fields).every(k=>['active','previous','candidate','failed'].includes(k)));
+    return save(phase,reason,fields);
+  },resumeAfterBoot(lease){
+    need(rebootLeases.has(lease)&&supervisorLeases.get(lease)===dir&&j.phase==='running'&&j.candidate===null);
+    return save('stopped','host-reboot');
   }};
 }
-export async function withSupervisorLock(dir,root,fn){
+export async function withSupervisorLock(dir,root,fn,{bootTime=null}={}){
   verifyReleaseDirectory(dir,root);const path=join(dir,'di-release-supervisor.lock');
+  const recovered=archivePreviousBootLock(path,bootTime);
   const fd=openSync(path,constants.O_WRONLY|constants.O_CREAT|constants.O_EXCL|constants.O_NOFOLLOW,0o600);
   try{fsyncSync(fd);}finally{closeSync(fd);}
   const parent=openSync(dir,constants.O_RDONLY|constants.O_DIRECTORY);try{fsyncSync(parent);}finally{closeSync(parent);}
-  const lease=Object.freeze({});supervisorLeases.set(lease,dir);
-  try{return await fn(lease);}finally{supervisorLeases.delete(lease);unlinkSync(path);}
+  const lease=Object.freeze({});supervisorLeases.set(lease,dir);if(recovered)rebootLeases.add(lease);
+  try{return await fn(lease,recovered);}finally{supervisorLeases.delete(lease);unlinkSync(path);}
+}
+
+export async function reconcileInterruptedStage(dir,root,config,lease,bootTime){
+  need(supervisorLeases.get(lease)===dir);
+  if(!archivePreviousBootLock(join(dir,'di-release-stage.lock'),bootTime))return;
+  await withStageLock(dir,root,async()=>{
+    const journal=openStageJournal(dir,root,config);
+    for(const record of journal.read().records.filter(row=>row.state==='preparing')){
+      journal.finish(record.sha,{...record,state:'failed',reason:'cancelled',updatedAt:new Date().toISOString()});
+    }
+  });
 }
 
 // The supervisor calls this only while it owns the supervisor lock. The stage
