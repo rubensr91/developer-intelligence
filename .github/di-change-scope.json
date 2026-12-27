@@ -1,50 +1,44 @@
 {
   "schemaVersion": 1,
-  "taskId": "TASK-DI-229",
+  "taskId": "TASK-DI-169",
   "base": {
     "algorithm": "sha1",
-    "hash": "534acadf2bf2534d54c3fa68e8cec71f2cd62606"
+    "hash": "e00a322cfd5243f69c2ddbc66e4e50bcb068aa3c"
   },
   "allowedPrefixes": [
     ".github/di-change-scope.json",
-    "apps/web/src/main.ts",
-    "apps/web/src/learning-catalog.ts",
-    "apps/web/src/learning-intelligence.component.ts",
-    "apps/web/e2e/learning-intelligence.spec.ts",
-    "apps/web/e2e/job-intelligence.spec.ts"
+    ".github/scripts/di-diagnostic-relay.mjs",
+    ".github/scripts/di-diagnostic-relay.test.mjs",
+    ".github/scripts/di-up.mjs",
+    ".github/scripts/di-up.test.mjs",
+    "docs/diagnostic-rotation.md",
+    "README.md"
   ],
   "sensitivePrefixes": [
     ".github",
-    "apps/web/e2e/learning-intelligence.spec.ts",
-    "apps/web/e2e/job-intelligence.spec.ts"
+    ".github/scripts/di-diagnostic-relay.test.mjs",
+    ".github/scripts/di-up.test.mjs"
   ],
   "trace": {
     "revision": 1,
-    "objective": "Interactive learning MVP with local progress and introductory catalog; no paid inference or verified freshness claim.",
+    "objective": "Preserve diagnostic mailbox capacity and expose low capacity without altering rotation, identity or replay controls.",
     "requirements": [
       {
-        "id": "REQ-LEARNING-MVP",
-        "statement": "Integrate accessible learning navigation, twelve modules, exercises, candidate resources and local progress.",
+        "id": "REQ-DIAGNOSTIC-CAPACITY",
+        "statement": "Suppress unsolicited diagnostic status updates at near capacity, retain explicit validated request handling and report fresh, low, full or unverified capacity without private data.",
         "criteria": [
           {
-            "id": "AC-LEARNING-MVP",
-            "expected": "Catalog and progress validation, navigation and reload regression tests; scope and CI gates pass. Resource freshness remains unverified. Existing keyboard navigation regression updated for new link; initial scope declaration was late and is not independent approval.",
-            "checks": [
-              "scope",
-              "test",
-              "lint",
-              "build",
-              "smoke",
-              "browser",
-              "secrets"
-            ],
+            "id": "AC-DIAGNOSTIC-CAPACITY",
+            "expected": "Synthetic 21/20/1/0 boundaries prove no automatic reservation at low capacity, explicit requests remain bounded and deduplicated, unavailable or stale observations never imply a healthy channel, and no journals are reset.",
+            "checks": ["scope", "test", "lint", "build", "secrets"],
             "paths": [
               ".github/di-change-scope.json",
-              "apps/web/src/main.ts",
-              "apps/web/src/learning-catalog.ts",
-              "apps/web/src/learning-intelligence.component.ts",
-              "apps/web/e2e/learning-intelligence.spec.ts",
-              "apps/web/e2e/job-intelligence.spec.ts"
+              ".github/scripts/di-diagnostic-relay.mjs",
+              ".github/scripts/di-diagnostic-relay.test.mjs",
+              ".github/scripts/di-up.mjs",
+              ".github/scripts/di-up.test.mjs",
+              "docs/diagnostic-rotation.md",
+              "README.md"
             ]
           }
         ]

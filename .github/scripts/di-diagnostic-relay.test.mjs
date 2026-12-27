@@ -59,6 +59,30 @@ test('existing twenty-report ledger continues without reset or replay; complete 
  }finally{rmSync(root,{recursive:true,force:true});rmSync(dir,{recursive:true,force:true});}
 });
 
+test('last twenty mailbox slots are reserved for validated diagnostic requests, without resetting or replaying',async()=>{
+ const root=temp(),dir=temp();try{
+  time=new Date('2026-01-01T10:00:00.000Z');
+  let journal=openDiagnosticJournal(dir,root,b),sent=0,collected=0;
+  const tick=i=>diagnosticTick({binding:b,expectedServices:['api'],journal,inbox:i,clock:now,
+   collect:async()=>{collected++;return report();},send:async()=>{sent++;}});
+  assert.equal((await tick(inbox(undefined,79))).state,'posted');
+  const before=journal.read();time=new Date(+time+300001);
+  assert.equal((await tick(inbox(undefined,80))).state,'capacity-reserved');
+  assert.deepEqual(journal.read(),before);
+  assert.equal(collected,1);
+  const q=request('MSG-LOW-CAPACITY');
+  assert.equal((await tick(inbox(q,99))).state,'posted');
+  const reserved=journal.read();
+  assert.equal(reserved.posts,before.posts+1);
+  time=new Date(+time+60001);
+  journal=openDiagnosticJournal(dir,root,b);
+  assert.equal((await tick(inbox(q,99))).state,'capacity-reserved');
+  assert.deepEqual(journal.read(),reserved);
+  assert.equal((await tick(inbox(request('MSG-FULL'),100))).state,'limit-reached');
+  assert.equal(sent,2);
+ }finally{rmSync(root,{recursive:true,force:true});rmSync(dir,{recursive:true,force:true});}
+});
+
 function rotationFixture({legacy=false,reserve=true}={}){
  const parent=temp(),root=join(parent,'checkout'),state=join(parent,'logs'),prior=legacy?state:join(parent,'epoch-a'),next=join(parent,'epoch-b'),control=join(parent,'control');
  for(const dir of new Set([root,state,prior,next,control]))mkdirSync(dir,{mode:0o700});

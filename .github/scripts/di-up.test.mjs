@@ -9,7 +9,7 @@ import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { archivePreviousBootLock, rotationCandidate } from './di-release-state.mjs';
 import { portsFree } from './di-release-supervisor.mjs';
-import { ownsLoopbackListener, registryEvidence, relayEvidence, releaseStatusFromEvent } from './di-up.mjs';
+import { diagnosticCapacityStatus, ownsLoopbackListener, registryEvidence, relayEvidence, releaseStatusFromEvent } from './di-up.mjs';
 import { dependencyEvidence } from './di-doctor.mjs';
 
 const bash = fileURLToPath(new URL('./di-up.sh', import.meta.url));
@@ -113,6 +113,22 @@ test('fresh private relay requires a current correlated reply and capacity; stal
     { state: 'healthy', reason: 'correlated-round-trip', remaining: 60 });
   assert.deepEqual(relayEvidence(inbox, history, { at: iso(-1000), remaining: 0 }, now),
     { state: 'blocked', reason: 'mailbox-capacity', remaining: 0 });
+});
+
+test('diagnostic capacity distinguishes verified healthy, near-full, full and stale without inventing evidence', () => {
+  const sample = remaining => ({ at: iso(-1000), remaining });
+  assert.deepEqual(diagnosticCapacityStatus(sample(21), now),
+    { state: 'healthy', reason: 'diagnostic-mailbox-checked', remaining: 21 });
+  for (const remaining of [20, 1]) assert.deepEqual(diagnosticCapacityStatus(sample(remaining), now),
+    { state: 'degraded', reason: 'diagnostic-mailbox-near-capacity', remaining });
+  assert.deepEqual(diagnosticCapacityStatus(sample(0), now),
+    { state: 'blocked', reason: 'diagnostic-mailbox-capacity', remaining: 0 });
+  assert.deepEqual(diagnosticCapacityStatus({ at: iso(-120001), remaining: 20 }, now),
+    { state: 'degraded', reason: 'diagnostic-mailbox-unverified' });
+  assert.deepEqual(diagnosticCapacityStatus({ at: iso(1000), remaining: 90 }, now),
+    { state: 'degraded', reason: 'diagnostic-mailbox-unverified' });
+  assert.deepEqual(diagnosticCapacityStatus({ at: iso(-1), remaining: -1 }, now),
+    { state: 'degraded', reason: 'diagnostic-mailbox-unverified' });
 });
 
 test('pre-boot lock archival preserves evidence and refuses locks from the current boot', async t => {

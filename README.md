@@ -121,6 +121,10 @@ ni una atribución de gasto.
   [renovación del relay](docs/diagnostic-rotation.md). No borres el diario
   ni reenvíes un POST incierto. `logs` solo muestra eventos operativos
   rotados, sin salida bruta de subprocesos.
+- `diagnostic-mailbox-near-capacity`: quedan 20 plazas o menos verificadas.
+  El worker deja de publicar estados espontáneos y conserva respuestas
+  validadas mientras quede capacidad. No es una reserva exclusiva frente a
+  otros escritores ni una renovación automática del buzón.
 
 ### Comprobaciones de desarrollo
 

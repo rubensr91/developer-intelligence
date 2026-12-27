@@ -45,7 +45,9 @@ export async function diagnosticTick({binding,expectedServices,journal,inbox,col
  // Actual provider adapter validates identity/visibility; this boundary rejects unexpected material again.
  const pending=[],ids=new Set();for(const row of inbox.messages){const body=JSON.stringify(row.envelope),m=parseRelayEnvelope(body);if(!matches(m,b)||m.sender!=='dot'||m.receiver!=='agent'||m.schemaVersion!==2||row.messageId!==m.messageId||relayEnvelopeConfirmation(body)!==row.digest||ids.has(m.messageId))throw invalid();ids.add(m.messageId);if(m.kind!=='diagnostic-request'||Date.parse(m.createdAt)>+now||Date.parse(m.expiresAt)<=+now+15000)continue;
  const old=state.requests.find(r=>r.id===m.messageId);if(old&&old.digest!==row.digest)throw invalid();if(!old)pending.push({m,digest:row.digest});}
- const request=pending[0];if(!request&&(!expected.length||prior<minStatusMs))return {state:'waiting',sent:false};
+ const request=pending[0];
+ if(!request&&capacity.nearCapacity)return {state:'capacity-reserved',sent:false};
+ if(!request&&(!expected.length||prior<minStatusMs))return {state:'waiting',sent:false};
  const report=parseDiagnosticReport(await collect()),at=clock();if(signal?.aborted)return {state:'stopped',sent:false};if(Math.abs(+at-Date.parse(report.observedAt))>120000||Date.parse(report.observedAt)>+at)throw invalid();
  const fingerprint=digest(diagnosticStatusProjection(report,expected));if(!request&&state.lastFingerprint===fingerprint)return {state:'unchanged',sent:false};
  const expires=Math.min(+at+10*60_000,request?Date.parse(request.m.expiresAt):Infinity);if(expires<=+at+10000)return {state:'expired',sent:false};

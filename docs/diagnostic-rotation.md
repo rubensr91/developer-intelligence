@@ -1,5 +1,20 @@
 # #169 fase B.1 — previsualización local de una primera renovación
 
+## Reserva preventiva de capacidad
+
+El worker reserva las últimas 20 plazas verificadas del mailbox para
+responder solicitudes de diagnóstico autenticadas y válidas. A partir de
+ese umbral no publica cambios de estado espontáneos ni crea reservas para
+ellos; sigue comprobando solicitudes, deduplicación, expiración y cooldown.
+Un resultado incierto conserva su reserva, sin reenvío. Con capacidad cero
+ningún tipo de mensaje obtiene autorización de envío.
+
+`di-up status` informa `diagnostic-mailbox-near-capacity` como degradado
+y `diagnostic-mailbox-capacity` como bloqueado. La cifra requiere observación
+reciente del worker: si caduca o falta, el estado es no verificado, no
+saludable. Este mecanismo no reserva físicamente comentarios frente a otros
+escritores, no amplía límites y no implementa la renovación B.4.
+
 El límite independiente de 20 informes ya se eliminó (#170), pero se conserva
 la capacidad completa de 100 comentarios por binding. Una renovación no debe
 borrar el diario antiguo ni reutilizar su buzón. Esta fase aporta un

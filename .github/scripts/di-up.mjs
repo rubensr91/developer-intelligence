@@ -271,6 +271,18 @@ export function registryEvidence(api, observation, instance, startedAt, now = Da
   return status('healthy', 'registry-observed', { observed });
 }
 
+export function diagnosticCapacityStatus(capacity, now = Date.now()) {
+  const at = Date.parse(capacity?.at);
+  if (!Number.isFinite(at) || at > now || now - at > 120000 ||
+      !Number.isInteger(capacity?.remaining) || capacity.remaining < 0 || capacity.remaining > 100) {
+    return status('degraded', 'diagnostic-mailbox-unverified');
+  }
+  const remaining = capacity.remaining;
+  if (remaining === 0) return status('blocked', 'diagnostic-mailbox-capacity', { remaining });
+  if (remaining <= 20) return status('degraded', 'diagnostic-mailbox-near-capacity', { remaining });
+  return status('healthy', 'diagnostic-mailbox-checked', { remaining });
+}
+
 function startController(paths) {
   const env = {
     PATH: `${dirname(process.execPath)}:/usr/bin:/bin`, HOME: process.env.HOME, LC_ALL: 'C',
@@ -579,9 +591,9 @@ function startController(paths) {
       history.state === 'healthy' ? historyRecord : null, capacity);
     const inbox = stateFor('inbox', relay.reason === 'inbox-unverified' ? status('degraded', relay.reason) :
       status('healthy', 'private-inbox-observed'), stopped);
-    const diagnostics = stateFor('diagnostics', capacity && Date.now() - Date.parse(capacity.at) <= 120000 ?
-      status(capacity.remaining === 0 ? 'blocked' : 'healthy', 'diagnostic-mailbox-checked') :
-      status('degraded', 'diagnostic-mailbox-unverified'), stopped);
+    const observedCapacity = diagnosticCapacityStatus(capacity);
+    const diagnostics = !alive('diagnostics') && observedCapacity.reason === 'diagnostic-mailbox-capacity' ?
+      observedCapacity : stateFor('diagnostics', observedCapacity, stopped);
     const totalTasks = usage?.value?.snapshot?.totalTasks;
     const metrics = !config.taskMetricsDir ? status('not-configured', 'optional-task-metrics') :
       usage?.value?.schemaVersion === 1 && usage.value.readOnly === true && usage.value.executionAuthorized === false &&
