@@ -19,7 +19,7 @@
     "apps/web/e2e/job-intelligence.spec.ts"
   ],
   "trace": {
-    "revision": 2,
+    "revision": 1,
     "objective": "Interactive learning MVP with local progress and introductory catalog; no paid inference or verified freshness claim.",
     "requirements": [
       {
