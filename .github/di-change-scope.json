@@ -1,38 +1,29 @@
 {
   "schemaVersion": 1,
-  "taskId": "TASK-DI-169",
+  "taskId": "TASK-DI-224",
   "base": {
     "algorithm": "sha1",
-    "hash": "0425efc4c3dbfded11d2b1502cab60aeaa34327c"
+    "hash": "c40f7a005ee8ed4ec3b8562fba7f0aa056505642"
   },
   "allowedPrefixes": [
     ".github/di-change-scope.json",
-    ".github/scripts/di-diagnostic-rotation.mjs",
-    ".github/scripts/di-diagnostic-relay.test.mjs",
-    "apps/api/src/delivery/diagnostic-rotation-transaction.ts",
-    "apps/api/src/delivery-diagnostic-rotation-transaction.test.ts",
-    "docs/diagnostic-rotation.md",
-    "apps/api/src/delivery/diagnostic-rotation-store.ts",
-    "apps/api/src/delivery-diagnostic-rotation-store.test.ts",
-    "docs/diagnostic-rotation-store.md"
+    "README.md",
+    "docs/efficiency-quickstart.md"
   ],
   "sensitivePrefixes": [
-    ".github",
-    ".github/scripts/di-diagnostic-relay.test.mjs",
-    "apps/api/src/delivery-diagnostic-rotation-transaction.test.ts",
-    "apps/api/src/delivery-diagnostic-rotation-store.test.ts"
+    ".github"
   ],
   "trace": {
     "revision": 1,
-    "objective": "Prepare explicit diagnostic epoch renewal offline with private read-only planning, exact append-only records, independently pinned durable evidence, ancestor replay/cooldown retention and fail-closed recovery. No operational worker changes.",
+    "objective": "Spanish operator quickstart for observed vs unknown metrics, advisory budgets, safe synthetic context/MCP workflow, advisor/paired comparison/cache tariff CLI, task link preview, privacy no-go and synthetic-only capabilities. Distinguish offline diagnostic renewal from operational continuity.",
     "requirements": [
       {
-        "id": "REQ-ROTATION-PLAN",
-        "statement": "Validate private disjoint directories, exact prior configuration and real existing journal, absent locks, tightly bound new identity and an empty journal target; fingerprint the plan and reject old request IDs. No writes or execution authorization.",
+        "id": "REQ-EFFICIENCY-GUIDE",
+        "statement": "Link guide from README; document dashboard and explicit task metrics grant; reproduce required source/checkpoint/compact review/export/metadata-only MCP; clarify USD display, advisor/comparison/tariff outputs, unlinked preview, occupancy/form/permission privacy no-go, batch reject and fixture-only lifecycle. Note diagnostic renewal is offline only.",
         "criteria": [
           {
-            "id": "AC-ROTATION-PLAN",
-            "expected": "Fixtures of valid first rotation, unchanged prior ledger/config, fingerprint invalidated by changes, same mailbox/PR or different principals/App/session rejected, mode/owner/symlink/overlap/active lock/missing prior/occupied target fail closed, old reserved request ID blocked across binding, no filesystem mutations or provider requests.",
+            "id": "AC-EFFICIENCY-GUIDE",
+            "expected": "Relative links and exact synthetic commands pass; fake advisor/comparison/tariff examples checked, no real data, provider calls, token savings, hard cap, attribution, permission effects or installed engine claims. Scope, regression tests and build verified. No live rotation/retirement/continuity claim.",
             "checks": [
               "scope",
               "test",
@@ -43,57 +34,8 @@
             ],
             "paths": [
               ".github/di-change-scope.json",
-              ".github/scripts/di-diagnostic-rotation.mjs",
-              ".github/scripts/di-diagnostic-relay.test.mjs",
-              "docs/diagnostic-rotation.md"
-            ]
-          }
-        ]
-      },
-      {
-        "id": "REQ-ROTATION-RECOVERY",
-        "statement": "Represent a bounded append-only offline transaction sequence with exact source journal bytes, binding identities, ancestor reservations, inherited cooldown, external pinned head and explicit evidence. Never activate or claim actual retirement.",
-        "criteria": [
-          {
-            "id": "AC-ROTATION-RECOVERY",
-            "expected": "Crash prefixes block automatically, wrong or truncated head, fork, missing event, changed journal or cooldown, unknown claims and repeated ancestor identities/requests reject; no filesystem writes or network/provider/worker actions.",
-            "checks": [
-              "scope",
-              "test",
-              "lint",
-              "build",
-              "smoke",
-              "secrets"
-            ],
-            "paths": [
-              ".github/di-change-scope.json",
-              "apps/api/src/delivery/diagnostic-rotation-transaction.ts",
-              "apps/api/src/delivery-diagnostic-rotation-transaction.test.ts",
-              "docs/diagnostic-rotation.md"
-            ]
-          }
-        ]
-      },
-      {
-        "id": "REQ-DURABLE",
-        "statement": "Explicitly initialize an empty owner-only canonical disjoint store; append B.2 records via exclusive lock/no-overwrite publication, fsync data/directory and exact caller pin; retain all earlier evidence; block ambiguity without replay or activation.",
-        "criteria": [
-          {
-            "id": "AC-DURABLE",
-            "expected": "Synthetic restart and fault injection before/after publication, concurrent writers, pin mismatch, truncated/forked data, unsafe paths/owner/mode/links, lock or unknown files all fail closed; prior evidence unchanged; no provider, key reads, mailbox or worker actions.",
-            "checks": [
-              "scope",
-              "test",
-              "lint",
-              "build",
-              "smoke",
-              "secrets"
-            ],
-            "paths": [
-              ".github/di-change-scope.json",
-              "apps/api/src/delivery/diagnostic-rotation-store.ts",
-              "apps/api/src/delivery-diagnostic-rotation-store.test.ts",
-              "docs/diagnostic-rotation-store.md"
+              "README.md",
+              "docs/efficiency-quickstart.md"
             ]
           }
         ]
