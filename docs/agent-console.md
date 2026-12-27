@@ -564,3 +564,76 @@ por debajo no implica margen ni resolución. Máximo 32 preferencias y 16 avisos
 visibles, prioridad 100/90/70 % antes de indeterminados, con omisiones
 explícitas. No se estiman valores ausentes, no se suman fuentes/dimensiones y
 no se verifica saldo ni se ejecutan acciones, permisos o enforcement.
+
+### Contrato de timeline estructurada (#181, fases A+B)
+
+`AgentLifecycleProjection` es una proyección en memoria sin transporte ni
+controlador. Cada instancia se vincula explícitamente a un modo (`external` o
+`fixture`), familia de adaptador (`opencode`, `codex`, `acp`, `fixture`), versión
+numérica exacta, instancia, sesión y ejecución opacas. El conjunto cerrado de
+capacidades de observación se declara en esa configuración; no demuestra que
+la capacidad esté disponible o verificada en un motor real. El futuro adaptador
+deberá verificar versiones y capacidades antes de usarlo. No atribuye tareas
+ni convierte una simulación en observación externa.
+
+El sobre v1 exige cursor secuencial positivo, instante UTC y un evento tipado:
+inicio/finalización/fallo/interrupción de **esa ejecución**, resultado de paso o
+herramienta, retry, compacción o uso acumulado reportado. Los resultados son
+enumeraciones, no texto libre. No existen campos de comandos, rutas, contenido,
+razonamiento, mensajes, resultados de herramienta ni ACK de control. Una
+muestra de uso conserva valores enteros no negativos reportados por dimensión
+(input/output/razonamiento/cache/coste en micro USD), sin sumarlos, estimarlos ni
+rellenar datos ausentes con cero. Se conserva cursor e instante de cada última
+muestra conocida; un descenso no se interpreta ni corrige automáticamente.
+
+Se conservan 64 eventos validados y sus huellas de deduplicación, más contadores
+de eventos efectivamente observados (no totales del motor). El replay idéntico
+retenido no cuenta dos veces; un replay incompatible/evicto, hueco de cursor,
+mensaje malformado, versión/identidad incorrecta, pérdida de conexión,
+fragmento incompleto u overflow deja la vista actual `unknown` y cobertura
+histórica `partial`. No se infiere parada/fallo por ausencia, ACK o desconexión.
+Se conserva el último estado reportado como evidencia histórica, no actual.
+
+La recuperación requiere un snapshot explícito v1 con la misma identidad,
+cursor no inferior al máximo visto y evidencia temporal no regresiva; una copia
+vieja no acredita reconexión. Un snapshot terminal explícito puede recuperar la
+vista actual, pero no rellena eventos ni contadores perdidos ni convierte la
+cobertura parcial histórica en completa. No se permite reutilizar una ejecución
+terminal como ejecución nueva. Esta fase no abre conexiones HTTP/SSE ni se
+atribuye a un motor real. La fixture siguiente ejercita el contrato normalizado,
+no el protocolo de un IDE.
+
+
+#### Framing sintético de metadatos (#181, fase B)
+
+`LifecycleMetadataFixture` acepta únicamente frames JSON normalizados v1
+separados por LF (CRLF admitido), en modo `fixture`, adaptador `fixture` y
+versión `1`. El primer frame `hello` vincula exactamente instancia, sesión,
+ejecución y capacidades declaradas; los frames `event` y `snapshot` usan los
+contratos ya validados. No es el parser SSE/HTTP de OpenCode 2.6.6 (ni de ACP,
+Codex u otro IDE) y no verifica compatibilidad, capacidad ni autenticidad de
+un motor real. La lista `fixtureProvenCapabilities` solo recoge capacidades
+cuyo evento/snapshot sintético fue aplicado, aparte de las declaradas (prueba
+histórica solo de fixture, `proofScope:fixture-history-only`); no se
+promueve a autoridad de ejecución (`engineVerified:false`).
+
+Máximo de 4 KiB por frame, 64 KiB por chunk y 16 frames completos por chunk.
+Los límites de bytes y cantidad se comprueban antes de aplicar el chunk.
+Fragmentos válidos se acumulan solo hasta el delimitador, sin exponer bytes ni
+conservar payloads; el único fragmento incompleto acotado se descarta al fallar
+o desconectar. El decoder estricto rechaza UTF-8 inválido, claves duplicadas,
+campos desconocidos, versiones/identidades distintas, ausencia de `hello` y
+mensajes malformados. No admite prompts, comandos, rutas, argumentos ni
+resultados de herramientas. No interpreta ACK como parada, no infiere pausa
+ni calcula totales de tokens o coste a partir de subtotal OpenCode legado
+(#214), ausencia, campos faltantes o dimensiones no observadas.
+
+Un fallo de framing/overflow o desconexión deja estado `unknown`, cobertura
+histórica `partial` y requiere reconectar con un nuevo `hello`; este por sí solo
+no recupera observación, sino que requiere snapshot explícito fresco del cursor.
+Un hueco o replay incompatible de eventos válidos requiere reconciliación por
+el proyector; los duplicados idénticos retenidos no vuelven a contar. No se
+rellena historia ni se declara un terminal por ausencia. Todas las pruebas son
+fragmentos y frames sintéticos offline, sin red/SDK/proveedor/modelo, señales de
+SO, UI o controles. El adaptador real futuro necesita evidencia fijada de su
+versión y protocolo antes de implementar captura SSE u observación viva.
