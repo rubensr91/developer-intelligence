@@ -1,41 +1,47 @@
 {
   "schemaVersion": 1,
-  "taskId": "TASK-DI-224",
+  "taskId": "TASK-DI-229",
   "base": {
     "algorithm": "sha1",
-    "hash": "c40f7a005ee8ed4ec3b8562fba7f0aa056505642"
+    "hash": "25a2f200658f5af5ef7485a2888ecb30dea861ce"
   },
   "allowedPrefixes": [
     ".github/di-change-scope.json",
-    "README.md",
-    "docs/efficiency-quickstart.md"
+    "apps/web/src/main.ts",
+    "apps/web/src/learning-catalog.ts",
+    "apps/web/src/learning-intelligence.component.ts",
+    "apps/web/e2e/learning-intelligence.spec.ts"
   ],
   "sensitivePrefixes": [
-    ".github"
+    ".github",
+    "apps/web/e2e/learning-intelligence.spec.ts"
   ],
   "trace": {
     "revision": 1,
-    "objective": "Spanish operator quickstart for observed vs unknown metrics, advisory budgets, safe synthetic context/MCP workflow, advisor/paired comparison/cache tariff CLI, task link preview, privacy no-go and synthetic-only capabilities. Distinguish offline diagnostic renewal from operational continuity.",
+    "objective": "Interactive learning MVP with local progress and introductory catalog; no paid inference or verified freshness claim.",
     "requirements": [
       {
-        "id": "REQ-EFFICIENCY-GUIDE",
-        "statement": "Link guide from README; document dashboard and explicit task metrics grant; reproduce required source/checkpoint/compact review/export/metadata-only MCP; clarify USD display, advisor/comparison/tariff outputs, unlinked preview, occupancy/form/permission privacy no-go, batch reject and fixture-only lifecycle. Note diagnostic renewal is offline only.",
+        "id": "REQ-LEARNING-MVP",
+        "statement": "Integrate accessible learning navigation, twelve modules, exercises, candidate resources and local progress.",
         "criteria": [
           {
-            "id": "AC-EFFICIENCY-GUIDE",
-            "expected": "Relative links and exact synthetic commands pass; fake advisor/comparison/tariff examples checked, no real data, provider calls, token savings, hard cap, attribution, permission effects or installed engine claims. Scope, regression tests and build verified. No live rotation/retirement/continuity claim.",
+            "id": "AC-LEARNING-MVP",
+            "expected": "Catalog and progress validation, navigation and reload regression tests; scope and CI gates pass. Resource freshness remains unverified.",
             "checks": [
               "scope",
               "test",
               "lint",
               "build",
               "smoke",
+              "browser",
               "secrets"
             ],
             "paths": [
               ".github/di-change-scope.json",
-              "README.md",
-              "docs/efficiency-quickstart.md"
+              "apps/web/src/main.ts",
+              "apps/web/src/learning-catalog.ts",
+              "apps/web/src/learning-intelligence.component.ts",
+              "apps/web/e2e/learning-intelligence.spec.ts"
             ]
           }
         ]
