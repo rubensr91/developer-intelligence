@@ -10,14 +10,16 @@
     "apps/web/src/main.ts",
     "apps/web/src/learning-catalog.ts",
     "apps/web/src/learning-intelligence.component.ts",
-    "apps/web/e2e/learning-intelligence.spec.ts"
+    "apps/web/e2e/learning-intelligence.spec.ts",
+    "apps/web/e2e/job-intelligence.spec.ts"
   ],
   "sensitivePrefixes": [
     ".github",
-    "apps/web/e2e/learning-intelligence.spec.ts"
+    "apps/web/e2e/learning-intelligence.spec.ts",
+    "apps/web/e2e/job-intelligence.spec.ts"
   ],
   "trace": {
-    "revision": 1,
+    "revision": 2,
     "objective": "Interactive learning MVP with local progress and introductory catalog; no paid inference or verified freshness claim.",
     "requirements": [
       {
@@ -26,7 +28,7 @@
         "criteria": [
           {
             "id": "AC-LEARNING-MVP",
-            "expected": "Catalog and progress validation, navigation and reload regression tests; scope and CI gates pass. Resource freshness remains unverified.",
+            "expected": "Catalog and progress validation, navigation and reload regression tests; scope and CI gates pass. Resource freshness remains unverified. Existing keyboard navigation regression updated for new link; initial scope declaration was late and is not independent approval.",
             "checks": [
               "scope",
               "test",
@@ -41,7 +43,8 @@
               "apps/web/src/main.ts",
               "apps/web/src/learning-catalog.ts",
               "apps/web/src/learning-intelligence.component.ts",
-              "apps/web/e2e/learning-intelligence.spec.ts"
+              "apps/web/e2e/learning-intelligence.spec.ts",
+              "apps/web/e2e/job-intelligence.spec.ts"
             ]
           }
         ]
