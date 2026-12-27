@@ -1,36 +1,31 @@
 {
   "schemaVersion": 1,
-  "taskId": "TASK-DI-173",
+  "taskId": "TASK-DI-201",
   "base": {
     "algorithm": "sha1",
-    "hash": "bee17b5b245f223e9b226292bfe41b8841618d8e"
+    "hash": "b34b0f5cc2a6df4dee547386e35b7460096713d3"
   },
   "allowedPrefixes": [
     ".github/di-change-scope.json",
-    "apps/api/src/delivery/context-pack.ts",
-    "apps/api/src/delivery/context-git.ts",
-    "apps/api/src/delivery/context-retrieval.ts",
-    "apps/api/src/context-retrieval-cli.ts",
-    "apps/api/src/delivery-context-retrieval.test.ts",
-    "docs/context-retrieval.md",
-    "apps/api/src/delivery-context-benchmark.test.ts"
+    "apps/api/src/delivery/context-render.ts",
+    "apps/api/src/delivery-context-render.test.ts",
+    "docs/context-render.md"
   ],
   "sensitivePrefixes": [
     ".github",
-    "apps/api/src/delivery-context-retrieval.test.ts",
-    "apps/api/src/delivery-context-benchmark.test.ts"
+    "apps/api/src/delivery-context-render.test.ts"
   ],
   "trace": {
     "revision": 1,
-    "objective": "Retrieve bounded relevant context from an explicit standalone committed Git snapshot, using only fixed read-only object inspection and the existing pure context packer; no worktree contents, shell, network or model requests. Evaluate deterministic retrieval using independently labeled synthetic frontend/backend tasks.",
+    "objective": "Render verified context packs into bounded compact untrusted data envelopes while retaining full audit provenance separately, without model or repository access.",
     "requirements": [
       {
-        "id": "REQ-CONTEXT-RETRIEVAL",
-        "statement": "Operator-selected literal in-scope paths restrict committed regular text blob retrieval, integrity and revision checks, bounded lexical selection with reproducible ranking and provenance, and explicit coverage limitations.",
+        "id": "REQ-CONTEXT-RENDER",
+        "statement": "Mandatory task facts and exact fragment text preserved, stable references, strict bytes, explicit omissions and separate verifiable audit sidecar.",
         "criteria": [
           {
-            "id": "AC-CONTEXT-RETRIEVAL",
-            "expected": "Synthetic Git fixtures demonstrate committed-only selection without symlink, secret, untracked or unsafe object access; stale revision and configuration hazards fail closed; scope, read budgets, byte-exact spans, stable ranking, CLI pack output and coverage metrics verified without model/inference.",
+            "id": "AC-CONTEXT-RENDER",
+            "expected": "Synthetic fixtures verify deterministic UTF-8 output, untrusted escaping, hard byte cap, mandatory failure, digest/ref tampering, separate provenance, and measured raw/serialized/render byte comparison without actual token claims.",
             "checks": [
               "scope",
               "test",
@@ -41,34 +36,9 @@
             ],
             "paths": [
               ".github/di-change-scope.json",
-              "apps/api/src/delivery/context-pack.ts",
-              "apps/api/src/delivery/context-git.ts",
-              "apps/api/src/delivery/context-retrieval.ts",
-              "apps/api/src/context-retrieval-cli.ts",
-              "apps/api/src/delivery-context-retrieval.test.ts",
-              "docs/context-retrieval.md"
-            ]
-          }
-        ]
-      },
-      {
-        "id": "REQ-CONTEXT-BENCHMARK",
-        "statement": "Compare gold path and line recall and selected raw bytes against the admitted committed baseline on tiny deterministic synthetic Git cases; report partial coverage independently and never claim actual token or cost savings.",
-        "criteria": [
-          {
-            "id": "AC-CONTEXT-BENCHMARK",
-            "expected": "At least 90% macro path and line recall and 50% raw-byte reduction on full-coverage synthetic scenarios; bounded-partial contrast, repeatability, no real repo or model.",
-            "checks": [
-              "scope",
-              "test",
-              "lint",
-              "build",
-              "smoke",
-              "secrets"
-            ],
-            "paths": [
-              "apps/api/src/delivery-context-benchmark.test.ts",
-              "docs/context-retrieval.md"
+              "apps/api/src/delivery/context-render.ts",
+              "apps/api/src/delivery-context-render.test.ts",
+              "docs/context-render.md"
             ]
           }
         ]
