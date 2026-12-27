@@ -493,8 +493,9 @@ observadas `answered`/`denied` tienen el mismo ID que la alerta correspondiente;
 si reaparece una pregunta, conserva su ID. La mera ausencia no se registra como
 resolución. La proyección es una foto acotada, no un historial ni un sistema de
 notificaciones. No almacena ni incluye texto de preguntas, opciones, rutas,
-modelos, credenciales, comandos ni permisos. Tampoco ofrece acciones ni estima
-presupuesto o tokens: esas alertas requerirán datos validados y política aparte.
+modelos, credenciales, comandos ni permisos. La proyección servidor tampoco ofrece acciones ni estima presupuesto o tokens;
+las alertas locales de sesión usan observaciones validadas y preferencias
+del navegador en el apartado siguiente.
 
 La UI valida el contrato y su instante contra el feed; una proyección ausente,
 inválida o una conexión perdida deja la bandeja no disponible, sin presentar
@@ -504,3 +505,34 @@ observadas solo presenta IDs opacos y estados explícitos; no almacena un
 historial adicional. Las pruebas HTTP usan el registro privado real de una
 fixture y las de navegador usan la proyección real sobre datos sintéticos,
 sin motor, mensajería ni acciones de control.
+
+#### Alertas locales de presupuesto de sesión (#180, fase C)
+
+La bandeja incorpora un grupo separado de **presupuestos locales de sesión
+externa**, reutilizando la preferencia exacta de #185 (`di.session-budgets.v1`)
+y sus umbrales de 70/90/100 %. No se modifica la proyección servidor ni se
+transmiten límites, no se hace otra consulta HTTP ni se atribuye consumo de una
+tarea a un agente. El inspector y la bandeja comparten un lector/escritor local
+reactivo: guardar, quitar o borrar actualiza la misma pestaña; al reabrir se
+lee la preferencia persistida. Un almacenamiento inválido o inaccesible deja
+la evaluación no disponible; no se sobreescribe una configuración corrupta al
+guardar, solo se permite borrado explícito.
+
+Cada aviso corresponde a la instancia/sesión/adaptador/versión, stream y
+dimensión exactos de una preferencia validada; no suma streams ni dimensiones.
+Una observación parcial puede acreditar que su cota inferior llegó a un umbral,
+pero por debajo del 70 % sigue indeterminada. Un subtotal sin faltantes
+declarados no garantiza margen. Sesión ausente, simulación, stream diferente,
+cobertura caducada/desconocida o pérdida del feed mantienen configurado el
+presupuesto con resultado indeterminado y sin mostrar un subtotal anterior
+como actual. No se registra una resolución por desaparición o desconexión. Los límites
+preexistentes del subtotal `opencode-input-output` sin total normalizado
+verificado (#214) quedan indeterminados: no se muestra ese subtotal como
+consumo de presupuesto ni se genera un aviso de umbral.
+
+Máximo de 32 preferencias y 16 avisos visibles (100/90/70 % antes de los
+indeterminados; desempate por identidad exacta), con número omitido y recuento
+de subtotales actuales por debajo del umbral. No hay acciones ni ejecución,
+bloqueo, saldo disponible, gasto estimado ni control automático. Los presupuestos
+**de tarea** importada siguen en su panel independiente; sus alertas en bandeja
+quedan pendientes para fase D de #180, sin duplicar la consulta de tareas.

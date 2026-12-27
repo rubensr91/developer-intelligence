@@ -1,40 +1,46 @@
 {
   "schemaVersion": 1,
-  "taskId": "TASK-DI-214",
+  "taskId": "TASK-DI-180",
   "base": {
     "algorithm": "sha1",
-    "hash": "e25cf866d0af84d6bd47c2dacbe1d3bfcba8277d"
+    "hash": "1ed0426d5514900521a69e2ba158cc33ae883091"
   },
   "allowedPrefixes": [
     ".github/di-change-scope.json",
-    "apps/api/src/delivery/opencode-usage-contract.ts",
-    "apps/api/src/opencode-usage-contract-cli.ts",
-    "apps/api/src/delivery-opencode-usage-contract.test.ts",
-    "docs/opencode-usage-contract.md",
-    "docs/cache-efficiency.md",
-    "apps/web/src/session-budget.ts",
+    "apps/web/src/session-budget-preferences.ts",
+    "apps/web/src/session-budget-attention.ts",
+    "apps/web/src/agent-budget-attention.component.ts",
     "apps/web/src/agent-session-budget.component.ts",
+    "apps/web/src/agent-attention.component.ts",
     "apps/web/src/agent-console.component.ts",
     "apps/web/src/agent-console.component.html",
-    "apps/web/e2e/agent-session-budget.spec.ts",
-    "docs/budget-observation.md"
+    "apps/web/e2e/agent-budget-attention.spec.ts",
+    "apps/web/e2e/session-budget-attention.pure.spec.ts",
+    "docs/agent-console.md"
   ],
   "sensitivePrefixes": [
     ".github",
-    "apps/api/src/delivery-opencode-usage-contract.test.ts",
-    "apps/web/e2e/agent-session-budget.spec.ts"
+    "apps/web/src/session-budget-preferences.ts",
+    "apps/web/src/session-budget-attention.ts",
+    "apps/web/src/agent-budget-attention.component.ts",
+    "apps/web/src/agent-session-budget.component.ts",
+    "apps/web/src/agent-attention.component.ts",
+    "apps/web/src/agent-console.component.ts",
+    "apps/web/src/agent-console.component.html",
+    "apps/web/e2e/agent-budget-attention.spec.ts",
+    "apps/web/e2e/session-budget-attention.pure.spec.ts"
   ],
   "trace": {
     "revision": 1,
-    "objective": "Verify exact OpenCode 2.6.6 static token semantics and abstain from normalized cache ratios, provider billing or model attribution when session summaries lack evidence.",
+    "objective": "Compose local-only advisory session budget observations into the attention queue using exact saved preferences and existing threshold semantics, without sending limits or authorizing actions.",
     "requirements": [
       {
-        "id": "REQ-USAGE-CONTRACT",
-        "statement": "Bounded offline synthetic metadata-only fixture contract preserves exact source-reviewed counter descriptions but cannot produce normalized usage, costs or ratio; future probe plan only, no runtime observation.",
+        "id": "REQ-BUDGET-ATTENTION",
+        "statement": "Project only exact external session, adapter/version, stream and dimension; preserve current/partial/unknown/fixture distinction, bounds, priorities and no false resolution on observation loss.",
         "criteria": [
           {
-            "id": "AC-USAGE-CONTRACT",
-            "expected": "Pinned source and fixture contract document context scaling, missing-vs-zero and visible output; strict version/source/model/session/coverage, stale/future/overflow and replay rejects; cumulative reads never sum. Offline CLI always abstains, probe not authorized. Exact legacy input+output subtotal labeled, preexisting total-budget cannot alert; normalized streams unaffected.",
+            "id": "AC-BUDGET-ATTENTION",
+            "expected": "Pure tests prove exact identity and dimension, 70/90/100 thresholds with partial lower bounds, stale/missing/fixture unknown, no cross-stream sum, bounded prioritized rows, no guessed resolution. Document observed-only scope. Legacy OpenCode subtotal remains explicitly indeterminate.",
             "checks": [
               "scope",
               "test",
@@ -45,17 +51,38 @@
             ],
             "paths": [
               ".github/di-change-scope.json",
-              "apps/api/src/delivery/opencode-usage-contract.ts",
-              "apps/api/src/opencode-usage-contract-cli.ts",
-              "apps/api/src/delivery-opencode-usage-contract.test.ts",
-              "docs/opencode-usage-contract.md",
-              "docs/cache-efficiency.md",
-              "apps/web/src/session-budget.ts",
+              "apps/web/src/session-budget-attention.ts",
+              "apps/web/e2e/session-budget-attention.pure.spec.ts",
+              "docs/agent-console.md"
+            ]
+          }
+        ]
+      },
+      {
+        "id": "REQ-LOCAL-QUEUE",
+        "statement": "Share validated session budget browser preferences reactively between existing inspector and read-only local attention group; save/remove/clear/reload without remote data, explicit unavailable storage/connection.",
+        "criteria": [
+          {
+            "id": "AC-LOCAL-QUEUE",
+            "expected": "Browser fixtures configure actual inspector budget, display current local warning and partial/unknown on outage, fixture separation, save/remove/clear/reload and invalid storage fail closed; screenshot configured queue, no new requests or controls.",
+            "checks": [
+              "scope",
+              "test",
+              "lint",
+              "build",
+              "smoke",
+              "browser",
+              "secrets"
+            ],
+            "paths": [
+              "apps/web/src/session-budget-preferences.ts",
+              "apps/web/src/agent-budget-attention.component.ts",
               "apps/web/src/agent-session-budget.component.ts",
+              "apps/web/src/agent-attention.component.ts",
               "apps/web/src/agent-console.component.ts",
               "apps/web/src/agent-console.component.html",
-              "apps/web/e2e/agent-session-budget.spec.ts",
-              "docs/budget-observation.md"
+              "apps/web/e2e/agent-budget-attention.spec.ts",
+              "docs/agent-console.md"
             ]
           }
         ]
