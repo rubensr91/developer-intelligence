@@ -1,42 +1,41 @@
 {
   "schemaVersion": 1,
-  "taskId": "TASK-DI-180",
+  "taskId": "TASK-DI-208",
   "base": {
     "algorithm": "sha1",
-    "hash": "5c26d88cfe523607c353fe54e13904c58df95be0"
+    "hash": "734b79389bd636a91474fe2f42991fbc036a14f6"
   },
   "allowedPrefixes": [
     ".github/di-change-scope.json",
-    "apps/api/src/delivery/agent-attention.ts",
-    "apps/api/src/delivery-agent-attention.test.ts",
-    "apps/api/src/app.ts",
-    "apps/web/src/agent-attention.component.ts",
+    "apps/api/src/delivery/cache-efficiency.ts",
+    "apps/api/src/delivery/cache-efficiency-math.ts",
+    "apps/api/src/delivery/agent-registry.ts",
+    "apps/api/src/delivery-agent-registry.test.ts",
     "apps/web/src/agent-console.component.ts",
     "apps/web/src/agent-console.component.html",
-    "apps/web/e2e/agent-attention.spec.ts",
-    "docs/agent-console.md"
+    "apps/web/src/agent-cache-efficiency.component.ts",
+    "apps/web/src/session-cache.ts",
+    "apps/web/e2e/agent-cache-efficiency.spec.ts",
+    "docs/cache-efficiency.md",
+    "apps/api/src/delivery-metrics.test.ts"
   ],
   "sensitivePrefixes": [
     ".github",
-    "apps/api/src/delivery/agent-attention.ts",
-    "apps/api/src/delivery-agent-attention.test.ts",
-    "apps/api/src/app.ts",
-    "apps/web/src/agent-attention.component.ts",
-    "apps/web/src/agent-console.component.ts",
-    "apps/web/src/agent-console.component.html",
-    "apps/web/e2e/agent-attention.spec.ts"
+    "apps/api/src/delivery-agent-registry.test.ts",
+    "apps/web/e2e/agent-cache-efficiency.spec.ts",
+    "apps/api/src/delivery-metrics.test.ts"
   ],
   "trace": {
     "revision": 1,
-    "objective": "Expose a bounded read-only attention queue from validated registry observations in the existing agent control center, without controls or private content.",
+    "objective": "Expose exact observed cache-read share in session inspector only for explicitly selected, normalized actor-stream evidence.",
     "requirements": [
       {
-        "id": "REQ-PROJECTION",
-        "statement": "Project stable alert identities, current question expiry and explicit resolution, observed failure, observation gaps, and separate external/fixture counts without raw content or unobserved claims.",
+        "id": "REQ-CACHE-UI",
+        "statement": "Bounded registry preserves normalized cache metrics from #80 actor-bound current streams; #174 ratio math shared; explicit stream/model, no provider inference, cost estimates, prompts or cross-stream sums.",
         "criteria": [
           {
-            "id": "AC-PROJECTION",
-            "expected": "Fixture tests prove stable keys under heartbeats, expiry/answer/reappearance, source and session gaps, explicit terminal failure only, deterministic ordering, bounded output, fixture separation, malformed input failure and no prompts, paths or control. Document limits.",
+            "id": "AC-CACHE-UI",
+            "expected": "Guarded registry projection and validation preserve per-stream timestamp, input/read/write/output/reasoning counts and bounded named models; no unlinked task attribution. UI selects stream/model explicitly, shows exact numerator/denominator and partial/unknown/stale, explains limits and neutral advice; API and synthetic E2E tests cover missing, complete and session change.",
             "checks": [
               "scope",
               "test",
@@ -47,37 +46,17 @@
             ],
             "paths": [
               ".github/di-change-scope.json",
-              "apps/api/src/delivery/agent-attention.ts",
-              "apps/api/src/delivery-agent-attention.test.ts",
-              "docs/agent-console.md"
-            ]
-          }
-        ]
-      },
-      {
-        "id": "REQ-QUEUE",
-        "statement": "Return bounded attention metadata in guarded no-store agent feed from the exact same snapshot; render distinct real and fixture queues with explicit coverage/expiry/resolution and unavailable status, no new requests or controls.",
-        "criteria": [
-          {
-            "id": "AC-QUEUE",
-            "expected": "HTTP fixture tests validate same snapshot projection and guard/no-store/privacy; browser fixtures use real projector to verify stable alerts/expiry/resolution/reopen/gap, malformed or lost feed not misrepresented, distinct modes and bounded omission, keyboard/mobile/a11y, no new network or mutation.",
-            "checks": [
-              "scope",
-              "test",
-              "lint",
-              "build",
-              "smoke",
-              "browser",
-              "secrets"
-            ],
-            "paths": [
-              "apps/api/src/delivery-agent-attention.test.ts",
-              "apps/api/src/app.ts",
-              "apps/web/src/agent-attention.component.ts",
+              "apps/api/src/delivery/cache-efficiency.ts",
+              "apps/api/src/delivery/cache-efficiency-math.ts",
+              "apps/api/src/delivery/agent-registry.ts",
+              "apps/api/src/delivery-agent-registry.test.ts",
               "apps/web/src/agent-console.component.ts",
               "apps/web/src/agent-console.component.html",
-              "apps/web/e2e/agent-attention.spec.ts",
-              "docs/agent-console.md"
+              "apps/web/src/agent-cache-efficiency.component.ts",
+              "apps/web/src/session-cache.ts",
+              "apps/web/e2e/agent-cache-efficiency.spec.ts",
+              "docs/cache-efficiency.md",
+              "apps/api/src/delivery-metrics.test.ts"
             ]
           }
         ]

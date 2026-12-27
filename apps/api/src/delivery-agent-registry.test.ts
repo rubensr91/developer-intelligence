@@ -121,3 +121,37 @@ test('partial snapshot coverage retains stale historical evidence across restart
     r=f.registry.snapshot();assert.equal(r.status,'ok');assert.deepEqual(r.sessions.map(s=>s.revision),[3,3]);
   }finally{f.clean();}
 });
+
+test('guarded registry accepts bounded actor-stream cache evidence; rejects missing binding, invalid coverage, extra fields and future evidence',async()=>{
+  const f=fixture();try{
+    const t=new Date().toISOString();
+    const m=(n:number)=>({knownSubtotal:n,observedValue:n,knownObservations:1,missingObservations:0});
+    const aggregate={observations:1,tokens:{uncachedInput:m(100),cacheRead:m(20),cacheWrite:m(5),outputIncludingReasoning:m(40),reasoningIncludedInOutput:m(10)}};
+    const cacheBreakdown={kind:'actor-bound-usage-v1',asOf:t,aggregate,models:[{model:'fixture/model',usage:aggregate}],omittedModels:0};
+    const absent={knownSubtotal:null,knownObservations:0,missingObservations:1};
+    const usage={id:'native',tokens:{knownSubtotal:165,knownObservations:1,missingObservations:0},estimatedCostUsd:absent,listPriceUsd:absent,balanceChargeUsd:absent,allowanceConsumptionUsd:absent,cacheBreakdown};
+    const bound={...session,binding:{projectId:'PROJECT-DEMO',taskId:'TASK-DEMO',runId:'RUN-DEMO',attempt:1,roleId:'ROLE-DEMO'},
+      startedAt:t,heartbeatAt:t,lastActivityAt:t,events:[{...session.events[0],at:t}],usage:[usage]};
+    f.advance(Date.parse(t)-Date.parse(at));f.put(snapshot(1,[bound],'snapshot',t));
+    const app=await NestFactory.create(AppModule.register({pool:null,env:{DI_AGENT_REGISTRY_DIR:f.root,RADAR_SOURCES:'none'}}),{logger:false,bodyParser:false});
+    try{
+      await app.listen(0,'127.0.0.1');const url=await app.getUrl()+'/api/agents';
+      const response=await fetch(url);assert.equal(response.status,200);assert.equal(response.headers.get('cache-control'),'no-store');
+      const body=await response.json();assert.deepEqual(body.sessions[0].usage[0].cacheBreakdown,cacheBreakdown);
+      assert.equal(JSON.stringify(body).includes(f.root),false);
+      assert.equal((await fetch(url,{headers:{Origin:'https://example.invalid'}})).status,403);
+    }finally{await app.close();}
+    const bad=(cache:unknown)=>({...bound,usage:[{...usage,cacheBreakdown:cache}]});
+    for(const invalid of [
+      {...bound,binding:null},
+      bad({...cacheBreakdown,asOf:new Date(Date.parse(t)+1).toISOString()}),
+      bad({...cacheBreakdown,aggregate:{...aggregate,observations:2}}),
+      bad({...cacheBreakdown,models:[...cacheBreakdown.models,...cacheBreakdown.models]}),
+      bad({...cacheBreakdown,models:Array.from({length:5},(_,i)=>({model:'fixture/model'+i,usage:aggregate}))}),
+      bad({...cacheBreakdown,privatePrompt:'synthetic private data'}),
+      bad({...cacheBreakdown,aggregate:{...aggregate,tokens:{...aggregate.tokens,cacheRead:{...m(20),observedValue:21}}}}),
+    ]){
+      f.put(snapshot(2,[invalid],'snapshot',t));assert.equal(f.registry.snapshot().status,'unavailable');
+    }
+  }finally{f.clean();}
+});

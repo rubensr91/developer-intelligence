@@ -49,3 +49,26 @@ no se infieren directamente de etiquetas de proveedor: se usa la proyección
 normalizada #80. El módulo sirve de base offline para una futura visualización
 de eficiencia en el centro de agentes; no hay piloto ni mediciones reales
 de ahorro en esta entrega.
+
+## Visibilidad en el centro de agentes (#208)
+
+El detalle de sesión permite elegir explícitamente un stream y su agregado
+observado o un modelo nombrado. La proyección de registro existente
+`projectAgentUsage` solo adjunta evidencia de caché opcional cuando el
+stream de #80 está vigente y vinculado al actor exacto del intento; mantiene
+fecha, cinco campos de tokens, conteos y hasta cuatro modelos nombrados
+(otros grupos se cuentan como omitidos, no se suman). Las observaciones
+de entrada completa en el subconjunto elegido no certifican cobertura total.
+La API privada de registro conserva límites, guardas y no-store. No expone
+prompts, rutas ni nuevas comunicaciones. La matemática exacta de #174 se
+comparte con la vista sin convertir valores en dólares.
+
+El observador OpenCode que solo entrega input+output **no acredita** si el
+input incluye caché, ni la semántica de lectura/escritura: la interfaz deja
+el desglose y ratio desconocidos; no interpreta campos opcionales sin
+normalización verificada. Si faltan campos, cobertura, enlace, vigencia
+de sesión o la evidencia supera 120 s, no hay ratio actual. Los fixtures
+son simulación; no son mediciones de producción. Nunca se suman fuentes
+o se presentan tokens de razonamiento dos veces. Los consejos sobre
+prefijo, contexto irrelevante e invalidaciones son neutrales; preservan
+requisitos, no compactan automáticamente ni afirman ahorro.
