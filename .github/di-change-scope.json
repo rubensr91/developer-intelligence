@@ -13,10 +13,14 @@
     ".github/scripts/di-diagnostic-relay.test.mjs",
     "apps/api/src/delivery/relay-agent-observation.ts",
     "README.md",
-    "docs/diagnostics.md"
+    "docs/diagnostics.md",
+    ".github/scripts/di-agent-observation-grant.mjs",
+    "apps/api/src/delivery/relay-github.ts",
+    "apps/api/src/delivery-relay-github.test.ts"
   ],
   "sensitivePrefixes": [
-    ".github"
+    ".github",
+    "apps/api/src/delivery-relay-github.test.ts"
   ],
   "trace": {
     "revision": 1,
@@ -28,7 +32,7 @@
         "criteria": [
           {
             "id": "AC-PERSISTED-AGENT-READ",
-            "expected": "Synthetic tests verify no-network pin preview, exact pin startup check, scope/config change rejection, default absence and strict settings, owned diagnostics reconciliation with unchanged journal and no shared OpenCode changes. No real mobile or PC acceptance.",
+            "expected": "Synthetic tests verify offline preview, exact registry/mailbox/state pin, draft identity mismatch versus transient failure, bounded durable revocation, strict absent/default and explicit removal, owned diagnostic reconciliation without resetting journal or shared OpenCode. No real mobile or PC acceptance.",
             "checks": [
               "scope",
               "test",
@@ -44,7 +48,10 @@
               ".github/scripts/di-diagnostic-relay.test.mjs",
               "apps/api/src/delivery/relay-agent-observation.ts",
               "README.md",
-              "docs/diagnostics.md"
+              "docs/diagnostics.md",
+              ".github/scripts/di-agent-observation-grant.mjs",
+              "apps/api/src/delivery/relay-github.ts",
+              "apps/api/src/delivery-relay-github.test.ts"
             ]
           }
         ]

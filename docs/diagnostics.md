@@ -160,10 +160,10 @@ Revisa localmente el alcance de tu selección y del buzón. Si lo autorizas,
 copia exclusivamente el objeto `agentObservation` del resultado dentro
 del JSON privado `$STATE/di-up/settings.json` (0600, dueño local, sin enlaces);
 conserva los demás campos. Ese objeto contiene `baseRef`, `headRef`,
-`grantId` y `grantDigest`. No copies el objeto de preview completo ni
+`grantId`, `grantDigest` y `stateDigest`. No copies el objeto de preview completo ni
 publiques el registro, el resultado o la configuración. El digest opaco
 vincula el directorio, manifiesto, selección e identidades aprobadas, la
-ruta/configuración e identidad del buzón y refs exactas, y un identificador
+ruta/configuración e identidad del buzón, refs exactas, identidad física del estado de diagnóstico y un identificador
 aleatorio de esta autorización. No se guarda ningún ID de proveedor ni
 clave en los settings de DI.
 
@@ -172,15 +172,28 @@ ejecutas un controlador que admite este ajuste, `bash .github/scripts/di-up.sh u
 lo relee incluso si el SHA del release no cambia. Solo reemplaza el worker
 de diagnóstico que posee DI y espera su parada; conserva su journal,
 lock, cooldown y capacidad. No se fabrican nuevos permisos automáticamente.
-Para desactivar, elimina el campo completo `agentObservation` y aplica
-`update` o `stop` y arranque, confirmando el estado.
+Para revocar de forma durable, elimina el campo completo
+`agentObservation` mientras el controlador compatible sigue ejecutándose y
+aplica `update`: tras confirmar la parada de su worker, DI marca esa
+concesión revocada bajo el lock de diagnóstico. Restaurar el objeto antiguo
+no la reactiva. Detener DI normalmente **no** revoca el permiso; editar el
+archivo con DI ya detenido solo desactiva V3 en el siguiente arranque, y
+volver a introducir un objeto no revocado es una nueva acción explícita del
+operador. Si la identidad del estado privado no coincide o el lock sigue
+ocupado, no se puede certificar la revocación ni iniciar otro worker.
 
 Al arrancar desde cualquier release, DI exige soporte explícito al pin
 persistente. Una versión anterior usa solo V2. Con soporte, el worker
 compara el digest antes de leer la clave o hacer red. Una discrepancia
 revoca V3 y continúa V2 únicamente si el journal y el buzón lo permiten.
 El worker comprueba el alcance también durante el sondeo y antes de enviar.
-Un cambio de buzón detectado durante el proceso bloquea la entrega. Un
+Un cambio de buzón detectado durante el proceso bloquea la entrega y
+revoca el permiso. Una contradicción definitiva en la identidad privada del
+repositorio, borrador, refs o principal que devuelve GitHub también marca
+la concesión revocada y detiene el worker para reconciliación; un timeout o
+respuesta desconocida no se confunde con una contradicción verificada.
+Si se reemplaza físicamente el directorio de diagnóstico, se bloquea el
+worker en vez de iniciar un journal nuevo o borrar un lock ajeno. Un
 envío ya iniciado no se puede retirar; no se repite una reserva incierta.
 La revocación se registra de forma durable en el estado privado de
 diagnóstico, bajo el lock existente; restaurar la selección original o

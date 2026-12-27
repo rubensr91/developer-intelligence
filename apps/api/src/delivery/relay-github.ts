@@ -43,6 +43,11 @@ function safeAuth(value:string):string{
   if(typeof value!=='string'||value.length<1||value.length>16384||!/^[A-Za-z0-9_.-]+$/.test(value))return invalid();
   return value;
 }
+// A parsed contradictory identity is not a timeout or unknown/malformed
+// provider response. Managed V3 callers can durably revoke on this evidence.
+export class GitHubRelayMailboxMismatchError extends Error {
+  constructor(){super('GitHub relay: verified mailbox identity mismatch');}
+}
 export class GitHubRelayTransientError extends Error {
   constructor(readonly retryAfterMs=0){super('GitHub relay: temporary provider unavailability');}
 }
@@ -97,14 +102,20 @@ export function createGitHubRelayTransport(input:unknown, pem:Uint8Array,
   const ask=async (path:string,auth:string,method:'GET'|'POST'='GET',body?:unknown)=>{
     const r=await wire({path,auth,method,body});if(r.hasMore)return invalid();return r.body;
   };
+  const mismatch=():never=>{if(agentRefs)throw new GitHubRelayMailboxMismatchError();return invalid();};
   const expectedRepo=(r:unknown, requireVisibility=false)=>{
     const v=repoSchema.parse(r);
-    if(String(v.id)!==b.repositoryId||!v.private||(requireVisibility?v.visibility!=='private':v.visibility!==undefined&&v.visibility!=='private')||v.full_name.toLowerCase()!==c.repository.toLowerCase())return invalid();
+    if(String(v.id)!==b.repositoryId||!v.private||v.visibility!==undefined&&v.visibility!=='private'||v.full_name.toLowerCase()!==c.repository.toLowerCase())return mismatch();
+    if(requireVisibility&&v.visibility===undefined)return invalid();
   };
   async function checkMailbox(credential:string){
     expectedRepo(await ask(root,credential),true);
     const pr=prSchema.parse(await ask(prPath,credential));
-    if(pr.number!==b.pullRequestNumber||pr.state!=='open'||pr.merged||agentRefs&&(!pr.draft||pr.base.ref!==agentRefs.baseRef||pr.head.ref!==agentRefs.headRef))return invalid();
+    if(pr.number!==b.pullRequestNumber||pr.state!=='open'||pr.merged)return mismatch();
+    if(agentRefs){
+      if(pr.draft===false||pr.base.ref!==undefined&&pr.base.ref!==agentRefs.baseRef||pr.head.ref!==undefined&&pr.head.ref!==agentRefs.headRef)return mismatch();
+      if(pr.draft===undefined||pr.base.ref===undefined||pr.head.ref===undefined)return invalid();
+    }
     expectedRepo(pr.base.repo);expectedRepo(pr.head.repo);
   }
   let cached:{credential:string;expiresAt:number}|null=null;
@@ -115,7 +126,7 @@ export function createGitHubRelayTransport(input:unknown, pem:Uint8Array,
     cached=null;
     const jwt=signRelayAppJwt(c.appId,pem,clock());
     const app=z.object({id:numericId,slug:z.string()}).parse(await ask('/app',jwt));
-    if(String(app.id)!==c.appId||app.slug!==c.appSlug)return invalid();
+    if(String(app.id)!==c.appId||app.slug!==c.appSlug)return mismatch();
     // Scope the installation credential to only the declared repository and
     // PR comment permission. Deny unexpected broader write permissions.
     const issued=z.object({expires_at:z.string(),permissions:z.record(z.string(),z.string())}).passthrough()
@@ -127,10 +138,10 @@ export function createGitHubRelayTransport(input:unknown, pem:Uint8Array,
     const credential=safeAuth(z.string().parse(issued['token']));
     const repositories=z.object({total_count:numericId,repositories:z.array(repoSchema).max(100)})
       .parse(await ask('/installation/repositories?per_page=100&page=1',credential));
-    if(repositories.total_count!==1||repositories.repositories.length!==1)return invalid();
+    if(repositories.total_count!==1||repositories.repositories.length!==1)return mismatch();
     expectedRepo(repositories.repositories[0]);
     const bot=z.object({id:numericId,type:z.string(),login:z.string()}).parse(await ask('/users/'+encodeURIComponent(c.appSlug+'[bot]'),credential));
-    if(bot.type!=='Bot'||String(bot.id)!==b.agentPrincipalId||bot.login!==c.appSlug+'[bot]')return invalid();
+    if(bot.type!=='Bot'||String(bot.id)!==b.agentPrincipalId||bot.login!==c.appSlug+'[bot]')return mismatch();
     await checkMailbox(credential);
     cached={credential,expiresAt:end};
     return credential;

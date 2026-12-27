@@ -3,11 +3,12 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync, realpathSync, chmodSync, mkdirSync, writeFileSync, readFileSync, readdirSync, symlinkSync, linkSync, lstatSync, chownSync, renameSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { openAgentObservationState, lockDiagnosticState, revokeStoppedAgentObservation } from './di-agent-observation-grant.mjs';
 import { localRelayConfig } from '../../apps/api/src/delivery/relay-local-config.ts';
 import { spawnSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
-import { diagnosticTick,diagnosticCapacity,openDiagnosticJournal,previewAgentObservation,openPinnedAgentObservation } from './di-diagnostic-relay.mjs';
-import { relayEnvelopeConfirmation } from '../../apps/api/src/delivery/relay-github.ts';
+import { diagnosticTick,diagnosticCapacity,openDiagnosticJournal,previewAgentObservation,openPinnedAgentObservation,revokeManagedMailboxMismatch } from './di-diagnostic-relay.mjs';
+import { relayEnvelopeConfirmation, GitHubRelayMailboxMismatchError, GitHubRelayTransientError } from '../../apps/api/src/delivery/relay-github.ts';
 import { planDiagnosticRotation, verifyDiagnosticRotationPlan, checkDiagnosticRotationRequest } from './di-diagnostic-rotation.mjs';
 import { appendDiagnosticRotationRecord } from '../../apps/api/src/delivery/diagnostic-rotation-transaction.ts';
 const b={schemaVersion:1,mailboxId:'MAILBOX-TEST',sessionId:'SESSION-TEST',taskId:'TASK-TEST',runId:'RUN-TEST',attempt:1,repositoryId:'101',pullRequestNumber:2,dotPrincipalId:'11',agentPrincipalId:'22'};
@@ -299,7 +300,7 @@ function pinnedFixture(){
  const opts={config:f.priorConfig,dir:f.prior,agentGrant:{directory:registry,refs:{baseRef:'develop',headRef:'relay/private'}}};
  const cfg=()=>localRelayConfig(opts.config);
  const preview=()=>previewAgentObservation(opts,f.root,cfg()).agentObservation;
- const pinned=pin=>({...opts,agentGrant:{...opts.agentGrant,pin:{grantId:pin.grantId,grantDigest:pin.grantDigest}}});
+ const pinned=pin=>({...opts,agentGrant:{...opts.agentGrant,pin:{grantId:pin.grantId,grantDigest:pin.grantDigest,stateDigest:pin.stateDigest}}});
  return {...f,registry,selection,select,opts,cfg,preview,pinned};
 }
 
@@ -321,6 +322,20 @@ test('operator preview through actual CLI is offline, no key read, no journal or
   assert.deepEqual(readdirSync(f.prior),['di-relay-diagnostic-journal.json']);
   for(const args of [[...flags,'--execute','--preview-agent-observation'],[...flags,'--preview-agent-observation','--agent-observation-grant-id',output.agentObservation.grantId],
    ['--config',f.priorConfig,'--state-dir',f.prior,'--preview-agent-observation']])assert.notEqual(invoke(args).status,0);
+  // The actual managed execution path checks the expected pin before
+  // opening the (deliberately absent) signing key. That absence prevents
+  // even a matching grant from doing network I/O in this test.
+  const grantArgs=['--agent-observation-grant-id',output.agentObservation.grantId,'--agent-observation-expected-digest',output.agentObservation.grantDigest,'--agent-observation-state-digest',output.agentObservation.stateDigest];
+  const matched=invoke([...flags,...grantArgs,'--execute']);assert.notEqual(matched.status,0);
+  assert(!matched.stdout.includes('agent-observation-revoked'));
+  f.select({...f.selection,sessions:[{...f.selection.sessions[0],agentId:'AGENT-OTHER'}]});
+  const mismatch=invoke([...flags,...grantArgs,'--execute']);assert.notEqual(mismatch.status,0);
+  assert.deepEqual(JSON.parse(mismatch.stdout),{state:'agent-observation-revoked',executionAuthorized:false});
+  f.select(f.selection);
+  const restored=invoke([...flags,...grantArgs,'--execute']);assert.notEqual(restored.status,0);
+  assert.deepEqual(JSON.parse(restored.stdout),{state:'agent-observation-revoked',executionAuthorized:false});
+  assert.deepEqual(readFileSync(join(f.prior,'di-relay-diagnostic-journal.json')),before);
+  assert(!readdirSync(f.prior).includes('di-relay-diagnostic-journal.lock'));
  }finally{f.cleanup();}
 });
 
@@ -345,6 +360,10 @@ test('pinned startup authorizes only exact selected scope and mailbox, revocatio
   f.select({...f.selection,sessions:[{...f.selection.sessions[0],agentId:'AGENT-OTHER'}]});
   assert.equal(live.read().status,'unavailable');assert.equal(live.read.isRevoked(),true);live.revoke();
   f.select(f.selection);assert.equal(openPinnedAgentObservation(granted,f.root,f.cfg()),null);
+  const directoryPin=f.preview(),directoryOpts=f.pinned(directoryPin);
+  renameSync(f.registry,f.registry+'-old');mkdirSync(f.registry,{mode:0o700});
+  for(const name of ['registry.json','opencode-observer.json'])writeFileSync(join(f.registry,name),readFileSync(join(f.registry+'-old',name)),{mode:0o600});
+  assert.equal(openPinnedAgentObservation(directoryOpts,f.root,f.cfg()),null);
   assert.deepEqual(readFileSync(join(f.prior,'di-relay-diagnostic-journal.json')),before);
   assert.equal(openDiagnosticJournal(f.prior,f.root,b).read().posts,1);
   for(const name of readdirSync(f.prior).filter(n=>n.startsWith('di-agent-observation-revoked-')))assert.equal(lstatSync(join(f.prior,name)).mode&0o777,0o600);
@@ -359,5 +378,55 @@ test('scope revocation storage is bounded and fails closed without deleting mark
   assert.equal(openPinnedAgentObservation(opts,f.root,f.cfg()),null);
   assert.equal(readdirSync(f.prior).length,101);
   assert.equal(openDiagnosticJournal(f.prior,f.root,b).read().posts,1);
+ }finally{f.cleanup();}
+});
+
+test('explicit stopped removal needs exact original state and exclusive existing journal lock',()=>{
+ const f=pinnedFixture();
+ try{
+  const pin=f.preview(),opts=f.pinned(pin),before=readFileSync(join(f.prior,'di-relay-diagnostic-journal.json'));
+  const state=openAgentObservationState(f.prior);
+  const release=lockDiagnosticState(f.prior,state);
+  assert.throws(()=>revokeStoppedAgentObservation(f.prior,pin));
+  assert(openPinnedAgentObservation(opts,f.root,f.cfg(),state));
+  release();
+  revokeStoppedAgentObservation(f.prior,pin);
+  assert.equal(openPinnedAgentObservation(opts,f.root,f.cfg(),state),null);
+  const fresh=f.preview(),freshOpts=f.pinned(fresh);
+  assert(openPinnedAgentObservation(freshOpts,f.root,f.cfg(),state));
+  renameSync(f.prior,f.prior+'-old');mkdirSync(f.prior,{mode:0o700});
+  assert.throws(()=>state.assertCurrent());
+  assert.throws(()=>state.revoke(fresh.grantId));
+  assert.throws(()=>revokeStoppedAgentObservation(f.prior,fresh));
+  assert.throws(()=>openPinnedAgentObservation(freshOpts,f.root,f.cfg()));
+  assert.deepEqual(readdirSync(f.prior),[]);
+  assert.deepEqual(readFileSync(join(f.prior+'-old','di-relay-diagnostic-journal.json')),before);
+ }finally{f.cleanup();}
+});
+
+test('definitive remote mailbox mismatch durably revokes; transient and unknown failures do not renew or revoke',()=>{
+ const f=pinnedFixture();
+ try{
+  const pin=f.preview(),opts=f.pinned(pin),events=[];
+  const grant=openPinnedAgentObservation(opts,f.root,f.cfg());assert(grant);
+  for(const error of [new GitHubRelayTransientError(),new Error('unverified response')]){
+   revokeManagedMailboxMismatch(error,grant,event=>events.push(event));assert(openPinnedAgentObservation(opts,f.root,f.cfg()));
+  }
+  assert.deepEqual(events,[]);
+  revokeManagedMailboxMismatch(new GitHubRelayMailboxMismatchError(),grant,event=>events.push(event));
+  assert.deepEqual(events,['agent-observation-revoked']);
+  assert.equal(openPinnedAgentObservation(opts,f.root,f.cfg()),null);
+  assert.equal(openDiagnosticJournal(f.prior,f.root,b).read().posts,1);
+ }finally{f.cleanup();}
+});
+test('owned lock release cannot unlink a foreign lock in replaced diagnostic directory',()=>{
+ const f=pinnedFixture();
+ try{
+  const state=openAgentObservationState(f.prior),release=lockDiagnosticState(f.prior,state);
+  renameSync(f.prior,f.prior+'-old');mkdirSync(f.prior,{mode:0o700});
+  const lock='di-relay-diagnostic-journal.lock';
+  writeFileSync(join(f.prior,lock),'foreign',{mode:0o600});
+  assert.throws(release);assert.equal(readFileSync(join(f.prior,lock),'utf8'),'foreign');
+  assert.equal(lstatSync(join(f.prior+'-old',lock)).size,0);
  }finally{f.cleanup();}
 });

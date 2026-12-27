@@ -15,6 +15,7 @@ import { requirePinnedPnpmVersion, verifyRuntimeExecutable } from './di-release-
 import { archivePreviousBootLock, releaseSha, verifyReleaseDirectory } from './di-release-state.mjs';
 import { linuxBootTime, portsFree } from './di-release-supervisor.mjs';
 import { readSharedOpenCodeService, sameSharedOpenCodeIdentity } from './di-opencode-service.mjs';
+import { agentObservationGrantId, openAgentObservationState, revokeStoppedAgentObservation } from './di-agent-observation-grant.mjs';
 
 const script = fileURLToPath(import.meta.url);
 const root = realpathSync(resolve(dirname(script), '../..'));
@@ -108,21 +109,21 @@ function validAgentObservation(value) {
     !ref.includes('..') && !ref.includes('//') && !/[/.]$/.test(ref) &&
     ref.split('/').every(part => !part.startsWith('.') && !part.endsWith('.lock'));
   return value && typeof value === 'object' && !Array.isArray(value) &&
-    Object.keys(value).sort().join(',') === 'baseRef,grantDigest,grantId,headRef' &&
+    Object.keys(value).sort().join(',') === 'baseRef,grantDigest,grantId,headRef,stateDigest' &&
     validRef(value.baseRef) && validRef(value.headRef) && value.baseRef !== value.headRef &&
-    typeof value.grantId === 'string' && /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(value.grantId) &&
-    typeof value.grantDigest === 'string' && /^[a-f0-9]{64}$/.test(value.grantDigest);
+    typeof value.grantId === 'string' && agentObservationGrantId.test(value.grantId) &&
+    [value.grantDigest,value.stateDigest].every(digest=>typeof digest==='string'&&/^[a-f0-9]{64}$/.test(digest));
 }
 
 export function diagnosticWorkerPlan(paths, active, grant, supported) {
   if (grant !== undefined && !validAgentObservation(grant)) blocked('settings-invalid');
   const args = ['--config', paths.relayConfig, '--state-dir', paths.diagnostics, '--expect', 'api,web', '--execute'];
-  const key = JSON.stringify([active,grant ? [grant.baseRef,grant.headRef,grant.grantId,grant.grantDigest] : null]);
+  const key = JSON.stringify([active,grant ? [grant.baseRef,grant.headRef,grant.grantId,grant.grantDigest,grant.stateDigest] : null]);
   if (!grant) return {key,args,observation:status('not-configured','optional-agent-observation')};
   if (!supported) return {key,args,observation:status('degraded','agent-observation-release-unavailable')};
   args.push('--agent-observation-dir',paths.registry,'--agent-observation-base-ref',grant.baseRef,
     '--agent-observation-head-ref',grant.headRef,'--agent-observation-grant-id',grant.grantId,
-    '--agent-observation-expected-digest',grant.grantDigest);
+    '--agent-observation-expected-digest',grant.grantDigest,'--agent-observation-state-digest',grant.stateDigest);
   return {key,args,observation:status('degraded','agent-observation-awaiting-proof')};
 }
 
@@ -461,10 +462,14 @@ function startController(paths) {
       // An invalid replacement must not leave the previous explicit grant
       // active. No diagnostic retry on unknown stop or uncertain journal.
       if (config.agentObservation) {
-        config={...config,agentObservation:undefined};
         agentObservation=status('blocked','agent-observation-settings-invalid');
         outcomes.set('diagnostics',status('blocked','agent-observation-settings-invalid'));
-        await stopOwned('diagnostics');
+        if (await stopOwned('diagnostics')) {
+          try {
+            revokeStoppedAgentObservation(paths.diagnostics,config.agentObservation);
+            config={...config,agentObservation:undefined};
+          } catch { /* No retry or replacement while revocation is unverified. */ }
+        }
       }
       throw error;
     }
@@ -476,7 +481,17 @@ function startController(paths) {
         agentObservation=status('blocked','diagnostic-stop-unconfirmed');
         return status('blocked','diagnostic-stop-unconfirmed');
       }
-      // Apply revocation before unrelated startup checks, even if they fail.
+      // Explicit removal/change revokes the prior grant under the existing
+      // journal lock, even if other startup checks later fail. Keep the
+      // old grant reference if its physical state cannot be reconciled.
+      if (config.agentObservation) {
+        try { revokeStoppedAgentObservation(paths.diagnostics,config.agentObservation); }
+        catch {
+          outcomes.set('diagnostics',status('blocked','agent-observation-revocation-unverified'));
+          agentObservation=status('blocked','agent-observation-revocation-unverified');
+          return status('blocked','agent-observation-revocation-unverified');
+        }
+      }
       // Keep diagnostic outcomes (including uncertain sends) and the journal.
       config={...config,agentObservation:nextConfig.agentObservation};
       diagnosticsRelease=null;
@@ -578,6 +593,13 @@ function startController(paths) {
     const prior = retry.get(name);
     if (prior && now < prior.next) return;
     const [relative, args, extra] = watchers[name];
+    if (name==='diagnostics'&&config.agentObservation) {
+      // Even unsupported releases cannot start a V2 journal in a replacement
+      // state directory under an existing explicit observation grant.
+      if(openAgentObservationState(paths.diagnostics).stateDigest!==config.agentObservation.stateDigest){
+        agentObservation=status('blocked','agent-observation-state-unverified');blocked('agent-observation-state-unverified');
+      }
+    }
     if (locks[name]) archivePreviousBootLock(locks[name], linuxBootTime());
     const repo = watcherRoot();
     const target = join(repo, relative);
@@ -693,7 +715,7 @@ function startController(paths) {
         diagnosticsRelease = diagnosticKey;
       }
       try { ensureWatcher('diagnostics'); }
-      catch { outcomes.set('diagnostics', status('blocked', 'release-worker-unavailable')); }
+      catch (error) { outcomes.set('diagnostics', status('blocked',error instanceof LocalError?error.message:'release-worker-unavailable')); }
     } finally { busy = false; }
   }
 

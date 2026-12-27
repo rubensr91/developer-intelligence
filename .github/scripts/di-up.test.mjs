@@ -209,7 +209,7 @@ test('startup preserves the running release and exposes only validated verificat
 test('persistent agent observation is explicit, strict and scoped to fixed managed paths', async t => {
   const dir=await stateDir(t),paths={control:dir,registry:join(dir,'registry'),relayConfig:join(dir,'relay.json'),diagnostics:join(dir,'diagnostics')};
   const file=join(dir,'settings.json');
-  const pin={baseRef:'develop',headRef:'relay/private',grantId:'11111111-2222-4333-8444-555555555555',grantDigest:'a'.repeat(64)};
+  const pin={baseRef:'develop',headRef:'relay/private',grantId:'11111111-2222-4333-8444-555555555555',grantDigest:'a'.repeat(64),stateDigest:'c'.repeat(64)};
   const put=agentObservation=>writeFile(file,JSON.stringify({observerSource:'shared',agentObservation}),{mode:0o600});
   await put(pin);
   assert.deepEqual(settings(paths).agentObservation,pin);
@@ -223,15 +223,15 @@ test('persistent agent observation is explicit, strict and scoped to fixed manag
   assert.equal(approved.key,unsupported.key);
   assert.deepEqual(approved.args.slice(old.args.length),['--agent-observation-dir',paths.registry,
     '--agent-observation-base-ref','develop','--agent-observation-head-ref','relay/private',
-    '--agent-observation-grant-id',pin.grantId,'--agent-observation-expected-digest',pin.grantDigest]);
+    '--agent-observation-grant-id',pin.grantId,'--agent-observation-expected-digest',pin.grantDigest,'--agent-observation-state-digest',pin.stateDigest]);
   assert.equal(approved.observation.reason,'agent-observation-awaiting-proof');
   assert.notEqual(approved.key,old.key);
   assert.notEqual(approved.key,diagnosticWorkerPlan(paths,'release-b',pin,true).key);
   assert.notEqual(approved.key,diagnosticWorkerPlan(paths,'release-a',{...pin,grantDigest:'b'.repeat(64)},true).key);
-  assert.equal(approved.key,diagnosticWorkerPlan(paths,'release-a',{grantDigest:pin.grantDigest,grantId:pin.grantId,headRef:pin.headRef,baseRef:pin.baseRef},true).key);
+  assert.equal(approved.key,diagnosticWorkerPlan(paths,'release-a',{stateDigest:pin.stateDigest,grantDigest:pin.grantDigest,grantId:pin.grantId,headRef:pin.headRef,baseRef:pin.baseRef},true).key);
   for(const candidate of [null,{},true,{...pin,registryDir:'/tmp/other'},{...pin,headRef:'develop'},
     {...pin,headRef:'x/.private'},{...pin,headRef:'x..y'},{...pin,headRef:'x.lock'},{...pin,grantDigest:'a'},
-    {...pin,grantId:'../other'}]){
+    {...pin,stateDigest:'z'},{...pin,grantId:'../other'}]){
     await put(candidate);assert.throws(()=>settings(paths),/settings-invalid/);
   }
   await put(pin);await chmod(file,0o644);assert.throws(()=>settings(paths),/file-ownership-or-mode/);
