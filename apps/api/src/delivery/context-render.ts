@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { CONTEXT_OUTPUT_MAX_BYTES, ContextPackV1Schema, serializeContextPack, type ContextPackV1 } from './context-pack';
+import { CONTEXT_OUTPUT_MAX_BYTES, ContextPackV1Schema, serializeContextPack, requiredEvidenceFragments, type ContextPackV1 } from './context-pack';
 import { canonicalDeliveryJson, decodeDeliveryJson } from './snapshots';
 
 const bytes = (text: string) => Buffer.byteLength(text, 'utf8');
@@ -8,7 +8,7 @@ type Fragment = ContextPackV1['fragments'][number];
 type Row = [ref: string, path: string, firstLine: number, lastLine: number, text: string];
 
 export class ContextRenderError extends Error {
-  constructor(readonly code: 'invalid-pack' | 'invalid-budget' | 'mandatory-over-budget' | 'invalid-artifact') {
+  constructor(readonly code: 'invalid-pack' | 'invalid-budget' | 'mandatory-over-budget' | 'required-evidence-over-budget' | 'invalid-artifact') {
     super(code);
     this.name = 'ContextRenderError';
   }
@@ -55,6 +55,8 @@ export function renderContextPack(rawPack: unknown, maxRenderBytes: number) {
   const {pack, serialized} = validatedPack(rawPack);
   const rows: Row[] = [];
   const task = pack.task;
+  const required = requiredEvidenceFragments(task, pack.fragments);
+  const requiredRefs = pack.fragments.flatMap((f, index) => required.has(f) ? [ref(index)] : []);
   const render = (selected: Row[]) => envelope({
     v: 1,
     taskAuthority: 'caller-declared-unverified',
@@ -63,6 +65,7 @@ export function renderContextPack(rawPack: unknown, maxRenderBytes: number) {
     objective: task.objective,
     requirements: task.requirements.map(r => [r.id, r.text]),
     focusPaths: task.focusPaths,
+    ...(task.requiredEvidence ? {requiredEvidenceRefs: requiredRefs} : {}),
     omitted: {packDuplicate: pack.metrics.omitted.duplicate, packBudget: pack.metrics.omitted.budget,
       renderBudget: pack.fragments.length - selected.length},
     untrustedDataFormat: ['ref','path','firstLine','lastLine','text'],
@@ -76,6 +79,8 @@ export function renderContextPack(rawPack: unknown, maxRenderBytes: number) {
     if (bytes(candidate) <= maxRenderBytes) {
       rows.push(next);
       rendered = candidate;
+    } else if (required.has(fragment)) {
+      throw new ContextRenderError('required-evidence-over-budget');
     }
   }
   const included = new Set(rows.map(r => r[0]));
@@ -99,6 +104,7 @@ export function renderContextPack(rawPack: unknown, maxRenderBytes: number) {
     approximateRenderTextTokens: Math.ceil(bytes(rendered) / 4),
     estimationMethod: 'rough-utf8-bytes-divided-by-4',
     actualTokenSavings: null,
+    ...(task.requiredEvidence ? {requiredEvidence: task.requiredEvidence, requiredEvidenceRefs: requiredRefs} : {}),
     references: pack.fragments.map((fragment, index) => ({
       ref: ref(index), source: fragment.source, kind: fragment.kind, priority: fragment.priority,
       trust: fragment.trust, included: included.has(ref(index)),

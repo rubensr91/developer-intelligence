@@ -11,7 +11,7 @@ const byteLength = (text: string) => Buffer.byteLength(text, 'utf8');
 const compare = (a: string, b: string) => a < b ? -1 : a > b ? 1 : 0;
 
 export class ContextPackError extends Error {
-  constructor(readonly code: 'invalid-input' | 'stale-revision' | 'invalid-provenance' | 'conflicting-source' | 'mandatory-over-budget' | 'invalid-output') {
+  constructor(readonly code: 'invalid-input' | 'stale-revision' | 'invalid-provenance' | 'conflicting-source' | 'mandatory-over-budget' | 'required-evidence-unavailable' | 'required-evidence-over-budget' | 'invalid-output') {
     super(code);
     this.name = 'ContextPackError';
   }
@@ -53,13 +53,6 @@ const requirementSchema = z.strictObject({
   id: z.string().regex(/^REQ-[A-Z0-9][A-Z0-9_-]{0,62}$/),
   text: safeText(2048),
 });
-const taskSchema = z.strictObject({
-  taskId: z.string().regex(/^TASK-[A-Z0-9][A-Z0-9_-]{0,62}$/),
-  revision: GitRevisionV1Schema,
-  objective: safeText(4096),
-  requirements: z.array(requirementSchema).min(1).max(24).refine(rows => new Set(rows.map(r => r.id)).size === rows.length),
-  focusPaths: z.array(ContextPathV1Schema).max(24).refine(rows => new Set(rows).size === rows.length),
-});
 const sourceSchema = z.strictObject({
   path: ContextPathV1Schema,
   revision: GitRevisionV1Schema,
@@ -67,6 +60,15 @@ const sourceSchema = z.strictObject({
   endLine: z.number().int().min(1).max(1_000_000),
   contentSha256: sha256,
 }).refine(source => source.startLine <= source.endLine);
+const taskSchema = z.strictObject({
+  taskId: z.string().regex(/^TASK-[A-Z0-9][A-Z0-9_-]{0,62}$/),
+  revision: GitRevisionV1Schema,
+  objective: safeText(4096),
+  requirements: z.array(requirementSchema).min(1).max(24).refine(rows => new Set(rows.map(r => r.id)).size === rows.length),
+  focusPaths: z.array(ContextPathV1Schema).max(24).refine(rows => new Set(rows).size === rows.length),
+  requiredEvidence: z.array(sourceSchema).min(1).max(24).refine(rows =>
+    new Set(rows.map(r => JSON.stringify([r.path, r.startLine, r.endLine]))).size === rows.length).optional(),
+});
 const prioritySchema = z.enum(['high', 'normal', 'low']);
 const fragmentFields = {
   source: sourceSchema,
@@ -139,6 +141,49 @@ function contentLines(text: string): string[] {
   if (lines.at(-1) === '') lines.pop();
   return lines;
 }
+type RequiredRange = {path: string; startLine: number; endLine: number};
+function rangeOrder(a: RequiredRange, b: RequiredRange): number {
+  return compare(a.path, b.path) || a.startLine - b.startLine || a.endLine - b.endLine;
+}
+export function requiredEvidenceRanges(task: ContextTask): RequiredRange[] {
+  const ranges: RequiredRange[] = [];
+  for (const declaration of [...(task.requiredEvidence ?? [])].sort(rangeOrder)) {
+    if (declaration.revision.algorithm !== task.revision.algorithm || declaration.revision.hash !== task.revision.hash)
+      return fail('stale-revision');
+    const previous = ranges.at(-1);
+    if (previous?.path === declaration.path && declaration.startLine <= previous.endLine) {
+      previous.endLine = Math.max(previous.endLine, declaration.endLine);
+    } else {
+      ranges.push({path: declaration.path, startLine: declaration.startLine, endLine: declaration.endLine});
+    }
+  }
+  return ranges;
+}
+const sameRange = (a: RequiredRange, b: RequiredRange) =>
+  a.path === b.path && a.startLine === b.startLine && a.endLine === b.endLine;
+const overlaps = (a: RequiredRange, b: RequiredRange) =>
+  a.path === b.path && a.startLine <= b.endLine && a.endLine >= b.startLine;
+
+/** Exact required-union snippets, including original line terminators. */
+export function requiredEvidenceFragments(task: ContextTask, fragments: readonly Fragment[]): Set<Fragment> {
+  const ranges = requiredEvidenceRanges(task);
+  const required = new Set<Fragment>();
+  for (const range of ranges) {
+    const fragment = fragments.find(f => sameRange(f.source, range));
+    if (!fragment) return fail('required-evidence-unavailable');
+    const lines = fragment.content.match(/[^\n]*\n|[^\n]+$/g) ?? [];
+    for (const declaration of task.requiredEvidence ?? []) {
+      if (!overlaps(declaration, range)) continue;
+      const selected = lines.slice(declaration.startLine - range.startLine, declaration.endLine - range.startLine + 1).join('');
+      if (createHash('sha256').update(selected, 'utf8').digest('hex') !== declaration.contentSha256)
+        return fail('required-evidence-unavailable');
+    }
+    // Duplicate exact-range records are handled by selectUnique. Mark all
+    // such records required so ranking is independent of request order.
+    for (const f of fragments) if (sameRange(f.source, range)) required.add(f);
+  }
+  return required;
+}
 const priorityOrder = { high: 0, normal: 1, low: 2 } as const;
 
 function selectUnique(task: ContextTask, fragments: Fragment[]): Fragment[] {
@@ -168,8 +213,11 @@ function selectUnique(task: ContextTask, fragments: Fragment[]): Fragment[] {
     }
     pathLines.set(source.path, knownLines);
   }
+  const required = requiredEvidenceFragments(task, fragments);
+  const requiredRanges = requiredEvidenceRanges(task);
   const focus = new Set(task.focusPaths);
   const ranked = [...fragments].sort((a, b) =>
+    Number(required.has(b)) - Number(required.has(a)) ||
     Number(focus.has(b.source.path)) - Number(focus.has(a.source.path)) ||
     priorityOrder[a.priority] - priorityOrder[b.priority] ||
     compare(a.source.path, b.source.path) || a.source.startLine - b.source.startLine ||
@@ -177,9 +225,21 @@ function selectUnique(task: ContextTask, fragments: Fragment[]): Fragment[] {
   // Identical content receives one deterministic representative, even across
   // paths. No text is merged, rewritten or silently split into new provenance.
   const seen = new Set<string>();
+  const seenRequired = new Set<string>();
   return ranked.filter(fragment => {
     const key = fragment.source.contentSha256;
-    if (seen.has(key)) return false;
+    if (required.has(fragment)) {
+      // Equal content at distinct explicitly required paths/ranges is still
+      // distinct mandatory provenance, never deduplicated across sources.
+      const sourceKey = canonicalDeliveryJson(fragment.source);
+      if (seenRequired.has(sourceKey)) return false;
+      seenRequired.add(sourceKey);
+      seen.add(key);
+      return true;
+    }
+    // Required interval unions already preserve exact overlapping evidence.
+    // Optional snippets overlapping required spans are omitted, not repeated.
+    if (seen.has(key) || requiredRanges.some(range => overlaps(range, fragment.source))) return false;
     seen.add(key);
     return true;
   });
@@ -230,8 +290,10 @@ export function buildContextPack(input: unknown): Readonly<ContextPackV1> {
     ...parsed.task,
     requirements: [...parsed.task.requirements].sort((a, b) => compare(a.id, b.id)),
     focusPaths: [...parsed.task.focusPaths].sort(compare),
+    ...(parsed.task.requiredEvidence ? {requiredEvidence: [...parsed.task.requiredEvidence].sort(rangeOrder)} : {}),
   };
   const ranked = selectUnique(task, parsed.fragments);
+  const required = requiredEvidenceFragments(task, ranked);
   const duplicate = parsed.fragments.length - ranked.length;
   const selected: SelectedFragment[] = [];
   let omitted = ranked.length;
@@ -244,6 +306,8 @@ export function buildContextPack(input: unknown): Readonly<ContextPackV1> {
       selected.push(next);
       omitted--;
       pack = candidate;
+    } else if (required.has(fragment)) {
+      return fail('required-evidence-over-budget');
     }
   }
   if (!ContextPackV1Schema.safeParse(pack).success) return fail('invalid-output');

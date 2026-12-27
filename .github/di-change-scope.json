@@ -1,32 +1,35 @@
 {
   "schemaVersion": 1,
-  "taskId": "TASK-DI-175",
+  "taskId": "TASK-DI-213",
   "base": {
     "algorithm": "sha1",
-    "hash": "84a99b4b9657fe3241fdd31cc1ad3391fad52ca8"
+    "hash": "56e922f2bf5c0055952558ebc22ba7f94f126f35"
   },
   "allowedPrefixes": [
     ".github/di-change-scope.json",
-    "apps/api/src/delivery/context-checkpoint.ts",
-    "apps/api/src/context-checkpoint-cli.ts",
-    "apps/api/src/delivery-context-checkpoint.test.ts",
-    "docs/context-checkpoint.md"
+    "apps/api/src/delivery/context-pack.ts",
+    "apps/api/src/delivery/context-retrieval.ts",
+    "apps/api/src/delivery/context-render.ts",
+    "apps/api/src/delivery-context-required.test.ts",
+    "apps/api/src/delivery-context-render-benchmark.test.ts",
+    "docs/context-required-evidence.md"
   ],
   "sensitivePrefixes": [
     ".github",
-    "apps/api/src/delivery-context-checkpoint.test.ts"
+    "apps/api/src/delivery-context-required.test.ts",
+    "apps/api/src/delivery-context-render-benchmark.test.ts"
   ],
   "trace": {
     "revision": 1,
-    "objective": "Preserve explicit task requirements, evidence references, decisions, failures and next step in a bounded offline handoff checkpoint with exact revision validation and explicit review required.",
+    "objective": "Preserve explicitly reviewed committed evidence ranges before optional selection and compact rendering; block insufficient evidence without claiming model quality or savings.",
     "requirements": [
       {
-        "id": "REQ-CHECKPOINT",
-        "statement": "Create and inspect a versioned integrity-checked checkpoint from caller-declared structured data; reject stale revision, wrong task, dangling or conflicting evidence and excessive output; never infer approval or compact raw history.",
+        "id": "REQ-REQUIRED-EVIDENCE",
+        "statement": "Validate exact required path, range, revision and digest under existing safe scope; retain whole required evidence, merge overlaps, prioritize before optional and fail closed on missing or insufficient capacity across pack/render.",
         "criteria": [
           {
-            "id": "AC-CHECKPOINT",
-            "expected": "Fixtures preserve original facts and requirement/constraint text, verify checksum, enforce explicit expected task/revision and max serialized UTF-8 bytes, reject unknown fields, conflicts, dangling references and unsafe input; CLI stdin-only and no execution authorization.",
+            "id": "AC-REQUIRED-EVIDENCE",
+            "expected": "Synthetic exact-byte provenance and deterministic tests cover stale/invalid paths/ranges, overlap, digest, dedup and mandatory budget errors; existing modes intact; rerun nine #211 cases with gold explicitly declared and report recall and serialized bytes including partial blocked case.",
             "checks": [
               "scope",
               "test",
@@ -37,10 +40,12 @@
             ],
             "paths": [
               ".github/di-change-scope.json",
-              "apps/api/src/delivery/context-checkpoint.ts",
-              "apps/api/src/context-checkpoint-cli.ts",
-              "apps/api/src/delivery-context-checkpoint.test.ts",
-              "docs/context-checkpoint.md"
+              "apps/api/src/delivery/context-pack.ts",
+              "apps/api/src/delivery/context-retrieval.ts",
+              "apps/api/src/delivery/context-render.ts",
+              "apps/api/src/delivery-context-required.test.ts",
+              "apps/api/src/delivery-context-render-benchmark.test.ts",
+              "docs/context-required-evidence.md"
             ]
           }
         ]
