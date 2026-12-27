@@ -3,6 +3,8 @@ import { HttpClient } from '@angular/common/http';
 import { timeout, type Subscription } from 'rxjs';
 import { AgentControlPanel } from './agent-control-panel.component';
 import { AgentQuestionInbox } from './agent-question-inbox.component';
+import { AgentSessionBudget } from './agent-session-budget.component';
+import { sessionUsageState } from './session-budget';
 import { AgentTaskUsage } from './agent-task-usage.component';
 import { RelayHistory } from './relay-history.component';
 import { panelStyles } from './panel-ui';
@@ -17,7 +19,7 @@ type Event={revision:number;at:string;state:State;kind:'registered'|'heartbeat'|
 export type AgentRow={instanceId:string;sessionId:string;agentId:string;adapter:string;adapterVersion:string;mode:'external'|'fixture';binding:Binding|null;model:string|null;
   startedAt:string;heartbeatAt:string;lastActivityAt:string;executionStartedAt?:string;executionRef?:string;
   effectiveState:State;usage:Stream[]|null;events:Event[];readOnly:true};
-type Source={instanceId:string;adapter:string;version:string;mode:'external'|'fixture';status:'observed'|'unknown'|'stale';observedAt:string|null};
+type Source={instanceId:string;adapter:string;version:string;mode:'external'|'fixture';status:'observed'|'unknown'|'stale';observedAt:string|null;coverage?:{selected:number;unavailable:number}};
 export type AgentFeed={schemaVersion:1;checkedAt:string;status:'ok'|'partial'|'unavailable'|'not-configured';sources:Source[];sessions:AgentRow[];readOnly:true;interruptible?:string[]};
 const obj=(v:unknown):v is Record<string,unknown>=>!!v&&typeof v==='object'&&!Array.isArray(v);
 const text=(v:unknown):v is string=>typeof v==='string'&&/^[A-Za-z0-9][A-Za-z0-9._:/-]{0,129}$/.test(v);
@@ -37,7 +39,9 @@ const row=(v:unknown)=>obj(v)&&['instanceId','sessionId','agentId','adapter','ad
   state(v.effectiveState)&&v.readOnly===true&&(v.usage===null||Array.isArray(v.usage)&&v.usage.length<=16&&v.usage.every(stream))&&
   Array.isArray(v.events)&&v.events.length<=32&&v.events.every(event);
 const source=(v:unknown)=>obj(v)&&text(v.instanceId)&&text(v.adapter)&&text(v.version)&&mode(v.mode)&&
-  ['observed','unknown','stale'].includes(String(v.status))&&(v.observedAt===null||date(v.observedAt));
+  ['observed','unknown','stale'].includes(String(v.status))&&(v.observedAt===null||date(v.observedAt))&&
+  (v.coverage===undefined||obj(v.coverage)&&count(v.coverage.selected)&&v.coverage.selected>=1&&v.coverage.selected<=64&&
+   count(v.coverage.unavailable)&&v.coverage.unavailable>=1&&v.coverage.unavailable<=v.coverage.selected);
 function validFeed(v:unknown):v is AgentFeed{
   if(!obj(v)||v.schemaVersion!==1||v.readOnly!==true||!date(v.checkedAt)||!['ok','partial','unavailable','not-configured'].includes(String(v.status))||
     !Array.isArray(v.sources)||v.sources.length>16||!v.sources.every(source)||!Array.isArray(v.sessions)||v.sessions.length>1024||!v.sessions.every(row)||
@@ -61,7 +65,7 @@ type InterruptTarget={key:string;agentId:string;taskId:string|null;ref:string};
 type InterruptReceipt=InterruptTarget&{state:'pending'|'confirmed'|'unconfirmed'|'rejected';message:string};
 
 @Component({
-  selector:'app-agent-console',imports:[AgentQuestionInbox,AgentControlPanel,RelayHistory,AgentTaskUsage],changeDetection:ChangeDetectionStrategy.OnPush,
+  selector:'app-agent-console',imports:[AgentQuestionInbox,AgentControlPanel,RelayHistory,AgentTaskUsage,AgentSessionBudget],changeDetection:ChangeDetectionStrategy.OnPush,
   templateUrl:'./agent-console.component.html',
   styleUrl:'./agent-console.component.css',
   styles:[panelStyles]
@@ -146,7 +150,13 @@ export class AgentConsole {
   time(v:string){return new Date(v).toLocaleString('es-ES');}
   eventLabel(k:Event['kind']){return eventNames[k];}
   formatMetric(m:Metric<string|number>){return m.knownSubtotal===null?'Desconocido':String(m.knownSubtotal)+' · '+m.knownObservations+' observadas, '+m.missingObservations+' sin datos';}
+  usageLabel(row:AgentRow){
+    const state=sessionUsageState(row,this.feed());
+    return state==='fixture'?'Datos de simulación, no consumo real.':state==='unknown'||state==='stale'?'Datos históricos: no son consumo actual.':'Subtotales por stream; cobertura no certificada.';
+  }
   tokenSummary(row:AgentRow) {
+    const usageState=sessionUsageState(row,this.feed());
+    if(usageState==='unknown'||usageState==='stale')return 'Tokens actuales sin datos';
     if(!row.usage?.length)return 'Tokens sin datos';
     if(row.usage.length>1)return 'Tokens por fuente en detalle';
     const {knownSubtotal,missingObservations}=row.usage[0].tokens;
