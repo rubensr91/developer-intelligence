@@ -1,45 +1,34 @@
 {
   "schemaVersion": 1,
-  "taskId": "TASK-DI-183",
-  "base": {
-    "algorithm": "sha1",
-    "hash": "bf40c5a9648d896baf6c4bfe5ac1baa3ffb277bf"
-  },
-  "allowedPrefixes": [
-    ".github/di-change-scope.json",
-    "apps/api/src/delivery/adapter-conformance.ts",
-    "apps/api/src/delivery-adapter-conformance.test.ts",
-    "docs/adapter-conformance.md"
-  ],
-  "sensitivePrefixes": [
-    ".github",
-    "apps/api/src/delivery-adapter-conformance.test.ts"
-  ],
+  "taskId": "TASK-DI-204",
+  "base": {"algorithm": "sha1", "hash": "78bf491c22ff736233ce2bae1642eed6d1e232e5"},
+  "allowedPrefixes": [".github/di-change-scope.json", "apps/api/src/delivery/cache-tariff.ts", "apps/api/src/delivery-cache-tariff.test.ts", "apps/api/src/cache-tariff-cli.ts", "apps/api/src/cache-tariff-synthetic-fixture.ts", "docs/cache-tariff.md"],
+  "sensitivePrefixes": [".github", "apps/api/src/delivery-cache-tariff.test.ts", "apps/api/src/cache-tariff-synthetic-fixture.ts"],
   "trace": {
     "revision": 1,
-    "objective": "Offline portable adapter conformance fixture report, never a runtime or authority.",
+    "objective": "Evaluate a compatible observed usage slice against an explicit versioned tariff and hypothetical uncached baseline through a bounded local preview.",
     "requirements": [
       {
-        "id": "REQ-ADAPTER-CONFORMANCE",
-        "statement": "Validate exact selected adapter identity and version with lifecycle, declared vs fixture-proven capabilities, correlated terminal results and unknown usage/disconnection.",
+        "id": "REQ-TARIFF",
+        "statement": "Only estimate exact attributable known tokens in a single model and stream with explicit provider/API/tier/interval/semantics and a non-overlapping versioned tariff. Preserve partial coverage; never infer charges.",
         "criteria": [
           {
-            "id": "AC-ADAPTER-CONFORMANCE",
-            "expected": "Synthetic OpenCode, ACP v1 and Codex app-server adapters map lifecycle; fixtures reject bad version, identity, capability, transition, usage and untrusted fields. No live connector, commands or automatic action.",
-            "checks": [
-              "scope",
-              "test",
-              "lint",
-              "build",
-              "smoke",
-              "secrets"
-            ],
-            "paths": [
-              ".github/di-change-scope.json",
-              "apps/api/src/delivery/adapter-conformance.ts",
-              "apps/api/src/delivery-adapter-conformance.test.ts",
-              "docs/adapter-conformance.md"
-            ]
+            "id": "AC-TARIFF",
+            "expected": "Fixture evidence for version intervals, cache read/write including expensive writes, missing stale or mismatched evidence, exact decimal overflow-safe arithmetic without reasoning double count, no billing or authority.",
+            "checks": ["scope", "test", "lint", "build", "smoke", "secrets"],
+            "paths": [".github/di-change-scope.json", "apps/api/src/delivery/cache-tariff.ts", "apps/api/src/delivery-cache-tariff.test.ts", "docs/cache-tariff.md"]
+          }
+        ]
+      },
+      {
+        "id": "REQ-TARIFF-CLI",
+        "statement": "Expose pure calculator through explicit bounded UTF-8 JSON stdin with synthetic fixture, no real prices or provider/file lookups; preserve unknown and unverified evidence, sanitized invalid-input error.",
+        "criteria": [
+          {
+            "id": "AC-TARIFF-CLI",
+            "expected": "Actual CLI subprocess compares synthetic fixture to pure estimate, unknown/mismatch, exact size boundary, malformed/duplicate JSON, missing fields, invalid UTF-8, unknown flags and no input echo; no provider, charges or authority.",
+            "checks": ["scope", "test", "lint", "build", "smoke", "secrets"],
+            "paths": [".github/di-change-scope.json", "apps/api/src/cache-tariff-cli.ts", "apps/api/src/delivery-cache-tariff.test.ts", "apps/api/src/cache-tariff-synthetic-fixture.ts", "docs/cache-tariff.md"]
           }
         ]
       }
