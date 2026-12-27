@@ -142,7 +142,7 @@
               <div class="usage">
                 <strong>{{ stream.id }}</strong>
                 <dl>
-                  <dt>Tokens</dt><dd>{{ formatMetric(stream.tokens) }}</dd>
+                  <dt>{{ tokenMetricLabel(stream) }}</dt><dd>{{ formatMetric(stream.tokens) }}</dd>
                   <dt>Coste estimado USD</dt><dd>{{ formatMetric(stream.estimatedCostUsd) }}</dd>
                   <dt>Precio de lista USD</dt><dd>{{ formatMetric(stream.listPriceUsd) }}</dd>
                   <dt>Cargo de saldo USD</dt><dd>{{ formatMetric(stream.balanceChargeUsd) }}</dd>

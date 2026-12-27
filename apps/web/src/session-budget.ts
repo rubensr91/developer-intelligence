@@ -25,11 +25,16 @@ export const sessionUsageLabels:Readonly<Record<State,string>>={
   fixture:'Simulación: los valores no son consumo real; no se guardan presupuestos.',
   'no-usage':'Consumo de sesión no observado; presupuesto actual no evaluado.'
 };
+// The direct v2.6.6 observer publishes input + non-reasoning output only.
+// It is not a normalized total, and its unknown legacy semantics must never
+// drive a token or monetary budget (including previously stored preferences).
+export function isLegacyOpenCodeSubtotal(stream:Stream){return stream.id==='opencode-input-output'&&!stream.cacheBreakdown;}
 export function sessionMetric(stream:Stream,dimension:BudgetDimension){
   return dimension==='totalTokens'?stream.tokens:({estimatedCost:stream.estimatedCostUsd,listPrice:stream.listPriceUsd,
     balanceCharge:stream.balanceChargeUsd,allowanceConsumption:stream.allowanceConsumptionUsd})[dimension];
 }
 export function sessionThreshold(stream:Stream,dimension:BudgetDimension,limit:number){
+  if(isLegacyOpenCodeSubtotal(stream))return {status:'unknown',reason:'unverified-total'} as const;
   const metric=sessionMetric(stream,dimension);
   return classifyBudget({knownSubtotal:metric.knownSubtotal,observedValue:metric.missingObservations===0?metric.knownSubtotal:null},{dimension,limit});
 }
@@ -58,6 +63,7 @@ export function updateSessionBudget(entries:SessionBudget[],key:SessionBudgetKey
   return next;
 }
 export function sessionSelection(row:AgentRow,stream:Stream,dimension:BudgetDimension):SessionBudgetKey|null{
+  if(isLegacyOpenCodeSubtotal(stream))return null;
   const {mode,instanceId,sessionId,adapter,adapterVersion}=row;
   const entry={mode,instanceId,sessionId,adapter,adapterVersion,streamId:stream.id,dimension,limit:1};
   if(!validBudget(entry))return null;

@@ -72,3 +72,7 @@ son simulación; no son mediciones de producción. Nunca se suman fuentes
 o se presentan tokens de razonamiento dos veces. Los consejos sobre
 prefijo, contexto irrelevante e invalidaciones son neutrales; preservan
 requisitos, no compactan automáticamente ni afirman ahorro.
+
+**#214:** [verificación exacta del contrato OpenCode 2.6.6](opencode-usage-contract.md)
+confirma que su resumen de sesión transforma contadores al contexto y puede
+convertir campos ausentes en cero; sigue sin acreditarse un ratio normalizado.

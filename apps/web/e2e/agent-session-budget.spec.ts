@@ -90,6 +90,9 @@ test('pure session budget selection and threshold invariants',()=>{
   expect(sessionThreshold(native,'listPrice',1000001).status).toBe('observed-warning');
   expect(sessionThreshold(row.usage![1],'totalTokens',100).reason).toBe('partial-below');
   expect(sessionThreshold(native,'balanceCharge',100).reason).toBe('no-value');
+  const legacy={...native,id:'opencode-input-output'};
+  expect(sessionThreshold(legacy,'totalTokens',1)).toEqual({status:'unknown',reason:'unverified-total'});
+  expect(sessionSelection(row,legacy,'totalTokens')).toBeNull();
   expect(sessionUsageState(row,feed())).toBe('current');
   expect(sessionUsageState({...row,effectiveState:'stopped'},feed([row],[source],new Date(Date.parse(CHECKED_AT)+120001).toISOString()))).toBe('stale');
   // #193 retains omitted terminal observations with the terminal state and
@@ -109,4 +112,24 @@ test('pure session budget selection and threshold invariants',()=>{
   expect(()=>parseSessionBudgets(JSON.stringify({schemaVersion:1,entries:[...entry,...entry]}))).toThrow();
   expect(()=>parseSessionBudgets(JSON.stringify({schemaVersion:1,entries:[{...entry[0],mode:'fixture'}]}))).toThrow();
   expect(sessionBudgetKey(key)).not.toBe(sessionBudgetKey(sessionSelection(other,native,'listPrice')!));
+});
+
+test('existing legacy OpenCode input-output subtotal preference cannot trigger a total budget or mislead the token label',async({page})=>{
+  const legacy={...row,adapterVersion:'2.6.6',usage:[{...row.usage![0],id:'opencode-input-output'}]};
+  const raw=JSON.stringify({schemaVersion:1,entries:[{mode:'external',instanceId:legacy.instanceId,sessionId:legacy.sessionId,adapter:legacy.adapter,
+    adapterVersion:legacy.adapterVersion,streamId:'opencode-input-output',dimension:'totalTokens',limit:1}]});
+  await page.addInitScript(({key,raw})=>localStorage.setItem(key,raw),{key:sessionStorageKey,raw});
+  const mock=await installApiMocks(page,{agents:feed([legacy],[{...source,version:'2.6.6'}])});
+  await page.goto('/#agentes');
+  await expect(page.getByText('100 tokens · subtotal input + salida visible (no total)',{exact:true})).toBeVisible();
+  await page.getByRole('button',{name:'Detalle de AGENT-ONE'}).click();
+  await expect(page.getByText('Subtotal input + salida visible (no total)',{exact:true})).toBeVisible();
+  const panel=page.getByRole('region',{name:'Presupuesto de sesión'});
+  await panel.getByLabel('Stream de sesión').selectOption('opencode-input-output');
+  await expect(panel.getByLabel('Dimensión de sesión')).toBeDisabled();
+  await expect(panel.getByRole('status',{name:'Presupuesto de subtotal no acreditado'})).toContainText('Umbral indeterminado');
+  await expect(panel.getByRole('status',{name:'Umbral observado de sesión'})).toHaveCount(0);
+  await expect(panel.getByRole('button',{name:'Guardar presupuesto de sesión'})).toHaveCount(0);
+  expect(await page.evaluate(k=>localStorage.getItem(k),sessionStorageKey)).toBe(raw);
+  expect(mock.unexpectedApiRequests).toEqual([]);expect(mock.externalRequests).toEqual([]);
 });

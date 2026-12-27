@@ -1,35 +1,40 @@
 {
   "schemaVersion": 1,
-  "taskId": "TASK-DI-213",
+  "taskId": "TASK-DI-214",
   "base": {
     "algorithm": "sha1",
-    "hash": "56e922f2bf5c0055952558ebc22ba7f94f126f35"
+    "hash": "e25cf866d0af84d6bd47c2dacbe1d3bfcba8277d"
   },
   "allowedPrefixes": [
     ".github/di-change-scope.json",
-    "apps/api/src/delivery/context-pack.ts",
-    "apps/api/src/delivery/context-retrieval.ts",
-    "apps/api/src/delivery/context-render.ts",
-    "apps/api/src/delivery-context-required.test.ts",
-    "apps/api/src/delivery-context-render-benchmark.test.ts",
-    "docs/context-required-evidence.md"
+    "apps/api/src/delivery/opencode-usage-contract.ts",
+    "apps/api/src/opencode-usage-contract-cli.ts",
+    "apps/api/src/delivery-opencode-usage-contract.test.ts",
+    "docs/opencode-usage-contract.md",
+    "docs/cache-efficiency.md",
+    "apps/web/src/session-budget.ts",
+    "apps/web/src/agent-session-budget.component.ts",
+    "apps/web/src/agent-console.component.ts",
+    "apps/web/src/agent-console.component.html",
+    "apps/web/e2e/agent-session-budget.spec.ts",
+    "docs/budget-observation.md"
   ],
   "sensitivePrefixes": [
     ".github",
-    "apps/api/src/delivery-context-required.test.ts",
-    "apps/api/src/delivery-context-render-benchmark.test.ts"
+    "apps/api/src/delivery-opencode-usage-contract.test.ts",
+    "apps/web/e2e/agent-session-budget.spec.ts"
   ],
   "trace": {
     "revision": 1,
-    "objective": "Preserve explicitly reviewed committed evidence ranges before optional selection and compact rendering; block insufficient evidence without claiming model quality or savings.",
+    "objective": "Verify exact OpenCode 2.6.6 static token semantics and abstain from normalized cache ratios, provider billing or model attribution when session summaries lack evidence.",
     "requirements": [
       {
-        "id": "REQ-REQUIRED-EVIDENCE",
-        "statement": "Validate exact required path, range, revision and digest under existing safe scope; retain whole required evidence, merge overlaps, prioritize before optional and fail closed on missing or insufficient capacity across pack/render.",
+        "id": "REQ-USAGE-CONTRACT",
+        "statement": "Bounded offline synthetic metadata-only fixture contract preserves exact source-reviewed counter descriptions but cannot produce normalized usage, costs or ratio; future probe plan only, no runtime observation.",
         "criteria": [
           {
-            "id": "AC-REQUIRED-EVIDENCE",
-            "expected": "Synthetic exact-byte provenance and deterministic tests cover stale/invalid paths/ranges, overlap, digest, dedup and mandatory budget errors; existing modes intact; rerun nine #211 cases with gold explicitly declared and report recall and serialized bytes including partial blocked case.",
+            "id": "AC-USAGE-CONTRACT",
+            "expected": "Pinned source and fixture contract document context scaling, missing-vs-zero and visible output; strict version/source/model/session/coverage, stale/future/overflow and replay rejects; cumulative reads never sum. Offline CLI always abstains, probe not authorized. Exact legacy input+output subtotal labeled, preexisting total-budget cannot alert; normalized streams unaffected.",
             "checks": [
               "scope",
               "test",
@@ -40,12 +45,17 @@
             ],
             "paths": [
               ".github/di-change-scope.json",
-              "apps/api/src/delivery/context-pack.ts",
-              "apps/api/src/delivery/context-retrieval.ts",
-              "apps/api/src/delivery/context-render.ts",
-              "apps/api/src/delivery-context-required.test.ts",
-              "apps/api/src/delivery-context-render-benchmark.test.ts",
-              "docs/context-required-evidence.md"
+              "apps/api/src/delivery/opencode-usage-contract.ts",
+              "apps/api/src/opencode-usage-contract-cli.ts",
+              "apps/api/src/delivery-opencode-usage-contract.test.ts",
+              "docs/opencode-usage-contract.md",
+              "docs/cache-efficiency.md",
+              "apps/web/src/session-budget.ts",
+              "apps/web/src/agent-session-budget.component.ts",
+              "apps/web/src/agent-console.component.ts",
+              "apps/web/src/agent-console.component.html",
+              "apps/web/e2e/agent-session-budget.spec.ts",
+              "docs/budget-observation.md"
             ]
           }
         ]

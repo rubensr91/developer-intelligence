@@ -2,7 +2,7 @@ import { ChangeDetectionStrategy,Component,computed,input,linkedSignal,signal } 
 import type { AgentFeed,AgentRow } from './agent-console.component';
 import type { BudgetDimension } from '../../api/src/delivery/budget-thresholds';
 import { dimensions,isDimension,parseLimit } from './task-usage';
-import { parseSessionBudgets,sessionBudgetKey,sessionSelection,sessionStorageKey,sessionThreshold,sessionUsageLabels,sessionUsageState,updateSessionBudget,
+import { isLegacyOpenCodeSubtotal,parseSessionBudgets,sessionBudgetKey,sessionSelection,sessionStorageKey,sessionThreshold,sessionUsageLabels,sessionUsageState,updateSessionBudget,
   type SessionBudget } from './session-budget';
 import { panelStyles } from './panel-ui';
 
@@ -26,11 +26,14 @@ import { panelStyles } from './panel-ui';
             @for (s of row().usage??[];track s.id) { <option [value]="s.id">{{ s.id }}</option> }
           </select></div>
         <div><label for="session-budget-dimension">Dimensión de sesión</label>
-          <select id="session-budget-dimension" #dimension [value]="dimensionId()" [disabled]="!selectedStream()" (change)="chooseDimension(dimension.value)">
+          <select id="session-budget-dimension" #dimension [value]="dimensionId()" [disabled]="!selectedStream()||legacySubtotal()" (change)="chooseDimension(dimension.value)">
             <option value="">Seleccionar dimensión</option>
             @for(d of dimensionOptions;track d){<option [value]="d">{{ labels[d] }}</option>}
           </select></div>
       </div>
+      @if (legacySubtotal()) {
+        <p role="status" aria-label="Presupuesto de subtotal no acreditado">Umbral indeterminado: subtotal OpenCode input + salida visible, no total normalizado. Los límites guardados para este stream no generan alertas.</p>
+      }
       @if (selection();as key) {
         <label for="session-budget-limit">Límite de sesión ({{ key.dimension==='totalTokens'?'tokens':'microUSD; 1 USD = 1 000 000 microUSD' }})</label>
         <input id="session-budget-limit" type="text" inputmode="numeric" maxlength="16" #limit [value]="draft()" (input)="draft.set(limit.value)" aria-describedby="session-budget-description" />
@@ -76,6 +79,7 @@ export class AgentSessionBudget {
     this.streamId();this.dimensionId();return sessionUsageLabels[this.state()];
   });
   readonly selectedStream=computed(()=>this.row().usage?.find(s=>s.id===this.streamId())??null);
+  readonly legacySubtotal=computed(()=>{const s=this.selectedStream();return !!s&&isLegacyOpenCodeSubtotal(s);});
   readonly selection=computed(()=>{
     const stream=this.selectedStream(),dimension=this.dimensionId();
     return this.state()==='current'&&stream&&dimension?sessionSelection(this.row(),stream,dimension):null;

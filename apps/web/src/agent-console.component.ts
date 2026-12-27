@@ -7,7 +7,7 @@ import { AgentQuestionInbox } from './agent-question-inbox.component';
 import { AgentCacheEfficiency } from './agent-cache-efficiency.component';
 import { validSessionCache,type SessionCacheBreakdown } from './session-cache';
 import { AgentSessionBudget } from './agent-session-budget.component';
-import { sessionUsageState } from './session-budget';
+import { isLegacyOpenCodeSubtotal,sessionUsageState } from './session-budget';
 import { AgentTaskUsage } from './agent-task-usage.component';
 import { RelayHistory } from './relay-history.component';
 import { panelStyles } from './panel-ui';
@@ -160,6 +160,7 @@ export class AgentConsole {
     const state=sessionUsageState(row,this.feed());
     return state==='fixture'?'Datos de simulación, no consumo real.':state==='unknown'||state==='stale'?'Datos históricos: no son consumo actual.':'Subtotales por stream; cobertura no certificada.';
   }
+  tokenMetricLabel(stream:Stream){return isLegacyOpenCodeSubtotal(stream)?'Subtotal input + salida visible (no total)':'Tokens';}
   tokenSummary(row:AgentRow) {
     const usageState=sessionUsageState(row,this.feed());
     if(usageState==='unknown'||usageState==='stale')return 'Tokens actuales sin datos';
@@ -167,6 +168,7 @@ export class AgentConsole {
     if(row.usage.length>1)return 'Tokens por fuente en detalle';
     const {knownSubtotal,missingObservations}=row.usage[0].tokens;
     if(knownSubtotal===null)return 'Tokens sin datos';
+    if(isLegacyOpenCodeSubtotal(row.usage[0]))return this.tokenFormat.format(knownSubtotal)+' tokens · subtotal input + salida visible (no total)';
     return `${this.tokenFormat.format(knownSubtotal)} tokens${missingObservations?' · parcial':''}`;
   }
   elapsed(from:string,to:string){return Math.max(0,Math.floor((Date.parse(to)-Date.parse(from))/1000));}

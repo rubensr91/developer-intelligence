@@ -134,3 +134,10 @@ Si el registro conserva una sesión terminal bajo cobertura parcial de su
 fuente (#193), su último estado es histórico: como no se distingue cuál
 terminal se observó en la consulta, no se emite un aviso de presupuesto
 actual para ella. Otras sesiones observadas de la fuente siguen separadas.
+
+**#214:** El stream directo `opencode-input-output` de OpenCode 2.6.6 contiene
+un subtotal informado de input y salida visible, no un total normalizado.
+La interfaz lo etiqueta explícitamente y no evalúa los límites guardados ni
+crea presupuestos para ese subtotal sin acreditar. Las preferencias existentes
+no se eliminan automáticamente. Se conservan los presupuestos de streams
+normalizados. Véase [evidencia exacta y contrato de abstención](opencode-usage-contract.md).
