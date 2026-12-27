@@ -1,34 +1,45 @@
 {
   "schemaVersion": 1,
-  "taskId": "TASK-DI-204",
-  "base": {"algorithm": "sha1", "hash": "78bf491c22ff736233ce2bae1642eed6d1e232e5"},
-  "allowedPrefixes": [".github/di-change-scope.json", "apps/api/src/delivery/cache-tariff.ts", "apps/api/src/delivery-cache-tariff.test.ts", "apps/api/src/cache-tariff-cli.ts", "apps/api/src/cache-tariff-synthetic-fixture.ts", "docs/cache-tariff.md"],
-  "sensitivePrefixes": [".github", "apps/api/src/delivery-cache-tariff.test.ts", "apps/api/src/cache-tariff-synthetic-fixture.ts"],
+  "taskId": "TASK-DI-186",
+  "base": {
+    "algorithm": "sha1",
+    "hash": "4926d276c4a357cfd37ac5d45f5c576ee1d813d2"
+  },
+  "allowedPrefixes": [
+    ".github/di-change-scope.json",
+    "apps/api/src/delivery/task-usage-link.ts",
+    "apps/api/src/delivery-task-usage-link.test.ts",
+    "docs/task-usage-link.md"
+  ],
+  "sensitivePrefixes": [
+    ".github",
+    "apps/api/src/delivery-task-usage-link.test.ts"
+  ],
   "trace": {
     "revision": 1,
-    "objective": "Evaluate a compatible observed usage slice against an explicit versioned tariff and hypothetical uncached baseline through a bounded local preview.",
+    "objective": "Offline preview of exact operator-declared task-level link with corroborated local DI target, no source-proven attribution.",
     "requirements": [
       {
-        "id": "REQ-TARIFF",
-        "statement": "Only estimate exact attributable known tokens in a single model and stream with explicit provider/API/tier/interval/semantics and a non-overlapping versioned tariff. Preserve partial coverage; never infer charges.",
+        "id": "REQ-TASK-USAGE-LINK",
+        "statement": "Validate bounded explicit source identity and exact payload/target digests, replay DI execution and validate selected registry evidence, abstain on uncertainty and never allocate task aggregate to runs or actors.",
         "criteria": [
           {
-            "id": "AC-TARIFF",
-            "expected": "Fixture evidence for version intervals, cache read/write including expensive writes, missing stale or mismatched evidence, exact decimal overflow-safe arithmetic without reasoning double count, no billing or authority.",
-            "checks": ["scope", "test", "lint", "build", "smoke", "secrets"],
-            "paths": [".github/di-change-scope.json", "apps/api/src/delivery/cache-tariff.ts", "apps/api/src/delivery-cache-tariff.test.ts", "docs/cache-tariff.md"]
-          }
-        ]
-      },
-      {
-        "id": "REQ-TARIFF-CLI",
-        "statement": "Expose pure calculator through explicit bounded UTF-8 JSON stdin with synthetic fixture, no real prices or provider/file lookups; preserve unknown and unverified evidence, sanitized invalid-input error.",
-        "criteria": [
-          {
-            "id": "AC-TARIFF-CLI",
-            "expected": "Actual CLI subprocess compares synthetic fixture to pure estimate, unknown/mismatch, exact size boundary, malformed/duplicate JSON, missing fields, invalid UTF-8, unknown flags and no input echo; no provider, charges or authority.",
-            "checks": ["scope", "test", "lint", "build", "smoke", "secrets"],
-            "paths": [".github/di-change-scope.json", "apps/api/src/cache-tariff-cli.ts", "apps/api/src/delivery-cache-tariff.test.ts", "apps/api/src/cache-tariff-synthetic-fixture.ts", "docs/cache-tariff.md"]
+            "id": "AC-TASK-USAGE-LINK",
+            "expected": "Synthetic writer/import, verified plan journal replay and registry fixtures exercise exact link declaration, replay, mismatch, duplicate, stale and missing cases; no HTTP/config/actual binding or private data.",
+            "checks": [
+              "scope",
+              "test",
+              "lint",
+              "build",
+              "smoke",
+              "secrets"
+            ],
+            "paths": [
+              ".github/di-change-scope.json",
+              "apps/api/src/delivery/task-usage-link.ts",
+              "apps/api/src/delivery-task-usage-link.test.ts",
+              "docs/task-usage-link.md"
+            ]
           }
         ]
       }
