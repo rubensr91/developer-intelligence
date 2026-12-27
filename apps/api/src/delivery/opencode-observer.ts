@@ -41,6 +41,14 @@ const requestSchema = z.strictObject({
   confirmed:z.literal(true)
 });
 const absentMetric = {knownSubtotal:null, knownObservations:0, missingObservations:1};
+// These typed failures are only isolated at a selected session read. Auth,
+// redirects, unexpected HTTP status, transport and byte limits remain global.
+class MissingOpenCodeSession extends Error {
+  constructor() {super('OpenCode session unavailable');}
+}
+class MalformedOpenCodeObservation extends Error {
+  constructor() {super('Invalid OpenCode session observation');}
+}
 
 async function exchange(port: number, path: string, signal: AbortSignal, authorization: string,
                        method: 'GET'|'POST'|'DELETE' = 'GET'): Promise<unknown> {
@@ -50,6 +58,10 @@ async function exchange(port: number, path: string, signal: AbortSignal, authori
   if (method === 'DELETE' && response.statusCode === 204) {
     response.resume();
     return null;
+  }
+  if (method === 'GET' && response.statusCode === 404) {
+    response.destroy();
+    throw new MissingOpenCodeSession();
   }
   if (response.statusCode !== 200 || !response.headers['content-type']?.startsWith('application/json')) {
     response.destroy();
@@ -62,7 +74,11 @@ async function exchange(port: number, path: string, signal: AbortSignal, authori
     if (bytes > 256 * 1024) throw new Error('OpenCode response too large');
     chunks.push(chunk);
   }
-  return JSON.parse(Buffer.concat(chunks).toString('utf8'));
+  try {
+    return JSON.parse(Buffer.concat(chunks).toString('utf8'));
+  } catch {
+    throw new MalformedOpenCodeObservation();
+  }
 }
 
 function connect(port: number, credential: string) {
@@ -92,8 +108,10 @@ async function workloads(read: ReturnType<typeof connect>) {
 }
 
 async function readSession(read: ReturnType<typeof connect>, id:string) {
-  const {data} = z.object({data:sessionSchema}).parse(await read(`/api/session/${id}`));
-  if (data.id !== id) throw new Error('Unexpected OpenCode session');
+  const parsed = z.object({data:sessionSchema}).safeParse(await read(`/api/session/${id}`));
+  if (!parsed.success || parsed.data.data.id !== id) throw new MalformedOpenCodeObservation();
+  const data = parsed.data.data;
+  if (data.time.created > data.time.updated || data.time.updated > Date.now()) throw new MalformedOpenCodeObservation();
   return data;
 }
 
@@ -159,10 +177,30 @@ export async function observeOpenCode(directory: string, port: number, credentia
     const read = connect(port, credential);
     serverInfo.parse(await read('/api/info'));
     const current = await workloads(read);
-    const observations = await Promise.all(selection.sessions.map(async selected => {
-      const data = await readSession(read, selected.openCodeSessionId);
-      return {selected, data, work:runningWork(data,current)};
+    // A selected session may disappear entirely, but a malformed global active
+    // entry for it is still a workload failure. Do not mask it with omission.
+    for (const selected of selection.sessions) {
+      const active = current.active[selected.openCodeSessionId];
+      if (active !== undefined) runningSchema.parse(active);
+    }
+    const settled = await Promise.allSettled(selection.sessions.map(async selected => {
+      try {
+        const data = await readSession(read, selected.openCodeSessionId);
+        return {selected, data, work:runningWork(data,current)};
+      } catch (error) {
+        if (error instanceof MissingOpenCodeSession || error instanceof MalformedOpenCodeObservation) return null;
+        throw error;
+      }
     }));
+    // Wait for every read while holding the lock. A global failure in any
+    // result aborts the poll, even if a sibling happened to be healthy.
+    const unavailable = new Set<string>();
+    const observations = settled.flatMap((result, i) => {
+      if (result.status === 'rejected') throw result.reason;
+      if (result.value) return [result.value];
+      unavailable.add(sessionKey(source.instanceId, selection.sessions[i].openCodeSessionId));
+      return [];
+    });
 
     const now = new Date();
     const at = now.toISOString();
@@ -183,9 +221,19 @@ export async function observeOpenCode(directory: string, port: number, credentia
         events:[...(old?.events.slice(-31) ?? []), event]
       };
     });
+    // The logical omission is explicit, rather than physically discarding the
+    // row: a later observer/API restart must still have its last revision and
+    // history. A never-observed failed session has no row to retain.
+    const retained = [...unavailable].flatMap(id => {
+      const prior = previous?.sessions.get(id);
+      return prior ? [prior] : [];
+    });
     const next = {
       schemaVersion:1, instanceId:source.instanceId, adapter:source.adapter, version:source.version,
-      sequence:(previous?.last.sequence ?? 0) + 1, observedAt:at, kind:'snapshot', sessions
+      sequence:(previous?.last.sequence ?? 0) + 1, observedAt:at, kind:'snapshot',
+      sessions:[...sessions,...retained],
+      ...(unavailable.size ? {coverage:{selected:selection.sessions.length,unavailable:unavailable.size,
+        omittedSessionIds:retained.map(s=>s.sessionId)}} : {})
     };
     applyAgentSnapshot(source, previous, next, now);
     checkAgentRegistryRoot(root);
@@ -201,6 +249,9 @@ export async function observeOpenCode(directory: string, port: number, credentia
     } finally {
       rmSync(temporary, {force:true});
     }
+    // Publish explicit unavailable coverage (and any old evidence) first, then
+    // tell the CLI the poll observed no sessions.
+    if (!sessions.length) throw new Error('OpenCode observation unavailable');
     return sessions.length;
   } finally {
     rmdirSync(lock);

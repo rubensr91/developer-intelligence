@@ -1,42 +1,36 @@
 {
   "schemaVersion": 1,
-  "taskId": "TASK-DI-185",
+  "taskId": "TASK-DI-178",
   "base": {
     "algorithm": "sha1",
-    "hash": "c7eaae73e8031aa1122b71998a84eef572837384"
+    "hash": "00d6b73782c23262eaf055e55932d15e4b26e0d7"
   },
   "allowedPrefixes": [
     ".github/di-change-scope.json",
-    "apps/api/src/delivery/budget-observation.ts",
-    "apps/api/src/delivery/budget-thresholds.ts",
-    "apps/api/src/delivery-budget-observation.test.ts",
-    "apps/web/src/agent-console.component.ts",
-    "apps/web/src/agent-console.component.html",
-    "apps/web/src/agent-task-usage.component.ts",
-    "apps/web/src/task-usage.ts",
-    "apps/web/e2e/agent-task-usage.spec.ts",
-    "apps/web/e2e/support/api-mocks.ts",
-    "docs/budget-observation.md",
-    "apps/web/e2e/agent-console.spec.ts"
+    "apps/api/src/delivery/opencode-observer.ts",
+    "apps/api/src/delivery/agent-registry.ts",
+    "apps/api/src/delivery-opencode-observer.test.ts",
+    "apps/api/src/delivery-agent-registry.test.ts",
+    "docs/agent-console.md"
   ],
   "sensitivePrefixes": [
     ".github",
-    "apps/api/src/delivery-budget-observation.test.ts",
-    "apps/web/e2e/agent-task-usage.spec.ts",
-    "apps/web/e2e/support/api-mocks.ts",
-    "apps/web/e2e/agent-console.spec.ts"
+    "apps/api/src/delivery-opencode-observer.test.ts",
+    "apps/api/src/delivery-agent-registry.test.ts",
+    "apps/api/src/delivery/opencode-observer.ts",
+    "apps/api/src/delivery/agent-registry.ts"
   ],
   "trace": {
     "revision": 1,
-    "objective": "Observe explicitly selected imported task budget in agent console without session attribution or execution.",
+    "objective": "Preserve independently valid OpenCode session observations during selected-session 404 or malformed data, without exposing content or relaxing global fail-closed checks.",
     "requirements": [
       {
-        "id": "REQ-BUDGET-UI",
-        "statement": "Render source-task-only observations and exact advisory thresholds with local explicit validated configuration and no inference or mutation request.",
+        "id": "REQ-FAULT-ISOLATION",
+        "statement": "Only bounded selected-session 404 or malformed data can be isolated; global auth/version/workload/transport failures preserve the previous snapshot, and healthy siblings advance read-only.",
         "criteria": [
           {
-            "id": "AC-BUDGET-UI",
-            "expected": "Explicit stream/dimension; unknown freshness, absent source, partial/exceeded observations distinct; no cross-stream sum, attribution or transmission; bounded scoped preferences; shared exact threshold tests, accessible responsive keyboard interaction; registry live region correctly identified in disconnect/recovery and empty-state regression tests.",
+            "id": "AC-ISOLATION",
+            "expected": "HTTP fixtures demonstrate isolated 404 and malformed selected-session responses, all-failed unavailable, healthy siblings update, and global 401/redirect/oversize/workload/version fail closed; no private data or non-GET traffic.",
             "checks": [
               "scope",
               "test",
@@ -47,17 +41,35 @@
             ],
             "paths": [
               ".github/di-change-scope.json",
-              "apps/api/src/delivery/budget-observation.ts",
-              "apps/api/src/delivery/budget-thresholds.ts",
-              "apps/api/src/delivery-budget-observation.test.ts",
-              "apps/web/src/agent-console.component.ts",
-              "apps/web/src/agent-console.component.html",
-              "apps/web/src/agent-task-usage.component.ts",
-              "apps/web/src/task-usage.ts",
-              "apps/web/e2e/agent-task-usage.spec.ts",
-              "apps/web/e2e/support/api-mocks.ts",
-              "docs/budget-observation.md",
-              "apps/web/e2e/agent-console.spec.ts"
+              "apps/api/src/delivery/opencode-observer.ts",
+              "apps/api/src/delivery-opencode-observer.test.ts",
+              "docs/agent-console.md"
+            ]
+          }
+        ]
+      },
+      {
+        "id": "REQ-MONOTONIC",
+        "statement": "Atomic snapshot retains exact previous observations for omitted sessions, marks them stale or unknown, and uses explicit coverage to avoid inventing first-seen observations or fresh heartbeats.",
+        "criteria": [
+          {
+            "id": "AC-RECOVERY",
+            "expected": "Old snapshots still accepted; partial and all-failed coverage safely interpreted across registry restarts; retained rows cannot alter evidence or reappear without advancing revision; recovery is monotonic.",
+            "checks": [
+              "scope",
+              "test",
+              "lint",
+              "build",
+              "smoke",
+              "secrets"
+            ],
+            "paths": [
+              ".github/di-change-scope.json",
+              "apps/api/src/delivery/opencode-observer.ts",
+              "apps/api/src/delivery/agent-registry.ts",
+              "apps/api/src/delivery-opencode-observer.test.ts",
+              "apps/api/src/delivery-agent-registry.test.ts",
+              "docs/agent-console.md"
             ]
           }
         ]
