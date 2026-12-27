@@ -115,7 +115,7 @@ async function fulfillJson(route: Route, status: number, body: unknown): Promise
 
 export async function installApiMocks(
   page: Page,
-  options: { configuration?: ApiResponseMock<PublicConfig>; health?: ApiResponseMock<{ status: string }>; jobs?: JobsMock; radarItems?: RadarItemFixture[]; radar?: ApiResponseMock<RadarResponseFixture>; skills?: ApiResponseMock<SkillsResponseFixture>; agents?: ApiResponseMock<AgentFeed>; history?: ApiResponseMock<Record<string,unknown>>; questions?: ApiResponseMock<QuestionFeed>; respond?: (request:QuestionAction)=>ApiMockResult<QuestionReceipt>; control?: ApiResponseMock<ControlFeed>; controlAction?: (request:ControlAction)=>ApiMockResult<ControlReceipt>; profile?: ApiResponseMock<CvStoreState>; profileAction?: (request:unknown)=>ApiMockResult<CvStoreState> } = {},
+  options: { configuration?: ApiResponseMock<PublicConfig>; health?: ApiResponseMock<{ status: string }>; jobs?: JobsMock; radarItems?: RadarItemFixture[]; radar?: ApiResponseMock<RadarResponseFixture>; skills?: ApiResponseMock<SkillsResponseFixture>; agents?: ApiResponseMock<AgentFeed>; taskUsage?: ApiResponseMock<Record<string,unknown>>; history?: ApiResponseMock<Record<string,unknown>>; questions?: ApiResponseMock<QuestionFeed>; respond?: (request:QuestionAction)=>ApiMockResult<QuestionReceipt>; control?: ApiResponseMock<ControlFeed>; controlAction?: (request:ControlAction)=>ApiMockResult<ControlReceipt>; profile?: ApiResponseMock<CvStoreState>; profileAction?: (request:unknown)=>ApiMockResult<CvStoreState> } = {},
 ): Promise<ApiMock> {
   const state: ApiMock = {
     jobsRequests: [],
@@ -186,6 +186,10 @@ export async function installApiMocks(
       return;
     }
 
+    if (url.pathname === '/api/agents/task-usage' && request.method()==='GET' && !url.search) {
+      await respond(route, options.taskUsage ?? {schemaVersion:1,checkedAt:CHECKED_AT,readAt:null,cached:false,status:'not-configured',snapshot:null,readOnly:true,executionAuthorized:false,ledgerEnforced:false,attribution:'source-task-only',crossStreamTotal:null,sourceFreshness:'not-observed'}, url, 1);
+      return;
+    }
     if (url.pathname === '/api/agents/relay-history') {
       state.historyRequests.push(url);
       await respond(route, options.history ?? {schemaVersion:1,checkedAt:CHECKED_AT,status:'not-configured',snapshot:null,readOnly:true,executionAuthorized:false},url,state.historyRequests.length);

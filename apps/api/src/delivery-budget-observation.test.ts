@@ -150,3 +150,13 @@ test('local CLI preview/no writes, bounded strict JSON and generic errors',()=>{
     const bad=run(args,body);assert.equal(bad.status,1);assert.equal(bad.stdout,'');assert.equal(bad.stderr,'Budget observation failed: invalid or unavailable local input.\n');
   }
 });
+
+test('shared browser-safe threshold classifier preserves exact decimal and integer boundaries',async()=>{
+  const {classifyBudget}=await import('./delivery/budget-thresholds');
+  const check=(v:number|string,d:'totalTokens'|'listPrice',limit:number,partial=false)=>classifyBudget({knownSubtotal:v,observedValue:partial?null:v},{dimension:d,limit});
+  assert.equal(check('0.8999999999999999','listPrice',1000000).status,'observed-warning');
+  assert.equal(check('9e-1','listPrice',1000000).status,'observed-critical');
+  assert.equal(check(100,'totalTokens',100,true).status,'observed-at-or-over');
+  assert.equal(check(60,'totalTokens',100,true).reason,'partial-below');
+  assert.throws(()=>check(0,'totalTokens',0));
+});

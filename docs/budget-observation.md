@@ -95,3 +95,19 @@ científica de dinero, desconocidos/desbordamiento, cero de cargo,
 subtotales parciales, revisión reemplazada, presencia ausente, stale,
 scope erróneo/unlinked, no acumulación de streams y rechazo de argumentos
 y JSON malformado. Sin inferencia, credenciales, manipulación del PC ni gasto.
+
+## Consola: presupuesto por tarea importada (#185, primer corte)
+
+En el Centro de control de agentes, el bloque «Consumo por tarea importada»
+consulta el endpoint local #186 cada minuto o al actualizar. Selecciona de
+forma explícita tarea de origen (identificador opaco), stream y dimensión;
+los cinco valores permanecen separados. El límite entero en tokens o
+microUSD se guarda solo al pulsar Guardar, en almacenamiento local del
+navegador, por versión/ID de adaptador, tarea, stream y dimensión; máximo
+32 límites, eliminables individualmente o todos. No se guarda consumo, ni
+se envía el límite al servidor/proveedor. Un fallo de lectura elimina la
+vista anterior; una tarea o stream desaparecido requiere nueva selección.
+El subtotal observado usa la misma comparación exacta que #171, incluso
+si la cobertura es parcial. La fecha de lectura no acredita frescura de
+ejecución: el aviso solo se refiere al subtotal importado, no a una sesión
+activa, una factura ni el gasto completo. No hay control de ejecución.
