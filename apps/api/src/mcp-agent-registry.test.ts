@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { chmod, mkdtemp, rm, symlink, unlink, writeFile } from 'node:fs/promises';
+import { chmod, mkdtemp, realpath, rm, symlink, unlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
@@ -28,7 +28,7 @@ async function setup(dir:string) {
   }),{mode:0o600});
 }
 async function directory(fn:(dir:string)=>Promise<void>) {
-  const dir=await mkdtemp(join(tmpdir(),'di-mcp-agents-'));
+  const dir=await mkdtemp(join(await realpath(tmpdir()),'di-mcp-agents-'));
   try { await fn(dir); } finally { await rm(dir,{recursive:true,force:true}); }
 }
 
@@ -49,6 +49,27 @@ test('projection contains only explicitly observed bounded metadata, labels fixt
     await unlink(join(dir,source.instanceId+'.json'));
     const missing=agentRegistryView(registry,20);
     assert.equal(missing.status,'partial');assert(missing.items.some(row=>row.state==='unknown'));
+  });
+});
+
+test('real active sessions take priority and absent binding is not inferred; partial coverage is explicit',async()=>{
+  await directory(async dir=>{
+    const external={...source,instanceId:'INSTANCE-Z'};
+    await writeFile(join(dir,'registry.json'),JSON.stringify({schemaVersion:1,sources:[fixture,external]}),{mode:0o600});
+    const make=(entry:typeof source,rows:ReturnType<typeof session>[])=>({schemaVersion:1,
+      instanceId:entry.instanceId,adapter:entry.adapter,version:entry.version,sequence:1,observedAt:stamp,
+      kind:'snapshot',sessions:rows});
+    await writeFile(join(dir,fixture.instanceId+'.json'),JSON.stringify(make(fixture,[session(0)])),{mode:0o600});
+    const unknownBinding={...session(0),sessionId:'SESSION-Z',binding:null};
+    await writeFile(join(dir,external.instanceId+'.json'),JSON.stringify({...make(external,[session(1)]),
+      sessions:[session(1),unknownBinding],coverage:{selected:3,unavailable:2,omittedSessionIds:['SESSION-1']}}),{mode:0o600});
+    const result=agentRegistryView(new AgentRegistry(dir,()=>time),1);
+    assert.equal(result.status,'partial');assert.equal(result.total,3);assert.equal(result.omitted,2);
+    assert.deepEqual(result.sources.find(row=>row.instanceId===external.instanceId)?.coverage,{selected:3,unavailable:2});
+    assert.equal(result.items[0].sessionId,'SESSION-Z');assert.equal(result.items[0].mode,'external');
+    assert.equal(result.items[0].state,'active');assert.equal(result.items[0].binding,null);
+    const historical=agentRegistryView(new AgentRegistry(dir,()=>time),20);
+    assert.equal(historical.items.find(row=>row.sessionId==='SESSION-1')?.state,'stale');
   });
 });
 
@@ -96,6 +117,7 @@ test('actual MCP stdio exposes only agent metadata, rejects selectors and treats
       const unavailable=await client.callTool({name:'agent_observations',arguments:{}});
       assert.equal((unavailable.structuredContent as {status:string}).status,'unavailable');
       assert(!JSON.stringify(unavailable).includes(dir));
+    assert.equal((unavailable.structuredContent as {items:{state:string}[]}).items[0].state,'unknown');
     } finally { await client.close(); }
   });
 });
