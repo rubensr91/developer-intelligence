@@ -1,63 +1,22 @@
 {
   "schemaVersion": 1,
-  "taskId": "TASK-DI-208",
-  "base": {
-    "algorithm": "sha1",
-    "hash": "734b79389bd636a91474fe2f42991fbc036a14f6"
-  },
-  "allowedPrefixes": [
-    ".github/di-change-scope.json",
-    "apps/api/src/delivery/cache-efficiency.ts",
-    "apps/api/src/delivery/cache-efficiency-math.ts",
-    "apps/api/src/delivery/agent-registry.ts",
-    "apps/api/src/delivery-agent-registry.test.ts",
-    "apps/web/src/agent-console.component.ts",
-    "apps/web/src/agent-console.component.html",
-    "apps/web/src/agent-cache-efficiency.component.ts",
-    "apps/web/src/session-cache.ts",
-    "apps/web/e2e/agent-cache-efficiency.spec.ts",
-    "docs/cache-efficiency.md",
-    "apps/api/src/delivery-metrics.test.ts"
-  ],
-  "sensitivePrefixes": [
-    ".github",
-    "apps/api/src/delivery-agent-registry.test.ts",
-    "apps/web/e2e/agent-cache-efficiency.spec.ts",
-    "apps/api/src/delivery-metrics.test.ts"
-  ],
+  "taskId": "TASK-DI-201",
+  "base": {"algorithm": "sha1", "hash": "325846dd30278436b263a73a1925fa575b14e744"},
+  "allowedPrefixes": [".github/di-change-scope.json", "apps/api/src/delivery-context-render-benchmark.test.ts", "docs/context-render-benchmark.md"],
+  "sensitivePrefixes": [".github", "apps/api/src/delivery-context-render-benchmark.test.ts"],
   "trace": {
     "revision": 1,
-    "objective": "Expose exact observed cache-read share in session inspector only for explicitly selected, normalized actor-stream evidence.",
+    "objective": "Measure comparable UTF-8 prompt serialization sizes and exact gold line recall on small and larger synthetic frontend/backend Git fixtures.",
     "requirements": [
       {
-        "id": "REQ-CACHE-UI",
-        "statement": "Bounded registry preserves normalized cache metrics from #80 actor-bound current streams; #174 ratio math shared; explicit stream/model, no provider inference, cost estimates, prompts or cross-stream sums.",
+        "id": "REQ-BENCHMARK",
+        "statement": "Compare admitted raw bytes, selected bytes, equivalent naive full allowed serialization with the same mandatory task facts, full pack and compact render; measure exact escape/metadata overhead and recall of complete gold lines, separating partial and excluded coverage.",
         "criteria": [
           {
-            "id": "AC-CACHE-UI",
-            "expected": "Guarded registry projection and validation preserve per-stream timestamp, input/read/write/output/reasoning counts and bounded named models; no unlinked task attribution. UI selects stream/model explicitly, shows exact numerator/denominator and partial/unknown/stale, explains limits and neutral advice; API and synthetic E2E tests cover missing, complete and session change.",
-            "checks": [
-              "scope",
-              "test",
-              "lint",
-              "build",
-              "smoke",
-              "secrets"
-            ],
-            "paths": [
-              ".github/di-change-scope.json",
-              "apps/api/src/delivery/cache-efficiency.ts",
-              "apps/api/src/delivery/cache-efficiency-math.ts",
-              "apps/api/src/delivery/agent-registry.ts",
-              "apps/api/src/delivery-agent-registry.test.ts",
-              "apps/web/src/agent-console.component.ts",
-              "apps/web/src/agent-console.component.html",
-              "apps/web/src/agent-cache-efficiency.component.ts",
-              "apps/web/src/session-cache.ts",
-              "apps/web/e2e/agent-cache-efficiency.spec.ts",
-              "docs/cache-efficiency.md",
-              "apps/api/src/delivery-metrics.test.ts"
-            ]
+            "id": "AC-BENCHMARK",
+            "expected": "Deterministic small and larger synthetic FE/BE cases and bounded-partial case, same gold and fields across serialization methods, exact UTF-8 and line evidence, recall and byte distribution, no real source/model/network or token/savings claims.",
+            "checks": ["scope", "test", "lint", "build", "smoke", "secrets"],
+            "paths": [".github/di-change-scope.json", "apps/api/src/delivery-context-render-benchmark.test.ts", "docs/context-render-benchmark.md"]
           }
         ]
       }
