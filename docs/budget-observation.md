@@ -141,3 +141,13 @@ La interfaz lo etiqueta explícitamente y no evalúa los límites guardados ni
 crea presupuestos para ese subtotal sin acreditar. Las preferencias existentes
 no se eliminan automáticamente. Se conservan los presupuestos de streams
 normalizados. Véase [evidencia exacta y contrato de abstención](opencode-usage-contract.md).
+
+**#220:** Las bandejas presentan los límites monetarios como USD exactos
+(por ejemplo, `1000000 microUSD` se muestra `1 USD`, y `1 microUSD` como
+`0.000001 USD`). El editor conserva el entero microUSD original y muestra
+su equivalencia al introducirlo. El formato usa cociente y resto BigInt;
+no cambia almacenamiento, cálculo, redondeo ni la dimensión de coste.
+Los identificadores opacos de tarea se presentan con prefijo/sufijo; el
+ID completo permanece accesible y como valor/clave original, incluso
+cuando dos abreviaturas coincidieran. No cambia la separación de tareas
+importadas, sesiones, fuentes, cobertura ni estados desconocidos.

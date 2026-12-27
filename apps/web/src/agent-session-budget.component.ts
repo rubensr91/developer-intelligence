@@ -4,6 +4,7 @@ import type { BudgetDimension } from '../../api/src/delivery/budget-thresholds';
 import { dimensions,isDimension,parseLimit } from './task-usage';
 import { isLegacyOpenCodeSubtotal,sessionBudgetKey,sessionSelection,sessionThreshold,sessionUsageLabels,sessionUsageState } from './session-budget';
 import { SessionBudgetPreferences } from './session-budget-preferences';
+import { formatBudgetLimit } from './budget-display';
 import { panelStyles } from './panel-ui';
 
 @Component({
@@ -36,7 +37,8 @@ import { panelStyles } from './panel-ui';
       }
       @if (selection();as key) {
         <label for="session-budget-limit">Límite de sesión ({{ key.dimension==='totalTokens'?'tokens':'microUSD; 1 USD = 1 000 000 microUSD' }})</label>
-        <input id="session-budget-limit" type="text" inputmode="numeric" maxlength="16" #limit [value]="draft()" (input)="draft.set(limit.value)" aria-describedby="session-budget-description" />
+        <input id="session-budget-limit" type="text" inputmode="numeric" maxlength="16" #limit [value]="draft()" (input)="draft.set(limit.value)" [attr.aria-describedby]="draftUsd()?'session-budget-description session-budget-usd':'session-budget-description'" />
+        @if(draftUsd();as usd){<p id="session-budget-usd" class="meta">Equivale a {{usd}}.</p>}
         <p id="session-budget-description" class="meta">Solo subtotales de este stream de sesión, sin sumar otros agentes ni tareas. Aviso, no bloqueo ni saldo disponible.</p>
         <div class="actions">
           <button type="button" class="secondary" [disabled]="!validLimit()" (click)="save()">Guardar presupuesto de sesión</button>
@@ -87,6 +89,10 @@ export class AgentSessionBudget {
   });
   readonly currentBudget=computed(()=>{const key=this.selection();return key?this.preferences().find(p=>sessionBudgetKey(p)===sessionBudgetKey(key))??null:null;});
   readonly validLimit=computed(()=>parseLimit(this.draft())!==null);
+  readonly draftUsd=computed(()=>{
+    const limit=parseLimit(this.draft()),dimension=this.dimensionId();
+    return limit!==null&&dimension&&dimension!=='totalTokens'?formatBudgetLimit(limit,dimension):null;
+  });
   readonly assessment=computed(()=>{
     const budget=this.currentBudget(),stream=this.selectedStream();
     if(!budget||!stream||this.state()!=='current')return null;

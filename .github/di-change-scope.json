@@ -1,34 +1,39 @@
 {
   "schemaVersion": 1,
-  "taskId": "TASK-DI-197",
+  "taskId": "TASK-DI-220",
   "base": {
     "algorithm": "sha1",
-    "hash": "499e7c8bd40af5d798ce80fcb098beb10f30db56"
+    "hash": "66ea382b4a0e836b6f345ce891bd3949fd691a62"
   },
   "allowedPrefixes": [
     ".github/di-change-scope.json",
-    "apps/api/src/mcp/context-selection.ts",
-    "apps/api/src/mcp/private-read.ts",
-    "apps/api/src/mcp/server.ts",
-    "apps/api/src/mcp-cli.ts",
-    "apps/api/src/mcp-context-selection.test.ts",
-    "docs/mcp-context-selection.md"
+    "apps/web/src/budget-display.ts",
+    "apps/web/src/agent-budget-attention.component.ts",
+    "apps/web/src/agent-task-budget-attention.component.ts",
+    "apps/web/src/agent-session-budget.component.ts",
+    "apps/web/src/agent-task-usage.component.ts",
+    "apps/web/e2e/agent-budget-attention.spec.ts",
+    "apps/web/e2e/agent-task-budget-attention.spec.ts",
+    "apps/web/e2e/budget-display.pure.spec.ts",
+    "docs/budget-observation.md"
   ],
   "sensitivePrefixes": [
     ".github",
-    "apps/api/src/mcp-context-selection.test.ts"
+    "apps/web/e2e/agent-budget-attention.spec.ts",
+    "apps/web/e2e/agent-task-budget-attention.spec.ts",
+    "apps/web/e2e/budget-display.pure.spec.ts"
   ],
   "trace": {
     "revision": 1,
-    "objective": "Offer optional IDE-neutral MCP context-selection metadata from an operator-approved, digest-pinned private snapshot, with locally explicit reviewed pack export; no repo access from MCP. Compose a locally reviewed digest-bound compact export with optional explicit checkpoint notes, complete required evidence and one combined byte ceiling.",
+    "objective": "Make local monetary budget limits readable without changing exact microUSD storage or thresholds; compact opaque task IDs only for presentation.",
     "requirements": [
       {
-        "id": "REQ-CONTEXT-MCP",
-        "statement": "Local opt-in prepares exact selected committed context summary from bounded typed task and scope; fixed metadata-only MCP tool exposes a digest-pinned snapshot without arbitrary path or source access. Local explicit digest-bound pack export preserves original verified bytes.",
+        "id": "REQ-BUDGET-DISPLAY",
+        "statement": "Shared exact BigInt formatter for limits and editor preview; full task identity remains accessible and exact keys untouched, no storage/network/control or source changes.",
         "criteria": [
           {
-            "id": "AC-CONTEXT-MCP",
-            "expected": "Synthetic Git and MCP stdio fixtures demonstrate explicit configuration, strict private file and digest pins, no caller root/path expansion, no raw context in tool outputs, invalid and stale requests blocked, exact reviewed local export and redacted errors without inference.",
+            "id": "AC-BUDGET-DISPLAY",
+            "expected": "Exact USD quotient/remainder incl one microUSD and safe-integer extreme; no rounding, token/unit/stream semantics unchanged. Queue and detailed editor show readable equivalent, task digest compact only with full title/accessible text and exact option value. Configured synthetic 320px and desktop E2E preserve partial/unknown, storage, accessibility and artifact screenshots.",
             "checks": [
               "scope",
               "test",
@@ -39,39 +44,15 @@
             ],
             "paths": [
               ".github/di-change-scope.json",
-              "apps/api/src/mcp/context-selection.ts",
-              "apps/api/src/mcp/private-read.ts",
-              "apps/api/src/mcp/server.ts",
-              "apps/api/src/mcp-cli.ts",
-              "apps/api/src/mcp-context-selection.test.ts",
-              "docs/mcp-context-selection.md"
-            ]
-          }
-        ]
-      },
-      {
-        "id": "REQ-CONTEXT-COMPACT-EXPORT",
-        "statement": "Operator explicitly chooses compact mode and optional matching task checkpoint, reviews exact locally previewed payload and summary; bound envelope and checkpoint/render together, preserve required evidence and omit only optional rows, no source or checkpoint content in MCP.",
-        "criteria": [
-          {
-            "id": "AC-CONTEXT-COMPACT-EXPORT",
-            "expected": "Synthetic CLI/MCP fixtures verify deterministic and exact digest-bound compact export, mandatory checkpoint and required evidence preserved, reject stale task/revision/objective/requirement, wrong pin, impossible combined budget, missing required evidence, checkpoint tamper; private audit sidecar, bounded metadata-only queries and responses.",
-            "checks": [
-              "scope",
-              "test",
-              "lint",
-              "build",
-              "smoke",
-              "secrets"
-            ],
-            "paths": [
-              ".github/di-change-scope.json",
-              "apps/api/src/mcp/context-selection.ts",
-              "apps/api/src/mcp/private-read.ts",
-              "apps/api/src/mcp/server.ts",
-              "apps/api/src/mcp-cli.ts",
-              "apps/api/src/mcp-context-selection.test.ts",
-              "docs/mcp-context-selection.md"
+              "apps/web/src/budget-display.ts",
+              "apps/web/src/agent-budget-attention.component.ts",
+              "apps/web/src/agent-task-budget-attention.component.ts",
+              "apps/web/src/agent-session-budget.component.ts",
+              "apps/web/src/agent-task-usage.component.ts",
+              "apps/web/e2e/agent-budget-attention.spec.ts",
+              "apps/web/e2e/agent-task-budget-attention.spec.ts",
+              "apps/web/e2e/budget-display.pure.spec.ts",
+              "docs/budget-observation.md"
             ]
           }
         ]

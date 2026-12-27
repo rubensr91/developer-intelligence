@@ -2,6 +2,7 @@ import { ChangeDetectionStrategy,Component,computed,inject } from '@angular/core
 import { TaskBudgetState } from './task-budget-state';
 import { projectTaskBudgetAttention,type TaskBudgetAlert } from './task-budget-attention';
 import { dimensions } from './task-usage';
+import { compactTaskDigest,formatBudgetLimit } from './budget-display';
 import { panelStyles } from './panel-ui';
 
 @Component({selector:'app-agent-task-budget-attention',changeDetection:ChangeDetectionStrategy.OnPush,styles:[panelStyles,`
@@ -14,6 +15,7 @@ import { panelStyles } from './panel-ui';
   .task-alerts li strong{font-size:.86rem;}
   .task-alerts p{margin:0;font-size:.78rem;}
   .threshold-label{font-weight:650;color:var(--warning);}
+  .sr-only{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap;border:0;}
   @media(max-width:600px){.task-alerts li{grid-template-columns:1fr;}}
 `],template:`
 @if (result();as data) {
@@ -34,11 +36,11 @@ import { panelStyles } from './panel-ui';
             <li [class.threshold]="alert.status!=='unknown'">
               <div>
                 <strong>{{ title(alert) }}</strong>
-                <p class="meta">Tarea de origen: {{alert.taskId}}</p>
+                <p class="meta">Tarea de origen: <span [attr.title]="alert.taskId" aria-hidden="true">{{compactTask(alert.taskId)}}</span><span class="sr-only">{{alert.taskId}}</span></p>
                 <p class="meta">{{alert.adapterId}} {{alert.adapterVersion}} · {{alert.streamId}} · {{labels[alert.dimension]}}</p>
               </div>
               <div>
-                <p>Límite local: {{alert.limit}} {{alert.dimension==='totalTokens'?'tokens':'microUSD'}}</p>
+                <p>Límite local: {{formatLimit(alert.limit,alert.dimension)}}</p>
                 @if(alert.subtotal!==null){<p class="threshold-label">Subtotal importado: {{alert.subtotal}} {{alert.dimension==='totalTokens'?'tokens':'USD'}}</p>}
                 <p>{{ detail(alert) }}</p>
                 @if(alert.readAt){<p class="meta">Lectura importada: <time [attr.datetime]="alert.readAt">{{time(alert.readAt)}}</time>. @if(alert.cached){Lectura en caché.}</p>}
@@ -55,6 +57,8 @@ import { panelStyles } from './panel-ui';
 export class AgentTaskBudgetAttention {
   private readonly state=inject(TaskBudgetState);
   readonly labels=dimensions;
+  readonly formatLimit=formatBudgetLimit;
+  readonly compactTask=compactTaskDigest;
   readonly result=computed(()=>projectTaskBudgetAttention(this.state.feed(),this.state.preferences(),this.state.ready(),this.state.readLoss()));
   time(value:string){return new Date(value).toLocaleString('es-ES');}
   title(row:TaskBudgetAlert):string {

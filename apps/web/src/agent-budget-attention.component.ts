@@ -3,6 +3,7 @@ import type { AgentFeed } from './agent-console.component';
 import { SessionBudgetPreferences } from './session-budget-preferences';
 import { projectSessionBudgetAttention,type LocalBudgetAlert } from './session-budget-attention';
 import { dimensions } from './task-usage';
+import { formatBudgetLimit } from './budget-display';
 import { panelStyles } from './panel-ui';
 
 @Component({selector:'app-agent-budget-attention',changeDetection:ChangeDetectionStrategy.OnPush,styles:[panelStyles,`
@@ -40,7 +41,7 @@ import { panelStyles } from './panel-ui';
                 <p class="meta">{{alert.adapter}} {{alert.adapterVersion}} · {{alert.streamId}} · {{labels[alert.dimension]}}</p>
               </div>
               <div>
-                <p>Límite local: {{alert.limit}} {{alert.dimension==='totalTokens'?'tokens':'microUSD'}}</p>
+                <p>Límite local: {{formatLimit(alert.limit,alert.dimension)}}</p>
                 @if(alert.subtotal!==null){<p class="threshold-label">Subtotal observado: {{alert.subtotal}} {{alert.dimension==='totalTokens'?'tokens':'USD'}}</p>}
                 <p>{{ detail(alert) }}</p>
                 @if(alert.observedAt){<p class="meta">Observación: <time [attr.datetime]="alert.observedAt">{{time(alert.observedAt)}}</time></p>}
@@ -59,6 +60,7 @@ export class AgentBudgetAttention {
   readonly feed=input.required<AgentFeed|null>();
   readonly connectionFailed=input(false);
   readonly labels=dimensions;
+  readonly formatLimit=formatBudgetLimit;
   readonly result=computed(()=>projectSessionBudgetAttention(this.feed(),this.budgets.preferences(),this.budgets.ready(),this.connectionFailed()));
   time(value:string){return new Date(value).toLocaleString('es-ES');}
   title(row:LocalBudgetAlert):string {
