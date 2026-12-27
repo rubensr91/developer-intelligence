@@ -464,3 +464,43 @@ endpoint nativo de sesión no ofrece CAS por turno, así que las comprobaciones
 locales no eliminan la carrera dentro de OpenCode. No se conservan comandos,
 prompts, credenciales, rutas de proyecto ni IDs crudos del proveedor. El diario
 no se publica en el feed de agentes ni se reinicia al recargar la UI.
+
+### Bandeja de atención (#180)
+
+`projectAgentAttention` genera una bandeja de solo lectura a partir de las
+observaciones validadas del registro. El GET existente `/api/agents` incluye
+`attention` sobre el mismo snapshot, bajo el guard y no-store actuales; no hay
+peticiones adicionales, endpoint de mutación ni permisos. El panel muestra
+alertas externas y de simulación por separado, con prioridad y cobertura. Los
+identificadores de alerta son opacos y deterministas
+por modo, fuente, sesión y pregunta (cuando corresponde): no cambian con un
+heartbeat, la versión de una pregunta, su caducidad o el paso de stale a unknown.
+
+La prioridad muestra primero fuentes externas, después fixtures/simulaciones;
+en cada grupo, las solicitudes de permiso, preguntas vencidas/desconocidas,
+observaciones sin cobertura y fallos reportados preceden a las demás preguntas
+y esperas. Cada lista limita la salida a 64 filas e indica cuántas externas y
+cuántas fixture se omitieron. La falta de cobertura de una fuente no genera
+un aviso duplicado por cada sesión; si una sesión concreta pierde observación
+mientras la fuente sigue conectada, tiene una alerta propia. No se interpreta
+stale/unknown como fallo, parada o resolución de pregunta.
+
+La caducidad procede del plazo explícito de cada pregunta, no de la antigüedad
+de un heartbeat. Una espera sin pregunta no tiene plazo inventado. Un fallo
+terminal exige estado y evidencia de evento terminal coincidentes y se presenta
+como último hecho reportado, incluso si luego se pierde conexión. Las respuestas
+observadas `answered`/`denied` tienen el mismo ID que la alerta correspondiente;
+si reaparece una pregunta, conserva su ID. La mera ausencia no se registra como
+resolución. La proyección es una foto acotada, no un historial ni un sistema de
+notificaciones. No almacena ni incluye texto de preguntas, opciones, rutas,
+modelos, credenciales, comandos ni permisos. Tampoco ofrece acciones ni estima
+presupuesto o tokens: esas alertas requerirán datos validados y política aparte.
+
+La UI valida el contrato y su instante contra el feed; una proyección ausente,
+inválida o una conexión perdida deja la bandeja no disponible, sin presentar
+alertas o resoluciones antiguas como actuales. La ausencia de registro o la
+cobertura incompleta no equivale a cero trabajo. El detalle de respuestas
+observadas solo presenta IDs opacos y estados explícitos; no almacena un
+historial adicional. Las pruebas HTTP usan el registro privado real de una
+fixture y las de navegador usan la proyección real sobre datos sintéticos,
+sin motor, mensajería ni acciones de control.
