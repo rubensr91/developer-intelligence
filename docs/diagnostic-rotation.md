@@ -184,3 +184,67 @@ acciones. Ninguna de B.1/B.2/B.3 autoriza la renovación operativa de un
 mailbox, un envío, un proceso o una ejecución externa. Los locks de evidencia
 B.3 no son locks de workers. No se debe declarar #169 cerrada ni cambiar
 manualmente el diario/binding para superar el límite real de comunicación.
+
+## Fase B.4 offline — conmutación durable y deduplicación ancestral
+
+`apps/api/src/delivery/diagnostic-rotation-activation.ts` implementa un corte
+**offline** de la conmutación que faltaba entre B.1–B.3 y el worker real. No
+expone CLI, no lee la clave de firma, no contacta con GitHub, no arranca ni
+detiene procesos y no modifica la configuración de ejecución ni `di-up`. Sus
+funciones operan sólo sobre directorios privados seleccionados y devuelven
+`providerVerified:false`, `executionAuthorized:false` y
+`externalNetworkUsed:false`; ejecutarlas no demuestra autoridad remota.
+
+La activación explícita (`activateDiagnosticRotation`, con `planDigest` B.1 y
+un `consentDigest` externo) realiza, en este orden y con fallo cerrado:
+
+1. Adquiere locks exclusivos por creación `O_EXCL` en los directorios fuente
+   (`--state-dir` y `--prior-journal-dir`, únicos) y en el destino, con token
+   de transición. Si un lock existe o no coincide, no adopta, borra ni espera.
+2. Relee bajo lock configs, diario fuente y objetos de directorio, y exige que
+   el plan B.1 recalculado conserve el mismo `planDigest`. Comprueba de nuevo
+   ausencia de locks de envío, diario fuente byte a byte y destino vacío.
+3. Publica `di-relay-diagnostic-retired.json` por creación exclusiva y fsync
+   en los directorios fuente; el diario antiguo y sus reservas **no** se
+   modifican ni se borran. Retiene el lock fuente de forma permanente y deja
+   el directorio fuente en modo `0500` (solo lectura/ejecución), tras sincronizar.
+4. Materializa `di-relay-diagnostic-journal.json` en destino con `posts:0`,
+   `requests:[]`, el mismo `lastPostAt` y `lastFingerprint` del origen y una
+   lista `ancestors` con todos los IDs/digests reservados previamente. No
+   resetea el cooldown ni reutiliza el buzón anterior.
+5. Publica `di-relay-diagnostic-epoch.json` con identidades de dispositivo/inode
+   de los directorios, digests de binding/diario/ancestros/retiro, digest de
+   activación y flags sin autoridad; sólo libera su lock de destino tras fsync
+   y verificación. El lock fuente nunca se libera.
+
+`reconcileDiagnosticRotationTransition` sólo reconoce prefijos exactos de
+caída (retiro durable, diario materializado sin marcador o marcador publicado
+con el lock propio aún presente) y completa los pasos deterministas que
+faltan; nunca envía, no reescribe el diario fuente y no repara archivos
+parciales, locks ajenos, directorios sustituidos ni marcadores alterados:
+esos casos quedan bloqueados sin mutación. Un estado limpio no se activa
+implícitamente. Los directorios `0500` y los locks retenidos forman parte del
+retiro; cualquier actor del mismo UID puede alterarlos manualmente, por lo que
+la frontera de confianza sigue siendo el operador local, no un atacante
+homónimo.
+
+En runtime, `openDiagnosticJournal` rechaza cualquier directorio con marca de
+retiro y rechaza un diario materializado (`posts:0` con `lastPostAt` no nulo)
+sin marcador de época. Si el diario incluye `ancestors`, verifica el marcador
+de época contra identidad de directorio, binding, hash inicial del diario,
+ancestros y cooldown heredado; al reabrir tras nuevos envíos exige que el
+cooldown no retroceda y conserva los ancestros. Las revisiones antiguas del
+worker rechazan el campo desconocido `ancestors` y el directorio fuente
+retirado (modo/lock/marca), de modo que no arrancan sobre el destino nuevo ni
+sobre el origen. `diagnosticTick` mantiene el cooldown heredado y no responde
+ningún ID ancestral: un digest divergente bloquea el worker y el mismo digest
+no se vuelve a responder. El esquema B.2 acepta `ancestors` sólo si coincide
+con toda la cadena ancestral y conserva las comprobaciones previas.
+
+**Sigue pendiente la fase operativa B.4:** no se ha activado ningún mailbox ni
+worker reales, no se ha verificado el nuevo proveedor/PR/identidad/capacidad
+por el transporte autenticado existente, no hay integración con `di-up` ni
+flujo de consentimiento del operador para cambiar configuración, y falta el
+round-trip real con Dot. Este corte no cierra #169 ni autoriza ejecución,
+gasto, envío o ampliación de límites. No usar esta API para afirmar éxito
+operativo ni borrar diarios/locks previos.

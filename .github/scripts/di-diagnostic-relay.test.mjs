@@ -1,4 +1,5 @@
 import { test } from 'node:test';
+import { createHash } from 'node:crypto';
 import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync, realpathSync, chmodSync, mkdirSync, writeFileSync, readFileSync, readdirSync, symlinkSync, linkSync, lstatSync, chownSync, renameSync } from 'node:fs';
 import { join } from 'node:path';
@@ -9,8 +10,10 @@ import { spawnSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { diagnosticTick,diagnosticCapacity,openDiagnosticJournal,previewAgentObservation,openPinnedAgentObservation,revokeManagedMailboxMismatch,pollDiagnosticInbox } from './di-diagnostic-relay.mjs';
 import { relayEnvelopeConfirmation, GitHubRelayMailboxMismatchError, GitHubRelayTransientError } from '../../apps/api/src/delivery/relay-github.ts';
+import { parseRelayBinding } from '../../apps/api/src/delivery/relay.ts';
 import { planDiagnosticRotation, verifyDiagnosticRotationPlan, checkDiagnosticRotationRequest } from './di-diagnostic-rotation.mjs';
 import { appendDiagnosticRotationRecord } from '../../apps/api/src/delivery/diagnostic-rotation-transaction.ts';
+import { activateDiagnosticRotation, previewDiagnosticRotationActivation } from '../../apps/api/src/delivery/diagnostic-rotation-activation.ts';
 const b={schemaVersion:1,mailboxId:'MAILBOX-TEST',sessionId:'SESSION-TEST',taskId:'TASK-TEST',runId:'RUN-TEST',attempt:1,repositoryId:'101',pullRequestNumber:2,dotPrincipalId:'11',agentPrincipalId:'22'};
 let time=new Date('2026-01-01T10:00:00.000Z');const now=()=>time;
 function report(health='not-listening'){return {schemaVersion:1,mode:'di-local-diagnostics',observedAt:now().toISOString(),node:'24.24.0',nodeCompatible:true,checkout:{sha:null,trackedChanges:'unknown'},dependencies:{managerExpected:'10.28.0',managerInstalled:null,lock:'missing',files:{pdfjs:'missing',angular:'missing',angularCli:'missing',nest:'missing',tsx:'missing'}},configurationPresence:{privateConfigSelected:false,authModeConfigured:false,databaseConfigured:false},loopback:{api:health,web:health,proxy:health},logs:{api:{status:'not-recorded'},web:{status:'not-recorded'}},executionAuthorized:false,externalNetworkUsed:false,rawLogsIncluded:false};}
@@ -444,4 +447,52 @@ test('V4 pilot reservation is retained by offline rotation and cannot authorize 
   const plan=planDiagnosticRotation(f.input,f.root);const moved={...old,mailboxId:f.nextBinding.mailboxId};
   assert.deepEqual(checkDiagnosticRotationRequest(f.input,f.root,plan.planDigest,JSON.stringify(moved)),{state:'blocked-previous-request',executionAuthorized:false,providerVerified:false});
  }finally{f.cleanup();}
+});
+
+
+test('B.4 offline activation retires old source and destination runtime keeps cooldown plus ancestor replay guard',async()=>{
+ const f=rotationFixture();try{
+  const plan=planDiagnosticRotation(f.input,f.root);
+  assert.equal(previewDiagnosticRotationActivation(f.input,f.root).planDigest,plan.planDigest);
+  const before=readFileSync(join(f.prior,'di-relay-diagnostic-journal.json'));
+  const result=activateDiagnosticRotation(f.input,f.root,{planDigest:plan.planDigest,consentDigest:'d'.repeat(64)});
+  assert.equal(result.status,'activated');assert.equal(result.providerVerified,false);
+  assert.deepEqual(readFileSync(join(f.prior,'di-relay-diagnostic-journal.json')),before);
+  assert.throws(()=>openDiagnosticJournal(f.prior,f.root,b));
+  assert.throws(()=>openAgentObservationState(f.prior));
+  let journal=openDiagnosticJournal(f.next,f.root,f.nextBinding);
+  const state=journal.read();
+  assert.equal(state.posts,0);assert.deepEqual(state.requests,[]);assert.equal(state.ancestors.length,1);
+  assert.equal(state.lastPostAt,new Date('2026-01-01T10:00:00.000Z').toISOString());
+  assert.equal(state.lastFingerprint,'a'.repeat(64));
+  const sent=[];const clockAt=ms=>{time=new Date(ms);return now;};
+  const tick=(inboxState,ms)=>diagnosticTick({binding:f.nextBinding,expectedServices:[],journal,inbox:inboxState,
+   clock:clockAt(ms),collect:async()=>report(),send:async body=>{sent.push(JSON.parse(body));}});
+  const last=Date.parse(state.lastPostAt);
+  assert.equal((await tick(inbox(undefined,1),last+30000)).state,'cooldown');
+  const moved={...request(),mailboxId:f.nextBinding.mailboxId};
+  await assert.rejects(tick(inbox(moved,2),last+300001));
+  assert.equal(sent.length,0);
+  const fresh={...request('MSG-FRESH-B4'),mailboxId:f.nextBinding.mailboxId};
+  assert.equal((await tick(inbox(fresh,2),last+300001)).state,'posted');
+  assert.equal(sent.length,1);assert.equal(sent[0].kind,'diagnostic-result');
+  journal=openDiagnosticJournal(f.next,f.root,f.nextBinding);
+  assert.equal(journal.read().posts,1);assert.deepEqual(journal.read().ancestors,state.ancestors);
+  assert.equal(journal.read().requests.length,1);
+ }finally{for(const dir of [f.prior,f.state]){try{chmodSync(dir,0o700);}catch{/* fixture cleanup best effort */}}f.cleanup();}
+});
+
+test('B.4 materialized journal without exact epoch marker cannot start the worker',()=>{
+ const a=rotationFixture();try{
+  const journal={schemaVersion:1,bindingDigest:createHash('sha256').update(JSON.stringify(parseRelayBinding(a.nextBinding))).digest('hex'),
+   lastFingerprint:'a'.repeat(64),lastPostAt:'2026-01-01T10:00:00.000Z',posts:0,requests:[],ancestors:[]};
+  writeFileSync(join(a.next,'di-relay-diagnostic-journal.json'),JSON.stringify(journal),{mode:0o600});
+  assert.throws(()=>openDiagnosticJournal(a.next,a.root,a.nextBinding));
+ }finally{a.cleanup();}
+ const b=rotationFixture();try{
+  const journal={schemaVersion:1,bindingDigest:createHash('sha256').update(JSON.stringify(parseRelayBinding(b.nextBinding))).digest('hex'),
+   lastFingerprint:'a'.repeat(64),lastPostAt:'2026-01-01T10:00:00.000Z',posts:0,requests:[]};
+  writeFileSync(join(b.next,'di-relay-diagnostic-journal.json'),JSON.stringify(journal),{mode:0o600});
+  assert.throws(()=>openDiagnosticJournal(b.next,b.root,b.nextBinding));
+ }finally{b.cleanup();}
 });

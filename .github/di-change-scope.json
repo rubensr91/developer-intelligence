@@ -1,88 +1,94 @@
 {
   "schemaVersion": 1,
-  "taskId": "TASK-DI-241",
+  "taskId": "TASK-DI-169",
   "base": {
     "algorithm": "sha1",
-    "hash": "c4a3441e81cef5e8892bed56f315e08598f013dc"
+    "hash": "753fab4b707cf323443e5c21b71f7bd0adcdb5dd"
   },
   "allowedPrefixes": [
     ".github/di-change-scope.json",
-    ".github/scripts/di-opencode-service.mjs",
-    ".github/scripts/di-opencode-service.test.mjs",
-    "apps/api/src/delivery-opencode-observer.test.ts",
-    "docs/agent-console.md",
+    ".github/scripts/di-diagnostic-relay.mjs",
+    ".github/scripts/di-diagnostic-relay.test.mjs",
+    "apps/api/src/delivery/diagnostic-rotation-activation.ts",
+    "apps/api/src/delivery/diagnostic-rotation-transaction.ts",
+    "apps/api/src/delivery-diagnostic-rotation-activation.test.ts",
+    "apps/api/src/delivery-diagnostic-rotation-transaction.test.ts",
+    "docs/diagnostic-rotation.md",
     "docs/diagnostics.md"
   ],
   "sensitivePrefixes": [
     ".github",
-    ".github/scripts/di-opencode-service.mjs",
-    ".github/scripts/di-opencode-service.test.mjs",
-    "apps/api/src/delivery-opencode-observer.test.ts"
+    ".github/scripts/di-diagnostic-relay.mjs",
+    ".github/scripts/di-diagnostic-relay.test.mjs",
+    "apps/api/src/delivery-diagnostic-rotation-activation.test.ts",
+    "apps/api/src/delivery-diagnostic-rotation-transaction.test.ts"
   ],
   "trace": {
     "revision": 1,
-    "objective": "Preserve verified shared OpenCode observation with real TCP_DEFER_ACCEPT compatibility and #246 parent/child discovery while adding focused no-credential-leak tests and accurate local diagnostics.",
+    "objective": "Implementar offline la conmutación durable B.4 de #169 sin activar producción: retiro irreversible del origen, materialización del diario destino con cooldown y reservas ancestrales, deduplicación runtime y reconciliación fail-closed ante caída, preservando diarios previos y sin replay.",
     "requirements": [
       {
-        "id": "REQ-SHARED-DEFER-ACCEPT",
-        "statement": "Shared OpenCode transport keeps the verified listener/SYN_RECV path for real TCP_DEFER_ACCEPT without sending Authorization to an unverified replacement, delayed inode-0 accept queue, or accepted socket owned by another PID; normal requests remain plain HTTP with no leading bytes, and direct agent failures distinguish identity verification from timeout without changing generic service errors.",
+        "id": "REQ-B4-TRANSITION",
+        "statement": "La conmutación offline adquiere locks exclusivos de origen y destino, revalida B.1 bajo lock, publica retiro durable con lock retenido y directorio origen no escribible, materializa diario destino con cooldown y ancestros y deja marcador de época; concurrencia o caída no publica dos veces y la reconciliación solo completa estados exactos o bloquea sin reparar datos parciales.",
         "criteria": [
           {
-            "id": "AC-SHARED-DEFER-ACCEPT",
-            "expected": "Focused tests cover a real TCP_DEFER_ACCEPT server, delayed accept timeout without Authorization, accepted socket owned by another PID without Authorization, deterministic identity change during wait without Authorization distinguished by explicit identity error, substitution before connect without Authorization, and a strict HTTP parser receiving only a valid request line.",
+            "id": "AC-B4-TRANSITION",
+            "expected": "Pruebas offline cubren retiro y arranque bloqueado del worker origen, dos transiciones concurrentes con un único ganador, caída antes y después de publicar diario/marcador con reinicio bloqueado, reconciliación exacta sin replay, preservación byte a byte del diario previo y rechazo de locks, rutas, modos o pin inválidos.",
             "checks": [
               "scope",
-              "test",
               "lint",
+              "test",
               "build",
               "secrets"
             ],
             "paths": [
               ".github/di-change-scope.json",
-              ".github/scripts/di-opencode-service.mjs",
-              ".github/scripts/di-opencode-service.test.mjs"
+              "apps/api/src/delivery/diagnostic-rotation-activation.ts",
+              "apps/api/src/delivery-diagnostic-rotation-activation.test.ts",
+              "apps/api/src/delivery/diagnostic-rotation-transaction.ts",
+              "apps/api/src/delivery-diagnostic-rotation-transaction.test.ts"
             ]
           }
         ]
       },
       {
-        "id": "REQ-EXPLICIT-PARENT-SCOPE",
-        "statement": "Explicit OpenCode selection never auto-discovers or exposes unselected child sessions while existing #246 automatic parent/child discovery remains unchanged.",
+        "id": "REQ-B4-RUNTIME",
+        "statement": "El worker de diagnóstico rechaza un directorio retirado, no interpreta un diario materializado sin marcador de época y, en un destino activado, mantiene el cooldown heredado y bloquea cualquier ID reservado en épocas anteriores aunque cambie la envolvente, sin responder ni reenviar.",
         "criteria": [
           {
-            "id": "AC-EXPLICIT-PARENT-SCOPE",
-            "expected": "Observer test proves an explicitly selected parent is observed without requesting or publishing its unselected child session or private prompt, with the repository snapshot containing only the selected parent.",
+            "id": "AC-B4-RUNTIME",
+            "expected": "Pruebas del worker verifican bloqueo de origen retirado, rechazo de diario materializado sin activación, cooldown heredado, deduplicación ancestral con rechazo de digest divergente y ausencia de envío al recibir un replay ancestral.",
             "checks": [
               "scope",
-              "test",
               "lint",
+              "test",
               "build",
               "secrets"
             ],
             "paths": [
-              ".github/di-change-scope.json",
-              "apps/api/src/delivery-opencode-observer.test.ts"
+              ".github/scripts/di-diagnostic-relay.mjs",
+              ".github/scripts/di-diagnostic-relay.test.mjs",
+              "apps/api/src/delivery/diagnostic-rotation-activation.ts"
             ]
           }
         ]
       },
       {
-        "id": "REQ-LOCAL-DIAGNOSTICS",
-        "statement": "Documentation states the Linux /proc dependency, bounded fail-closed verification and same-UID boundary, and explains Centro de control visibility against /api/agents and di-up status while preserving #246 parent/child behavior, including an inactive child appearing as the linked immediate parent of an active granddaughter.",
+        "id": "REQ-B4-BOUNDARIES",
+        "statement": "La documentación declara el corte offline B.4, quién puede bloquear el arranque antiguo, qué garantías locales ofrece y que siguen pendientes la verificación real del proveedor, la activación operativa y el round-trip con Dot sin autoridad implícita.",
         "criteria": [
           {
-            "id": "AC-LOCAL-DIAGNOSTICS",
-            "expected": "Docs record the verified listener/SYN_RECV boundary, no-credential fail-closed behavior, shared descriptor checks, and accurate explicit/automatic parent-child visibility including inactive linked immediate parents without regressing documented #246 behavior.",
+            "id": "AC-B4-BOUNDARIES",
+            "expected": "Los documentos describen el protocolo offline, la evidencia declarada frente a verificación real, los límites de locks/fsync/same-UID y los gates operativos aún pendientes sin afirmar cierre de #169.",
             "checks": [
               "scope",
-              "test",
               "lint",
+              "test",
               "build",
               "secrets"
             ],
             "paths": [
-              ".github/di-change-scope.json",
-              "docs/agent-console.md",
+              "docs/diagnostic-rotation.md",
               "docs/diagnostics.md"
             ]
           }

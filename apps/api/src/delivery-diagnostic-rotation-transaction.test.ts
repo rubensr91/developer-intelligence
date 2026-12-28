@@ -163,3 +163,17 @@ test('V4 pilot reservations remain blocked across a mailbox epoch; no authority 
  const chain=complete(empty(),1,id);const q={...JSON.parse(request(2,id)),schemaVersion:4,grantId,kind:'agent-pilot-request',request:'di-agent-create-queue-pilot'};
  const result=checkDiagnosticRotationTransactionRequest(chain.records,chain.head,JSON.stringify(q));assert.equal(result.state,'blocked-ancestor-request');assert.equal(result.executionAuthorized,false);
 });
+
+test('destination evidence accepts exact ancestral reservations and rejects altered ancestor digests',()=>{
+ const f=fixture(),chain=empty(),i=add(chain,f.intent);
+ add(chain,f.retirement(i.recordDigest));
+ const destination=f.destination(i.recordDigest),base=JSON.parse(destination.nextJournalRaw);
+ const good=JSON.stringify({...base,ancestors:[{id:'MSG-OLD-1',digest:hash('MSG-OLD-1')}]});
+ const wrong={...destination,nextJournalRaw:JSON.stringify({...base,ancestors:[{id:'MSG-OLD-1',digest:hash('changed')}]})};
+ assert.throws(()=>appendDiagnosticRotationRecord(chain.records,chain.head,wrong));
+ add(chain,{...destination,nextJournalRaw:good});
+ add(chain,{...f.reconcile(i.recordDigest),nextJournalSha256:hash(good)});
+ const recovery=inspectDiagnosticRotationTransaction(chain.records,chain.head);
+ assert.equal(recovery.state,'reconciliation-declared');assert.equal(recovery.retainedRequests,1);
+ assert.equal(recovery.executionAuthorized,false);
+});

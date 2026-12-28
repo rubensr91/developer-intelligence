@@ -12,10 +12,14 @@ const utc=z.string().regex(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/)
 const providerId=z.string().regex(/^[1-9][0-9]{0,20}$/);
 const rawJournal=z.string().min(1).max(16384);
 const binding=z.unknown().transform(parseRelayBinding);
+const reservation=z.strictObject({id:msg,digest:hash});
+const uniqueReservations=(a:Array<{id:string}>)=>new Set(a.map(r=>r.id)).size===a.length;
 const journalSchema=z.strictObject({
   schemaVersion:z.literal(1),bindingDigest:hash,lastFingerprint:hash.nullable(),lastPostAt:utc.nullable(),
-  posts:z.number().int().min(0).max(100),requests:z.array(z.strictObject({id:msg,digest:hash})).max(100),
-}).refine(j=>j.requests.length<=j.posts&&new Set(j.requests.map(r=>r.id)).size===j.requests.length);
+  posts:z.number().int().min(0).max(100),requests:z.array(reservation).max(100),
+  ancestors:z.array(reservation).max(100).optional(),
+}).refine(j=>j.requests.length<=j.posts&&uniqueReservations(j.requests)&&
+  (!j.ancestors||(uniqueReservations(j.ancestors)&&!j.ancestors.some(a=>j.requests.some(r=>r.id===a.id)))));
 const planSchema=z.strictObject({
   schemaVersion:z.literal(1),mode:z.literal('offline-first-rotation-plan'),planDigest:hash,
   priorJournalSha256:hash,priorConfigSha256:hash,nextConfigSha256:hash,priorBindingDigest:hash,nextBindingDigest:hash,
@@ -86,7 +90,8 @@ function derive(records:readonly unknown[],pinnedHead:unknown){
   const expected=hash.nullable().parse(pinnedHead);
   let head:string|null=null,previousTime:string|null=null;
   const epochs:Epoch[]=[];
-  const requestIds=new Set<string>(),mailboxes=new Set<string>(),prs=new Set<number>(),plans=new Set<string>(),configs=new Set<string>(),evidenceIds=new Set<string>();
+  const requestIds=new Set<string>(),ancestors:Array<{id:string;digest:string}>=[];
+  const mailboxes=new Set<string>(),prs=new Set<number>(),plans=new Set<string>(),configs=new Set<string>(),evidenceIds=new Set<string>();
   for(const [i,r] of list.entries()){
     const {recordDigest:actual,...content}=r;
     if(r.sequence!==i+1||r.previousDigest!==head||recordDigest(content)!==actual||
@@ -97,6 +102,7 @@ function derive(records:readonly unknown[],pinnedHead:unknown){
       if(epochs.length>=MAX_EPOCHS||(priorEpoch&&priorEpoch.state!=='reconciliation-declared')||
         plans.has(event.plan.planDigest)||evidenceIds.has(event.operatorConsentDigest))return invalid();
       const p=event.plan,a=event.priorBinding,b=event.nextBinding,j=parseJournal(event.priorJournalRaw,a);
+      if(j.ancestors!==undefined&&!same(j.ancestors,ancestors))return invalid();
       if(!samePrincipal(a,b)||a.mailboxId===b.mailboxId||a.pullRequestNumber===b.pullRequestNumber||
         p.priorConfigSha256===p.nextConfigSha256||p.priorBindingDigest!==bindingDigest(a)||p.nextBindingDigest!==bindingDigest(b)||
         p.priorJournalSha256!==bytesDigest(event.priorJournalRaw)||p.priorPosts!==j.posts||p.priorReservedRequests!==j.requests.length||
@@ -106,7 +112,7 @@ function derive(records:readonly unknown[],pinnedHead:unknown){
           priorEpoch.intent.plan.nextConfigSha256!==p.priorConfigSha256||j.lastPostAt<=priorEpoch.prior.lastPostAt!)return invalid();
       }else{mailboxes.add(a.mailboxId);prs.add(a.pullRequestNumber);configs.add(p.priorConfigSha256);}
       if(mailboxes.has(b.mailboxId)||prs.has(b.pullRequestNumber)||configs.has(p.nextConfigSha256)||j.requests.some(r=>requestIds.has(r.id)))return invalid();
-      for(const r of j.requests)requestIds.add(r.id);
+      for(const r of j.requests){requestIds.add(r.id);ancestors.push({id:r.id,digest:r.digest});}
       mailboxes.add(b.mailboxId);prs.add(b.pullRequestNumber);plans.add(p.planDigest);configs.add(p.nextConfigSha256);evidenceIds.add(event.operatorConsentDigest);
       epochs.push({intent:event,digest:actual,prior:j,nextJournalSha256:null,state:'intent-recorded'});
       continue;
@@ -123,7 +129,8 @@ function derive(records:readonly unknown[],pinnedHead:unknown){
       // An empty new mailbox is not a reset of replay or cooldown. Exact
       // inherited timestamp/fingerprint and ancestor reservations retained.
       if(next.posts!==0||next.requests.length!==0||next.lastPostAt!==priorEpoch.prior.lastPostAt||
-        next.lastFingerprint!==priorEpoch.prior.lastFingerprint)return invalid();
+        next.lastFingerprint!==priorEpoch.prior.lastFingerprint||
+        (next.ancestors!==undefined&&!same(next.ancestors,ancestors)))return invalid();
       priorEpoch.nextJournalSha256=bytesDigest(event.nextJournalRaw);
       priorEpoch.state='destination-declared';
     }else{
