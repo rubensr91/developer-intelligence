@@ -143,7 +143,7 @@ export function diUpPreflightRotation(paths, config = null) {
     : [paths.release, paths.localRelease];
   let clear = null;
   for (const stateDir of [...new Set(selected)]) {
-    const result = probeRotationStartupGuard({
+    const result = rotationStartupGuard({
       stateDir,
       diagnosticDir: paths.diagnostics,
       controlDir: paths.control,
@@ -540,7 +540,7 @@ function startController(paths) {
     const before=diagnosticWorkerPlan(paths,null,config.agentObservation,false).key;
     const after=diagnosticWorkerPlan(paths,null,nextConfig.agentObservation,false).key;
     if (before!==after) {
-      if (probeDiUpRotationGuard(paths,nextConfig).state !== 'clear') {
+      if (diUpRotationGuard(paths,nextConfig).state !== 'clear') {
         return status('blocked', 'rotation-startup-guard');
       }
       const diagnosticStop=await revalidateRotationStartupAfter(diUpGuardInput(paths,nextConfig),stopOwned('diagnostics'));
@@ -575,7 +575,7 @@ function startController(paths) {
       return status('blocked', 'foreign-or-unknown-port');
     }
     if ((config.observerSource??'dedicated') !== (nextConfig.observerSource??'dedicated')) {
-      if (probeDiUpRotationGuard(paths,nextConfig).state !== 'clear') {
+      if (diUpRotationGuard(paths,nextConfig).state !== 'clear') {
         return status('blocked', 'rotation-startup-guard');
       }
       const observerStop=await revalidateRotationStartupAfter(diUpGuardInput(paths,nextConfig),stopOwned('observer'));
@@ -587,11 +587,11 @@ function startController(paths) {
     sharedCheckedAt = 0;
     sharedProbeTarget = null;
     if (alive('supervisor')) {
-      if (probeDiUpRotationGuard(paths,config).state !== 'clear') {
+      if (diUpRotationGuard(paths,config).state !== 'clear') {
         return status('blocked', 'rotation-startup-guard');
       }
       await ensureDedicatedOpenCode();
-      if (probeDiUpRotationGuard(paths,config).state !== 'clear') {
+      if (diUpRotationGuard(paths,config).state !== 'clear') {
         return status('blocked', 'rotation-startup-guard');
       }
       if (!updatePending) {
@@ -614,7 +614,7 @@ function startController(paths) {
     if (!pnpm) return status('blocked', 'install-pinned-pnpm');
     try { requirePinnedPnpmVersion(toolVersion(verifyRuntimeExecutable(pnpm, 'pnpm'), env)); }
     catch { return status('blocked', 'install-pinned-pnpm'); }
-    if (probeDiUpRotationGuard(paths,config).state !== 'clear') {
+    if (diUpRotationGuard(paths,config).state !== 'clear') {
       return status('blocked', 'rotation-startup-guard');
     }
     const releaseDir = localMode ? paths.localRelease : paths.release;
@@ -627,10 +627,24 @@ function startController(paths) {
       '--pnpm', pnpm, '--allow-network-install', '--allow-start', '--recover-after-boot', '--execute'];
     if (config.taskMetricsDir) args.push('--task-metrics-dir', config.taskMetricsDir);
     if (config.allowJournalRotation !== false) args.push('--allow-journal-rotation');
-    if (probeDiUpRotationGuard(paths,config).state !== 'clear') {
+    if (diUpRotationGuard(paths,config).state !== 'clear') {
       return status('blocked', 'rotation-startup-guard');
     }
     await ensureDedicatedOpenCode();
+    if (diUpRotationGuard(paths,config).state !== 'clear') {
+      return status('blocked', 'rotation-startup-guard');
+    }
+    if (alive('diagnostics')) {
+      const diagnosticStop=await revalidateRotationStartupAfter(diUpGuardInput(paths,config),stopOwned('diagnostics'));
+      if(diagnosticStop.decision.state!=='clear') return status('blocked','rotation-startup-guard');
+      if(!diagnosticStop.value){
+        outcomes.set('diagnostics',status('blocked','diagnostic-stop-unconfirmed'));
+        return status('blocked','diagnostic-stop-unconfirmed');
+      }
+      outcomes.delete('diagnostics');
+      diagnosticsRelease=null;
+      capacity=null;
+    }
     if (probeDiUpRotationGuard(paths,config).state !== 'clear') {
       return status('blocked', 'rotation-startup-guard');
     }
@@ -992,6 +1006,11 @@ async function main(command) {
     return;
   }
   let snapshot = await controller(paths);
+  if (['start', 'update'].includes(command) && diUpPreflightRotation(paths).state !== 'clear') {
+    console.log(JSON.stringify(status('blocked', 'rotation-startup-guard')));
+    process.exitCode = 1;
+    return;
+  }
   if (!snapshot && ['status', 'stop'].includes(command)) {
     const shared = settings(paths).observerSource==='shared';
     const retained = shared ? null : existingServer(paths);
@@ -1004,6 +1023,11 @@ async function main(command) {
   }
   if (!snapshot) {
     privateFile(paths.lock, 1024, true);
+    if (['start', 'update'].includes(command) && diUpPreflightRotation(paths).state !== 'clear') {
+      console.log(JSON.stringify(status('blocked', 'rotation-startup-guard')));
+      process.exitCode = 1;
+      return;
+    }
     const daemon = spawn('/usr/bin/flock', ['-n', '-F', paths.lock, process.execPath, script, '_controller'], {
       detached: true, stdio: 'ignore'
     });

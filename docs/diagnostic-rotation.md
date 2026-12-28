@@ -384,21 +384,37 @@ parcial o inválido:
 
 Un resultado bloqueado usa el motivo fijo `rotation-startup-guard` en el
 evento del supervisor y en el estado de `di-up`; no imprime rutas ni nombres
-de artefactos. Supervisor y `di-up` revalidan inmediatamente después de cada
-`await` antes de parar, lanzar, cambiar o preparar: el supervisor lo hace
-tras verificar release/salud/freshness antes del stop de switch, tras el stop
-antes de reconciliar o activar, tras `waitReady` fallido antes de rollback y
-tras `attest`/preparación/verificación en `newRelease`. El lanzamiento del
-supervisor toma la exclusión cooperativa de directorios de transición
-(`flock` sobre inodos) durante la comprobación y el spawn síncrono de sus
-hijos fijos `di-doctor`; esos hijos no adquieren ese lock de directorio, se
-libera antes de `waitReady` y evita fallback/reintento destructivo si el
-marker aparece durante la espera. `di-up` hace preflight de `start/update`
-antes de crear o mutar directorios, controlador o lock y antes de responder
-`already-running`; si bloquea, no deja efectos laterales. El watcher
-diagnóstico no puede retener ese lock durante el spawn porque el worker hijo
-adquiere el mismo gate de diario/config y quedaría ocupado o en deadlock: se
-reduce la ventana revalidando antes y después del preview y justo antes del
+de artefactos. La guardia separa **observación read-only** de **exclusión
+cooperativa**: observar no toma locks y un v1 sano se ve compatible aunque un
+worker legacy retenga el lock de directorio del diario durante toda su vida;
+tomar la exclusión (`flock` sobre inodos) devuelve `rotation-state-busy`, nunca
+limpio, si otro proceso mantiene el lock. Por eso `di-up update/preflight` y
+el poll del supervisor observan sin bloquearse por el lock vital del watcher;
+solo se coordina la parada del watcher diagnóstico propio (hijo registrado de
+`di-up`) antes de un tramo protegido, o se difiere/declara el estado sin tocar
+locks, procesos o directorios ajenos. Supervisor y `di-up` revalidan tras cada
+`await` antes de parar, lanzar, cambiar o preparar: el supervisor lo hace tras
+verificar release/salud/freshness antes del stop de switch, tras el stop antes
+de reconciliar o activar, tras `waitReady` fallido antes de rollback y tras
+`attest`/preparación/verificación en `newRelease`; `di-up` lo hace tras el
+probe de socket del controlador antes de crear lock o lanzar el controlador,
+tras paradas propias y tras previews.
+
+El tramo protegido del supervisor intenta la exclusión cooperativa durante la
+comprobación y el spawn síncrono de sus hijos fijos `di-doctor`, registrando
+cada handle **inmediatamente**: si el primer hijo arranca y el segundo falla,
+el primero se conserva y se limpia solo lo propio registrado (señal a esos
+handles, nunca por PID/nombre/puerto ni a procesos ajenos). Si la exclusión
+está ocupada pero la observación read-only sigue limpia en legacy, se conserva
+el comportamiento legacy sin tratar el busy como limpio: el resultado se marca
+`busy-legacy-uncoordinated`, con la observación separada, sin conceder
+autoridad de lanzamiento rotado ni retirar el bloqueo de marcadores; liberar
+el lock ocurre antes de `waitReady`. Cuando el `di-up` propio va a lanzar un
+supervisor nuevo coordina primero la parada de su watcher diagnóstico propio;
+si un lock ajeno sigue ocupado, difiere/bloquea sin interferirlo. El watcher
+diagnóstico no puede retener la exclusión durante el spawn porque el worker
+hijo adquiere el mismo gate de diario/config y quedaría ocupado o en deadlock:
+se reduce la ventana revalidando antes y después del preview y justo antes del
 spawn, y se declara cobertura no atómica en esa ventana. El lanzamiento del
 supervisor también es no atómico respecto a la inicialización posterior del
 hijo y a directorios ajenos al layout; por ello una transición real no puede
@@ -406,20 +422,27 @@ habilitarse sin coordinación y gates de las etapas 2/4. Sin artefactos de
 rotación el comportamiento existente no cambia y el resto de pruebas del
 supervisor siguen iguales.
 
-La parada ordenada y segura no consulta la guardia ni depende de red o pin:
-`di-up stop` y la parada por señal del supervisor siguen disponibles y solo
-detienen hijos propios aunque haya marcadores; los marcadores y locks ajenos
-permanecen intactos. La guardia no lee claves, no abre red ni modifica
-procesos, diarios, buzones, `#250` o el runtime real. Sus límites son
-explícitos: solo ve los directorios que el arranque conoce; una selección o
-directorio de destino ajeno al layout, un artefacto añadido después del
-arranque, la ventana no atómica del watcher o la desaparición simultánea de
-marcadores/diario no se detectan. No se atribuye lectura del marcador de
-retiro a revisiones antiguas ni a `9b16f0c` (#250): el piloto remoto de ese
-corte no consulta `di-relay-diagnostic-retired.json` y queda fuera de esta
-garantía, igual que copias o revisiones que ignoren los marcadores/gates. La
-ruta positiva seguirá dependiendo de las etapas 2/4, del almacén externo
-antirrollback, de la verificación real del proveedor y del round-trip con
-Dot. La prueba offline usa un supervisor simulado con reinicio, prefijos de
-caída, fuente retirada bloqueada, hijos propios mock y legado intacto, sin
+El preflight inicial de `start/update` en `di-up` se ejecuta antes de crear
+base, control, lock o controlador y antes de responder `already-running`; si
+bloquea ahí, no deja efectos. Tras el probe de socket del controlador se
+vuelve a revalidar antes de crear el lock y lanzar el daemon; en ese punto ya
+pudo crearse el directorio base/control, y los efectos se limitan a lo ya
+creado sin prometer atomicidad global ni ausencia de efectos para
+revalidaciones posteriores. La parada ordenada y segura no consulta la
+guardia ni depende de red o pin: `di-up stop` y la parada por señal del
+supervisor siguen disponibles y solo detienen hijos propios aunque haya
+marcadores; los marcadores y locks ajenos permanecen intactos. La guardia no
+lee claves, no abre red ni modifica procesos, diarios, buzones, `#250` o el
+runtime real. Sus límites son explícitos: solo ve los directorios que el
+arranque conoce; una selección o directorio de destino ajeno al layout, un
+artefacto añadido después del arranque, la ventana no atómica del watcher,
+busy legacy no coordinado o la desaparición simultánea de marcadores/diario no
+se detectan. No se atribuye lectura del marcador de retiro a revisiones
+antiguas ni a `9b16f0c` (#250): el piloto remoto de ese corte no consulta
+`di-relay-diagnostic-retired.json` y queda fuera de esta garantía, igual que
+copias o revisiones que ignoren los marcadores/gates. La ruta positiva seguirá
+dependiendo de las etapas 2/4, del almacén externo antirrollback, de la
+verificación real del proveedor y del round-trip con Dot. La prueba offline
+usa un supervisor simulado con reinicio, prefijos de caída, fuente retirada
+bloqueada, hijos propios mock, lock de watcher simulado y legado intacto, sin
 red ni credenciales.

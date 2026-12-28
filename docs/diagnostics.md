@@ -64,19 +64,26 @@ diagnóstico o configurar mutaciones si observa selección de época, marcas de
 ciclo de vida, retiro, época/transición, pendiente/completado de config,
 locks de path de revisiones antiguas o diario v2/ambiguo en los directorios
 conocidos. El diario legacy v1 se valida con el esquema estricto del worker
-sin leer config/clave; v1 incompleto o inválido bloquea. `di-up` pasa al
-supervisor `--relay-config` y `--control-dir`; un CLI directo que omita
-`--control-dir` deja fuera ese directorio. Supervisor y `di-up` revalidan
-tras cada await antes de parar, lanzar o mutar; el supervisor usa exclusión
-cooperativa de directorios durante comprobación y spawn de sus hijos fijos,
-mientras el watcher diagnóstico revalida tras el preview pero declara una
-ventana no atómica porque el hijo adquiere el mismo gate de diario/config.
-El preflight de `start/update` de `di-up` ocurre antes de crear/mutar
-directorios, controlador o lock y antes de `already-running`; la parada
-ordenada y `di-up stop` nunca se gatean y solo paran hijos propios aunque
-existan marcadores. Es solo negativa y offline: no autoriza arranque rotado,
-no lee claves, no usa red ni pin y no crea/borra/reintenta nada. Sin
-marcadores de rotación el comportamiento previo no cambia. No ve directorios
+sin leer config/clave; v1 incompleto o inválido bloquea. Observación read-only
+y exclusión cooperativa están separadas: un v1 sano con lock vital de watcher
+se observa compatible y no bloquea preflight/update ni el poll del supervisor,
+pero intentar la exclusión devuelve `rotation-state-busy`, nunca limpio. El
+supervisor registra cada hijo propio al arrancarlo y, si el primero arranca y
+el segundo falla, limpia solo esos handles propios; con exclusión busy y
+observación legacy limpia conserva el comportamiento legacy marcado
+`busy-legacy-uncoordinated`, sin autoridad de lanzamiento rotado. `di-up`
+coordina solo la parada de su watcher diagnóstico propio antes de un tramo
+protegido y no interfiere locks ajenos. `di-up` pasa al supervisor
+`--relay-config` y `--control-dir`; un CLI directo que omita `--control-dir`
+deja fuera ese directorio. Supervisor y `di-up` revalidan tras awaits y tras
+el probe de socket antes de crear lock/lanzar el controlador; el preflight
+inicial de `start/update` no deja efectos, pero revalidaciones posteriores
+delimitan efectos ya creados sin prometer atomicidad global. El watcher
+diagnóstico revalida tras el preview pero declara ventana no atómica porque
+el hijo adquiere el mismo gate de diario/config. La parada ordenada y
+`di-up stop` nunca se gatean y solo paran hijos propios aunque existan
+marcadores. Es solo negativa y offline: no autoriza arranque rotado, no lee
+claves, no usa red ni pin y no crea/borra/reintenta nada. No ve directorios
 ajenos al layout, ventanas no atómicas ni revisiones antiguas (el piloto
 `9b16f0c` de #250 no lee el marcador de retiro) y no sustituye el almacén
 externo antirrollback, la verificación del proveedor o la ruta positiva de

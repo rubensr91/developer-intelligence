@@ -4,7 +4,8 @@ import { mkdtempSync,mkdirSync,rmSync,readFileSync,writeFileSync,chmodSync,symli
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
-import { guardedReleaseSpawn, parseSupervisorArgs, ownedCommand, recordMatches,releasePollAction,selectCandidate,supervisorFailureReport,supervisorRotationGuard,validateObservationDirs } from './di-release-supervisor.mjs';
+import directoryLock from '../../apps/api/src/delivery/directory-lock.js';
+import { guardedReleaseSpawn, parseSupervisorArgs, ownedCommand, recordMatches,releasePollAction,selectCandidate,signalOwnedChildren,supervisorFailureReport,supervisorRotationGuard,validateObservationDirs } from './di-release-supervisor.mjs';
 import { openSupervisorJournal,withSupervisorLock } from './di-release-state.mjs';
 import { probeRotationStartupGuard, revalidateRotationStartupAfter } from './di-rotation-startup-guard.mjs';
 import './di-rotation-startup-guard.test.mjs';
@@ -53,7 +54,7 @@ test('markers during ports/verify/stop await deny spawn and rollback without moc
  }),()=>{spawnCalls++;return [{mock:'child'}];});
  assert.equal(denied.started,false);
  assert.equal(denied.denied,'rotation-retired');
- assert.equal(denied.children,null);
+ assert.deepEqual(denied.children,[]);
  assert.equal(spawnCalls,0);
  const revalidated=await revalidateRotationStartupAfter(f.opts,Promise.resolve().then(()=>{
   return {stoppedOwnMockChild:true};
@@ -66,13 +67,67 @@ test('markers during ports/verify/stop await deny spawn and rollback without moc
  assert.equal(spawnCalls,0);
 
  const g=guardFixture(t);
- const spawned=await guardedReleaseSpawn(g.opts,signal,()=>Promise.resolve(true),()=>{
+ const spawned=await guardedReleaseSpawn(g.opts,signal,()=>Promise.resolve(true),register=>{
   assert.equal(probeRotationStartupGuard(g.opts).reason,'rotation-state-busy');
-  return [{mock:'child'}];
+  register({mock:'child'});
  });
  assert.equal(spawned.started,true);
  assert.deepEqual(spawned.children,[{mock:'child'}]);
+ assert.equal(spawned.exclusion,'held');
  assert.equal(probeRotationStartupGuard(g.opts).state,'clear');
+});
+
+test('live watcher lock does not block supervisor legacy spawn; exclusion busy is reported separately', async t => {
+ const f=guardFixture(t),signal=new AbortController().signal;
+ writeFileSync(join(f.diagnosticDir,'di-relay-diagnostic-journal.json'),JSON.stringify({
+  schemaVersion:1,bindingDigest:'a'.repeat(64),lastFingerprint:null,lastPostAt:null,posts:0,requests:[]
+ }),{mode:0o600});
+ const watcher=directoryLock.acquireDirectoryLocks([f.diagnosticDir]);
+ try{
+  assert.equal(supervisorRotationGuard(f.opts).state,'clear');
+  const revalidated=await revalidateRotationStartupAfter(f.opts,Promise.resolve(true));
+  assert.equal(revalidated.decision.state,'clear');
+  let spawnCalls=0;
+  const result=await guardedReleaseSpawn(f.opts,signal,()=>Promise.resolve(true),register=>{
+   spawnCalls++;
+   register({mock:'legacy-child'});
+  });
+  assert.equal(result.started,true);
+  assert.equal(spawnCalls,1);
+  assert.equal(result.denied,null);
+  assert.equal(result.exclusion,'busy-legacy-uncoordinated');
+  assert.equal(result.decision.reason,'rotation-state-busy');
+  assert.equal(result.observation.state,'clear');
+  assert.deepEqual(result.children,[{mock:'legacy-child'}]);
+ }finally{watcher.releaseAll();}
+});
+
+test('partial supervisor spawn retains first handle and cleanup never signals foreign mock', async t => {
+ const f=guardFixture(t),signal=new AbortController().signal;
+ let attempts=0;
+ const owned1={closed:false,errored:false,child:{exitCode:null,signalCode:null,kill(signal){this.killed=signal;return true;}}};
+ const foreign={closed:false,errored:false,child:{exitCode:null,signalCode:null,kill(){throw new Error('foreign killed');}}};
+ const result=await guardedReleaseSpawn(f.opts,signal,()=>Promise.resolve(true),register=>{
+  register(owned1);
+  attempts++;
+  throw new Error('second child failed');
+ });
+ assert.equal(result.started,false);
+ assert.equal(attempts,1);
+ assert.deepEqual(result.children,[owned1]);
+ assert.equal(result.exclusion,'held');
+ assert.equal(result.denied,null);
+ assert.equal(probeRotationStartupGuard(f.opts).state,'clear');
+ const kills=[];
+ const signalled=signalOwnedChildren(result.children,(child,signalName)=>{
+  kills.push([child,signalName]);
+  child.killed=signalName;
+  return true;
+ });
+ assert.equal(signalled,true);
+ assert.deepEqual(kills,[[owned1.child,'SIGINT']]);
+ assert.equal(owned1.child.killed,'SIGINT');
+ assert.equal(foreign.child.killed,undefined);
 });
 
 test('a provider cooldown defers explicit and periodic polls until the retry bound', () => {

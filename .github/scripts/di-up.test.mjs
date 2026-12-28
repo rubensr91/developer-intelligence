@@ -11,10 +11,11 @@ import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { archivePreviousBootLock, rotationCandidate } from './di-release-state.mjs';
 import { portsFree } from './di-release-supervisor.mjs';
+import directoryLock from '../../apps/api/src/delivery/directory-lock.js';
 import {
   diagnosticCapacityStatus, diagnosticWorkerPlan, diUpPreflightRotation, diUpRotationGuard,
-  diUpStartPreflight, diUpWatcherRotationGuard, ownsLoopbackListener, registryEvidence,
-  relayEvidence, releaseStatusFromEvent, settings
+  diUpStartPreflight, diUpWatcherRotationGuard, ownsLoopbackListener, probeDiUpRotationGuard,
+  registryEvidence, relayEvidence, releaseStatusFromEvent, settings
 } from './di-up.mjs';
 import { dependencyEvidence } from './di-doctor.mjs';
 
@@ -269,6 +270,32 @@ test('ordered di-up stop is never gated and keeps markers intact with its own co
   assert.equal(stopped.value.state, 'healthy');
   assert.equal(stopped.value.reason, 'di-stopped');
   assert.equal(await readFile(marker, 'utf8'), '{"retired":true}');
+});
+
+test('healthy v1 with watcher directory lock does not block di-up preflight or already-running; exclusion remains busy', async t => {
+  const dir = await stateDir(t);
+  const paths = {
+    control: join(dir, 'di-up'), diagnostics: join(dir, 'di-diagnostics'),
+    relay: join(dir, 'di-relay'), release: join(dir, 'di-releases'), localRelease: join(dir, 'di-releases-local'),
+    relayConfig: join(dir, 'di-relay', 'relay.json')
+  };
+  await mkdir(paths.control, { mode: 0o700 });
+  await mkdir(paths.diagnostics, { mode: 0o700 });
+  await mkdir(paths.relay, { mode: 0o700 });
+  await writeFile(join(paths.diagnostics,'di-relay-diagnostic-journal.json'),JSON.stringify({
+    schemaVersion:1,bindingDigest:'a'.repeat(64),lastFingerprint:null,lastPostAt:null,posts:0,requests:[]
+  }),{mode:0o600});
+  const watcher=directoryLock.acquireDirectoryLocks([paths.diagnostics]);
+  try{
+    assert.equal(diUpRotationGuard(paths,{}).state,'clear');
+    assert.equal(diUpPreflightRotation(paths,{}).state,'clear');
+    assert.deepEqual(diUpStartPreflight(paths,{},true),{state:'degraded',reason:'already-running'});
+    const busy=probeDiUpRotationGuard(paths,{});
+    assert.equal(busy.state,'blocked');
+    assert.equal(busy.reason,'rotation-state-busy');
+    await writeFile(join(paths.diagnostics,'di-relay-diagnostic-retired.json'),'{}',{mode:0o600});
+    assert.equal(diUpPreflightRotation(paths,{}).reason,'rotation-retired');
+  }finally{watcher.releaseAll();}
 });
 
 test('diagnostic watcher revalidates after preview work and never spawns on late marker', async t => {

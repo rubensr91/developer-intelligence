@@ -6,6 +6,7 @@ import {
 } from 'node:fs';
 import { join, relative } from 'node:path';
 import { tmpdir } from 'node:os';
+import directoryLock from '../../apps/api/src/delivery/directory-lock.js';
 import {
   beginRotationStartupGuard, probeRotationStartupGuard, revalidateRotationStartupAfter,
   rotationStartupGuard, withRotationStartupAfterAwait
@@ -230,6 +231,31 @@ test('cooperative directory locks exclude transition, block live overlap and rel
   const controlBlocked = rotationStartupGuard(guardInput(f));
   assert.equal(controlBlocked.state, 'blocked');
   assert.equal(controlBlocked.reason, 'rotation-selection-marker');
+});
+
+test('healthy v1 with live watcher directory lock stays observed clear while exclusion is busy', async t => {
+  const f = fixture(t);
+  writeFileSync(join(f.diagnosticDir, 'di-relay-diagnostic-journal.json'),
+    JSON.stringify(LEGACY_JOURNAL), { mode: 0o600 });
+  const watcher = directoryLock.acquireDirectoryLocks([f.diagnosticDir]);
+  try {
+    assert.equal(rotationStartupGuard(guardInput(f)).state, 'clear');
+    const revalidated = await revalidateRotationStartupAfter(guardInput(f), Promise.resolve('observed'));
+    assert.equal(revalidated.value, 'observed');
+    assert.equal(revalidated.decision.state, 'clear');
+    const busy = beginRotationStartupGuard(guardInput(f));
+    assert.equal(busy.decision.state, 'blocked');
+    assert.equal(busy.decision.reason, 'rotation-state-busy');
+    assert.equal(busy.locked, false);
+    const probed = probeRotationStartupGuard(guardInput(f));
+    assert.equal(probed.state, 'blocked');
+    assert.equal(probed.reason, 'rotation-state-busy');
+    writeFileSync(join(f.diagnosticDir, 'di-relay-diagnostic-retired.json'), '{}', { mode: 0o600 });
+    assert.equal(rotationStartupGuard(guardInput(f)).reason, 'rotation-retired');
+  } finally {
+    watcher.releaseAll();
+  }
+  assert.equal(probeRotationStartupGuard(guardInput(f)).reason, 'rotation-retired');
 });
 
 test('markers appearing during awaited checks block revalidation and guarded spawn', async t => {

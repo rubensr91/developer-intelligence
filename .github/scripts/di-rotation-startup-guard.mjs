@@ -375,7 +375,7 @@ export function probeRotationStartupGuard(input) {
 
 export async function revalidateRotationStartupAfter(input, awaited) {
   const value = await awaited;
-  return { value, decision: probeRotationStartupGuard(input) };
+  return { value, decision: rotationStartupGuard(input) };
 }
 
 export async function withRotationStartupAfterAwait(input, awaited, action) {

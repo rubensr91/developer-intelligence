@@ -27,41 +27,15 @@
   ],
   "trace": {
     "revision": 1,
-    "objective": "Retrabajo defensivo #169 etapa 3: propagar control-dir, revalidar guardia tras awaits antes de parar o lanzar con exclusión cooperativa cuando no bloquea al hijo, validar diario v1 con esquema estricto, preflight start/update sin efectos laterales, stop nunca gateado y documentar límites no atómicos, locks antiguos y que 9b16f0c no lee el marcador de retiro.",
+    "objective": "Retrabajo 2/2 #169: separar observación read-only de exclusión (lock busy es busy), no bloquear preflight/update/poll por lock vital de watcher legacy, coordinar solo parada de watcher propio, registrar y limpiar hijos propios parciales del supervisor, revalidar tras probe de socket del controlador y documentar límites no atómicos y efectos del preflight.",
     "requirements": [
       {
-        "id": "REQ-CONTROL-AND-V1",
-        "statement": "El supervisor acepta --control-dir opcional, di-up lo pasa y la guardia lo incluye en cobertura; el CLI directo documenta su omisión. El diario legacy v1 se valida con esquema estricto equivalente al worker, sin leer la config/clave ni secretos, y un v1 incompleto o inválido bloquea sin mutar bytes.",
+        "id": "REQ-OBSERVE-EXCLUSION-LOCK",
+        "statement": "La guardia separa observación read-only (v1 sano claro aunque un watcher retenga el lock del diario) de exclusión cooperativa (lock busy es busy, nunca limpio). Update/preflight de di-up y poll supervisor observan sin bloquearse por el lock vital; solo se coordina parada de watcher propio o se difiere sin tocar ajenos; busy conserva legacy sin autoridad rotada y declara límite.",
         "criteria": [
           {
-            "id": "AC-CONTROL-AND-V1",
-            "expected": "Pruebas unitarias e integración offline: marker de retiro/transferencia en controlDir bloquea supervisor con --control-dir y di-up lo pasa al spawn; CLI directo sin flag documentado omite solo controlDir. Diario v1 válido pasa byte a byte; v1 incompleto, claves extra, digest/ID/ISO/posts/reservas inválidas o JSON laxo bloquean; v2 sigue bloqueando como rotado.",
-            "checks": [
-              "scope",
-              "test",
-              "lint",
-              "build",
-              "secrets"
-            ],
-            "paths": [
-              ".github/di-change-scope.json",
-              ".github/scripts/di-release-supervisor.mjs",
-              ".github/scripts/di-release-supervisor.test.mjs",
-              ".github/scripts/di-up.mjs",
-              ".github/scripts/di-up.test.mjs",
-              ".github/scripts/di-rotation-startup-guard.mjs",
-              ".github/scripts/di-rotation-startup-guard.test.mjs"
-            ]
-          }
-        ]
-      },
-      {
-        "id": "REQ-REVALIDATION-EXCLUSION",
-        "statement": "Supervisor y di-up revalidan la guardia tras cada await antes de parar, lanzar o mutar; el lanzamiento del supervisor usa exclusión cooperativa de directorios de transición durante comprobación y spawn sin bloquear hijos ni deadlock; donde el hijo necesita el mismo lock o hay await se reduce la ventana y se declara cobertura no atómica y coordinación obligatoria para transición real.",
-        "criteria": [
-          {
-            "id": "AC-REVALIDATION-EXCLUSION",
-            "expected": "Pruebas deterministas con hijos propios mock: marker creado durante await de puertos/verificación/stop impide spawn o rollback; lock cooperativo ocupado bloquea guardia; spawn bajo lock demuestra exclusión y liberación; watcher diagnóstico revalida tras preview antes de spawn y no lanza con marker; rollback no lanza release previo; límites no atómicos documentados.",
+            "id": "AC-OBSERVE-EXCLUSION-LOCK",
+            "expected": "Pruebas offline con v1 válido y lock real de directorio simulado como watcher: observación/revalidación clear; begin/probe de exclusión devuelve rotation-state-busy (no clear); di-up preflight/update y supervisor guarded spawn/rollback no se bloquean por el lock vital, marker presente sí bloquea; ajenos no reciben señales; límite legacy-uncoordinated documentado.",
             "checks": [
               "scope",
               "test",
@@ -84,12 +58,36 @@
         ]
       },
       {
-        "id": "REQ-PREFLIGHT-STOP-DOCS",
-        "statement": "di-up ejecuta preflight de guardia para start/update antes de crear/mutar dirs, controlador, lock o devolver ya-running, sin efectos laterales si bloquea; stop y parada ordenada nunca se gatean. Documentación declara locks de revisión antigua, parada ordenada, cobertura no atómica y que 9b16f0c no lee el marcador de retiro.",
+        "id": "REQ-PARTIAL-CHILD-CLEANUP",
+        "statement": "El lanzamiento supervisor registra cada handle propio inmediatamente; si el primero arranca y el segundo falla, no se pierde el primero, se limpian solo hijos propios registrados y nunca procesos ajenos, y se libera el lock de exclusión.",
         "criteria": [
           {
-            "id": "AC-PREFLIGHT-STOP-DOCS",
-            "expected": "Pruebas: start/update con marker no crean dirs/control/lock/socket ni alteran marker; preflight bloquea antes de ya-running; stop con marker y con hijos propios mock completa y conserva archivos; docs precisan límites y no atribuyen lectura de retiro a 9b16f0c.",
+            "id": "AC-PARTIAL-CHILD-CLEANUP",
+            "expected": "Prueba determinista: spawn registra primer hijo mock y falla en el segundo; resultado devuelve el primer handle, no arranca nada más, señaliza/limpia solo ese hijo propio, un mock ajeno intacto, y el lock de coordinación queda libre tras el fallo.",
+            "checks": [
+              "scope",
+              "test",
+              "lint",
+              "build",
+              "secrets"
+            ],
+            "paths": [
+              ".github/di-change-scope.json",
+              ".github/scripts/di-release-supervisor.mjs",
+              ".github/scripts/di-release-supervisor.test.mjs",
+              ".github/scripts/di-rotation-startup-guard.mjs",
+              ".github/scripts/di-rotation-startup-guard.test.mjs"
+            ]
+          }
+        ]
+      },
+      {
+        "id": "REQ-PROBE-REVALIDATE-EFFECTS",
+        "statement": "di-up revalida la guardia antes de lanzar el controlador tras el probe de socket y antes de crear/spawnear según corresponda; los efectos entre probes y creación de lock se delimitan y la ausencia de efectos solo se afirma para el preflight inicial antes de crear base/control/lock/controlador.",
+        "criteria": [
+          {
+            "id": "AC-PROBE-REVALIDATE-EFFECTS",
+            "expected": "Código y docs/checks muestran revalidación tras probe de socket antes de lock/spawn de controlador, no prometen atomicidad global ni ausencia de efectos tras efectos ya creados, y conservan stop sin gate; pruebas de preflight inicial sin dirs/control y stop con marcador e hijos propios.",
             "checks": [
               "scope",
               "test",
@@ -101,7 +99,6 @@
               ".github/di-change-scope.json",
               ".github/scripts/di-up.mjs",
               ".github/scripts/di-up.test.mjs",
-              ".github/scripts/di-rotation-startup-guard.test.mjs",
               "docs/diagnostic-rotation.md",
               "docs/diagnostics.md"
             ]
