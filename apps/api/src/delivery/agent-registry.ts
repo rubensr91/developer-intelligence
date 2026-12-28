@@ -38,6 +38,7 @@ const stream = z.strictObject({id:label, tokens:metric, estimatedCostUsd:money, 
 // Only opaque IDs and typed metadata. No messages, arbitrary activity text, paths or prompts.
 const event = z.strictObject({revision:sequence,at:utc,state,kind:z.enum(['registered','heartbeat','state-changed','milestone','evidence']),referenceId:id('REF').nullable()});
 const session = z.strictObject({sessionId:id('SESSION'),agentId:id('AGENT'),binding:binding.nullable(),model:model.nullable(),
+  observedRole:label.optional(),
   parentSessionId:id('SESSION').optional(),
   executionStartedAt:utc.optional(),executionRef:id('REF').optional(),
   startedAt:utc,heartbeatAt:utc,lastActivityAt:utc,state,revision:sequence,declaredCapabilities:z.array(capability).max(5),probedCapabilities:z.array(z.literal('observe')).max(1),
@@ -184,8 +185,8 @@ function apply(reg:Registration,previous:SourceState|undefined,input:unknown,now
 
 export {
   apply as applyAgentSnapshot, binding as agentBindingSchema, manifest as agentManifestSchema,
-  model as agentModelSchema, privateRoot as openAgentRegistryRoot, rootCheck as checkAgentRegistryRoot,
-  read as readAgentRegistryFile
+  model as agentModelSchema, label as agentObservedRoleSchema, privateRoot as openAgentRegistryRoot,
+  rootCheck as checkAgentRegistryRoot, read as readAgentRegistryFile
 };
 
 export class AgentRegistry {

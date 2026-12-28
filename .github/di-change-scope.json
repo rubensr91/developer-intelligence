@@ -1,40 +1,38 @@
 {
   "schemaVersion": 1,
-  "taskId": "TASK-DI-249",
+  "taskId": "TASK-DI-246",
   "base": {
     "algorithm": "sha1",
-    "hash": "819ce73ae8a3718e7fe09efcba93c757039c69e9"
+    "hash": "fa8dc9af594ad465344dbf926f4cf8f1066ad80b"
   },
   "allowedPrefixes": [
     ".github/di-change-scope.json",
     "apps/api/src/delivery/agent-registry.ts",
     "apps/api/src/delivery/opencode-observer.ts",
-    "apps/api/src/opencode-observer-cli.ts",
-    "apps/api/src/delivery-agent-registry.test.ts",
     "apps/api/src/delivery-opencode-observer.test.ts",
+    "apps/api/src/delivery-agent-registry.test.ts",
     "apps/web/src/agent-console.component.ts",
     "apps/web/src/agent-console.component.html",
-    "apps/web/src/agent-console.component.css",
     "apps/web/e2e/agent-console.spec.ts",
     "docs/agent-console.md"
   ],
   "sensitivePrefixes": [
     ".github",
-    "apps/api/src/delivery-agent-registry.test.ts",
     "apps/api/src/delivery-opencode-observer.test.ts",
+    "apps/api/src/delivery-agent-registry.test.ts",
     "apps/web/e2e/agent-console.spec.ts"
   ],
   "trace": {
     "revision": 1,
-    "objective": "Visualizar en la consola de agentes la relación real de sesión padre observada en OpenCode (parentID opaco) sin inferir tareas, identidades ni tipo de relación, con límites acotados, cobertura veraz y conflictos parentales aislados sin ocultar incertidumbre.",
+    "objective": "Exponer en el dashboard de DI el rol real de las sesiones locales descubiertas por OpenCode a partir del campo agent ya observado, con ausencia explícita cuando la fuente no lo aporta, sin datos inventados ni llamadas extra y con pruebas de regresión.",
     "requirements": [
       {
-        "id": "REQ-DI-246-HIERARCHY",
-        "statement": "El observador valida parentID como parentSessionId opaco e inmutable, conserva evidencia ante omisión y conflicto, resuelve solo padres inmediatos de sesiones activas dentro del cupo 64 con omisión explícita y aislamiento seguro; la UI usa relación de sesión padre neutral y muestra límites.",
+        "id": "REQ-DI-ROLE-OBSERVED",
+        "statement": "El observador OpenCode valida el campo agent del detalle de sesión como observedRole opcional y acotado; no infiere rol si falta o no es válido, no añade lecturas ni expone datos crudos, y la consola muestra el rol observado propio de cada sesión o su ausencia explícita.",
         "criteria": [
           {
-            "id": "AC-HIERARCHY-BACKEND",
-            "expected": "Pruebas backend cubren padre inmediato no activo sin ancestros ni modelo/consumo innecesarios, cupo 64 con omisión separada de cobertura activa, fallo de padre aislado y auth global fail-closed, omisión/conflicto, explícito, cadena, privacidad, inmutabilidad y presupuesto; lint, build, tests y secretos verdes.",
+            "id": "AC-ROLE-BACKEND",
+            "expected": "Pruebas backend cubren observedRole válido en sesión activa y padre enlazado, ausencia o valor inválido sin invención ni fuga del crudo, snapshot y límites intactos, API /api/agents con el campo y schema rechazando valores inválidos; lint, build, tests y secretos verdes.",
             "checks": [
               "scope",
               "test",
@@ -46,15 +44,14 @@
               ".github/di-change-scope.json",
               "apps/api/src/delivery/agent-registry.ts",
               "apps/api/src/delivery/opencode-observer.ts",
-              "apps/api/src/opencode-observer-cli.ts",
-              "apps/api/src/delivery-agent-registry.test.ts",
               "apps/api/src/delivery-opencode-observer.test.ts",
+              "apps/api/src/delivery-agent-registry.test.ts",
               "docs/agent-console.md"
             ]
           },
           {
-            "id": "AC-HIERARCHY-UI",
-            "expected": "Componente y E2E cubren relación de sesión padre neutral sin afirmar creación ni subagente, tarea distinta del hijo sin herencia, padre no observado, límites/cobertura visibles si aplica, etiquetas/recuentos y filtros coherentes, accesibilidad axe, responsive y sin peticiones extra; browser verde.",
+            "id": "AC-ROLE-UI",
+            "expected": "E2E cubre rol observado visible en fila, detalle y relaciones, filtro de búsqueda por rol y ausencia explícita cuando no hay fuente; conserva binding explícito, axe, responsive y peticiones sin cambios; lint, build, tests, secretos y browser verdes.",
             "checks": [
               "scope",
               "test",
@@ -64,35 +61,10 @@
               "browser"
             ],
             "paths": [
+              ".github/di-change-scope.json",
               "apps/web/src/agent-console.component.ts",
               "apps/web/src/agent-console.component.html",
-              "apps/web/src/agent-console.component.css",
               "apps/web/e2e/agent-console.spec.ts",
-              "docs/agent-console.md"
-            ]
-          }
-        ]
-      },
-      {
-        "id": "REQ-DI-249-COVERAGE",
-        "statement": "La cobertura activa cuenta por separado las filas de padres inmediatos (parentCoverage.observed) sin inferir identidades: un padre observado no invalida el snapshot si una activa queda ilegible y retenida; parentOnly no revalida su parentID y un conflicto real se aísla por sesión si hay hermanas, conservando evidencia, cobertura e incertidumbre; el conflicto total falla cerrado tipado.",
-        "criteria": [
-          {
-            "id": "AC-COVERAGE-CONFLICT",
-            "expected": "Regresión backend cubre padre observado + activa ilegible con fila previa retenida, coverage.selected/unavailable/omittedSessionIds y parentCoverage coherentes, rechazo de cobertura incoherente, parentOnly sin falso parent-conflict ni lecturas de ancestros, aislamiento de conflicto con hermana viva y conflicto total fail-closed; privacidad, lint, build, tests y secretos verdes.",
-            "checks": [
-              "scope",
-              "test",
-              "lint",
-              "build",
-              "secrets"
-            ],
-            "paths": [
-              ".github/di-change-scope.json",
-              "apps/api/src/delivery/agent-registry.ts",
-              "apps/api/src/delivery/opencode-observer.ts",
-              "apps/api/src/delivery-agent-registry.test.ts",
-              "apps/api/src/delivery-opencode-observer.test.ts",
               "docs/agent-console.md"
             ]
           }

@@ -62,7 +62,7 @@ test('real loopback HTTP publishes only selected agent observations and preserve
       res.statusCode = 404;
       return res.end();
     }
-    res.end(JSON.stringify({data:{id, ...(id === second ? {parentID:first} : {}), title:'private prompt', agent:'build', time:{created:start, updated:start},
+    res.end(JSON.stringify({data:{id, ...(id === second ? {parentID:first} : {}), title:'private prompt', agent:id === second ? 'qa-reviewer' : 'build', time:{created:start, updated:start},
       ...(id === first ? {model:{providerID:'fixture', id:'model'}, cost:99, tokens:{input:120, output:20, reasoning:15, cache:{read:10,write:0}}} : {})}}));
   });
   try {
@@ -81,12 +81,14 @@ test('real loopback HTTP publishes only selected agent observations and preserve
     const [dev, qa] = snapshot.sessions;
     assert.deepEqual(dev.binding, binding);
     assert.equal(dev.agentId, 'AGENT-DEV');
+    assert.equal(dev.observedRole, 'build');
     assert.equal(dev.model, 'fixture/model');
     assert.equal(dev.effectiveState, 'active');
     assert.equal(dev.usage?.[0].tokens.knownSubtotal, 140);
     assert.equal(dev.usage?.[0].balanceChargeUsd.knownSubtotal, null);
     assert.equal(dev.readOnly, true);
     assert.equal(qa.effectiveState, 'idle');
+    assert.equal(qa.observedRole, 'qa-reviewer');
     assert.equal(qa.usage, null);
     assert.equal(qa.binding, null);
     assert.equal(qa.parentSessionId, dev.sessionId);
@@ -133,6 +135,50 @@ test('real loopback HTTP publishes only selected agent observations and preserve
   }
 });
 
+test('observed role is optional, validated and never invented from missing or invalid agent data', async () => {
+  const root=mkdtempSync(join(tmpdir(),'di-opencode-role-'));
+  const credential=randomUUID();
+  const sourceAuto={instanceId:'INSTANCE-ROLE',adapter:'opencode',version:'2.6.7',mode:'external',retention:'live'};
+  const filename=join(root,`${sourceAuto.instanceId}.json`);
+  const started=Date.now()-10_000;
+  const ids={valid:'ses_rolevalid',missing:'ses_roleabsent',invalid:'ses_roleinvalid',number:'ses_rolenumber'};
+  const requests:string[]=[];
+  const server=createServer((req,res)=>{
+    requests.push(`${req.method} ${req.url}`);
+    if(req.headers.authorization!==`Basic ${Buffer.from(`opencode:${credential}`).toString('base64')}`){res.statusCode=401;return res.end();}
+    res.setHeader('content-type','application/json');
+    if(req.url==='/api/info')return res.end(JSON.stringify({version:sourceAuto.version}));
+    if(req.url==='/api/session/active')return res.end(JSON.stringify({data:Object.fromEntries(Object.values(ids).map(id=>[id,{type:'running'}]))}));
+    if(req.url==='/api/shell')return res.end(JSON.stringify({data:[]}));
+    const id=req.url?.split('/').at(-1)??'';
+    if(!Object.values(ids).includes(id)){res.statusCode=404;return res.end();}
+    const role=id===ids.valid?'persistente-coder':id===ids.invalid?'<script>alert(1)</script>':id===ids.number?42:undefined;
+    res.end(JSON.stringify({data:{id,time:{created:started,updated:started},...(role===undefined?{}:{agent:role})}}));
+  });
+  const sid=(id:string)=>'SESSION-'+createHash('sha256').update(`di-opencode-auto-session-v1\0${sourceAuto.instanceId}:${id}`).digest('hex').slice(0,40).toUpperCase();
+  try{
+    writeFileSync(join(root,'registry.json'),JSON.stringify({schemaVersion:1,sources:[sourceAuto]}),{mode:0o600});
+    writeFileSync(join(root,'opencode-observer.json'),JSON.stringify({schemaVersion:2,instanceId:sourceAuto.instanceId,discovery:'active'}),{mode:0o600});
+    await new Promise<void>(resolve=>server.listen(0,'127.0.0.1',resolve));
+    const address=server.address();assert.ok(address&&typeof address!=='string');
+    assert.equal(await observeOpenCode(root,address.port,credential),4);
+    const snapshot=new AgentRegistry(root).snapshot();
+    const row=(id:string)=>snapshot.sessions.find(item=>item.sessionId===sid(id));
+    assert.equal(snapshot.status,'ok');
+    assert.equal(row(ids.valid)?.observedRole,'persistente-coder');
+    assert.equal(row(ids.missing)?.observedRole,undefined);
+    assert.equal(row(ids.invalid)?.observedRole,undefined);
+    assert.equal(row(ids.number)?.observedRole,undefined);
+    const published=readFileSync(filename,'utf8');
+    assert.equal(published.includes('<script'),false);
+    assert.deepEqual(new Set(requests),new Set(['GET /api/info','GET /api/session/active','GET /api/shell',
+      ...Object.values(ids).map(id=>`GET /api/session/${id}`)]));
+  }finally{
+    await new Promise<void>(resolve=>server.close(()=>resolve()));
+    rmSync(root,{recursive:true,force:true});
+  }
+});
+
 test('auto discovery observes all active turns and running shells with opaque IDs and live-only retention', async () => {
   const root = mkdtempSync(join(tmpdir(), 'di-opencode-auto-'));
   const credential = randomUUID();
@@ -155,7 +201,7 @@ test('auto discovery observes all active turns and running shells with opaque ID
     ]:[]}));
     const id=req.url?.split('/').at(-1)??'';
     if(![a,b,c].includes(id)){res.statusCode=404;return res.end();}
-    res.end(JSON.stringify({data:{id,...(id===b?{parentID:a}:{}),title:'private auto title',agent:'private-agent',time:{created:started-1000,updated:started,busy:id===a?started:undefined},
+    res.end(JSON.stringify({data:{id,...(id===b?{parentID:a}:{}),title:'private auto title',agent:id===a?'main-role':id===b?'child-role':'other-role',time:{created:started-1000,updated:started,busy:id===a?started:undefined},
       model:{providerID:'fixture',id:'model'},tokens:{input:12,output:3}}}));
   });
   try{
@@ -173,12 +219,15 @@ test('auto discovery observes all active turns and running shells with opaque ID
     assert(snapshot.sessions.every(row=>/^SESSION-[A-F0-9]{40}$/.test(row.sessionId)&&/^AGENT-[A-F0-9]{40}$/.test(row.agentId)));
     assert(snapshot.sessions.every(row=>row.effectiveState==='active'));
     const rowA=snapshot.sessions.find(row=>row.sessionId===sid(a)),rowB=snapshot.sessions.find(row=>row.sessionId===sid(b));
-    assert.ok(rowA&&rowB);assert.equal(rowB.parentSessionId,rowA.sessionId);assert.equal(rowA.parentSessionId,undefined);
+    const rowC=snapshot.sessions.find(row=>row.sessionId===sid(c));
+    assert.ok(rowA&&rowB&&rowC);assert.equal(rowB.parentSessionId,rowA.sessionId);assert.equal(rowA.parentSessionId,undefined);
+    assert.equal(rowA.observedRole,'main-role');assert.equal(rowB.observedRole,'child-role');assert.equal(rowC.observedRole,'other-role');
     assert.deepEqual(new Set(snapshot.sessions.map(row=>row.agentId)).size,3);
     assert(snapshot.sessions.some(row=>row.executionRef&&row.executionStartedAt));
     assert.deepEqual(new OpenCodeInterrupt(root,address.port,credential).available(snapshot.sessions),[]);
     const published=readFileSync(filename,'utf8');
-    for(const hidden of [a,b,c,'private auto title','private-agent','private shell command','sh_shell1'])assert(!published.includes(hidden),hidden);
+    assert(published.includes('"observedRole":"main-role"'));
+    for(const hidden of [a,b,c,'private auto title','private shell command','sh_shell1'])assert(!published.includes(hidden),hidden);
     assert(!published.includes(credential));
     assert.deepEqual(new Set(requests),new Set(['GET /api/info','GET /api/session/active','GET /api/shell',`GET /api/session/${a}`,`GET /api/session/${b}`,`GET /api/session/${c}`]));
 
@@ -228,8 +277,8 @@ test('auto discovery resolves only the immediate non-active parent without ances
     if(req.url==='/api/shell')return res.end(JSON.stringify({data:[]}));
     const id=req.url?.split('/').at(-1)??'';
     if(id!==child&&id!==parent&&id!==grandparent){res.statusCode=404;return res.end();}
-    const extra=id===child?{parentID:parent,model:{providerID:'fixture',id:'childmodel'},tokens:{input:5,output:7}}:
-      id===parent?{parentID:grandparent,model:{providerID:'fixture',id:'parentmodel'},tokens:{input:123456789,output:987654321}}:{};
+    const extra=id===child?{parentID:parent,agent:'child-role',model:{providerID:'fixture',id:'childmodel'},tokens:{input:5,output:7}}:
+      id===parent?{parentID:grandparent,agent:'parent-role',model:{providerID:'fixture',id:'parentmodel'},tokens:{input:123456789,output:987654321}}:{};
     res.end(JSON.stringify({data:{id,...extra,time:{created:started,updated:started}}}));
   });
   try{
@@ -244,6 +293,7 @@ test('auto discovery resolves only the immediate non-active parent without ances
     assert.ok(parentRow&&childRow);assert.equal(parentRow.effectiveState,'idle');assert.equal(childRow.effectiveState,'active');
     assert.equal(childRow.parentSessionId,parentRow.sessionId);assert.equal(parentRow.parentSessionId,undefined);
     assert.equal(parentRow.model,null);assert.equal(parentRow.usage,null);
+    assert.equal(parentRow.observedRole,'parent-role');assert.equal(childRow.observedRole,'child-role');
     assert.equal(childRow.model,'fixture/childmodel');assert.equal(childRow.usage?.[0].tokens.knownSubtotal,12);
     assert.deepEqual(snapshot.sources[0].parentCoverage,{candidates:1,observed:1,unavailable:0,omitted:0});
     assert.deepEqual(new Set(requests),new Set(['GET /api/info','GET /api/session/active','GET /api/shell',
@@ -772,8 +822,9 @@ test('minimum payload with 64 max sessions and 8 max explicit history rows fits 
   const executionRef='REF-'+'R'.repeat(40);
   const event=(revision:number)=>({revision,at,state:'active',kind:'state-changed',referenceId:null});
   const parentSessionId=maxUniqueId('SESSION','root');
+  const maxRole='R'.repeat(64);
   const row=(sessionId:string,agentId:string,binding:unknown,events:unknown[])=>({
-    sessionId,agentId,binding,parentSessionId,model:maxModel,executionStartedAt:at,executionRef,
+    sessionId,agentId,binding,observedRole:maxRole,parentSessionId,model:maxModel,executionStartedAt:at,executionRef,
     startedAt:at,heartbeatAt:at,lastActivityAt:at,state:'active',revision:9999,
     declaredCapabilities:['observe'],probedCapabilities:['observe'],usage:maxUsage,events
   });

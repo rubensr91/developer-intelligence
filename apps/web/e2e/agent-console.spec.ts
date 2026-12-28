@@ -226,6 +226,39 @@ test('agent console shows observed parent and child session links without inheri
   expect(mock.unexpectedApiRequests).toEqual([]);expect(mock.externalRequests).toEqual([]);
 });
 
+test('agent console shows observed local agent roles and explicit absence',async({page})=>{
+  const local={...source,adapter:'opencode',mode:'external' as const};
+  const parent:AgentRow={...stale,instanceId:local.instanceId,mode:'external',adapter:local.adapter,sessionId:'SESSION-NOROLE',agentId:'AGENT-NOROLE',binding:null,model:null,effectiveState:'idle',usage:null};
+  const child:AgentRow={...parent,sessionId:'SESSION-ROLE',agentId:'AGENT-ROLE',effectiveState:'active',parentSessionId:'SESSION-NOROLE',observedRole:'persistente-coder'};
+  const bound:AgentRow={...parent,sessionId:'SESSION-BOUND',agentId:'AGENT-BOUND',binding:{projectId:'PROJECT-DEMO',taskId:'TASK-DEMO',runId:'RUN-DEMO',attempt:1,roleId:'ROLE-EXPLICITO'},observedRole:'alias-observado'};
+  const mock=await installApiMocks(page,{agents:{...feed([parent,child,bound]),sources:[{...local,observedAt:CHECKED_AT}]}});
+  await page.goto('/#agentes');
+  const panel=page.getByRole('region',{name:'Centro de control de agentes'});
+  const active=panel.getByRole('region',{name:'En curso',exact:true});
+  const idle=panel.getByRole('region',{name:'Inactivos',exact:true});
+  await expect(active.getByText('persistente-coder',{exact:true})).toBeVisible();
+  await expect(idle.getByText('Rol no observado',{exact:true})).toBeVisible();
+  await expect(idle.getByText('ROLE-EXPLICITO',{exact:true})).toBeVisible();
+  await expect(idle.getByText('alias-observado',{exact:true})).toHaveCount(0);
+  await panel.getByRole('button',{name:'Detalle de AGENT-ROLE'}).click();
+  let inspector=panel.getByRole('complementary',{name:'AGENT-ROLE'});
+  await expect(inspector.getByText('Sin atribución explícita a un plan o tarea.')).toBeVisible();
+  await expect(inspector.locator('dd').filter({hasText:/^persistente-coder$/})).toBeVisible();
+  await expect(inspector.locator('dd').filter({hasText:/^Rol no observado$/})).toBeVisible();
+  await panel.getByRole('searchbox',{name:'Agente, tarea o proyecto'}).fill('persistente-coder');
+  await expect(active.getByRole('heading',{name:'AGENT-ROLE'})).toBeVisible();
+  await expect(active.getByRole('heading',{name:'AGENT-NOROLE'})).toHaveCount(0);
+  await expect(idle.getByRole('heading',{name:'AGENT-BOUND'})).toHaveCount(0);
+  await panel.getByRole('searchbox').fill('');
+  await panel.getByRole('button',{name:'Detalle de AGENT-NOROLE'}).click();
+  inspector=panel.getByRole('complementary',{name:'AGENT-NOROLE'});
+  await expect(inspector.locator('dd').filter({hasText:/^Rol no observado$/})).toBeVisible();
+  await expect(inspector.locator('li').filter({hasText:/persistente-coder/})).toBeVisible();
+  const axe=await new AxeBuilder({page}).withTags(['wcag2a','wcag2aa','wcag21a','wcag21aa','wcag22aa']).analyze();
+  expect(axe.violations).toEqual([]);
+  expect(mock.unexpectedApiRequests).toEqual([]);expect(mock.externalRequests).toEqual([]);
+});
+
 test('agent console empty and not configured, keyboard and mobile',async({page},info)=>{
   await page.setViewportSize({width:390,height:844});
   const mock=await installApiMocks(page,{agents:(_u,n)=>n===1?{...feed([]),status:'not-configured',sources:[]}:n===2?feed([]):feed()});

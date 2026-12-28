@@ -64,7 +64,7 @@
                   <li class="session-row" [class.selected]="selected()===rowKey(agent)">
                     <div class="identity">
                       <h3>{{ agent.agentId }}</h3>
-                      <p class="meta">{{ agent.binding?.roleId ?? 'Rol sin asignar' }}</p>
+                      <p class="meta">{{ roleLabel(agent) }}</p>
                       <p class="meta">{{ agent.mode==='fixture'?'Simulación':agent.adapter }}</p>
                       @if (relationshipSummary(agent); as relation) {
                         <p class="meta relation">{{ relation }}</p>
@@ -120,12 +120,15 @@
           @if (agent.binding; as binding) {
             <dl class="facts">
               <div><dt>Tarea</dt><dd>{{ binding.taskId }}</dd></div>
-              <div><dt>Rol</dt><dd>{{ binding.roleId }}</dd></div>
+              <div><dt>Rol</dt><dd>{{ roleLabel(agent) }}</dd></div>
               <div><dt>Proyecto</dt><dd>{{ binding.projectId }}</dd></div>
               <div><dt>Intento</dt><dd>{{ binding.attempt }}</dd></div>
             </dl>
           } @else {
             <p class="meta">Sin atribución explícita a un plan o tarea.</p>
+            <dl class="facts">
+              <div><dt>Rol</dt><dd>{{ roleLabel(agent) }}</dd></div>
+            </dl>
           }
           <h3>Relación de sesiones</h3>
           @if (agent.parentSessionId) {
@@ -134,7 +137,7 @@
               <dl class="facts">
                 <div><dt>Sesión padre</dt><dd>{{ parent.agentId }}</dd></div>
                 <div><dt>Tarea del padre</dt><dd>{{ parent.binding?.taskId ?? 'Sin tarea asignada' }}</dd></div>
-                <div><dt>Rol del padre</dt><dd>{{ parent.binding?.roleId ?? 'Rol sin asignar' }}</dd></div>
+                <div><dt>Rol del padre</dt><dd>{{ roleLabel(parent) }}</dd></div>
                 <div><dt>Estado del padre</dt><dd>{{ stateLabel(parent) }}</dd></div>
               </dl>
             } @else {
@@ -150,7 +153,7 @@
                 @for (child of children; track rowKey(child)) {
                   <li>
                     <strong>{{ child.agentId }}</strong>
-                    <span class="meta">{{ child.binding?.taskId ?? 'Sin tarea asignada' }} · {{ child.binding?.roleId ?? 'Rol sin asignar' }} · {{ stateLabel(child) }}</span>
+                    <span class="meta">{{ child.binding?.taskId ?? 'Sin tarea asignada' }} · {{ roleLabel(child) }} · {{ stateLabel(child) }}</span>
                   </li>
                 }
               </ul>
