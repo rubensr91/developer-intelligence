@@ -278,6 +278,17 @@ test('destination preflight uses the real synthetic HTTP boundary for comments s
       await assert.rejects(createRelayDestinationPreflight(cfg, refs, pem, { clock }).run(), /unverified|denied|invalid/i);
       assert(calls.every(c => !c.startsWith('POST /repos/')));
     }
+    calls.length = 0;
+    commentsResponse = () => new Response('{}', {
+      status: 429,
+      headers: { 'content-type': 'application/json', 'retry-after': '7', 'content-range': 'items 0-0/1', link: 'garbage' },
+    });
+    await assert.rejects(createRelayDestinationPreflight(cfg, refs, pem, { clock }).run(), error => {
+      assert(error instanceof GitHubRelayTransientError);
+      assert.equal(error.retryAfterMs, 7000);
+      return true;
+    });
+    assert(calls.every(c => !c.startsWith('POST /repos/')));
   } finally {
     globalThis.fetch = original;
   }

@@ -29,7 +29,7 @@
         "criteria": [
           {
             "id": "AC-PREFLIGHT-TRANSPORT",
-            "expected": "HTTP boundary and transport fixtures cover exact 200 comments status, partial-range and malformed or ambiguous Link rejection, valid empty destination, wrong App/installation/repo/PR identity, refs, draft/privacy, capacity and broader credentials; only POST is token auth with no message POST, output states writeCapabilityVerified:false.",
+            "expected": "HTTP boundary fixtures classify 429/5xx transient errors with Retry-After before pagination validation, keep 206 and malformed or ambiguous Link closed on success, and cover exact 200 comments status, empty destination identities, refs, draft/privacy, capacity and broader credentials; only POST is token auth and output states writeCapabilityVerified:false.",
             "checks": [
               "scope",
               "test",

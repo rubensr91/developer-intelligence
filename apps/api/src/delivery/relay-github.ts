@@ -127,17 +127,17 @@ export async function fetchGitHubRelayJson(input:WireRequest):Promise<WireRespon
     ...(input.method==='POST'?{'Content-Type':'application/json'}:{}),
   },...(input.method==='POST'?{body:JSON.stringify(input.body)}:{})});}
   catch(e){if(e instanceof Error&&e.name==='TimeoutError')throw new GitHubRelayTransientError();throw e;}
+  if(!response.ok||!response.body){
+    await response.body?.cancel();
+    if(response.status===429||response.status>=500)throw new GitHubRelayTransientError(retryAfterMs(response.headers.get('retry-after')));
+    throw new Error('GitHub relay: request denied or unavailable');
+  }
   if(response.status===206||response.headers.has('content-range')){
     await response.body?.cancel();return invalid();
   }
   let link:{present:boolean;hasNext:boolean};
   try{link=parseLink(response.headers.get('link'));}
   catch(e){await response.body?.cancel();throw e;}
-  if(!response.ok||!response.body){
-    await response.body?.cancel();
-    if(response.status===429||response.status>=500)throw new GitHubRelayTransientError(retryAfterMs(response.headers.get('retry-after')));
-    throw new Error('GitHub relay: request denied or unavailable');
-  }
   const isComments=input.method==='GET'&&commentsPath.test(input.path);
   if(isComments&&response.status!==200){await response.body?.cancel();return invalid();}
   const reader=response.body.getReader(), chunks:Uint8Array[]=[];let total=0;

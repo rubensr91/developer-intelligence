@@ -144,6 +144,36 @@ test('HTTP boundary requires exact comments 200, rejects partial ranges and cons
  }finally{globalThis.fetch=original;}
 });
 
+test('transient HTTP errors are classified before pagination headers and preserve Retry-After',async()=>{
+ const original=globalThis.fetch;
+ const commentsReq={path:'/repos/fixture/private-mailbox/issues/2/comments?per_page=100&page=1',auth:'synthetic-fixture',method:'GET' as const};
+ try{
+  const cases=[
+   {status:429,retry:'7',expected:7000},
+   {status:429,retry:'0',expected:0},
+   {status:500,retry:null,expected:0},
+   {status:503,retry:'9',expected:9000},
+  ];
+  for(const item of cases){
+   const headers:Record<string,string>={'content-range':'items 0-0/1',link:'garbage',...(item.retry===null?{}:{'retry-after':item.retry})};
+   globalThis.fetch=async()=>new Response('{}',{status:item.status,headers});
+   await assert.rejects(fetchGitHubRelayJson(commentsReq),error=>{
+    assert(error instanceof GitHubRelayTransientError);
+    assert.equal(error.retryAfterMs,item.expected);
+    return true;
+   });
+  }
+  globalThis.fetch=async()=>new Response(null,{status:502,headers:{'retry-after':'3','content-range':'x',link:'<bad'}});
+  await assert.rejects(fetchGitHubRelayJson(commentsReq),error=>{
+   assert(error instanceof GitHubRelayTransientError);assert.equal(error.retryAfterMs,3000);return true;
+  });
+  globalThis.fetch=async()=>new Response('{}',{status:403,headers:{link:'garbage','content-range':'x'}});
+  await assert.rejects(fetchGitHubRelayJson(commentsReq),error=>{
+   assert(error instanceof Error);assert(!(error instanceof GitHubRelayTransientError));assert.match(error.message,/denied/);return true;
+  });
+ }finally{globalThis.fetch=original;}
+});
+
 test('capacity includes every provider comment, including ignored ones, and full mailbox rejects send',async()=>{
  const h=harness();
  for(let i=2;i<=100;i++)h.comments.push({id:i,user:{id:11},created_at:now,updated_at:now,body:'legacy fixture'});
