@@ -53,8 +53,10 @@ const session = z.strictObject({sessionId:id('SESSION'),agentId:id('AGENT'),bind
   if(last.revision!==s.revision||last.state!==s.state)bad();
 });
 // Optional snapshot-only coverage for an explicitly selected source. Omitted
-// IDs refer to retained historical rows, not refreshed observations. A failed
-// selection with no prior row is counted without inventing its identity.
+// IDs refer to retained historical rows, not refreshed observations. Linked
+// parent rows are counted separately in parentCoverage.observed and never as
+// selected active sessions. A failed selection with no prior row is counted
+// without inventing its identity.
 const coverage = z.strictObject({selected:z.number().int().min(1).max(64),unavailable:z.number().int().min(1).max(64),
   omittedSessionIds:z.array(id('SESSION')).max(64)});
 const parentCoverage = z.strictObject({candidates:z.number().int().min(0).max(64),observed:z.number().int().min(0).max(64),
@@ -109,9 +111,11 @@ function checkSessionChange(old:Session,next:Session){
 }
 type SourceState={last:Envelope; sessions:Map<string,Session>;present:Set<string>;history:Map<string,Session>};
 function validCoverage(e:Envelope,omitted:Set<string>) {
+  const parentObserved=e.parentCoverage?.observed??0;
+  const selectedObserved=e.sessions.length-omitted.size-parentObserved;
   return !e.coverage||(e.kind==='snapshot'&&omitted.size===e.coverage.omittedSessionIds.length&&
     omitted.size<=e.coverage.unavailable&&e.coverage.unavailable<=e.coverage.selected&&
-    e.sessions.length-omitted.size+e.coverage.unavailable===e.coverage.selected&&
+    selectedObserved>=0&&selectedObserved+e.coverage.unavailable===e.coverage.selected&&
     [...omitted].every(s=>e.sessions.some(row=>row.sessionId===s)));
 }
 

@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "taskId": "TASK-DI-246",
+  "taskId": "TASK-DI-249",
   "base": {
     "algorithm": "sha1",
     "hash": "819ce73ae8a3718e7fe09efcba93c757039c69e9"
@@ -26,7 +26,7 @@
   ],
   "trace": {
     "revision": 1,
-    "objective": "Visualizar en la consola de agentes la relación real de sesión padre observada en OpenCode (parentID opaco) sin inferir tareas, identidades ni tipo de relación, con límites acotados y cobertura veraz.",
+    "objective": "Visualizar en la consola de agentes la relación real de sesión padre observada en OpenCode (parentID opaco) sin inferir tareas, identidades ni tipo de relación, con límites acotados, cobertura veraz y conflictos parentales aislados sin ocultar incertidumbre.",
     "requirements": [
       {
         "id": "REQ-DI-246-HIERARCHY",
@@ -68,6 +68,31 @@
               "apps/web/src/agent-console.component.html",
               "apps/web/src/agent-console.component.css",
               "apps/web/e2e/agent-console.spec.ts",
+              "docs/agent-console.md"
+            ]
+          }
+        ]
+      },
+      {
+        "id": "REQ-DI-249-COVERAGE",
+        "statement": "La cobertura activa cuenta por separado las filas de padres inmediatos (parentCoverage.observed) sin inferir identidades: un padre observado no invalida el snapshot si una activa queda ilegible y retenida; parentOnly no revalida su parentID y un conflicto real se aísla por sesión si hay hermanas, conservando evidencia, cobertura e incertidumbre; el conflicto total falla cerrado tipado.",
+        "criteria": [
+          {
+            "id": "AC-COVERAGE-CONFLICT",
+            "expected": "Regresión backend cubre padre observado + activa ilegible con fila previa retenida, coverage.selected/unavailable/omittedSessionIds y parentCoverage coherentes, rechazo de cobertura incoherente, parentOnly sin falso parent-conflict ni lecturas de ancestros, aislamiento de conflicto con hermana viva y conflicto total fail-closed; privacidad, lint, build, tests y secretos verdes.",
+            "checks": [
+              "scope",
+              "test",
+              "lint",
+              "build",
+              "secrets"
+            ],
+            "paths": [
+              ".github/di-change-scope.json",
+              "apps/api/src/delivery/agent-registry.ts",
+              "apps/api/src/delivery/opencode-observer.ts",
+              "apps/api/src/delivery-agent-registry.test.ts",
+              "apps/api/src/delivery-opencode-observer.test.ts",
               "docs/agent-console.md"
             ]
           }

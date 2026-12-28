@@ -197,7 +197,11 @@ de `coverage` de sesiones activas. Un fallo de lectura del padre que no sea
 autenticación/redirección se aísla en `parentCoverage.unavailable` sin
 inventar una fila padre ni alterar la cobertura de sesiones activas; una
 autenticación o redirección rechazada del padre mantiene el fallo global
-cerrado. La API real 2.6.7 devuelve `/api/session` paginado con
+cerrado. Las filas de padres enlazados (`parentCoverage.observed`) se
+contabilizan por separado y nunca como sesiones activas seleccionadas: la
+validación de `coverage` descuenta esos recuentos declarados sin inferir
+identidades, por lo que un padre observado no invalida el snapshot cuando una
+activa queda ilegible y retenida. La API real 2.6.7 devuelve `/api/session` paginado con
 hasta 200 elementos por página y metadatos de título; el descubrimiento
 automático no usa esa lista. Se admiten como máximo 64 sesiones activas
 distintas (incluidas las de shells en ejecución): un exceso falla cerrado,
@@ -209,10 +213,15 @@ cuentan en `parentCoverage.omitted` sin bloquear el snapshot. Una versión no co
 fallo global de `/api/info`, `/api/session/active` o `/api/shell` también falla
 cerrado y conserva la última observación publicada. Un `parentID` que cambie
 respecto a la relación ya observada para la misma sesión es un conflicto real:
-falla cerrado con el motivo tipado `parent-conflict`, conserva la última
-observación válida y no oculta ni reemplaza la evidencia anterior; una
-ausencia posterior de `parentID` (o `null`) conserva el `parentSessionId` ya
-observado en lugar de invalidar el snapshot.
+si hay otras observaciones hermanas, esa sesión se aísla como no disponible en
+`coverage`, se conserva su fila previa omitida y marcada `stale`/`unknown` y no
+se acepta ni reemplaza la relación anterior; si todas las sesiones activas o
+seleccionadas entran en conflicto, falla cerrado con el motivo tipado
+`parent-conflict` y conserva la última observación válida. Una ausencia
+posterior de `parentID` (o `null`) conserva el `parentSessionId` ya observado
+en lugar de invalidar el snapshot. Las filas `parentOnly` no siguen ni
+revalidan su propio `parentID`, por lo que no producen falsos
+`parent-conflict` ni leen ancestros.
 
 Un fallo atribuible a una sola sesión activa (404, detalle malformado, entrada
 de actividad malformada para esa sesión, HTTP no-auth, respuesta excesiva o
@@ -274,7 +283,8 @@ hijos/forks) además de `agent`, `projectID`, `parentID` o `location`, pero no
 un campo de tarea estándar; DI no usa ni infiere tarea desde esos campos,
 `title` ni mensajes. De `parentID` solo deriva la relación opaca
 `parentSessionId` (inmutable una vez observada; se conserva si una lectura
-posterior lo omite y un valor distinto falla con `parent-conflict`); no se
+posterior lo omite y un valor distinto se rechaza como `parent-conflict`, con
+el aislamiento por sesión y fallo cerrado total descritos arriba); no se
 hereda tarea, rol, binding ni estado del padre. Un uso futuro de `metadata` exigiría un namespace cerrado
 y decisión explícita del operador sobre quién lo escribe y qué IDs opacos son
 publicables; nunca se publicaría contenido libre.

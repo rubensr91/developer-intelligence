@@ -360,12 +360,24 @@ export async function observeOpenCode(directory: string, port: number, credentia
       return {found, failed};
     };
     const activeRead = await readTargets(activeTargets);
-    const observations = [...activeRead.found];
+    let observations = activeRead.found;
     const unavailable = new Set(activeRead.failed);
+    const conflicted = new Set<string>();
+    for (const {selected, data} of observations) {
+      const old = previous?.sessions.get(selected.sessionId) ?? previous?.history.get(selected.sessionId);
+      const observedParent = data.parentID ? opaqueSessionId(data.parentID) : undefined;
+      if (observedParent !== undefined && old?.parentSessionId !== undefined && observedParent !== old.parentSessionId)
+        conflicted.add(selected.sessionId);
+    }
+    // Every active target conflicting keeps the typed fail-closed outcome and
+    // the last valid snapshot; otherwise the conflict is isolated per session.
+    if (activeTargets.length && conflicted.size === activeTargets.length) throw new OpenCodeParentConflictError();
+    for (const id of conflicted) unavailable.add(id);
+    observations = observations.filter(({selected}) => !conflicted.has(selected.sessionId));
     let parentCoverage:{candidates:number;observed:number;unavailable:number;omitted:number}|undefined;
     if (explicit === null) {
       const parents = new Set<string>();
-      for (const {data} of activeRead.found) if (data.parentID && !ids.has(data.parentID)) parents.add(data.parentID);
+      for (const {data} of observations) if (data.parentID && !ids.has(data.parentID)) parents.add(data.parentID);
       const candidates = [...parents].sort();
       if (candidates.length) {
         const slots = Math.max(0, maxDiscoveredSessions - activeTargets.length);
@@ -392,8 +404,10 @@ export async function observeOpenCode(directory: string, port: number, credentia
         choice.success ? agentModelSchema.safeParse(`${choice.data.providerID}/${choice.data.id}`).data ?? null : null;
       const kind:'registered'|'heartbeat'|'state-changed' = !old ? 'registered' : old.state === state ? 'heartbeat' : 'state-changed';
       const event = {revision, at, state, referenceId:null, kind};
-      const observedParent = data.parentID ? opaqueSessionId(data.parentID) : undefined;
-      if (observedParent !== undefined && old?.parentSessionId !== undefined && observedParent !== old.parentSessionId)
+      // A parent-only row only contributes the immediate link needed by an
+      // active child; its own parentID is neither followed nor revalidated.
+      const observedParent = !selected.parentOnly && data.parentID ? opaqueSessionId(data.parentID) : undefined;
+      if (!selected.parentOnly && observedParent !== undefined && old?.parentSessionId !== undefined && observedParent !== old.parentSessionId)
         throw new OpenCodeParentConflictError();
       // A previously observed parent relation is an immutable fact; an omitted
       // field keeps it instead of invalidating the whole registry snapshot.
