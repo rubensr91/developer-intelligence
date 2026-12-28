@@ -19,6 +19,7 @@
     "apps/api/src/delivery/opencode-observer.ts",
     "apps/api/src/delivery/relay-agent-observation.ts",
     "apps/api/src/opencode-observer-cli.ts",
+    "apps/web/src/agent-console.component.html",
     "docs/agent-console.md",
     "docs/diagnostics.md",
     "docs/mcp.md"
@@ -63,6 +64,7 @@
               "apps/api/src/delivery/opencode-observer.ts",
               "apps/api/src/delivery/relay-agent-observation.ts",
               "apps/api/src/opencode-observer-cli.ts",
+              "apps/web/src/agent-console.component.html",
               "docs/agent-console.md",
               "docs/diagnostics.md",
               "docs/mcp.md"

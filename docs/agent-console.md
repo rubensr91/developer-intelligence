@@ -220,16 +220,23 @@ para todo snapshot activo; un snapshot incompatible se rechaza conservando las
 filas en caché sin borrarlas silenciosamente. El snapshot serializado máximo es
 256 KiB (64 sesiones, eventos e historial explícito incluidos). Para sostener 64
 sesiones con datos máximos, executionRef, revisiones largas y hasta el historial
-explícito permitido, el observador conserva un sufijo contiguo de eventos por
-fila (al menos el último, con la revisión vigente) y recorta primero los más
-antiguos de forma determinista; no cambia identidad, binding, `revision`,
-`heartbeatAt`, estado ni el último evento, y mantiene la monotonicidad y el
-historial oculto. Si incluso el payload mínimo (identidades, metadatos, un
-evento por fila) supera 256 KiB, falla cerrado con el error tipado
-`snapshot-size-limit` (`code`, `reason: minimal-payload-exceeds-limit`; la CLI
-emite ese motivo cerrado), no reemplaza el archivo, conserva la última
+explícito permitido, el observador conserva exactamente el historial oculto
+explícito y, solo en las sesiones actuales, conserva un sufijo contiguo de
+eventos por fila (al menos el último, con la revisión vigente) recortando
+primero los más antiguos de forma determinista; no cambia identidad, binding,
+`revision`, `heartbeatAt`, estado ni el último evento, y mantiene la
+monotonicidad. La profundidad retenida puede variar según el presupuesto de
+bytes; la UI avisa cuando el primer evento retenido tiene revisión >1 de que el
+historial anterior se omitió por límite y no presenta el sufijo como historial
+completo. Si incluso el payload mínimo (identidades, metadatos, historial
+explícito exacto y un evento por sesión actual) supera 256 KiB, falla cerrado con
+el error tipado `snapshot-size-limit` (`code`, `reason:
+minimal-payload-exceeds-limit`; la CLI directa emite ese motivo cerrado y sale
+con código 1 sin `--watch`), no reemplaza el archivo, conserva la última
 observación válida y puede recuperarse cuando el volumen baja; nunca escribe un
-archivo que el lector vaya a rechazar. Comprobación local con el servicio
+archivo que el lector vaya a rechazar. `di-up` no reenvía stdout/stderr del
+observer supervisado: su estado refleja el último snapshot válido/stale, no el
+motivo tipado de la CLI. Comprobación local con el servicio
 OpenCode 2.6.7 activo: se observaron dos sesiones activas con IDs opacos,
 `binding: null`, solo lectura y sin títulos, IDs crudos ni credencial en el
 snapshot; el servicio no se inició, detuvo ni reinició. OpenCode 2.6.7 expone

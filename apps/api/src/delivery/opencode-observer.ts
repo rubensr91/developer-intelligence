@@ -240,7 +240,7 @@ function fitSnapshotSize(next:SnapshotDraft):{snapshot:SnapshotDraft;encoded:Buf
   const hasHistory=Array.isArray(next.history)&&next.history.length>0;
   const rest:Record<string,unknown>={...next};
   delete rest.sessions;delete rest.history;
-  const entriesFor=(rows:AgentSession[]):FitEntry[]=>rows.map(row=>{
+  const current:FitEntry[]=next.sessions.map(row=>{
     const events=[...row.events];
     const last=events[events.length-1]!;
     return {
@@ -248,19 +248,17 @@ function fitSnapshotSize(next:SnapshotDraft):{snapshot:SnapshotDraft;encoded:Buf
       candidates:events.slice(0,-1).reverse().map(event=>({event,cost:Buffer.byteLength(JSON.stringify(event))+1}))
     };
   });
-  const current=entriesFor(next.sessions);
-  const hidden=hasHistory?entriesFor(next.history!):[];
+  const hidden:AgentSession[]=hasHistory?next.history!.map(row=>({...row,events:[...row.events]})):[];
   const encode=(currentRows:AgentSession[],hiddenRows:AgentSession[])=>Buffer.from(JSON.stringify({
     ...rest,sessions:currentRows,...(hasHistory?{history:hiddenRows}:{})
   }));
-  let encoded=encode(current.map(entry=>entry.row),hidden.map(entry=>entry.row));
+  let encoded=encode(current.map(entry=>entry.row),hidden);
   if(encoded.length>AGENT_SNAPSHOT_MAX_BYTES)throw new OpenCodeSnapshotSizeLimitExceeded('minimal-payload-exceeds-limit');
   let remaining=AGENT_SNAPSHOT_MAX_BYTES-encoded.length;
-  const allEntries=[...current,...hidden];
   let progress=true;
   while(remaining>0&&progress){
     progress=false;
-    for(const entry of allEntries){
+    for(const entry of current){
       const candidate=entry.candidates[0];
       if(candidate&&candidate.cost<=remaining){
         entry.row.events.unshift(candidate.event);
@@ -275,7 +273,7 @@ function fitSnapshotSize(next:SnapshotDraft):{snapshot:SnapshotDraft;encoded:Buf
     sequence:next.sequence,observedAt:next.observedAt,kind:next.kind,
     sessions:current.map(entry=>entry.row),
     ...(next.discovery?{discovery:next.discovery}:{}),
-    ...(hasHistory?{history:hidden.map(entry=>entry.row)}:{}),
+    ...(hasHistory?{history:hidden}:{}),
     ...(next.coverage?{coverage:next.coverage}:{})
   };
   encoded=encode(snapshot.sessions,snapshot.history??[]);

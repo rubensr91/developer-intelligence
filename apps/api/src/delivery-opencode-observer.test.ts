@@ -271,11 +271,12 @@ test('sustained 64-session auto discovery with maximum data and hidden history s
   const oldEvents=Array.from({length:3},(_,i)=>event(1001+i,baseTime,'state-changed'));
   const historyEvents=Array.from({length:32},(_,i)=>event(1000+i,baseTime,'state-changed'));
   const executionRef='REF-'+'R'.repeat(40);
+  const legacySid=(id:string)=>'SESSION-'+createHash('sha256').update(`${sourceAuto.instanceId}:${id}`).digest('hex').slice(0,40).toUpperCase();
   const currentRow=(id:string)=>({sessionId:sid(id),agentId:aid(id),binding:null,model:maxModel,
     executionStartedAt:baseTime,executionRef,
     startedAt:baseTime,heartbeatAt:baseTime,lastActivityAt:baseTime,state:'active',revision:1003,
     declaredCapabilities:['observe'],probedCapabilities:['observe'],usage:maxUsage,events:oldEvents});
-  const history=Array.from({length:8},(_,i)=>({sessionId:maxUniqueId('SESSION',`h${i}`),
+  const history=Array.from({length:8},(_,i)=>({sessionId:legacySid(ids[i]),
     agentId:maxUniqueId('AGENT',`g${i}`),binding:maxBinding,model:maxModel,
     executionStartedAt:baseTime,executionRef,
     startedAt:baseTime,heartbeatAt:baseTime,lastActivityAt:baseTime,state:'active',revision:1031,
@@ -305,7 +306,7 @@ test('sustained 64-session auto discovery with maximum data and hidden history s
     const registry=new AgentRegistry(root);
     assert.equal(registry.snapshot().status,'ok');
     const expectedHistory=new Map(history.map(row=>[row.sessionId,historyIdentity(row)]));
-    let previousObserved=baseTime,sawStateChanged=false;
+    let previousObserved=baseTime,sawStateChanged=false,sawTruncated=false;
     for(let revision=1004;revision<=1038;revision++){
       assert.equal(await observeOpenCode(root,address.port,credential),64);
       const encoded=readFileSync(filename);
@@ -317,8 +318,7 @@ test('sustained 64-session auto discovery with maximum data and hidden history s
       assert.ok(Date.now()-Date.parse(recorded.observedAt)<5_000);
       for(const row of recorded.history){
         assert.deepEqual(historyIdentity(row),expectedHistory.get(row.sessionId));
-        assert(row.events.length>=1&&row.events.length<=32);
-        assert.deepEqual(row.events,historyEvents.slice(-row.events.length));
+        assert.deepEqual(row.events,historyEvents);
         assert.equal(row.events.at(-1).revision,1031);
       }
       for(const row of recorded.sessions){
@@ -327,6 +327,7 @@ test('sustained 64-session auto discovery with maximum data and hidden history s
         assert.equal(row.events.at(-1).revision,row.revision);
         assert.equal(row.events.at(-1).state,'active');
         if(row.events.some((event:{kind:string})=>event.kind==='state-changed'))sawStateChanged=true;
+        if(row.events[0].revision>1&&row.events.length<row.revision)sawTruncated=true;
         for(let i=1;i<row.events.length;i++)assert.equal(row.events[i].revision,row.events[i-1].revision+1);
         assert.equal(row.binding,null);assert.equal(row.model,maxModel);
         assert(row.executionRef&&row.executionStartedAt);
@@ -336,7 +337,27 @@ test('sustained 64-session auto discovery with maximum data and hidden history s
       assert.equal(snapshot.sources[0].observedAt,recorded.observedAt);
       assert(snapshot.sessions.every(row=>row.effectiveState==='active'));
     }
-    assert.equal(sawStateChanged,true);
+    assert.equal(sawStateChanged,true);assert.equal(sawTruncated,true);
+
+    const sourceExplicit={...sourceAuto};
+    delete (sourceExplicit as {retention?:string}).retention;
+    writeFileSync(join(root,'registry.json'),JSON.stringify({schemaVersion:1,sources:[sourceExplicit]}),{mode:0o600});
+    writeFileSync(join(root,'opencode-observer.json'),JSON.stringify({instanceId:sourceAuto.instanceId,
+      sessions:history.map((row,i)=>({openCodeSessionId:ids[i],agentId:row.agentId,binding:row.binding}))}),{mode:0o600});
+    assert.equal(await observeOpenCode(root,address.port,credential),8);
+    const explicitRaw=readFileSync(filename);
+    assert.ok(explicitRaw.length<=AGENT_SNAPSHOT_MAX_BYTES);
+    const explicit=JSON.parse(explicitRaw.toString('utf8'));
+    assert.equal(explicit.history,undefined);assert.equal(explicit.discovery,undefined);
+    assert.equal(explicit.sessions.length,8);
+    for(const row of explicit.sessions){
+      assert.equal(row.revision,1032);assert.deepEqual(row.binding,maxBinding);
+      assert(row.events.length>=1&&row.events.length<=32);
+      assert.equal(row.events.at(-1).revision,1032);
+    }
+    const roundtrip=new AgentRegistry(root).snapshot();
+    assert.equal(roundtrip.status,'ok');assert.equal(roundtrip.sessions.length,8);
+    assert(roundtrip.sessions.every(row=>row.effectiveState==='active'&&row.revision===1032));
   }finally{
     await new Promise<void>(resolve=>server.close(()=>resolve()));
     rmSync(root,{recursive:true,force:true});
