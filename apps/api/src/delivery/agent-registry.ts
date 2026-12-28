@@ -61,6 +61,7 @@ const envelope = z.strictObject({schemaVersion:z.literal(1),instanceId:id('INSTA
   discovery:z.literal('active').optional(),history:z.array(session).max(64).optional()});
 type Registration = z.infer<typeof registration>;
 type Session = z.infer<typeof session>;
+export type AgentSession = Session;
 type Envelope = z.infer<typeof envelope>;
 const invalid = ():never=>{throw new Error('Invalid local agent registry observation');};
 const same=(a:unknown,b:unknown)=>canonicalDeliveryJson(a)===canonicalDeliveryJson(b);
@@ -107,6 +108,13 @@ function validCoverage(e:Envelope,omitted:Set<string>) {
     e.sessions.length-omitted.size+e.coverage.unavailable===e.coverage.selected&&
     [...omitted].every(s=>e.sessions.some(row=>row.sessionId===s)));
 }
+function historyCompatible(previous:Session,next:Session) {
+  const {events:oldEvents,...oldRest}=previous;
+  const {events:newEvents,...newRest}=next;
+  if(!same(oldRest,newRest)||newEvents.length<1||newEvents.length>oldEvents.length)return false;
+  const offset=oldEvents.length-newEvents.length;
+  return newEvents.every((event,index)=>same(event,oldEvents[offset+index]));
+}
 export function restoreAgentSnapshot(input:unknown,now:Date):SourceState {
   const e=envelope.parse(input);
   if(e.kind!=='snapshot'||Date.parse(e.observedAt)>now.getTime())return invalid();
@@ -144,7 +152,10 @@ function apply(reg:Registration,previous:SourceState|undefined,input:unknown,now
   if(active&&previous){
     const expected=previousMode==='active'?previous.history:previous.sessions;
     const given=new Map(historyRows.map(s=>[s.sessionId,s]));
-    if(given.size!==expected.size||[...expected].some(([id,s])=>!given.has(id)||!same(given.get(id),s)))return invalid();
+    if(given.size!==expected.size||[...expected].some(([id,s])=>{
+      const current=given.get(id);
+      return !current||!historyCompatible(s,current);
+    }))return invalid();
   }
   const sessions=new Map(active?undefined:modeChanged&&previous?previous.history:previous?.sessions);
   const history=new Map<string,Session>(active?historyRows.map(s=>[s.sessionId,s]):undefined);

@@ -2,7 +2,7 @@ import { resolve } from 'node:path';
 import { createRequire } from 'node:module';
 import type { Agent } from 'node:http';
 import { setTimeout as delay } from 'node:timers/promises';
-import { observeOpenCode, OpenCodeActiveSessionLimitExceeded } from './delivery/opencode-observer';
+import { observeOpenCode, OpenCodeActiveSessionLimitExceeded, OpenCodeSnapshotSizeLimitExceeded } from './delivery/opencode-observer';
 import { initializeOpenCodeInterruptJournal } from './delivery/opencode-interrupt-journal';
 
 async function main(args: string[]) {
@@ -43,7 +43,8 @@ async function main(args: string[]) {
       const sessions = await observeOpenCode(directory, Number(portValue), credential, agent);
       console.log(JSON.stringify({status:'observed', sessions}));
     } catch (error) {
-      const reason = error instanceof OpenCodeActiveSessionLimitExceeded ? 'active-session-limit' : undefined;
+      const reason = error instanceof OpenCodeActiveSessionLimitExceeded ? 'active-session-limit' :
+        error instanceof OpenCodeSnapshotSizeLimitExceeded ? 'snapshot-size-limit' : undefined;
       if (!watch) {
         if (reason) {
           console.error(JSON.stringify({status:'unavailable',reason}));

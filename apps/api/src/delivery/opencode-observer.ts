@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { z } from 'zod';
 import {
   AGENT_SNAPSHOT_MAX_BYTES, agentBindingSchema, agentManifestSchema, agentModelSchema, applyAgentSnapshot, restoreAgentSnapshot,
-  checkAgentRegistryRoot, openAgentRegistryRoot, readAgentRegistryFile, type AgentRegistry
+  checkAgentRegistryRoot, openAgentRegistryRoot, readAgentRegistryFile, type AgentRegistry, type AgentSession
 } from './agent-registry';
 import { OpenCodeInterruptJournal, type InterruptJournalCandidate, type InterruptOutcome } from './opencode-interrupt-journal';
 import { canonicalDeliveryJson } from './snapshots';
@@ -68,6 +68,12 @@ class OpenCodeRequestError extends Error {
 export class OpenCodeActiveSessionLimitExceeded extends Error {
   readonly code='active-session-limit';
   constructor() {super('OpenCode active session limit exceeded');this.name='OpenCodeActiveSessionLimitExceeded';}
+}
+export class OpenCodeSnapshotSizeLimitExceeded extends Error {
+  readonly code='snapshot-size-limit';
+  constructor(readonly reason:'minimal-payload-exceeds-limit'|'encoded-payload-exceeds-limit') {
+    super('OpenCode snapshot too large');this.name='OpenCodeSnapshotSizeLimitExceeded';
+  }
 }
 
 async function exchange(port: number, path: string, signal: AbortSignal, authorization: string,
@@ -221,6 +227,61 @@ export function readOpenCodeObservationSelection(directory:string) {
 }
 
 const serverInfo = z.object({version:z.string().refine(v=>(supportedVersions as readonly string[]).includes(v))});
+type SnapshotDraft = {
+  schemaVersion:1; instanceId:string; adapter:string; version:string; sequence:number; observedAt:string;
+  kind:'snapshot'; sessions:AgentSession[]; discovery?:'active'; history?:AgentSession[];
+  coverage?:{selected:number;unavailable:number;omittedSessionIds:string[]};
+};
+type FitEntry = {
+  row:AgentSession;
+  candidates:Array<{event:AgentSession['events'][number];cost:number}>;
+};
+function fitSnapshotSize(next:SnapshotDraft):{snapshot:SnapshotDraft;encoded:Buffer} {
+  const hasHistory=Array.isArray(next.history)&&next.history.length>0;
+  const rest:Record<string,unknown>={...next};
+  delete rest.sessions;delete rest.history;
+  const entriesFor=(rows:AgentSession[]):FitEntry[]=>rows.map(row=>{
+    const events=[...row.events];
+    const last=events[events.length-1]!;
+    return {
+      row:{...row,events:[last]},
+      candidates:events.slice(0,-1).reverse().map(event=>({event,cost:Buffer.byteLength(JSON.stringify(event))+1}))
+    };
+  });
+  const current=entriesFor(next.sessions);
+  const hidden=hasHistory?entriesFor(next.history!):[];
+  const encode=(currentRows:AgentSession[],hiddenRows:AgentSession[])=>Buffer.from(JSON.stringify({
+    ...rest,sessions:currentRows,...(hasHistory?{history:hiddenRows}:{})
+  }));
+  let encoded=encode(current.map(entry=>entry.row),hidden.map(entry=>entry.row));
+  if(encoded.length>AGENT_SNAPSHOT_MAX_BYTES)throw new OpenCodeSnapshotSizeLimitExceeded('minimal-payload-exceeds-limit');
+  let remaining=AGENT_SNAPSHOT_MAX_BYTES-encoded.length;
+  const allEntries=[...current,...hidden];
+  let progress=true;
+  while(remaining>0&&progress){
+    progress=false;
+    for(const entry of allEntries){
+      const candidate=entry.candidates[0];
+      if(candidate&&candidate.cost<=remaining){
+        entry.row.events.unshift(candidate.event);
+        entry.candidates.shift();
+        remaining-=candidate.cost;
+        progress=true;
+      }
+    }
+  }
+  const snapshot:SnapshotDraft={
+    schemaVersion:next.schemaVersion,instanceId:next.instanceId,adapter:next.adapter,version:next.version,
+    sequence:next.sequence,observedAt:next.observedAt,kind:next.kind,
+    sessions:current.map(entry=>entry.row),
+    ...(next.discovery?{discovery:next.discovery}:{}),
+    ...(hasHistory?{history:hidden.map(entry=>entry.row)}:{}),
+    ...(next.coverage?{coverage:next.coverage}:{})
+  };
+  encoded=encode(snapshot.sessions,snapshot.history??[]);
+  if(encoded.length>AGENT_SNAPSHOT_MAX_BYTES)throw new OpenCodeSnapshotSizeLimitExceeded('encoded-payload-exceeds-limit');
+  return {snapshot,encoded};
+}
 
 export async function observeOpenCode(directory: string, port: number, credential: string, agent?:Agent): Promise<number> {
   const {root, selection, source} = registeredSelection(directory);
@@ -288,14 +349,15 @@ export async function observeOpenCode(directory: string, port: number, credentia
 
     const now = new Date();
     const at = now.toISOString();
-    const sessions = observations.map(({selected, data, work}) => {
+    const sessions:AgentSession[] = observations.map(({selected, data, work}):AgentSession => {
       const sessionId = selected.sessionId;
       const old = previous?.sessions.get(sessionId) ?? previous?.history.get(sessionId);
-      const state = work.running ? 'active' : 'idle';
+      const state:'active'|'idle' = work.running ? 'active' : 'idle';
       const revision = (old?.revision ?? 0) + 1;
       const choice = choicesSchema.safeParse(data.model);
       const model = choice.success ? agentModelSchema.safeParse(`${choice.data.providerID}/${choice.data.id}`).data ?? null : null;
-      const event = {revision, at, state, referenceId:null, kind:!old ? 'registered' : old.state === state ? 'heartbeat' : 'state-changed'};
+      const kind:'registered'|'heartbeat'|'state-changed' = !old ? 'registered' : old.state === state ? 'heartbeat' : 'state-changed';
+      const event = {revision, at, state, referenceId:null, kind};
       return {
         sessionId, agentId:selected.agentId, binding:selected.binding, model,
         ...evidence(data, work, now.getTime()),
@@ -315,7 +377,7 @@ export async function observeOpenCode(directory: string, port: number, credentia
     const explicitHistory = previous
       ? (previous.last.discovery === 'active' ? previous.history : previous.sessions)
       : new Map();
-    const next = {
+    const nextDraft:SnapshotDraft = {
       schemaVersion:1, instanceId:source.instanceId, adapter:source.adapter, version:source.version,
       sequence:(previous?.last.sequence ?? 0) + 1, observedAt:at, kind:'snapshot',
       sessions:[...sessions,...retained],
@@ -328,10 +390,9 @@ export async function observeOpenCode(directory: string, port: number, credentia
       ...(unavailable.size ? {coverage:{selected:targets.length,unavailable:unavailable.size,
         omittedSessionIds:retained.map(s=>s.sessionId)}} : {})
     };
+    const {snapshot:next,encoded}=fitSnapshotSize(nextDraft);
     applyAgentSnapshot(source, previous, next, now);
     checkAgentRegistryRoot(root);
-    const encoded=Buffer.from(JSON.stringify(next));
-    if(encoded.length>AGENT_SNAPSHOT_MAX_BYTES) throw new Error('OpenCode snapshot too large');
     const temporary = join(directory, `.${randomUUID()}.tmp`);
     const fd = openSync(temporary, 'wx', 0o600);
     try {

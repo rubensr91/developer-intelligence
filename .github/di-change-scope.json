@@ -37,11 +37,11 @@
     "requirements": [
       {
         "id": "REQ-PR-247",
-        "statement": "El descubrimiento activo y las correcciones de revisión mantienen solo lectura, identidad y binding inmutables, revisión monótona y journal seguro; el relay informa knownTotal null sin fuente observada; el registro valida discovery/retention/adaptador; los snapshots mayores de 256 KiB no se escriben y conservan la última observación válida.",
+        "statement": "El descubrimiento activo mantiene solo lectura, identidad/binding inmutables, revisión monótona y journal seguro; relay knownTotal null sin fuente observada; registro valida discovery/retention/adaptador; representación acotada sostiene 64 sesiones e historial máximo en 256 KiB, conserva la última observación válida y falla con razón tipada.",
         "criteria": [
           {
             "id": "AC-PR-247",
-            "expected": "Pruebas sintéticas cubren descubrimiento y límite, migración explícito↔auto con revisión/binding/historial, fallos parciales, vacío/knownTotal, contrato discovery/retention y snapshots de 64 sesiones/historial >256 KiB sin escritura conservando la última observación; lint, build, tests y secretos verdes.",
+            "expected": "Pruebas cubren descubrimiento y límite, migración explícito↔auto con revisión/binding/historial, fallos parciales, vacío/knownTotal, contrato discovery/retention, ciclos >32 con 64 sesiones y datos/historial máximos bajo 256 KiB, frescura, recuperación, modo explícito y razón tipada; lint, build, tests y secretos verdes.",
             "checks": [
               "scope",
               "test",
