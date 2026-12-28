@@ -5,7 +5,7 @@ import { mkdtempSync, rmSync, realpathSync, chmodSync, mkdirSync, writeFileSync,
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { openAgentObservationState, lockDiagnosticState, revokeStoppedAgentObservation } from './di-agent-observation-grant.mjs';
-import { localRelayConfig } from '../../apps/api/src/delivery/relay-local-config.ts';
+import { localRelayConfig, withLocalRelaySendLock } from '../../apps/api/src/delivery/relay-local-config.ts';
 import { spawnSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { diagnosticTick,diagnosticCapacity,openDiagnosticJournal,previewAgentObservation,openPinnedAgentObservation,revokeManagedMailboxMismatch,pollDiagnosticInbox } from './di-diagnostic-relay.mjs';
@@ -14,6 +14,8 @@ import { parseRelayBinding } from '../../apps/api/src/delivery/relay.ts';
 import { planDiagnosticRotation, verifyDiagnosticRotationPlan, checkDiagnosticRotationRequest } from './di-diagnostic-rotation.mjs';
 import { appendDiagnosticRotationRecord } from '../../apps/api/src/delivery/diagnostic-rotation-transaction.ts';
 import { activateDiagnosticRotation, previewDiagnosticRotationActivation } from '../../apps/api/src/delivery/diagnostic-rotation-activation.ts';
+import { acquireDirectoryLocks } from '../../apps/api/src/delivery/directory-lock.js';
+import { rotationCompletedPath, rotationCompletedRaw, rotationPendingPath, rotationPendingRaw } from '../../apps/api/src/delivery/diagnostic-rotation-markers.ts';
 const b={schemaVersion:1,mailboxId:'MAILBOX-TEST',sessionId:'SESSION-TEST',taskId:'TASK-TEST',runId:'RUN-TEST',attempt:1,repositoryId:'101',pullRequestNumber:2,dotPrincipalId:'11',agentPrincipalId:'22'};
 let time=new Date('2026-01-01T10:00:00.000Z');const now=()=>time;
 function report(health='not-listening'){return {schemaVersion:1,mode:'di-local-diagnostics',observedAt:now().toISOString(),node:'24.24.0',nodeCompatible:true,checkout:{sha:null,trackedChanges:'unknown'},dependencies:{managerExpected:'10.28.0',managerInstalled:null,lock:'missing',files:{pdfjs:'missing',angular:'missing',angularCli:'missing',nest:'missing',tsx:'missing'}},configurationPresence:{privateConfigSelected:false,authModeConfigured:false,databaseConfigured:false},loopback:{api:health,web:health,proxy:health},logs:{api:{status:'not-recorded'},web:{status:'not-recorded'}},executionAuthorized:false,externalNetworkUsed:false,rawLogsIncluded:false};}
@@ -174,6 +176,10 @@ test('active or unknown prior worker lock, occupied or overlapping destination, 
    writeFileSync(lock,'',{mode:0o600});
    assert.throws(()=>planDiagnosticRotation(f.input,f.root));rmSync(lock);
   }
+  const held=acquireDirectoryLocks([f.prior]);
+  try{assert.throws(()=>planDiagnosticRotation(f.input,f.root));}finally{held.releaseAll();}
+  writeFileSync(f.priorConfig+'.rotation-pending.json','{}',{mode:0o600});
+  assert.throws(()=>planDiagnosticRotation(f.input,f.root));rmSync(f.priorConfig+'.rotation-pending.json');
   writeFileSync(join(f.next,'existing'),'',{mode:0o600});
   assert.throws(()=>planDiagnosticRotation(f.input,f.root));rmSync(join(f.next,'existing'));
   for(const d of [f.prior,f.state,f.root]){
@@ -427,15 +433,33 @@ test('production poll preserves definitive mailbox mismatch for durable revocati
   assert.equal(openDiagnosticJournal(f.prior,f.root,b).read().posts,1);
  }finally{f.cleanup();}
 });
-test('owned lock release cannot unlink a foreign lock in replaced diagnostic directory',()=>{
+test('directory gate release never unlinks a foreign lock in a replaced diagnostic directory',()=>{
  const f=pinnedFixture();
  try{
   const state=openAgentObservationState(f.prior),release=lockDiagnosticState(f.prior,state);
+  assert.throws(()=>lockDiagnosticState(f.prior,state));
   renameSync(f.prior,f.prior+'-old');mkdirSync(f.prior,{mode:0o700});
   const lock='di-relay-diagnostic-journal.lock';
   writeFileSync(join(f.prior,lock),'foreign',{mode:0o600});
   assert.throws(release);assert.equal(readFileSync(join(f.prior,lock),'utf8'),'foreign');
-  assert.equal(lstatSync(join(f.prior+'-old',lock)).size,0);
+  assert.equal(readdirSync(join(f.prior+'-old')).includes(lock),false);
+ }finally{f.cleanup();}
+});
+
+test('pending durable markers block worker creation and sends until exact completion',async()=>{
+ const f=rotationFixture();try{
+  writeFileSync(join(f.next,'di-relay-diagnostic-transition.json'),'{}',{mode:0o600});
+  assert.throws(()=>openDiagnosticJournal(f.next,f.root,f.nextBinding));
+  assert.equal(readdirSync(f.next).includes('di-relay-diagnostic-journal.json'),false);
+  const pendingRaw=rotationPendingRaw({schemaVersion:1,mode:'offline-diagnostic-rotation-pending',
+   transitionId:'123e4567-e89b-42d3-a456-426614174000',planDigest:'a'.repeat(64),consentDigest:'b'.repeat(64),
+   role:'destination',configSha256:'c'.repeat(64)});
+  const pending=rotationPendingPath(f.nextConfig),completed=rotationCompletedPath(f.nextConfig);
+  writeFileSync(pending,pendingRaw,{mode:0o600});
+  await assert.rejects(withLocalRelaySendLock(f.nextConfig,async()=>{}));
+  writeFileSync(completed,rotationCompletedRaw({schemaVersion:1,mode:'offline-diagnostic-rotation-completed',
+   pendingSha256:createHash('sha256').update(pendingRaw).digest('hex')}),{mode:0o600});
+  await withLocalRelaySendLock(f.nextConfig,async()=>{});
  }finally{f.cleanup();}
 });
 

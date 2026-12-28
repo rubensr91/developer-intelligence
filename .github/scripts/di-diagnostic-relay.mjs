@@ -12,7 +12,7 @@ import { localRelayConfig, privateRelayFile, withLocalRelaySendLock } from '../.
 import { canonicalDeliveryJson, decodeDeliveryJson } from '../../apps/api/src/delivery/snapshots.ts';
 import { agentObservationGrantId, openAgentObservationState, lockDiagnosticState } from './di-agent-observation-grant.mjs';
 import { readArmedPilot, pilotTick } from './di-remote-agent-pilot.mjs';
-import { assertDiagnosticRuntimeNotRetired, hasDiagnosticRuntimeEpochMarker, verifyDiagnosticRuntimeActivation } from '../../apps/api/src/delivery/diagnostic-rotation-activation.ts';
+import { assertDiagnosticRuntimeNotRetired, hasDiagnosticRuntimeEpochMarker, hasDiagnosticRuntimeTransitionMarker, verifyDiagnosticRuntimeActivation } from '../../apps/api/src/delivery/diagnostic-rotation-activation.ts';
 
 const ROOT=resolve(dirname(fileURLToPath(import.meta.url)),'../..'), minRequestMs=60_000,minStatusMs=300_000;
 const hex=/^[a-f0-9]{64}$/, msg=/^MSG-[A-Z0-9_-]{1,59}$/;
@@ -38,6 +38,8 @@ function validJournal(j,bind){
 export function openDiagnosticJournal(dir,root,binding,state){state?.assertCurrent();directory(dir,root);assertDiagnosticRuntimeNotRetired(dir);const path=join(dir,'di-relay-diagnostic-journal.json'),bind=digest(parseRelayBinding(binding));let raw=null,current=null;
  if(exists(path)){const fd=openSync(path,constants.O_RDONLY|constants.O_NOFOLLOW|constants.O_NONBLOCK);try{const s=fstatSync(fd);if(!s.isFile()||s.uid!==process.getuid()||(s.mode&0o077)!==0||s.nlink!==1||s.size<=0||s.size>16384)throw invalid();raw=Buffer.alloc(s.size);if(readSync(fd,raw,0,raw.length,null)!==s.size||fstatSync(fd).size!==s.size)throw invalid();current=decodeDeliveryJson(raw);}finally{closeSync(fd);}}
  const hasMarker=hasDiagnosticRuntimeEpochMarker(dir);
+ const hasTransition=hasDiagnosticRuntimeTransitionMarker(dir);
+ if(hasTransition&&!hasMarker)throw invalid();
  if(hasMarker){
   if(!raw||!current||current.schemaVersion!==2||!Array.isArray(current.ancestors))throw invalid();
   if(!validJournal(current,bind))throw invalid();

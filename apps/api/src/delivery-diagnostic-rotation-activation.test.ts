@@ -3,8 +3,8 @@ import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { spawn, spawnSync } from 'node:child_process';
 import {
-  chmodSync, closeSync, constants, lstatSync, mkdirSync, mkdtempSync, openSync, readFileSync, readdirSync,
-  realpathSync, rmSync, writeFileSync, existsSync,
+  chmodSync, closeSync, constants, existsSync, lstatSync, mkdirSync, mkdtempSync, openSync,
+  readFileSync, readdirSync, realpathSync, rmSync, writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -13,6 +13,10 @@ import {
   activateDiagnosticRotation, inspectDiagnosticRotationTransition, previewDiagnosticRotationActivation,
   reconcileDiagnosticRotationTransition, verifyDiagnosticRuntimeActivation,
 } from './delivery/diagnostic-rotation-activation';
+import { acquireDirectoryLocks } from './delivery/directory-lock.js';
+import {
+  rotationCompletedPath, rotationPendingPath,
+} from './delivery/diagnostic-rotation-markers';
 import { parseRelayBinding } from './delivery/relay';
 import { withLocalRelaySendLock } from './delivery/relay-local-config';
 import { canonicalDeliveryJson, decodeDeliveryJson } from './delivery/snapshots';
@@ -22,14 +26,16 @@ const JOURNAL='di-relay-diagnostic-journal.json';
 const LOCK='di-relay-diagnostic-journal.lock';
 const RETIRED='di-relay-diagnostic-retired.json';
 const EPOCH='di-relay-diagnostic-epoch.json';
+const TRANSITION='di-relay-diagnostic-transition.json';
 const oldBinding={schemaVersion:1 as const,mailboxId:'MAILBOX-OLD',sessionId:'SESSION-TEST',taskId:'TASK-TEST',
   runId:'RUN-TEST',attempt:1,repositoryId:'101',pullRequestNumber:2,dotPrincipalId:'11',agentPrincipalId:'22'};
 const nextBinding={...oldBinding,mailboxId:'MAILBOX-NEW',pullRequestNumber:3};
 const oldId='MSG-OLD-RESERVED';
+const extraId='MSG-OLD-RESERVED-TWO';
 const lastPostAt='2026-01-01T10:00:00.000Z';
 const consentDigest='c'.repeat(64);
 
-function fixture(t:TestContext,layout:{priorConfigDir?:string;nextConfigDir?:string}={}){
+function fixture(t:TestContext,layout:{priorConfigDir?:string;nextConfigDir?:string}={},extraRequests:Array<{id:string;digest:string}>=[]){
   const parent=realpathSync(mkdtempSync(join(tmpdir(),'di-rotation-activation-')));
   const root=join(parent,'checkout'),state=join(parent,'logs'),prior=join(parent,'epoch-a');
   const next=join(parent,'epoch-b'),control=join(parent,'control');
@@ -44,7 +50,7 @@ function fixture(t:TestContext,layout:{priorConfigDir?:string;nextConfigDir?:str
   config(priorConfig,oldConfig);config(nextConfig,newConfig);
   const bindHash=(b:unknown)=>sha(JSON.stringify(parseRelayBinding(b)));
   const priorJournal={schemaVersion:1 as const,bindingDigest:bindHash(oldBinding),lastFingerprint:'a'.repeat(64),
-    lastPostAt,posts:1,requests:[{id:oldId,digest:'b'.repeat(64)}]};
+    lastPostAt,posts:extraRequests.length+1,requests:[{id:oldId,digest:'b'.repeat(64)},...extraRequests]};
   const priorRaw=JSON.stringify(priorJournal);
   writeFileSync(join(prior,JOURNAL),priorRaw,{mode:0o600});
   const input={stateDir:state,priorConfig,priorJournalDir:prior,nextConfig,nextJournalDir:next};
@@ -58,6 +64,16 @@ function fixture(t:TestContext,layout:{priorConfigDir?:string;nextConfigDir?:str
     priorJournal,priorRaw,input,plan,bindHash,config};
 }
 const snap=(dir:string)=>Object.fromEntries(readdirSync(dir).sort().map(name=>[name,readFileSync(join(dir,name)).toString('base64')]));
+const names=(dir:string)=>readdirSync(dir).sort();
+const waitFor=(path:string)=>new Promise<void>((resolve,reject)=>{
+  const deadline=Date.now()+5000;
+  const check=()=>{if(existsSync(path))return resolve();if(Date.now()>deadline)return reject(new Error('fixture wait timeout'));setTimeout(check,5);};
+  check();
+});
+const verifyArgs=(f:ReturnType<typeof fixture>)=>{
+  const raw=readFileSync(join(f.next,JOURNAL));
+  return {raw,journal:decodeDeliveryJson(raw),binding:f.bindHash(nextBinding)};
+};
 
 test('explicit offline activation retires source immutably and materializes cooldown plus ancestors',async t=>{
   const f=fixture(t);
@@ -81,10 +97,16 @@ test('explicit offline activation retires source immutably and materializes cool
   const sourceSend=readFileSync(f.priorConfig+'.send.lock','utf8');
   assert.match(sourceSend,/^di-rotation-transition-lock-v1:[a-f0-9-]+:source-send\n$/);
   assert.equal(existsSync(f.nextConfig+'.send.lock'),false);
+  assert.equal(existsSync(join(f.next,LOCK)),false);
+  // Source and destination exclusion markers are immutable files, not unlinked locks.
+  assert.equal(existsSync(rotationPendingPath(f.priorConfig)),true);
+  assert.equal(existsSync(rotationCompletedPath(f.priorConfig)),false);
+  assert.equal(existsSync(rotationPendingPath(f.nextConfig)),true);
+  assert.equal(existsSync(rotationCompletedPath(f.nextConfig)),true);
   // No writer can open a fresh lock in the retired directory, even if a lock is later lost.
   assert.throws(()=>closeSync(openSync(join(f.prior,'other.lock'),constants.O_WRONLY|constants.O_CREAT|constants.O_EXCL|constants.O_NOFOLLOW,0o600)),error=>(error as NodeJS.ErrnoException).code==='EACCES');
-  // Destination contains exact materialized journal and activation marker, no residual lock.
-  assert.deepEqual(readdirSync(f.next).sort(),[EPOCH,JOURNAL].sort());
+  // Destination contains exact materialized journal, durable transition marker and activation marker.
+  assert.deepEqual(names(f.next),[EPOCH,JOURNAL,TRANSITION].sort());
   const raw=readFileSync(join(f.next,JOURNAL));
   const journal=JSON.parse(raw.toString('utf8'));
   assert.equal(journal.schemaVersion,2);assert.equal(journal.mode,'activated-diagnostic-journal');
@@ -104,21 +126,30 @@ test('explicit offline activation retires source immutably and materializes cool
   const already=reconcileDiagnosticRotationTransition(f.input,f.root,{planDigest:f.plan.planDigest,consentDigest});
   assert.equal(already.status,'already-activated');assert.equal(already.providerVerified,false);
   assert.equal(already.globalWriterExclusion,false);
+  assert.deepEqual(snap(f.next),nextSnap);
   await withLocalRelaySendLock(f.nextConfig,async()=>{});
   await assert.rejects(withLocalRelaySendLock(f.priorConfig,async()=>{}));
   assert.equal(inspectDiagnosticRotationTransition(f.input,f.root,f.plan.planDigest).status,'activated-marker-observed');
-  assert.deepEqual(snap(f.next),nextSnap);
-  // Tampered runtime evidence fails closed.
+  // Tampered epoch, transition marker or journal fails closed at runtime.
   assert.throws(()=>verifyDiagnosticRuntimeActivation(f.next,'f'.repeat(64),raw,journal));
   const altered={...journal,lastPostAt:'2026-01-01T09:59:59.000Z'};
   assert.throws(()=>verifyDiagnosticRuntimeActivation(f.next,f.bindHash(nextBinding),Buffer.from(canonicalDeliveryJson(altered)),altered));
+  const epochRaw=readFileSync(join(f.next,EPOCH));
   writeFileSync(join(f.next,EPOCH),'{"partial":',{mode:0o600});
+  assert.throws(()=>verifyDiagnosticRuntimeActivation(f.next,f.bindHash(nextBinding),raw,journal));
+  writeFileSync(join(f.next,EPOCH),epochRaw,{mode:0o600});
+  const transitionRaw=readFileSync(join(f.next,TRANSITION));
+  const transition=JSON.parse(transitionRaw.toString('utf8'));
+  writeFileSync(join(f.next,TRANSITION),canonicalDeliveryJson({...transition,planDigest:'e'.repeat(64)})+'\n',{mode:0o600});
+  assert.throws(()=>verifyDiagnosticRuntimeActivation(f.next,f.bindHash(nextBinding),raw,journal));
+  writeFileSync(join(f.next,TRANSITION),transitionRaw,{mode:0o600});
+  rmSync(join(f.next,TRANSITION));
   assert.throws(()=>verifyDiagnosticRuntimeActivation(f.next,f.bindHash(nextBinding),raw,journal));
 });
 
 test('invalid plans, paths, modes, changed journal or occupied locks reject without mutation',t=>{
   const f=fixture(t);
-  const sourceBefore=snap(f.prior),destBefore=snap(f.next);
+  const sourceBefore=snap(f.prior),destBefore=snap(f.next),controlBefore=snap(f.control);
   assert.throws(()=>activateDiagnosticRotation(f.input,f.root,{planDigest:'f'.repeat(64),consentDigest}));
   assert.throws(()=>activateDiagnosticRotation(f.input,f.root,{planDigest:f.plan.planDigest,consentDigest:'not-a-hash'}));
   assert.throws(()=>activateDiagnosticRotation({...f.input,nextJournalDir:f.prior},f.root,{planDigest:f.plan.planDigest,consentDigest}));
@@ -141,10 +172,18 @@ test('invalid plans, paths, modes, changed journal or occupied locks reject with
    assert.equal(readFileSync(sendLock,'utf8'),'foreign-send');
    rmSync(sendLock);
   }
+  for(const marker of [rotationPendingPath(f.priorConfig),rotationPendingPath(f.nextConfig),rotationCompletedPath(f.nextConfig)]){
+   writeFileSync(marker,'{"foreign":true}',{mode:0o600});
+   assert.throws(()=>activateDiagnosticRotation(f.input,f.root,{planDigest:f.plan.planDigest,consentDigest}));
+   assert.equal(readFileSync(marker,'utf8'),'{"foreign":true}');
+   rmSync(marker);
+  }
   assert.deepEqual(snap(f.prior),sourceBefore);assert.deepEqual(snap(f.next),destBefore);
+  assert.deepEqual(snap(f.control),controlBefore);
   const pristine=reconcileDiagnosticRotationTransition(f.input,f.root,{planDigest:f.plan.planDigest,consentDigest});
   assert.equal(pristine.status,'pristine-not-activated');
   assert.equal(reconcileDiagnosticRotationTransition(f.input,f.root,{planDigest:f.plan.planDigest,consentDigest}).status,'pristine-not-activated');
+  assert.throws(()=>reconcileDiagnosticRotationTransition(f.input,f.root,{planDigest:'f'.repeat(64),consentDigest}));
 });
 
 const moduleUrl=pathToFileURL(join(__dirname,'delivery/diagnostic-rotation-activation.ts')).href;
@@ -152,8 +191,25 @@ const childArgs=['--import','tsx','--input-type=module','-e',`
 import fs from 'node:fs';
 import {syncBuiltinESMExports} from 'node:module';
 const input=JSON.parse(fs.readFileSync(0,'utf8'));
-if(input.fault==='crash-after-retired'){
-  const chmod=fs.chmodSync;fs.chmodSync=(p,m)=>{if(m===0o500)process.exit(77);return chmod(p,m);};
+const isEpoch=data=>Buffer.isBuffer(data)&&data.includes(Buffer.from('"offline-diagnostic-epoch-activation"'));
+const isCompleted=data=>Buffer.isBuffer(data)&&data.includes(Buffer.from('"offline-diagnostic-rotation-completed"'));
+if(input.fault==='crash-after-retired'||input.fault==='hold-after-retired'){
+  const chmod=fs.chmodSync;fs.chmodSync=(p,m,...rest)=>{
+    if(m===0o500){
+      if(input.fault==='crash-after-retired')process.exit(77);
+      if(input.readyPath)fs.writeFileSync(input.readyPath,'');
+      while(input.goPath&&!fs.existsSync(input.goPath))Atomics.wait(new Int32Array(new SharedArrayBuffer(4)),0,0,5);
+    }
+    return chmod(p,m,...rest);
+  };
+}
+if(input.fault==='crash-after-transition'){
+  const write=fs.writeFileSync;fs.writeFileSync=(target,data,...rest)=>{
+    if(Buffer.isBuffer(data)&&data.includes(Buffer.from('"offline-diagnostic-transition-pending"'))){
+      write(target,data,...rest);process.exit(77);
+    }
+    return write(target,data,...rest);
+  };
 }
 if(input.fault==='crash-after-journal'||input.fault==='partial-journal'){
   const write=fs.writeFileSync;fs.writeFileSync=(target,data,...rest)=>{
@@ -165,23 +221,16 @@ if(input.fault==='crash-after-journal'||input.fault==='partial-journal'){
   };
 }
 if(input.fault==='crash-after-epoch-before-fsync'){
-  const write=fs.writeFileSync;fs.writeFileSync=(target,data,...rest)=>{
-    if(Buffer.isBuffer(data)&&data.includes(Buffer.from('"activationDigest"'))){
-      write(target,data,...rest);process.exit(77);
-    }
-    return write(target,data,...rest);
-  };
+  const write=fs.writeFileSync;fs.writeFileSync=(target,data,...rest)=>{if(isEpoch(data)){write(target,data,...rest);process.exit(77);}return write(target,data,...rest);};
 }
 if(input.fault==='crash-after-epoch'){
-  const unlink=fs.unlinkSync;fs.unlinkSync=p=>{if(p.endsWith('di-relay-diagnostic-journal.lock'))process.exit(77);return unlink(p);};
+  const open=fs.openSync;fs.openSync=(target,flags,...rest)=>{if(typeof target==='string'&&target.endsWith('.rotation-completed.json'))process.exit(77);return open(target,flags,...rest);};
 }
 if(input.fault==='partial-epoch'){
-  const write=fs.writeFileSync;fs.writeFileSync=(target,data,...rest)=>{
-    if(Buffer.isBuffer(data)&&data.includes(Buffer.from('"activationDigest"'))){
-      write(target,data.subarray(0,17),...rest);process.exit(77);
-    }
-    return write(target,data,...rest);
-  };
+  const write=fs.writeFileSync;fs.writeFileSync=(target,data,...rest)=>{if(isEpoch(data)){write(target,data.subarray(0,17),...rest);process.exit(77);}return write(target,data,...rest);};
+}
+if(input.fault==='partial-completed'){
+  const write=fs.writeFileSync;fs.writeFileSync=(target,data,...rest)=>{if(isCompleted(data)){write(target,data.subarray(0,13),...rest);process.exit(77);}return write(target,data,...rest);};
 }
 if(input.fault==='fsync-journal-fails'||input.fault==='fsync-epoch-fails'){
   let target=null;
@@ -199,8 +248,8 @@ if(input.fault==='slow-first-fsync'){
 }
 syncBuiltinESMExports();
 const m=await import(${JSON.stringify(moduleUrl)});
-if(input.readyPath)fs.writeFileSync(input.readyPath,'');
-while(input.goPath&&!fs.existsSync(input.goPath))await new Promise(resolve=>setTimeout(resolve,2));
+if(input.readyPath&&input.fault!=='hold-after-retired')fs.writeFileSync(input.readyPath,'');
+while(input.goPath&&input.fault!=='hold-after-retired'&&!fs.existsSync(input.goPath))await new Promise(resolve=>setTimeout(resolve,2));
 try{
   const run=input.action==='reconcile'?m.reconcileDiagnosticRotationTransition:m.activateDiagnosticRotation;
   const r=run(input.input,input.root,input.options);
@@ -210,16 +259,19 @@ try{
 const childInput=(f:ReturnType<typeof fixture>,fault?:string,extra:Record<string,unknown>={})=>JSON.stringify({
   input:f.input,root:f.root,options:{planDigest:f.plan.planDigest,consentDigest},...(fault?{fault}:{}),...extra});
 
-function runChild(input:string){
-  return new Promise<{status:number|null;stdout:string}>((resolve,reject)=>{
-    const p=spawn(process.execPath,childArgs,{stdio:['pipe','pipe','ignore']});
-    let stdout='';const timer=setTimeout(()=>{p.kill('SIGKILL');reject(new Error('fixture process timeout'));},10000);
-    p.stdout.setEncoding('utf8').on('data',data=>{stdout+=data;});
-    p.on('error',error=>{clearTimeout(timer);reject(error);});
-    p.on('close',status=>{clearTimeout(timer);resolve({status,stdout});});
-    p.stdin.end(input);
+function startChild(input:string,env:NodeJS.ProcessEnv=process.env){
+  const child=spawn(process.execPath,childArgs,{stdio:['pipe','pipe','ignore'],env});
+  let stdout='';
+  child.stdout.setEncoding('utf8').on('data',data=>{stdout+=data;});
+  const done=new Promise<{status:number|null;signal:NodeJS.Signals|null;stdout:string;error?:Error}>((resolve,reject)=>{
+    const timer=setTimeout(()=>{child.kill('SIGKILL');reject(new Error('fixture process timeout'));},12000);
+    child.on('error',error=>{clearTimeout(timer);reject(error);});
+    child.on('close',(status,signal)=>{clearTimeout(timer);resolve({status,signal,stdout});});
   });
+  child.stdin.end(input);
+  return {child,done};
 }
+const runChild=(input:string)=>startChild(input).done;
 
 test('two competing offline transitions acquire exclusive source ownership and publish once',async t=>{
   const f=fixture(t),input=childInput(f);
@@ -228,45 +280,52 @@ test('two competing offline transitions acquire exclusive source ownership and p
   const result=JSON.parse(outcomes.find(o=>o.status===0)!.stdout);
   assert.equal(result.status,'activated');
   assert.equal(readFileSync(join(f.prior,JOURNAL)).toString('utf8'),f.priorRaw);
-  assert.equal(readdirSync(f.next).filter(n=>n===JOURNAL).length,1);
-  assert.equal(readdirSync(f.next).filter(n=>n===EPOCH).length,1);
+  assert.deepEqual(names(f.next),[EPOCH,JOURNAL,TRANSITION].sort());
   const retired=JSON.parse(readFileSync(join(f.prior,RETIRED)).toString('utf8'));
   assert.equal(retired.transitionId,result.transitionId);
   assert.equal(readFileSync(join(f.prior,LOCK),'utf8'),`di-rotation-transition-lock-v1:${result.transitionId}:source\n`);
-  assert.equal(readdirSync(f.next).includes(LOCK),false);
+  assert.equal(existsSync(join(f.next,LOCK)),false);
   assert.equal(existsSync(f.nextConfig+'.send.lock'),false);
   assert.match(readFileSync(f.priorConfig+'.send.lock','utf8'),/:source-send\n$/);
+  assert.equal(existsSync(rotationCompletedPath(f.nextConfig)),true);
 });
 
-test('crash between durable marks is reconciled explicitly without replay and partial files block',t=>{
+test('crash between durable marks is reconciled explicitly without replay and partial files block',async t=>{
   for(const fault of ['crash-after-retired','crash-after-journal','crash-after-epoch-before-fsync','crash-after-epoch']){
     const f=fixture(t),before=readFileSync(join(f.prior,JOURNAL));
-    const child=spawnSync(process.execPath,childArgs,{input:childInput(f,fault),encoding:'utf8',timeout:10000});
+    const child=spawnSync(process.execPath,childArgs,{input:childInput(f,fault),encoding:'utf8',timeout:12000});
     assert.equal(child.status,77,child.stderr);
     assert.equal(readFileSync(join(f.prior,JOURNAL)).compare(before),0);
-    assert.equal(readdirSync(f.next).includes(LOCK),true);
-    // No destination activation before explicit reconciliation: partial marker/lock blocks runtime.
-    if(!fault.includes('epoch')){
-      const nextNames=readdirSync(f.next);
-      if(nextNames.includes(EPOCH)){
-        assert.fail('epoch must not be published on this prefix');
-      }
+    const expected=fault==='crash-after-retired'?[TRANSITION]:
+      fault==='crash-after-journal'?[JOURNAL,TRANSITION].sort():[EPOCH,JOURNAL,TRANSITION].sort();
+    assert.deepEqual(names(f.next),expected);
+    assert.equal(existsSync(join(f.next,LOCK)),false);
+    assert.equal(existsSync(f.nextConfig+'.send.lock'),false);
+    assert.equal(existsSync(rotationPendingPath(f.nextConfig)),true);
+    assert.equal(existsSync(rotationCompletedPath(f.nextConfig)),false);
+    await assert.rejects(withLocalRelaySendLock(f.nextConfig,async()=>{}));
+    await assert.rejects(withLocalRelaySendLock(f.priorConfig,async()=>{}));
+    if(fault.includes('epoch')){
+      const {raw,journal,binding}=verifyArgs(f);
+      assert.equal(verifyDiagnosticRuntimeActivation(f.next,binding,raw,journal).status,'offline-epoch-marker-verified');
     }
-    assert.equal(existsSync(f.nextConfig+'.send.lock'),fault!=='crash-after-epoch');
     const result=reconcileDiagnosticRotationTransition(f.input,f.root,{planDigest:f.plan.planDigest,consentDigest});
     assert.equal(result.status,'reconciled-activated');
-    assert.equal(readdirSync(f.next).includes(LOCK),false);
+    assert.equal(existsSync(join(f.next,LOCK)),false);
     assert.equal(existsSync(f.nextConfig+'.send.lock'),false);
     assert.equal(existsSync(f.priorConfig+'.send.lock'),true);
-    assert.deepEqual(readdirSync(f.next).sort(),[EPOCH,JOURNAL].sort());
+    assert.equal(existsSync(rotationCompletedPath(f.nextConfig)),true);
+    assert.deepEqual(names(f.next),[EPOCH,JOURNAL,TRANSITION].sort());
     assert.equal(lstatSync(f.prior).mode&0o777,0o500);
     const raw=readFileSync(join(f.next,JOURNAL));
     const journal=decodeDeliveryJson(raw);
     assert.equal(verifyDiagnosticRuntimeActivation(f.next,f.bindHash(nextBinding),raw,journal).status,'offline-epoch-marker-verified');
     assert.equal(readFileSync(join(f.prior,JOURNAL)).compare(before),0);
+    await withLocalRelaySendLock(f.nextConfig,async()=>{});
+    await assert.rejects(withLocalRelaySendLock(f.priorConfig,async()=>{}));
   }
-  for(const fault of ['partial-journal','partial-epoch']){
-    const f=fixture(t),child=spawnSync(process.execPath,childArgs,{input:childInput(f,fault),encoding:'utf8',timeout:10000});
+  for(const fault of ['crash-after-transition','partial-journal','partial-epoch','partial-completed']){
+    const f=fixture(t),child=spawnSync(process.execPath,childArgs,{input:childInput(f,fault),encoding:'utf8',timeout:12000});
     assert.equal(child.status,77,child.stderr);
     const snapshots={prior:snap(f.prior),next:snap(f.next),control:snap(f.control)};
     assert.throws(()=>reconcileDiagnosticRotationTransition(f.input,f.root,{planDigest:f.plan.planDigest,consentDigest}));
@@ -274,6 +333,76 @@ test('crash between durable marks is reconciled explicitly without replay and pa
   }
 });
 
+test('live activation rejects reconciliation and sends, and abrupt termination releases the OS lock for legitimate recovery',async t=>{
+  for(const terminate of [false,true]){
+    const f=fixture(t),ready=join(f.parent,'ready'),go=join(f.parent,'go');
+    const run=startChild(childInput(f,'hold-after-retired',{readyPath:ready,goPath:go}));
+    await waitFor(ready);
+    const before={prior:snap(f.prior),next:snap(f.next),control:snap(f.control)};
+    assert.throws(()=>reconcileDiagnosticRotationTransition(f.input,f.root,{planDigest:f.plan.planDigest,consentDigest}));
+    await assert.rejects(withLocalRelaySendLock(f.nextConfig,async()=>{}));
+    assert.deepEqual(snap(f.prior),before.prior);
+    assert.deepEqual(snap(f.next),before.next);
+    assert.deepEqual(snap(f.control),before.control);
+    if(terminate){
+      run.child.kill('SIGKILL');
+      const killed=await run.done;
+      assert.equal(killed.signal,'SIGKILL');
+      const result=reconcileDiagnosticRotationTransition(f.input,f.root,{planDigest:f.plan.planDigest,consentDigest});
+      assert.equal(result.status,'reconciled-activated');
+      assert.equal(readFileSync(join(f.prior,JOURNAL)).toString('utf8'),f.priorRaw);
+      assert.equal(lstatSync(f.prior).mode&0o777,0o500);
+      const raw=readFileSync(join(f.next,JOURNAL));
+      const journal=decodeDeliveryJson(raw);
+      assert.equal(verifyDiagnosticRuntimeActivation(f.next,f.bindHash(nextBinding),raw,journal).status,'offline-epoch-marker-verified');
+      await withLocalRelaySendLock(f.nextConfig,async()=>{});
+      await assert.rejects(withLocalRelaySendLock(f.priorConfig,async()=>{}));
+    }else{
+      const fs=await import('node:fs');
+      fs.writeFileSync(go,'go',{mode:0o600});
+      const finished=await run.done;
+      assert.equal(finished.status,0);
+      assert.equal(JSON.parse(finished.stdout).status,'activated');
+      assert.equal(readFileSync(join(f.prior,JOURNAL)).toString('utf8'),f.priorRaw);
+    }
+  }
+});
+
+test('missing or non-exclusive OS lock primitive blocks before any mutation',t=>{
+  for(const scenario of ['missing','noop'] as const){
+    const f=fixture(t);
+    const bin=realpathSync(mkdtempSync(join(tmpdir(),'di-lock-bin-')));
+    t.after(()=>rmSync(bin,{recursive:true,force:true}));
+    if(scenario==='noop'){
+      writeFileSync(join(bin,'flock'),'#!/bin/sh\nexit 0\n',{mode:0o755});
+    }
+    const env={...process.env,PATH:bin};
+    const before={prior:snap(f.prior),next:snap(f.next),control:snap(f.control)};
+    for(const action of ['activate','reconcile'] as const){
+      const input=childInput(f,undefined,action==='reconcile'?{action:'reconcile'}:{});
+      const result=spawnSync(process.execPath,childArgs,{input,encoding:'utf8',timeout:12000,env});
+      assert.notEqual(result.status,0);
+      assert.deepEqual(snap(f.prior),before.prior);
+      assert.deepEqual(snap(f.next),before.next);
+      assert.deepEqual(snap(f.control),before.control);
+    }
+  }
+});
+
+test('directory kernel locks keep stable inodes, serialize and never delete foreign files',t=>{
+  const parent=realpathSync(mkdtempSync(join(tmpdir(),'di-directory-lock-')));
+  t.after(()=>rmSync(parent,{recursive:true,force:true}));
+  const dir=join(parent,'locked');
+  mkdirSync(dir,{mode:0o700});
+  writeFileSync(join(dir,'foreign.lock'),'foreign-content',{mode:0o600});
+  const before=snap(dir),ino=lstatSync(dir).ino;
+  const held=acquireDirectoryLocks([dir]);
+  assert.throws(()=>acquireDirectoryLocks([dir]));
+  held.releaseAll();
+  assert.equal(lstatSync(dir).ino,ino);
+  assert.deepEqual(snap(dir),before);
+  assert.equal(readFileSync(join(dir,'foreign.lock'),'utf8'),'foreign-content');
+});
 
 test('both configurations inside directories that will be retired are rejected before locks without root privileges',t=>{
  for(const field of ['priorConfigDir','nextConfigDir'] as const){
@@ -325,48 +454,64 @@ test('source and destination send locks exclude concurrent local or MCP senders 
  await assert.rejects(withLocalRelaySendLock(f.priorConfig,async()=>{}));
 });
 
-test('reconcile fsyncs existing journal and epoch before publishing a marker or releasing locks',t=>{
+test('reconcile fsyncs existing journal and epoch before publishing completion or releasing gates',t=>{
  for(const [crashFault,reconcileFault] of [
   ['crash-after-journal','fsync-journal-fails'],
   ['crash-after-epoch-before-fsync','fsync-epoch-fails'],
  ] as const){
   const f=fixture(t);
-  const crashed=spawnSync(process.execPath,childArgs,{input:childInput(f,crashFault),encoding:'utf8',timeout:10000});
+  const crashed=spawnSync(process.execPath,childArgs,{input:childInput(f,crashFault),encoding:'utf8',timeout:12000});
   assert.equal(crashed.status,77,crashed.stderr);
   const before={prior:snap(f.prior),next:snap(f.next),control:snap(f.control)};
-  const failed=spawnSync(process.execPath,childArgs,{input:childInput(f,reconcileFault,{action:'reconcile'}),encoding:'utf8',timeout:10000});
+  const failed=spawnSync(process.execPath,childArgs,{input:childInput(f,reconcileFault,{action:'reconcile'}),encoding:'utf8',timeout:12000});
   assert.equal(failed.status,1,failed.stderr);
   assert.deepEqual(snap(f.prior),before.prior);assert.deepEqual(snap(f.next),before.next);assert.deepEqual(snap(f.control),before.control);
-  assert.equal(readdirSync(f.next).includes(LOCK),true);
-  assert.equal(readdirSync(f.next).includes('di-relay-diagnostic-reconcile.lock'),false);
-  assert.equal(existsSync(f.nextConfig+'.send.lock'),true);
+  assert.equal(existsSync(join(f.next,LOCK)),false);
+  assert.equal(existsSync(rotationCompletedPath(f.nextConfig)),false);
   const result=reconcileDiagnosticRotationTransition(f.input,f.root,{planDigest:f.plan.planDigest,consentDigest});
   assert.equal(result.status,'reconciled-activated');
-  assert.equal(readdirSync(f.next).includes(LOCK),false);
+  assert.equal(existsSync(join(f.next,LOCK)),false);
+  assert.equal(existsSync(rotationCompletedPath(f.nextConfig)),true);
   assert.equal(existsSync(f.nextConfig+'.send.lock'),false);
  }
 });
 
-test('concurrent reconcilers serialize with an independent lock and never unlink a substituted worker lock',async t=>{
+test('concurrent reconcilers serialize via the shared kernel gate and preserve foreign locks',async t=>{
  const f=fixture(t);
- const crashed=spawnSync(process.execPath,childArgs,{input:childInput(f,'crash-after-retired'),encoding:'utf8',timeout:10000});
+ const crashed=spawnSync(process.execPath,childArgs,{input:childInput(f,'crash-after-retired'),encoding:'utf8',timeout:12000});
  assert.equal(crashed.status,77,crashed.stderr);
  const go=join(f.parent,'go'),ready1=join(f.parent,'ready1'),ready2=join(f.parent,'ready2');
  const p1=runChild(childInput(f,'slow-first-fsync',{action:'reconcile',readyPath:ready1,goPath:go}));
  const p2=runChild(childInput(f,'slow-first-fsync',{action:'reconcile',readyPath:ready2,goPath:go}));
- for(let i=0;i<200&&(!existsSync(ready1)||!existsSync(ready2));i++)await new Promise(resolve=>setTimeout(resolve,5));
- assert.equal(existsSync(ready1),true);assert.equal(existsSync(ready2),true);
+ await waitFor(ready1);await waitFor(ready2);
  writeFileSync(go,'go',{mode:0o600});
  const outcomes=await Promise.all([p1,p2]);
  assert.deepEqual(outcomes.map(o=>o.status).sort(),[0,1]);
- assert.deepEqual(readdirSync(f.next).sort(),[EPOCH,JOURNAL].sort());
+ assert.deepEqual(names(f.next),[EPOCH,JOURNAL,TRANSITION].sort());
+ assert.equal(existsSync(rotationCompletedPath(f.nextConfig)),true);
  assert.equal(existsSync(f.nextConfig+'.send.lock'),false);
  assert.equal(existsSync(f.priorConfig+'.send.lock'),true);
  const raw=readFileSync(join(f.next,JOURNAL)),journal=decodeDeliveryJson(raw);
  assert.equal(verifyDiagnosticRuntimeActivation(f.next,f.bindHash(nextBinding),raw,journal).status,'offline-epoch-marker-verified');
- // A later reconcile must reject and preserve a lock substituted by a new worker.
+ // A later reconcile must reject and preserve a foreign lock without unlinking it.
  writeFileSync(join(f.next,LOCK),'NEW-WORKER-LOCK',{mode:0o600});
  assert.throws(()=>reconcileDiagnosticRotationTransition(f.input,f.root,{planDigest:f.plan.planDigest,consentDigest}));
  assert.equal(readFileSync(join(f.next,LOCK),'utf8'),'NEW-WORKER-LOCK');
- rmSync(join(f.next,LOCK));
+});
+
+test('all retained ancestral reservations survive activation and crash recovery byte-for-byte',t=>{
+ const f=fixture(t,{},[{id:extraId,digest:'d'.repeat(64)}]);
+ const before=readFileSync(join(f.prior,JOURNAL));
+ const result=activateDiagnosticRotation(f.input,f.root,{planDigest:f.plan.planDigest,consentDigest});
+ assert.equal(result.ancestors,2);assert.equal(result.priorReservedRequests,2);
+ assert.equal(result.priorPosts,2);
+ assert.equal(readFileSync(join(f.prior,JOURNAL)).compare(before),0);
+ const raw=readFileSync(join(f.next,JOURNAL));
+ const journal=JSON.parse(raw.toString('utf8'));
+ assert.deepEqual(journal.ancestors,[
+  {id:oldId,digest:'b'.repeat(64)},{id:extraId,digest:'d'.repeat(64)},
+ ]);
+ assert.equal(journal.posts,0);assert.deepEqual(journal.requests,[]);
+ assert.equal(journal.lastPostAt,lastPostAt);assert.equal(journal.lastFingerprint,'a'.repeat(64));
+ assert.equal(verifyDiagnosticRuntimeActivation(f.next,f.bindHash(nextBinding),raw,journal).ancestorsCount,2);
 });

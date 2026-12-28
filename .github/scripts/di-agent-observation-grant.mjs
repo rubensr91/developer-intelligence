@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
-import { closeSync, constants, fstatSync, fsyncSync, lstatSync, openSync, readdirSync, realpathSync, unlinkSync } from 'node:fs';
+import { closeSync, constants, fstatSync, fsyncSync, lstatSync, openSync, readdirSync, realpathSync } from 'node:fs';
+import directoryLock from '../../apps/api/src/delivery/directory-lock.js';
 import { isAbsolute, join, resolve } from 'node:path';
 
 const prefix='di-agent-observation-revoked-', maxRevocations=100;
@@ -41,18 +42,28 @@ export function openAgentObservationState(dir){
   }};
 }
 
-// Use the existing diagnostic journal lock, even for an offline revocation.
-// Never remove a lock from a replaced directory or an unrelated process.
+// Serialize on the stable directory inode with a kernel lock; never create
+// or unlink a filename lock. Legacy path locks are rejected, not adopted.
 export function lockDiagnosticState(dir,state=openAgentObservationState(dir)){
   state.assertCurrent();
-  const path=join(dir,'di-relay-diagnostic-journal.lock');
-  const fd=openSync(path,constants.O_WRONLY|constants.O_CREAT|constants.O_EXCL|constants.O_NOFOLLOW,0o600);
-  let owned;
-  try{owned=fstatSync(fd);state.assertCurrent();}finally{closeSync(fd);}
-  return ()=>{
+  const lock=directoryLock.acquireDirectoryLocks([dir]);
+  try{
     state.assertCurrent();
-    if(!same(lstatSync(path),owned))throw invalid();
-    unlinkSync(path);
+    const legacy=join(dir,'di-relay-diagnostic-journal.lock');
+    try{lstatSync(legacy);throw invalid();}
+    catch(error){if(error.code!=='ENOENT')throw error;}
+  }catch(error){
+    try{lock.releaseAll();}catch{/* unknown residue remains fail-closed */}
+    throw error;
+  }
+  let released=false;
+  return ()=>{
+    if(released)return;
+    released=true;
+    let failure;
+    try{state.assertCurrent();}catch(error){failure=error;}
+    try{lock.releaseAll();}catch(error){failure=failure??error;}
+    if(failure)throw failure;
   };
 }
 export function revokeStoppedAgentObservation(dir,grant){

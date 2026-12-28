@@ -6,6 +6,8 @@ import { localRelayConfig, privateRelayFile } from '../../apps/api/src/delivery/
 import { parseRelayEnvelope } from '../../apps/api/src/delivery/relay.ts';
 import { canonicalDeliveryJson, decodeDeliveryJson, deliveryDigest } from '../../apps/api/src/delivery/snapshots.ts';
 import { openDiagnosticJournal } from './di-diagnostic-relay.mjs';
+import { acquireDirectoryLocks } from '../../apps/api/src/delivery/directory-lock.js';
+import { rotationPendingPath, rotationCompletedPath } from '../../apps/api/src/delivery/diagnostic-rotation-markers.ts';
 
 const ROOT=resolve(dirname(fileURLToPath(import.meta.url)),'../..');
 const fields=['stateDir','priorConfig','priorJournalDir','nextConfig','nextJournalDir'];
@@ -58,9 +60,15 @@ function matchIdentity(previous,next){
     a.binding.mailboxId===b.binding.mailboxId||a.binding.pullRequestNumber===b.binding.pullRequestNumber)throw invalid();
 }
 function stopped(o){
- // A legacy worker might still hold the diagnostics directory lock even
- // when the selected prior journal is separate. Never adopt a stale lock.
+ // Reject retained/legacy path locks and probe the stable directory gates
+ // used by current workers and senders without mutating any directory.
  for(const path of new Set([join(o.stateDir,lockName),join(o.priorJournalDir,lockName),o.priorConfig+'.send.lock',o.nextConfig+'.send.lock']))requireMissing(path);
+ for(const config of [o.priorConfig,o.nextConfig]){
+  requireMissing(rotationPendingPath(config));
+  requireMissing(rotationCompletedPath(config));
+ }
+ const gate=acquireDirectoryLocks([o.stateDir,o.priorJournalDir,o.nextJournalDir,dirname(o.priorConfig),dirname(o.nextConfig)]);
+ gate.releaseAll();
 }
 function firstEpoch(o){
  // This planner deliberately addresses the first renewal from v1 only.

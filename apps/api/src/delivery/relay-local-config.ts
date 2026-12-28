@@ -1,8 +1,10 @@
-import { closeSync, constants, fstatSync, openSync, readSync, realpathSync, statSync, unlinkSync } from 'node:fs';
+import { closeSync, constants, fstatSync, lstatSync, openSync, readSync, realpathSync, statSync } from 'node:fs';
 import { dirname, isAbsolute, resolve } from 'node:path';
 import { z } from 'zod';
 import { decodeDeliveryJson } from './snapshots';
 import { parseGitHubRelayConfig } from './relay-github';
+import { acquireDirectoryLocks } from './directory-lock.js';
+import { assertConfigRotationSendAllowed } from './diagnostic-rotation-markers';
 
 const MAX_FILE=32768;
 const invalid=():never=>{throw new Error('Invalid local relay input');};
@@ -23,9 +25,15 @@ function privateParent(path:string){
   if(!st.isDirectory()||st.uid!==process.getuid?.()||(st.mode&0o077)!==0)return invalid();
 }
 export async function withLocalRelaySendLock<T>(configPath:string,send:()=>Promise<T>):Promise<T>{
-  privateParent(configPath);const lock=configPath+'.send.lock';
-  const fd=openSync(lock,constants.O_WRONLY|constants.O_CREAT|constants.O_EXCL|constants.O_NOFOLLOW,0o600);
-  try{return await send();}finally{closeSync(fd);unlinkSync(lock);}
+  privateParent(configPath);
+  const lock=acquireDirectoryLocks([dirname(configPath)]);
+  try{
+    const legacy=configPath+'.send.lock';
+    try{lstatSync(legacy);return invalid();}
+    catch(error){if((error as NodeJS.ErrnoException).code!=='ENOENT')throw error;}
+    assertConfigRotationSendAllowed(configPath);
+    return await send();
+  }finally{lock.releaseAll();}
 }
 export function localRelayConfig(path:string){
   privateParent(path);

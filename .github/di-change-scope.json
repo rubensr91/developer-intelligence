@@ -7,10 +7,16 @@
   },
   "allowedPrefixes": [
     ".github/di-change-scope.json",
+    ".github/scripts/di-agent-observation-grant.mjs",
     ".github/scripts/di-diagnostic-relay.mjs",
     ".github/scripts/di-diagnostic-relay.test.mjs",
+    ".github/scripts/di-diagnostic-rotation.mjs",
+    "apps/api/tsconfig.json",
+    "apps/api/src/delivery/directory-lock.js",
     "apps/api/src/delivery/diagnostic-rotation-activation.ts",
+    "apps/api/src/delivery/diagnostic-rotation-markers.ts",
     "apps/api/src/delivery/diagnostic-rotation-transaction.ts",
+    "apps/api/src/delivery/relay-local-config.ts",
     "apps/api/src/delivery-diagnostic-rotation-activation.test.ts",
     "apps/api/src/delivery-diagnostic-rotation-transaction.test.ts",
     "docs/diagnostic-rotation.md",
@@ -18,76 +24,91 @@
   ],
   "sensitivePrefixes": [
     ".github",
+    ".github/scripts/di-agent-observation-grant.mjs",
     ".github/scripts/di-diagnostic-relay.mjs",
     ".github/scripts/di-diagnostic-relay.test.mjs",
+    ".github/scripts/di-diagnostic-rotation.mjs",
+    "apps/api/src/delivery/directory-lock.js",
+    "apps/api/src/delivery/diagnostic-rotation-activation.ts",
+    "apps/api/src/delivery/diagnostic-rotation-markers.ts",
+    "apps/api/src/delivery/relay-local-config.ts",
     "apps/api/src/delivery-diagnostic-rotation-activation.test.ts",
     "apps/api/src/delivery-diagnostic-rotation-transaction.test.ts"
   ],
   "trace": {
     "revision": 1,
-    "objective": "Implementar offline la conmutación durable B.4 de #169 sin activar producción: retiro irreversible del origen, materialización del diario destino con cooldown y reservas ancestrales, deduplicación runtime y reconciliación fail-closed ante caída, preservando diarios previos y sin replay.",
+    "objective": "Rediseñar la exclusión de #169: activación y reconciliación comparten un lock OS exclusivo sobre inodos estables no eliminados, robusto a terminación, sin adoptar transiciones vivas ni liberar locks por nombre, preservando reservas y con fail-closed.",
     "requirements": [
       {
-        "id": "REQ-B4-TRANSITION",
-        "statement": "La conmutación offline adquiere locks exclusivos de origen y destino, revalida B.1 bajo lock, publica retiro durable con lock retenido y directorio origen no escribible, materializa diario destino con cooldown y ancestros y deja marcador de época; concurrencia o caída no publica dos veces y la reconciliación solo completa estados exactos o bloquea sin reparar datos parciales.",
+        "id": "REQ-OS-EXCLUSION",
+        "statement": "Activación y reconciliación comparten un lock exclusivo del sistema operativo sobre inodos existentes que nunca se eliminan ni se liberan por nombre; el kernel lo libera al terminar el proceso, una transición viva nunca es adoptada y la falta de la primitiva bloquea antes de mutar.",
         "criteria": [
           {
-            "id": "AC-B4-TRANSITION",
-            "expected": "Pruebas offline cubren retiro y arranque bloqueado del worker origen, dos transiciones concurrentes con un único ganador, caída antes y después de publicar diario/marcador con reinicio bloqueado, reconciliación exacta sin replay, preservación byte a byte del diario previo y rechazo de locks, rutas, modos o pin inválidos.",
+            "id": "AC-OS-EXCLUSION",
+            "expected": "Pruebas offline: serialización de dos transiciones, activación y reconciliación excluyentes con transición viva rechazada sin cambios, terminación abrupta que libera el lock y permite recuperación legítima, fail-closed sin mutación si la primitiva falta o no acredita exclusión, locks no eliminados y preservación de ajeno.",
             "checks": [
               "scope",
-              "lint",
               "test",
+              "lint",
               "build",
               "secrets"
             ],
             "paths": [
               ".github/di-change-scope.json",
+              "apps/api/src/delivery/directory-lock.js",
               "apps/api/src/delivery/diagnostic-rotation-activation.ts",
               "apps/api/src/delivery-diagnostic-rotation-activation.test.ts",
+              "apps/api/tsconfig.json"
+            ]
+          }
+        ]
+      },
+      {
+        "id": "REQ-HANDOFF-MARKERS",
+        "statement": "Trabajadores y remitentes cooperantes usan el gate de directorio y marcadores inmutables: pendiente bloquea envío/runtime hasta epoch durable y completado; locks retenidos de origen bloquean permanentemente; reconciliación solo completa prefijos exactos preservando diario y reservas.",
+        "criteria": [
+          {
+            "id": "AC-HANDOFF-MARKERS",
+            "expected": "Pruebas offline: exclusión de senderos y workers por gate, bloqueo por pendiente sin completar, liberación sin unlink en activación/reconciliación, recuperación exacta de caídas tras retiro/diario/epoch sin replay ni pérdida de reservas, y rechazo de locks o marcadores ajenos/parciales sin cambios.",
+            "checks": [
+              "scope",
+              "test",
+              "lint",
+              "build",
+              "secrets"
+            ],
+            "paths": [
+              ".github/di-change-scope.json",
+              ".github/scripts/di-agent-observation-grant.mjs",
+              ".github/scripts/di-diagnostic-relay.mjs",
+              ".github/scripts/di-diagnostic-relay.test.mjs",
+              ".github/scripts/di-diagnostic-rotation.mjs",
+              "apps/api/src/delivery/diagnostic-rotation-activation.ts",
+              "apps/api/src/delivery/diagnostic-rotation-markers.ts",
               "apps/api/src/delivery/diagnostic-rotation-transaction.ts",
+              "apps/api/src/delivery/relay-local-config.ts",
+              "apps/api/src/delivery-diagnostic-rotation-activation.test.ts",
               "apps/api/src/delivery-diagnostic-rotation-transaction.test.ts"
             ]
           }
         ]
       },
       {
-        "id": "REQ-B4-RUNTIME",
-        "statement": "El worker de diagnóstico rechaza un directorio retirado, no interpreta un diario materializado sin marcador de época y, en un destino activado, mantiene el cooldown heredado y bloquea cualquier ID reservado en épocas anteriores aunque cambie la envolvente, sin responder ni reenviar.",
+        "id": "REQ-OFFLINE-LIMITS",
+        "statement": "La documentación declara el rediseño offline y límites sin autorizar producción: proveedor, supervisor, activación real, verificación externa de época ante pérdida simultánea de marcadores, escritores fuera del gate y aceptación Dot pendientes; conserva B.1-B.4 y no cierra #169.",
         "criteria": [
           {
-            "id": "AC-B4-RUNTIME",
-            "expected": "Pruebas del worker verifican bloqueo de origen retirado, rechazo de diario materializado sin activación, cooldown heredado, deduplicación ancestral con rechazo de digest divergente y ausencia de envío al recibir un replay ancestral.",
+            "id": "AC-OFFLINE-LIMITS",
+            "expected": "Los documentos describen la primitiva OS, el fail-closed, marcadores de handoff, locks retenidos y todos los gates operativos y límites pendientes, manteniendo providerVerified/executionAuthorized/automaticReplay en false y sin afirmar aprobación ni activación.",
             "checks": [
               "scope",
-              "lint",
               "test",
+              "lint",
               "build",
               "secrets"
             ],
             "paths": [
-              ".github/scripts/di-diagnostic-relay.mjs",
-              ".github/scripts/di-diagnostic-relay.test.mjs",
-              "apps/api/src/delivery/diagnostic-rotation-activation.ts"
-            ]
-          }
-        ]
-      },
-      {
-        "id": "REQ-B4-BOUNDARIES",
-        "statement": "La documentación declara el corte offline B.4, quién puede bloquear el arranque antiguo, qué garantías locales ofrece y que siguen pendientes la verificación real del proveedor, la activación operativa y el round-trip con Dot sin autoridad implícita.",
-        "criteria": [
-          {
-            "id": "AC-B4-BOUNDARIES",
-            "expected": "Los documentos describen el protocolo offline, la evidencia declarada frente a verificación real, los límites de locks/fsync/same-UID y los gates operativos aún pendientes sin afirmar cierre de #169.",
-            "checks": [
-              "scope",
-              "lint",
-              "test",
-              "build",
-              "secrets"
-            ],
-            "paths": [
+              ".github/di-change-scope.json",
               "docs/diagnostic-rotation.md",
               "docs/diagnostics.md"
             ]
