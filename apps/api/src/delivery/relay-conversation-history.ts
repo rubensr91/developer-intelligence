@@ -93,7 +93,7 @@ function projectPayload(m:RelayEnvelope):z.infer<typeof payload>{
   case 'diagnostic-request':return {kind:m.kind,request:m.request};
   case 'diagnostic-result':return {kind:m.kind,replyTo:m.replyTo,diagnostics:summarize(m.report),expectedServices:[...m.expectedServices]};
   case 'diagnostic-status':return {kind:m.kind,diagnostics:summarize(m.report),expectedServices:[...m.expectedServices]};
-  case 'agent-observation-request':case 'agent-observation-result':return invalid();
+  case 'agent-observation-request':case 'agent-observation-result':case 'agent-pilot-request':case 'agent-pilot-result':return invalid();
  }
 }
 
@@ -119,11 +119,11 @@ export function projectRelayConversationHistory(input:RelayFixtureStateV1,checke
   if(result.outcome!=='received'||added?.digest!==item.digest)return invalid();
   replay=result.state;originalIds.add(message.messageId);previousAt=at;previousId=id;
  }
- // Version 3 is a separate private, on-demand read; do not persist its IDs or
+ // Versions 3 and 4 are separate private, on-demand operations; do not persist its IDs or
  // task binding into the existing local conversation history. Retain the actual
  // mailbox capacity by counting these validated records as omitted.
- const historyRecords=replay.records.filter(record=>record.envelope.schemaVersion!==3);
- const rows:RelayConversationEntry[]=historyRecords.map(({envelope:m,providerCreatedAt})=>({messageId:m.messageId,protocolVersion:m.schemaVersion===3?invalid():m.schemaVersion,
+ const historyRecords=replay.records.filter(record=>record.envelope.schemaVersion<3);
+ const rows:RelayConversationEntry[]=historyRecords.map(({envelope:m,providerCreatedAt})=>({messageId:m.messageId,protocolVersion:m.schemaVersion===1||m.schemaVersion===2?m.schemaVersion:invalid(),
   direction:m.sender==='dot'?'dot-to-agent':'agent-to-dot',sentAt:m.createdAt,providerAt:providerCreatedAt,expiresAt:m.expiresAt,
   freshness:m.expiresAt<=checkedAt?'expired':'within-ttl',acknowledgedBy:null,answeredBy:null,payload:projectPayload(m)}));
  const byId=new Map(rows.map(v=>[v.messageId,v]));

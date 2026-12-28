@@ -5,7 +5,7 @@ import { projectRelayConversationHistory,relayConversationHistorySchema } from '
 import type { DiagnosticReport } from './delivery/relay-diagnostics';
 const b={schemaVersion:1 as const,mailboxId:'MAILBOX-TEST',sessionId:'SESSION-TEST',taskId:'TASK-TEST',runId:'RUN-TEST',attempt:1,repositoryId:'101',pullRequestNumber:2,dotPrincipalId:'11',agentPrincipalId:'22'};
 const epoch=Date.parse('2026-01-01T10:00:00.000Z'),at=(seconds:number)=>new Date(epoch+seconds*1000).toISOString();
-const base=(version:1|2|3,id:string,sender:'dot'|'agent',seconds:number)=>({schemaVersion:version,mailboxId:b.mailboxId,sessionId:b.sessionId,taskId:b.taskId,runId:b.runId,attempt:1,
+const base=(version:1|2|3|4,id:string,sender:'dot'|'agent',seconds:number)=>({schemaVersion:version,mailboxId:b.mailboxId,sessionId:b.sessionId,taskId:b.taskId,runId:b.runId,attempt:1,
  messageId:id,sender,receiver:sender==='dot'?'agent' as const:'dot' as const,createdAt:at(seconds),expiresAt:at(seconds+600)});
 function history(messages:RelayEnvelope[]):RelayFixtureStateV1{
  let ledger=startRelayFixture(b);
@@ -83,4 +83,13 @@ test('on-demand V3 agent read is intentionally omitted from legacy local history
  assert.equal(p.ignored,3);assert.equal(p.entries.length,3);assert.equal(p.entries[1].answeredBy,'MSG-A');
  for(const field of ['TASK-PRIVATE','MSG-OBS','agent-observation-result','observationRef'])assert(!JSON.stringify(p).includes(field));
  assert.equal(relayConversationHistorySchema.parse(p).entries.length,3);
+});
+
+test('V4 pilot status and grant are omitted from legacy communication history',()=>{
+ const grantId='e99354c1-a74f-4479-a0af-bd167cdbf23b',messageId='MSG-PILOT-'+grantId.replace(/-/g,'').toUpperCase();
+ const ledger=history([
+  {...base(1,'MSG-H','agent',0),schemaVersion:1,kind:'heartbeat'},
+  {...base(4,messageId,'dot',5),schemaVersion:4,grantId,sender:'dot',receiver:'agent',kind:'agent-pilot-request',request:'di-agent-create-queue-pilot'},
+  {...base(4,'MSG-PILOT-RESULT','agent',10),schemaVersion:4,grantId,sender:'agent',receiver:'dot',kind:'agent-pilot-result',replyTo:messageId,expiresAt:at(605),report:{schemaVersion:1,mode:'di-agent-create-queue-pilot',observedAt:at(10),status:'queued',sessionRef:'PILOT-'+'b'.repeat(32),sessionCreated:true,taskQueued:true,modelStartRequested:false,executionAuthorized:false,developmentResult:null,rawDataIncluded:false}},
+ ]);const p=projectRelayConversationHistory(ledger,at(30),0);assert.equal(p.ignored,2);assert.equal(p.entries.length,1);assert(!JSON.stringify(p).includes(grantId));
 });

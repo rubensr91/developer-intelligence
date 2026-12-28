@@ -157,3 +157,9 @@ test('V3 observation requests use the same offline ancestor replay guard, withou
  assert.deepEqual(fresh,{state:'unverified-candidate',providerVerified:false,executionAuthorized:false,automaticReplay:false});
  assert.throws(()=>checkDiagnosticRotationTransactionRequest(chain.records,chain.head,JSON.stringify({...migrated,selector:'SESSION-OTHER'})));
 });
+
+test('V4 pilot reservations remain blocked across a mailbox epoch; no authority granted',()=>{
+ const grantId='e99354c1-a74f-4479-a0af-bd167cdbf23b',id='MSG-PILOT-'+grantId.replace(/-/g,'').toUpperCase();
+ const chain=complete(empty(),1,id);const q={...JSON.parse(request(2,id)),schemaVersion:4,grantId,kind:'agent-pilot-request',request:'di-agent-create-queue-pilot'};
+ const result=checkDiagnosticRotationTransactionRequest(chain.records,chain.head,JSON.stringify(q));assert.equal(result.state,'blocked-ancestor-request');assert.equal(result.executionAuthorized,false);
+});

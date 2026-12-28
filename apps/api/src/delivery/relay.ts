@@ -2,6 +2,7 @@ import { z } from 'zod';
 import { decodeDeliveryJson, deliveryDigest } from './snapshots';
 import { diagnosticReportSchema, expectedServicesSchema } from './relay-diagnostics';
 import { relayAgentObservationReportSchema } from './relay-agent-observation';
+import { PILOT_REQUEST, pilotGrantIdSchema, pilotReportSchema, pilotRequestId } from './relay-agent-pilot';
 
 const id = z.string().regex(/^[A-Z][A-Z0-9_-]{1,63}$/);
 const providerId = z.string().regex(/^[1-9][0-9]{0,20}$/);
@@ -42,8 +43,14 @@ const agentObservationEnvelopeSchema=z.discriminatedUnion('kind',[
   z.strictObject({...agentObservationBase,kind:z.literal('agent-observation-result'),sender:z.literal('agent'),receiver:z.literal('dot'),replyTo:messageId,report:relayAgentObservationReportSchema}),
 ]).refine(m=>Date.parse(m.expiresAt)>Date.parse(m.createdAt)&&Date.parse(m.expiresAt)-Date.parse(m.createdAt)<=15*60_000&&
   (!('report' in m)||(Date.parse(m.report.observedAt)<=Date.parse(m.createdAt)&&Date.parse(m.createdAt)-Date.parse(m.report.observedAt)<=120_000)));
-export type RelayEnvelope=RelayEnvelopeV1|z.infer<typeof diagnosticEnvelopeSchema>|z.infer<typeof agentObservationEnvelopeSchema>;
-const allEnvelopes=z.union([envelopeSchema,diagnosticEnvelopeSchema,agentObservationEnvelopeSchema]);
+const pilotBase={...base,schemaVersion:z.literal(4),grantId:pilotGrantIdSchema};
+const pilotEnvelopeSchema=z.discriminatedUnion('kind',[
+  z.strictObject({...pilotBase,kind:z.literal('agent-pilot-request'),sender:z.literal('dot'),receiver:z.literal('agent'),request:z.literal(PILOT_REQUEST)}),
+  z.strictObject({...pilotBase,kind:z.literal('agent-pilot-result'),sender:z.literal('agent'),receiver:z.literal('dot'),replyTo:messageId,report:pilotReportSchema}),
+]).refine(m=>Date.parse(m.expiresAt)>Date.parse(m.createdAt)&&Date.parse(m.expiresAt)-Date.parse(m.createdAt)<=15*60_000&&
+  (m.kind==='agent-pilot-request'?m.messageId===pilotRequestId(m.grantId):m.replyTo===pilotRequestId(m.grantId)&&Date.parse(m.report.observedAt)<=Date.parse(m.createdAt)&&Date.parse(m.createdAt)-Date.parse(m.report.observedAt)<=120_000));
+export type RelayEnvelope=RelayEnvelopeV1|z.infer<typeof diagnosticEnvelopeSchema>|z.infer<typeof agentObservationEnvelopeSchema>|z.infer<typeof pilotEnvelopeSchema>;
+const allEnvelopes=z.union([envelopeSchema,diagnosticEnvelopeSchema,agentObservationEnvelopeSchema,pilotEnvelopeSchema]);
 
 const bindingSchema = z.strictObject({
   schemaVersion: z.literal(1), mailboxId: id, repositoryId: providerId,
@@ -115,12 +122,13 @@ export function receiveRelayFixture(previous: RelayFixtureStateV1, input: unknow
     return result(previous, 'duplicate');
   }
   if (previous.records.some(r => r.envelope.messageId === m.messageId) || previous.records.length >= maxRecords) return invalid();
-  if (m.kind === 'ack' || m.kind === 'response' || m.kind === 'diagnostic-result' || m.kind === 'agent-observation-result') {
+  if (m.kind === 'ack' || m.kind === 'response' || m.kind === 'diagnostic-result' || m.kind === 'agent-observation-result' || m.kind === 'agent-pilot-result') {
     const referenced = previous.records.find(r => r.envelope.messageId === m.replyTo)?.envelope;
     if (!referenced || referenced.sender !== m.receiver || referenced.receiver !== m.sender ||
-      referenced.kind === 'ack' || (m.kind === 'ack' && referenced.schemaVersion===3) || (m.kind === 'response' && referenced.kind !== 'question') ||
+      referenced.kind === 'ack' || (m.kind === 'ack' && referenced.schemaVersion>=3) || (m.kind === 'response' && referenced.kind !== 'question') ||
       (m.kind === 'diagnostic-result' && referenced.kind !== 'diagnostic-request') ||
       (m.kind === 'agent-observation-result' && (referenced.kind !== 'agent-observation-request' || m.expiresAt>referenced.expiresAt || m.report.observedAt<referenced.createdAt)) ||
+      (m.kind === 'agent-pilot-result' && (referenced.kind !== 'agent-pilot-request' || m.grantId!==referenced.grantId || m.expiresAt>referenced.expiresAt || m.report.observedAt<referenced.createdAt)) ||
       Date.parse(referenced.createdAt) > Date.parse(m.createdAt) || Date.parse(referenced.expiresAt) <= now ||
       previous.records.some(r => (r.envelope.kind === m.kind) && r.envelope.replyTo === m.replyTo)) return invalid();
   }

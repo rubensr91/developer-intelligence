@@ -1,0 +1,116 @@
+# #250: piloto remoto de creación y asignación de sesión
+
+Este corte permite a Dot crear **una sesión nueva** en el servicio OpenCode
+compartido que el operador haya aprobado, y encolar una tarea fija de
+programación. No es aún ejecución remota de un modelo ni una prueba de
+resultado de desarrollo. No conecta nuevas herramientas a ChatGPT, no abre
+un puerto, no modifica los agentes existentes ni permite comandos, rutas,
+modelos, prompts o textos arbitrarios procedentes del buzón. El worker de
+diagnóstico existente sigue siendo el único consumidor V2–V4.
+
+## Contrato y alcance
+
+El adaptador se fija a OpenCode **2.6.7**; el contrato se revisó en el
+[OpenAPI del tag exacto](https://github.com/anomalyco/opencode/blob/e78283a2217c8c7501c5b45a4687ab1781f8e8c2/packages/protocol/openapi.json)
+y los [handlers del servidor](https://github.com/anomalyco/opencode/blob/e78283a2217c8c7501c5b45a4687ab1781f8e8c2/packages/server/src/handlers/session.ts).
+La API admite ID de sesión y mensaje elegidos por el cliente, ubicación
+explícita, metadata y reglas de permiso, y `resume: false` para encolar sin
+arrancar el agente. No se presupone compatibilidad de otro release.
+
+- Se requiere una concesión **local, explícita, de un solo uso** y una
+  carpeta nueva, separada del checkout y de los directorios de secretos. Se
+  materializa una prueba sintética sin dependencias (una función pura de
+  suma y sus tests). No hay instrucciones remotas variables.
+- Se fija el estado físico privado del journal, configuración y refs del
+  buzón, workspace y contenido de fixture, identidad del binario y servicio
+  compartido. Se verifica el proceso real y socket aceptado antes de enviar
+  credenciales; no se arranca, reinicia ni detiene el servicio compartido.
+- V4 solo admite `agent-pilot-request` con request literal
+  `di-agent-create-queue-pilot`, `grantId` UUID de la concesión y `messageId`
+  derivado de ella. El resto del binding es el del buzón previamente
+  aprobado. TTL <=15 minutos y dentro de la concesión (30 minutos). El
+  worker vuelve a verificar la PR y la solicitud exacta antes de cada
+  escritura. No se ejecuta por recibir una pregunta V1, V2, V3 o un issue.
+- La capacidad, cooldown y journal son los existentes; se reserva la
+  identidad del mensaje y el resultado **antes** de crear una sesión. El
+  marcador duradero de un solo uso se crea antes del primer POST. Rechaza
+  el piloto cuando hay 20 o menos plazas disponibles: se reservan para
+  diagnósticos. No se resetea, elimina ni renueva un journal por el piloto.
+- Se comprueba ausencia previa del ID aleatorio, se crea una sesión sin
+  padre, con ubicación y metadata exclusivas de la fixture y todas las
+  herramientas denegadas. Se relee y verifica la identidad, ubicación,
+  permisos, marca y ausencia de trabajo activo antes del segundo POST.
+  Solo se encola el texto fijo con `resume:false`; se comprueba recibo con
+  ID de mensaje y sesión exactos. No se llama a `/generate`, ejecución ni
+  reanudación. Los permisos de sesión no se declaran sandbox del SO.
+- El resultado V4 correlacionado distingue `queued`,
+  `created-not-queued`, `created-queue-unknown`, `creation-unknown`, y
+  `blocked`. No se repite una operación cuyo efecto sea incierto. Solo una
+  referencia opaca de sesión, estados y fecha; nunca IDs crudos, paths,
+  título, contenido o claves. `modelStartRequested:false`,
+  `executionAuthorized:false`, `developmentResult:null` son obligatorios.
+  Una entrega en cola no demuestra que un agente esté activo ni que haya
+  realizado el desarrollo. Los registros V4 se omiten del histórico V1/V2.
+
+## Activación local voluntaria
+
+Necesita una release de DI que incluya este corte, el worker de diagnóstico
+supervisado sano, un servicio OpenCode 2.6.7 compartido comprobado y un
+buzón **privado borrador con más de 20 plazas**. Si la reserva está agotada,
+resolver antes la rotación explícita de #169; no eliminar comentarios,
+marcadores o journals para eludirla. No arrancar un segundo worker.
+
+Desde la raíz del checkout, con dependencias congeladas instaladas, el
+operador revisa el alcance. El comando prepara una carpeta nueva y una
+concesión privada, comprueba el servicio en loopback y **no** usa GitHub ni
+infiere. Sustituir `BASE_REF` y `HEAD_REF` por las dos refs reales previamente
+aprobadas. El descriptor es el del servicio compartido, no un túnel público.
+
+```bash
+STATE="$(realpath "${XDG_STATE_HOME:-$HOME/.local/state}")"
+install -d -m 700 "$STATE/di-pilot-workspaces"
+WORKSPACE="$STATE/di-pilot-workspaces/pilot-$(date +%s)"
+(
+  cd apps/api
+  node --import tsx ../../.github/scripts/di-remote-agent-pilot.mjs \
+    --arm --config "$STATE/di-relay/relay.json" \
+    --state-dir "$STATE/di-diagnostics" \
+    --workspace "$WORKSPACE" --descriptor "$STATE/opencode/service.json" \
+    --binary "$(realpath "$(command -v opencode)")" \
+    --base-ref BASE_REF --head-ref HEAD_REF
+)
+```
+
+La salida `local-agent-pilot-armed` contiene `requestId`, `grantId`,
+`expiresAt`. Estos son identificadores opacos para correlación, no una clave.
+Comparte exclusivamente esos campos con Dot para que emita una solicitud V4
+exacta y vigente. No publiques el JSON privado, descriptor, registro o
+credenciales. El worker nuevo descubre la concesión local en su siguiente
+sondeo; si todavía corre un release antiguo, actualizar DI de forma normal
+sin reiniciar OpenCode ajeno. **No** se activa mediante `git pull` por sí
+solo. Ninguna solicitud se envía al armar.
+
+La concesión se puede revocar ejecutando (desde `apps/api`):
+
+```bash
+node --import tsx ../../.github/scripts/di-remote-agent-pilot.mjs \
+  --revoke --state-dir "$(realpath "${XDG_STATE_HOME:-$HOME/.local/state}/di-diagnostics")"
+```
+
+El marcador exclusivo compite con el consumo; si gana el consumo ya no
+puede deshacer el POST en curso. El grant caduca y el piloto es de una sola
+prueba; no reutilizar ni borrar su marcador. Una renovación requiere otro
+pilot/grant revisado explícitamente. Los errores se registran sin datos
+crudos, y no se reintentan automáticamente.
+
+## Qué falta para cerrar el piloto
+
+Los tests offline comprueban transporte, permiso local, reserva antes de
+mutación, identidad, correlación, expiración, capacidad, replay e
+incertidumbre. Falta prueba real del servidor del operador desde la
+conversación móvil. La segunda fase debe mediar las solicitudes reales de
+modelo, con presupuesto/token máximo verificable, aislamiento y cancelación
+comprobados (#83–86), además de comprobar resultado de desarrollo/tests. No
+se permite `resume:true` como atajo: el servicio compartido no garantiza un
+límite de inferencia ni un sandbox de SO solamente mediante el contrato de
+sesión. No cerrar #250 ni #241 por esta entrega parcial, CI o un recibo de cola.

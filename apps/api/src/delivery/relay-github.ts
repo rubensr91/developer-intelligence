@@ -92,17 +92,20 @@ export function relayEnvelopeConfirmation(body:string):string {
 }
 
 export function createGitHubRelayTransport(input:unknown, pem:Uint8Array,
-  options:{wire?:GitHubRelayWire;clock?:()=>Date;diagnosticsEnabled?:boolean;agentObservationRefs?:z.infer<typeof relayAgentObservationRefsSchema>}={}){
+  options:{wire?:GitHubRelayWire;clock?:()=>Date;diagnosticsEnabled?:boolean;agentObservationRefs?:z.infer<typeof relayAgentObservationRefsSchema>;agentPilotRefs?:z.infer<typeof relayAgentObservationRefsSchema>}={}){
   const c=parseGitHubRelayConfig(input),b=c.binding,wire=options.wire??fetchGitHubRelayJson,clock=options.clock??(()=>new Date());
   const agentRefs=options.agentObservationRefs===undefined?null:relayAgentObservationRefsSchema.parse(options.agentObservationRefs);
-  if(agentRefs&&!options.diagnosticsEnabled)return invalid();
-  const allowedVersion=(version:number)=>options.diagnosticsEnabled?version===2||version===3&&agentRefs!==null:version===1;
+  const pilotRefs=options.agentPilotRefs===undefined?null:relayAgentObservationRefsSchema.parse(options.agentPilotRefs);
+  if((agentRefs||pilotRefs)&&!options.diagnosticsEnabled)return invalid();
+  if(agentRefs&&pilotRefs&&(agentRefs.baseRef!==pilotRefs.baseRef||agentRefs.headRef!==pilotRefs.headRef))return invalid();
+  const strictRefs=agentRefs??pilotRefs;
+  const allowedVersion=(version:number)=>options.diagnosticsEnabled?version===2||version===3&&agentRefs!==null||version===4&&pilotRefs!==null:version===1;
   const paths=c.repository.split('/').map(encodeURIComponent).join('/');
   const root='/repos/'+paths,prPath=root+'/pulls/'+b.pullRequestNumber,commentsPath=root+'/issues/'+b.pullRequestNumber+'/comments';
   const ask=async (path:string,auth:string,method:'GET'|'POST'='GET',body?:unknown)=>{
     const r=await wire({path,auth,method,body});if(r.hasMore)return invalid();return r.body;
   };
-  const mismatch=():never=>{if(agentRefs)throw new GitHubRelayMailboxMismatchError();return invalid();};
+  const mismatch=():never=>{if(strictRefs)throw new GitHubRelayMailboxMismatchError();return invalid();};
   const expectedRepo=(r:unknown, requireVisibility=false)=>{
     const v=repoSchema.parse(r);
     if(String(v.id)!==b.repositoryId||!v.private||v.visibility!==undefined&&v.visibility!=='private'||v.full_name.toLowerCase()!==c.repository.toLowerCase())return mismatch();
@@ -112,8 +115,8 @@ export function createGitHubRelayTransport(input:unknown, pem:Uint8Array,
     expectedRepo(await ask(root,credential),true);
     const pr=prSchema.parse(await ask(prPath,credential));
     if(pr.number!==b.pullRequestNumber||pr.state!=='open'||pr.merged)return mismatch();
-    if(agentRefs){
-      if(pr.draft===false||pr.base.ref!==undefined&&pr.base.ref!==agentRefs.baseRef||pr.head.ref!==undefined&&pr.head.ref!==agentRefs.headRef)return mismatch();
+    if(strictRefs){
+      if(pr.draft===false||pr.base.ref!==undefined&&pr.base.ref!==strictRefs.baseRef||pr.head.ref!==undefined&&pr.head.ref!==strictRefs.headRef)return mismatch();
       if(pr.draft===undefined||pr.base.ref===undefined||pr.head.ref===undefined)return invalid();
     }
     expectedRepo(pr.base.repo);expectedRepo(pr.head.repo);
@@ -162,7 +165,7 @@ export function createGitHubRelayTransport(input:unknown, pem:Uint8Array,
     // Opt-in agent observation refuses an ambiguous message identity from either
     // bound principal, rather than picking the first replayed record. Other
     // principals cannot grant authority or cause this ambiguity.
-    if(agentRefs){
+    if(strictRefs){
       const seen=new Map<string,number>();
       for(const o of observed){
         let m:ReturnType<typeof parseRelayEnvelope>;
@@ -170,7 +173,7 @@ export function createGitHubRelayTransport(input:unknown, pem:Uint8Array,
         if(o.principalId!==(m.sender==='dot'?b.dotPrincipalId:b.agentPrincipalId)||
           m.mailboxId!==b.mailboxId||m.sessionId!==b.sessionId||m.taskId!==b.taskId||m.runId!==b.runId||m.attempt!==b.attempt)continue;
         const previous=seen.get(m.messageId);
-        if(previous!==undefined&&(previous===3||m.schemaVersion===3))return invalid();
+        if(previous!==undefined&&(previous>=3||m.schemaVersion>=3))return invalid();
         seen.set(m.messageId,m.schemaVersion);
       }
     }
@@ -201,7 +204,8 @@ export function createGitHubRelayTransport(input:unknown, pem:Uint8Array,
         // Poll is read-only. Caller must consume IDs idempotently; no agent
         // prompt injection and no claim that a message was executed.
         messages:h.ledger.records.filter(x=>x.envelope.receiver==='agent'&&x.envelope.expiresAt>h.now&&allowedVersion(x.envelope.schemaVersion)&&
-          (x.envelope.kind!=='agent-observation-request'||!h.ledger.records.some(r=>r.envelope.kind==='agent-observation-result'&&r.envelope.replyTo===x.envelope.messageId)))
+          (x.envelope.kind!=='agent-observation-request'||!h.ledger.records.some(r=>r.envelope.kind==='agent-observation-result'&&r.envelope.replyTo===x.envelope.messageId))&&
+          (x.envelope.kind!=='agent-pilot-request'||!h.ledger.records.some(r=>r.envelope.kind==='agent-pilot-result'&&r.envelope.replyTo===x.envelope.messageId)))
           .map(x=>({messageId:x.envelope.messageId,commentId:x.commentId,digest:x.digest,envelope:x.envelope}))};
     },
     async send(body:string,confirm:string){

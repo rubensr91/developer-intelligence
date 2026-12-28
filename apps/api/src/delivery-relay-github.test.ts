@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { generateKeyPairSync, verify } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import { createGitHubRelayTransport, relayEnvelopeConfirmation, signRelayAppJwt, fetchGitHubRelayJson, GitHubRelayMailboxMismatchError, GitHubRelayTransientError, type GitHubRelayWire } from './delivery/relay-github';
+import { pilotRequestId, PILOT_REQUEST } from './delivery/relay-agent-pilot';
 const {privateKey,publicKey}=generateKeyPairSync('rsa',{modulusLength:2048});
 const pem=Buffer.from(privateKey.export({format:'pem',type:'pkcs8'}));
 const now='2026-01-01T10:00:00.000Z',expires='2026-01-01T11:00:00.000Z';
@@ -13,7 +14,7 @@ const cfg={schemaVersion:1,repository:'fixture/private-mailbox',appId:'55',appSl
 const base={schemaVersion:1,mailboxId:binding.mailboxId,sessionId:binding.sessionId,taskId:binding.taskId,runId:binding.runId,attempt:1,createdAt:now,expiresAt:expires};
 const q={...base,kind:'question',messageId:'MSG-Q',sender:'dot',receiver:'agent',text:'¿Está lista la revisión?'};
 const a={...base,kind:'response',messageId:'MSG-A',sender:'agent',receiver:'dot',replyTo:'MSG-Q',text:'Lista.'};
-function harness(overrides:{publicRepo?:boolean;wrongBot?:boolean;broaderToken?:boolean;morePages?:boolean;failPost?:boolean;diagnostics?:boolean;agent?:boolean;wrongRefs?:boolean;notDraft?:boolean;unknownDraft?:boolean;transientPR?:boolean}={}){
+function harness(overrides:{publicRepo?:boolean;wrongBot?:boolean;broaderToken?:boolean;morePages?:boolean;failPost?:boolean;diagnostics?:boolean;agent?:boolean;pilot?:boolean;wrongRefs?:boolean;notDraft?:boolean;unknownDraft?:boolean;transientPR?:boolean}={}){
   const repo={id:101,private:!overrides.publicRepo,visibility:overrides.publicRepo?'public':'private',full_name:'fixture/private-mailbox'};
   const comments=[{id:1,user:{id:11},created_at:now,updated_at:now,body:JSON.stringify(q)}];
   const calls:string[]=[];let posts=0;
@@ -41,7 +42,7 @@ function harness(overrides:{publicRepo?:boolean;wrongBot?:boolean;broaderToken?:
     }else throw Error('unexpected fixture request');
     return {body:response,hasMore:false};
   };
-  return{transport:createGitHubRelayTransport(cfg,pem,{wire,clock,diagnosticsEnabled:overrides.diagnostics||overrides.agent,...(overrides.agent?{agentObservationRefs:{baseRef:'relay/base',headRef:'relay/head'}}:{})}),calls,comments,postCount:()=>posts};
+  return{transport:createGitHubRelayTransport(cfg,pem,{wire,clock,diagnosticsEnabled:overrides.diagnostics||overrides.agent||overrides.pilot,...(overrides.pilot?{agentPilotRefs:{baseRef:'relay/base',headRef:'relay/head'}}:{}),...(overrides.agent?{agentObservationRefs:{baseRef:'relay/base',headRef:'relay/head'}}:{})}),calls,comments,postCount:()=>posts};
 }
 test('app JWT uses RSA-SHA256 short expiry and exact app issuer',()=>{
   const jwt=signRelayAppJwt('55',pem,clock());
@@ -144,3 +145,15 @@ test('definitive V3 mailbox mismatch is typed apart from unknown or temporary pr
  assert.equal(transient.postCount(),0);
  const old=harness({diagnostics:true,notDraft:true,wrongRefs:true});assert.equal((await old.transport.inbox()).privateMailboxVerified,true);
 });
+
+ test('V4 requires an independent grant channel with strict mailbox and no ambiguous request or replay',async()=>{
+ const grantId='e99354c1-a74f-4479-a0af-bd167cdbf23b',req={...base,schemaVersion:4,grantId,messageId:pilotRequestId(grantId),expiresAt:'2026-01-01T10:10:00.000Z',kind:'agent-pilot-request',sender:'dot',receiver:'agent',request:PILOT_REQUEST};
+ const result={...base,schemaVersion:4,grantId,expiresAt:req.expiresAt,kind:'agent-pilot-result',messageId:'MSG-PILOT-RESULT-TEST',sender:'agent',receiver:'dot',replyTo:req.messageId,report:{schemaVersion:1,mode:PILOT_REQUEST,observedAt:now,status:'queued',sessionRef:'PILOT-'+'a'.repeat(32),sessionCreated:true,taskQueued:true,modelStartRequested:false,executionAuthorized:false,developmentResult:null,rawDataIncluded:false}};
+ const body=JSON.stringify(result),confirmation=relayEnvelopeConfirmation(body);
+ const seed=(h:ReturnType<typeof harness>,principal=11)=>{h.comments.splice(0,1,{id:1,user:{id:principal},created_at:now,updated_at:now,body:JSON.stringify(req)});return h;};
+ for(const flags of [{diagnostics:true},{agent:true},{}]){const h=seed(harness(flags));assert.equal((await h.transport.inbox()).messages.length,0);await assert.rejects(h.transport.send(body,confirmation));assert.equal(h.postCount(),0);}
+ for(const flags of [{pilot:true,wrongRefs:true},{pilot:true,notDraft:true},{pilot:true,publicRepo:true},{pilot:true,morePages:true}]){const h=seed(harness(flags));await assert.rejects(h.transport.inbox());await assert.rejects(h.transport.send(body,confirmation));assert.equal(h.postCount(),0);}
+ const foreign=seed(harness({pilot:true}),23);assert.equal((await foreign.transport.inbox()).messages.length,0);await assert.rejects(foreign.transport.send(body,confirmation));
+ const h=seed(harness({pilot:true}));assert.deepEqual((await h.transport.inbox()).messages.map(x=>x.envelope),[req]);assert.equal((await h.transport.send(body,confirmation)).outcome,'posted-awaiting-ack');assert.equal((await h.transport.inbox()).messages.length,0);
+ const dup=seed(harness({pilot:true}));dup.comments.push({...dup.comments[0],id:2});await assert.rejects(dup.transport.inbox());assert.equal(dup.postCount(),0);
+ });
