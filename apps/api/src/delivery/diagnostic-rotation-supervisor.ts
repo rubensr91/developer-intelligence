@@ -88,6 +88,10 @@ const providerEvidenceSchema = z.strictObject({
   pullRequestNumber: z.number().int().positive().max(1_000_000_000),
   observedAt: utc, evidenceDigest: hash,
 });
+const persistenceEvidenceSchema = z.strictObject({
+  schemaVersion: z.literal(1), mode: z.literal('declared-external-pin-persistence'),
+  pin: lifecyclePinSchema, storeId: uuid, persistedAt: utc, receiptDigest: hash,
+});
 
 const fields = ['supervisorDir', 'stateDir', 'priorConfig', 'priorJournalDir', 'nextConfig', 'nextJournalDir', 'evidenceDir'] as const;
 type Field = typeof fields[number];
@@ -300,13 +304,18 @@ function result(
     realActivationBlockedReason: 'missing-shared-external-guarantees-and-provider-adapter' as const,
     executionAuthorized: false as const,
     providerVerified: false as const,
-    callerInputsExecuted: false as const,
+    workerLaunchPermitted: false as const,
+    externalAntiRollbackPinStore: false as const,
     moduleExternalNetworkUsed: false as const,
     moduleInferenceUsed: false as const,
     automaticActivation: false as const,
     automaticReplay: false as const,
     globalWriterExclusion: false as const,
   });
+}
+function parseJsonBytes<T>(input: unknown, schema: z.ZodType<T>): T {
+  if (!Buffer.isBuffer(input)) return invalid();
+  return schema.parse(decodeDeliveryJson(input));
 }
 function markerBytes(path: string, max = 4096): Buffer {
   return readPrivate(path, max);
@@ -599,7 +608,7 @@ function verifyGates(paths: PathInput, root: string, pins: Pins, providerEvidenc
     }
     let evidence;
     try {
-      evidence = providerEvidenceSchema.parse(providerEvidence);
+      evidence = parseJsonBytes(providerEvidence, providerEvidenceSchema);
     } catch { throw new SupervisorBlocked('provider-evidence-invalid', flags); }
     const nowMs = now.getTime(), observedMs = Date.parse(evidence.observedAt);
     if (evidence.repository !== configProvider.repository || evidence.appId !== configProvider.appId ||
@@ -713,6 +722,70 @@ export function evaluateDiagnosticSupervisorEpoch(
   } catch (error) {
     if (error instanceof SupervisorBlocked) return result('blocked', error.reason, { flags: { ...flags, ...error.flags } });
     return result('blocked', 'state-or-pin-unverified', { flags });
+  }
+}
+
+/** Offline evaluation of a future worker launch after a start intent. It
+ * requires confirmed persistence evidence of the exact start lifecycle pin
+ * before any launch step could ever be considered. This module cannot verify
+ * an independent durable anti-rollback store, so matching caller-declared
+ * evidence still fails closed and `workerLaunchPermitted` is always false. */
+export function evaluateDiagnosticSupervisorWorkerLaunch(
+  pathsInput: unknown, rootInput: string, pinsInput: unknown,
+  providerEvidence: unknown, persistenceEvidence: unknown, now: Date = new Date(),
+): DiagnosticSupervisorDecision {
+  let flags: Partial<GateFlags> = {};
+  let selectedEpoch: 'next' | null = null;
+  let selectionDigest: string | null = null;
+  let sequence = 0;
+  try {
+    const layout = validateLayout(pathInput(pathsInput), rootInput);
+    const { paths } = layout;
+    const pins = parsePins(pinsInput);
+    let supervisorState: ReturnType<typeof readSupervisorState>;
+    try { supervisorState = readSupervisorState(paths.supervisorDir, layout.dirs.supervisor); }
+    catch (error) {
+      if (error instanceof SupervisorBlocked) throw error;
+      throw new SupervisorBlocked('state-unverified');
+    }
+    if (!supervisorState.selection) throw new SupervisorBlocked('selection-required');
+    selectedEpoch = 'next';
+    selectionDigest = supervisorState.selection.selectionDigest;
+    sequence = supervisorState.starts.length;
+    assertLifecycleHead(supervisorState, pins.lifecyclePin);
+    if (!supervisorState.unmatched) throw new SupervisorBlocked('no-pending-start');
+    const expectedGrantDigest = pins.agentObservationGrant ? grantPinDigest(pins.agentObservationGrant) : null;
+    if (pins.agentObservationGrant && supervisorState.selection.v3GrantDigest !== expectedGrantDigest) {
+      flags = { v3Grant: 'blocked-unverified' };
+      throw new SupervisorBlocked('v3-grant-unverified', flags);
+    }
+    let nextRaw: Buffer;
+    try {
+      nextRaw = readConfig(paths.nextConfig, layout.root).raw;
+    } catch { throw new SupervisorBlocked('configuration-unverified'); }
+    const base = selectionBase(paths, pins, sha256(nextRaw), layout.dirs);
+    if (!selectionMatches(supervisorState.selection, base)) throw new SupervisorBlocked('selection-mismatch');
+    const gates = verifyGates(paths, layout.root, pins, providerEvidence, now);
+    flags = gates.flags;
+    if (persistenceEvidence === null || persistenceEvidence === undefined) {
+      throw new SupervisorBlocked('pin-persistence-required', flags);
+    }
+    let persistence;
+    try {
+      persistence = parseJsonBytes(persistenceEvidence, persistenceEvidenceSchema);
+    } catch { throw new SupervisorBlocked('pin-persistence-invalid', flags); }
+    if (!same(persistence.pin, pins.lifecyclePin)) {
+      throw new SupervisorBlocked('pin-persistence-mismatch', flags);
+    }
+    throw new SupervisorBlocked('external-pin-persistence-unverified', flags);
+  } catch (error) {
+    if (error instanceof SupervisorBlocked) {
+      return result('blocked', error.reason, {
+        selectedEpoch, selectionDigest, sequence,
+        flags: { ...flags, ...error.flags },
+      });
+    }
+    return result('blocked', 'state-or-pin-unverified', { selectedEpoch, selectionDigest, sequence, flags });
   }
 }
 

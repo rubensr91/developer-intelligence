@@ -278,15 +278,20 @@ comprobados y la prueba real desde el móvil.
 El contrato `apps/api/src/delivery/diagnostic-rotation-supervisor.ts` modela
 la selección durable de época y el reinicio del supervisor sin modificar
 `di-up` ni arrancar workers: selección inmutable, cadena start/stop con head
-externo obligatorio (`lifecyclePin` secuencia/digest), bloqueo de origen
-retirado, prefijo restaurado, pérdida, rollback o crash ambiguo, compuertas de
-handoff/pin B.3 con identidad de proveedor correlacionada, evidencia de
-proveedor aceptada sólo como datos declarados no verificados (sin callbacks)
-y V3 explícitamente bloqueado/no verificado sin migración. Todos los resultados
-son offline y mantienen `realActivationBlocked:true`,
+externo obligatorio (`lifecyclePin` secuencia/digest) que depende de un
+almacén independiente durable antirrollback (un rollback conjunto de registros
+y pin no es detectable y se documenta como límite), compuertas de handoff/pin
+B.3 con identidad de proveedor correlacionada, evidencia de proveedor y de
+persistencia aceptada sólo como bytes JSON estrictos sin callbacks (getters/
+Proxy rechazados), y V3 explícitamente bloqueado/no verificado sin migración.
+Antes de cualquier permiso de lanzamiento se exige evidencia de persistencia
+previa del pin start; aun declarada queda no verificada y el lanzamiento sigue
+bloqueado (`workerLaunchPermitted:false`, `externalAntiRollbackPinStore:false`).
+Todos los resultados son offline y mantienen `realActivationBlocked:true`,
 `executionAuthorized:false` y `providerVerified:false`; los flags de red/
 inferencia son sólo del módulo (`moduleExternalNetworkUsed:false`,
-`moduleInferenceUsed:false`) y no afirman ausencia global de efectos. Sigue
-vigente el límite de capacidad del buzón y la rotación operativa continúa
-bloqueada hasta disponer de garantías compartidas, pin externo fiable,
+`moduleInferenceUsed:false`), sin afirmar ausencia global de efectos ni
+ejecución de objetos JS ajenos. Sigue vigente el límite de capacidad del buzón
+y la rotación operativa continúa bloqueada hasta disponer de garantías
+compartidas, almacén de pin independiente durable, persistencia confirmada,
 verificación real de proveedor y adaptador.

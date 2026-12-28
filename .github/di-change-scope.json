@@ -24,15 +24,15 @@
   ],
   "trace": {
     "revision": 1,
-    "objective": "Integración offline segura del supervisor #169: selección y cadena de inicio/parada con head externo pinado, handoff/pins/identidad B.3 verificados, V3 fijado en selección, evidencia de proveedor declarada no global, bloqueo fail-closed ante retiro, rollback, pérdida o crash, activación real bloqueada y pruebas simuladas sin inferencia.",
+    "objective": "Integración offline segura del supervisor #169: cadena start/stop con head externo y dependencia documentada de almacén durable antirrollback, evidencia de persistencia previa al lanzamiento, rollback conjunto como límite, evidencia de proveedor por bytes JSON sin callbacks, V3 bloqueado/unverified, gates B.3 y activación real bloqueada.",
     "requirements": [
       {
         "id": "REQ-DURABLE-SUPERVISOR",
-        "statement": "El contrato offline del supervisor selecciona una época destino activada y pinna externamente la secuencia/digest exacta de la cadena start/stop; ausencia de pin, prefijo restaurado, último start perdido, rollback, crash o mismatch bloquean sin intentos nuevos, envío ni reintento. Usa locks de directorio no bloqueantes y preserva archivos ajenos.",
+        "statement": "El contrato offline exige head externo exacto de la cadena start/stop en almacenamiento independiente durable antirrollback; sin él, retiro, prefijo perdido, crash o mismatch bloquean sin envío/reintento. La persistencia confirmada del pin start es obligatoria antes de cualquier permiso de lanzar worker; el rollback conjunto se documenta como límite no detectable.",
         "criteria": [
           {
             "id": "AC-DURABLE-SUPERVISOR",
-            "expected": "Pruebas con supervisor simulado, procesos hijo y fallos demuestran selección inmutable, pin externo obligatorio de secuencia/digest, rechazo de prefijo restaurado o último start perdido, rollback/crash/parcial/archivo ajeno bloqueados sin mutación ni envío, contención de lock y reinicio limpio solo con head exacto y sin resucitar origen.",
+            "expected": "Pruebas con supervisor simulado, procesos hijo y fallos demuestran pin externo obligatorio, rechazo de prefijo/último start perdido/crash, rollback conjunto aceptado como límite no detectado (no rotulado detectado), decisión de lanzamiento bloqueada sin evidencia de persistencia previa/mismatch y aun con evidencia declarada no verificada; locks y archivos ajenos preservados.",
             "checks": [
               "scope",
               "test",
@@ -50,11 +50,11 @@
       },
       {
         "id": "REQ-SUPERVISOR-GATES",
-        "statement": "El destino exige handoff completo, pins exactos, historial B.3 reconciliado con identidad repo/App/instalación exacta y binding/config iguales; la evidencia del callback se declara no verificada globalmente. V3 exige grant completo, revocación contrastada y fijado en selección o queda bloqueado/unverified sin afirmar pinsVerified. Activación real bloqueada.",
+        "statement": "El destino exige handoff, pins, B.3 reconciliado con identidad repo/App/instalación exacta y binding/config iguales. La evidencia de proveedor se acepta sólo como bytes JSON decodificados internamente, sin callbacks ni afirmar ausencia de efectos de objetos JS; queda declarada no verificada. V3 bloqueado/unverified sin afirmar pinsVerified. Activación real bloqueada.",
         "criteria": [
           {
             "id": "AC-SUPERVISOR-GATES",
-            "expected": "Pruebas negativas por handoff/journal/pin/evidencia, identidad B.3 de otro proveedor, V3 incompleto/revocado/no fijado/omitido o cambiado en reinicio, callback que lanza o devuelve datos arbitrarios tratado como no global, y compuertas completas solo en contrato simulado con banderas globales false y sin tocar grants.",
+            "expected": "Pruebas negativas por handoff/journal/pin/evidencia, proveedor B.3 distinto, V3 bloqueado/omitido/fijado sin verificación, getter/Proxy en evidencia rechazado sin invocar traps, evidencia por bytes declarada no verificada, sin flag callerInputsExecuted, y compuertas completas solo simuladas con banderas reales false y sin tocar grants.",
             "checks": [
               "scope",
               "test",
@@ -73,11 +73,11 @@
       },
       {
         "id": "REQ-LIMITS-DOCS",
-        "statement": "La documentación describe el protocolo offline, sus locks/marcadores, la correlación de evidencia, la postura V3 sin migración, la falta de garantía para actores externos o proveedor real y que di-up/activación productiva no se habilitan ni se toca #250; los tests son cero inferencia.",
+        "statement": "La documentación describe la dependencia de almacén externo durable antirrollback/independiente, el límite de rollback conjunto, la persistencia confirmada previa al lanzamiento que el módulo no garantiza, evidencia aceptada como bytes JSON y efectos de getters/Proxy fuera de garantía, V3 bloqueado y que di-up/activación productiva no se habilitan ni se toca #250.",
         "criteria": [
           {
             "id": "AC-LIMITS-DOCS",
-            "expected": "docs describen selección durable, estados de crash, gates, límites y banderas false; los tests no usan red/modelos y el alcance no incluye archivos de piloto #250.",
+            "expected": "docs precisan dependencia externa antirrollback, límite de rollback conjunto no detectado, persistencia obligatoria no garantizada por el módulo, bytes JSON/JS effects no afirmados, V3 bloqueado, flags sólo de módulo y límites; tests sin red/modelos y alcance sin archivos de piloto #250.",
             "checks": [
               "scope",
               "test",

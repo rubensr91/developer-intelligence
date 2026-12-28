@@ -11,8 +11,8 @@ import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import {
   assertRealDiagnosticSupervisorActivationBlocked, evaluateDiagnosticSupervisorEpoch,
-  recordDiagnosticSupervisorStart, recordDiagnosticSupervisorStop,
-  selectDiagnosticSupervisorEpoch,
+  evaluateDiagnosticSupervisorWorkerLaunch, recordDiagnosticSupervisorStart,
+  recordDiagnosticSupervisorStop, selectDiagnosticSupervisorEpoch,
 } from './delivery/diagnostic-rotation-supervisor';
 import {
   activateDiagnosticRotation, previewDiagnosticRotationActivation,
@@ -46,6 +46,8 @@ const proof = {
   ...provider, mailboxId: nextBinding.mailboxId, pullRequestNumber: nextBinding.pullRequestNumber,
   observedAt: '2026-01-01T10:00:05.000Z', evidenceDigest: 'e'.repeat(64),
 };
+const proofBytes = Buffer.from(JSON.stringify(proof));
+const bytes = (value: unknown) => Buffer.from(JSON.stringify(value));
 const verificationNow = new Date('2026-01-01T10:00:10.000Z');
 
 const stamp = (offset: number) => new Date(Date.parse(lastPostAt) + offset).toISOString();
@@ -130,7 +132,7 @@ function fixture(t: TestContext, options: {
       selectionDigest: string; sequence: number; head: string | null;
     },
   };
-  const verify = (evidence: unknown = proof, now: Date = verificationNow) =>
+  const verify = (evidence: unknown = proofBytes, now: Date = verificationNow) =>
     evaluateDiagnosticSupervisorEpoch(paths, dirs.root, pins, evidence, now);
   const cleanup = () => {
     for (const dir of [dirs.state, dirs.prior, ...Object.values(dirs)]) {
@@ -150,10 +152,10 @@ test('durable optimistic selection, clean stop/restart and crash ambiguity block
   const journalBefore = readFileSync(join(f.next, JOURNAL));
   assert.equal(f.verify().reason, 'retired-source-without-selection');
   assert.equal(f.verify().selectedEpoch, null);
-  assert.throws(() => recordDiagnosticSupervisorStart(f.paths, f.root, f.pins, proof, verificationNow));
+  assert.throws(() => recordDiagnosticSupervisorStart(f.paths, f.root, f.pins, proofBytes, verificationNow));
   assert.deepEqual(names(f.supervisor), []);
 
-  const selected = selectDiagnosticSupervisorEpoch(f.paths, f.root, f.pins, proof, verificationNow);
+  const selected = selectDiagnosticSupervisorEpoch(f.paths, f.root, f.pins, proofBytes, verificationNow);
   assert.equal(selected.state, 'offline-ready');
   assert.equal(selected.reason, 'selection-recorded');
   assert.equal(selected.selectionStatus, 'sealed');
@@ -165,7 +167,8 @@ test('durable optimistic selection, clean stop/restart and crash ambiguity block
   assert.equal(selected.realActivationBlocked, true);
   assert.equal(selected.executionAuthorized, false);
   assert.equal(selected.providerVerified, false);
-  assert.equal(selected.callerInputsExecuted, false);
+  assert.equal(selected.workerLaunchPermitted, false);
+  assert.equal(selected.externalAntiRollbackPinStore, false);
   assert.equal(selected.moduleExternalNetworkUsed, false);
   assert.equal(selected.moduleInferenceUsed, false);
   assert.equal(selected.automaticActivation, false);
@@ -180,7 +183,7 @@ test('durable optimistic selection, clean stop/restart and crash ambiguity block
   assert.equal(JSON.parse(selectionText).v3GrantDigest, null);
   f.pins.lifecyclePin = selected.lifecyclePin;
 
-  assert.throws(() => selectDiagnosticSupervisorEpoch(f.paths, f.root, f.pins, proof, verificationNow));
+  assert.throws(() => selectDiagnosticSupervisorEpoch(f.paths, f.root, f.pins, proofBytes, verificationNow));
   const ready = f.verify();
   assert.equal(ready.state, 'offline-ready');
   assert.equal(ready.reason, 'offline-gates-satisfied');
@@ -188,7 +191,7 @@ test('durable optimistic selection, clean stop/restart and crash ambiguity block
   assert.equal(ready.selectedEpoch, 'next');
   assert.equal(ready.sequence, 0);
 
-  const started = recordDiagnosticSupervisorStart(f.paths, f.root, f.pins, proof, new Date('2026-01-01T10:00:11.000Z'));
+  const started = recordDiagnosticSupervisorStart(f.paths, f.root, f.pins, proofBytes, new Date('2026-01-01T10:00:11.000Z'));
   assert.equal(started.reason, 'start-intent-recorded');
   assert.equal(started.sequence, 1);
   assert.equal(started.lifecycle, 'ambiguous');
@@ -201,7 +204,7 @@ test('durable optimistic selection, clean stop/restart and crash ambiguity block
   assert.equal(ambiguous.state, 'blocked');
   assert.equal(ambiguous.reason, 'crash-ambiguous');
   assert.equal(ambiguous.lifecycle, 'ambiguous');
-  assert.throws(() => recordDiagnosticSupervisorStart(f.paths, f.root, f.pins, proof, verificationNow));
+  assert.throws(() => recordDiagnosticSupervisorStart(f.paths, f.root, f.pins, proofBytes, verificationNow));
   // Before the explicit operator-confirmed stop, every automatic restart
   // attempt leaves selection/lifecycle/journal unchanged.
   assert.deepEqual(snap(f.supervisor), afterStart);
@@ -218,7 +221,7 @@ test('durable optimistic selection, clean stop/restart and crash ambiguity block
   assert.equal(f.verify().lifecycle, 'stopped');
   assert.equal(f.verify().sequence, 1);
 
-  const restarted = recordDiagnosticSupervisorStart(f.paths, f.root, f.pins, proof, new Date('2026-01-01T10:00:14.000Z'));
+  const restarted = recordDiagnosticSupervisorStart(f.paths, f.root, f.pins, proofBytes, new Date('2026-01-01T10:00:14.000Z'));
   assert.equal(restarted.sequence, 2);
   assert.equal(restarted.reason, 'start-intent-recorded');
   f.pins.lifecyclePin = restarted.lifecyclePin;
@@ -236,7 +239,7 @@ test('durable optimistic selection, clean stop/restart and crash ambiguity block
 
 test('simulated supervisor restart does not launch or send after crash or partial writes', t => {
   const f = fixture(t);
-  const selected = selectDiagnosticSupervisorEpoch(f.paths, f.root, f.pins, proof, verificationNow);
+  const selected = selectDiagnosticSupervisorEpoch(f.paths, f.root, f.pins, proofBytes, verificationNow);
   f.pins.lifecyclePin = selected.lifecyclePin;
   const moduleUrl = pathToFileURL(join(__dirname, 'delivery/diagnostic-rotation-supervisor.ts')).href;
   const childScript = `
@@ -259,18 +262,19 @@ fs.writeFileSync=(fd,data,...rest)=>{
 };
 syncBuiltinESMExports();
 const m=await import(${JSON.stringify(moduleUrl)});
+const evidence=Buffer.from(input.proofBase64,'base64');
 const now=new Date(input.now);
 try{
  let r;
- if(input.action==='select')r=m.selectDiagnosticSupervisorEpoch(input.paths,input.root,input.pins,input.proof,now);
- else if(input.action==='start')r=m.recordDiagnosticSupervisorStart(input.paths,input.root,input.pins,input.proof,now);
+ if(input.action==='select')r=m.selectDiagnosticSupervisorEpoch(input.paths,input.root,input.pins,evidence,now);
+ else if(input.action==='start')r=m.recordDiagnosticSupervisorStart(input.paths,input.root,input.pins,evidence,now);
  console.log(JSON.stringify(r));
 }catch{process.exit(1);}
 `;
   const childArgs = ['--import', 'tsx', '--input-type=module', '-e', childScript];
   const run = (fault: string, action = 'start', paths = f.paths, pins = f.pins) => spawnSync(
     process.execPath, childArgs, {
-      input: JSON.stringify({ action, paths, root: f.root, pins, proof, now: verificationNow.toISOString(), fault }),
+      input: JSON.stringify({ action, paths, root: f.root, pins, proofBase64: proofBytes.toString('base64'), now: verificationNow.toISOString(), fault }),
       encoding: 'utf8', timeout: 12000,
     },
   );
@@ -285,7 +289,7 @@ try{
   let launches = 0, sends = 0;
   const decision = f.verify();
   if (decision.state === 'offline-ready') {
-    recordDiagnosticSupervisorStart(f.paths, f.root, f.pins, proof, verificationNow);
+    recordDiagnosticSupervisorStart(f.paths, f.root, f.pins, proofBytes, verificationNow);
     launches++; sends++;
   }
   assert.equal(decision.state, 'blocked');
@@ -294,12 +298,12 @@ try{
   assert.equal(readFileSync(join(f.next, JOURNAL)).compare(journalBefore), 0);
 
   const crash = fixture(t);
-  const crashSelected = selectDiagnosticSupervisorEpoch(crash.paths, crash.root, crash.pins, proof, verificationNow);
+  const crashSelected = selectDiagnosticSupervisorEpoch(crash.paths, crash.root, crash.pins, proofBytes, verificationNow);
   crash.pins.lifecyclePin = crashSelected.lifecyclePin;
   const crashRun = spawnSync(process.execPath, childArgs, {
     input: JSON.stringify({
       action: 'start', paths: crash.paths, root: crash.root, pins: crash.pins,
-      proof, now: verificationNow.toISOString(), fault: 'crash-after-start',
+      proofBase64: proofBytes.toString('base64'), now: verificationNow.toISOString(), fault: 'crash-after-start',
     }),
     encoding: 'utf8', timeout: 12000,
   });
@@ -309,7 +313,7 @@ try{
   assert.equal(crashed.state, 'blocked');
   assert.equal(crashed.reason, 'lifecycle-pin-mismatch');
   assert.equal(crashed.lifecycle, 'none');
-  assert.throws(() => recordDiagnosticSupervisorStart(crash.paths, crash.root, crash.pins, proof, verificationNow));
+  assert.throws(() => recordDiagnosticSupervisorStart(crash.paths, crash.root, crash.pins, proofBytes, verificationNow));
   assert.deepEqual(snap(crash.supervisor), crashSnapshot);
   assert.equal(readFileSync(join(crash.next, JOURNAL)).compare(crash.nextJournalRaw), 0);
 
@@ -317,7 +321,7 @@ try{
   const partialSelect = spawnSync(process.execPath, childArgs, {
     input: JSON.stringify({
       action: 'select', paths: partial.paths, root: partial.root, pins: partial.pins,
-      proof, now: verificationNow.toISOString(), fault: 'partial-selection',
+      proofBase64: proofBytes.toString('base64'), now: verificationNow.toISOString(), fault: 'partial-selection',
     }),
     encoding: 'utf8', timeout: 12000,
   });
@@ -326,8 +330,8 @@ try{
   const partialSelectionSnapshot = snap(partial.supervisor);
   assert.equal(partial.verify().state, 'blocked');
   assert.equal(partial.verify().reason, 'state-unverified');
-  assert.throws(() => selectDiagnosticSupervisorEpoch(partial.paths, partial.root, partial.pins, proof, verificationNow));
-  assert.throws(() => recordDiagnosticSupervisorStart(partial.paths, partial.root, partial.pins, proof, verificationNow));
+  assert.throws(() => selectDiagnosticSupervisorEpoch(partial.paths, partial.root, partial.pins, proofBytes, verificationNow));
+  assert.throws(() => recordDiagnosticSupervisorStart(partial.paths, partial.root, partial.pins, proofBytes, verificationNow));
   assert.deepEqual(snap(partial.supervisor), partialSelectionSnapshot);
 });
 
@@ -347,18 +351,18 @@ test('handoff, journal, pins, trusted evidence and provider evidence all gate de
     const f = fixture(t);
     item.mutate(f);
     const before = snap(f.supervisor);
-    const result = f.verify(proof, item.now ?? verificationNow);
+    const result = f.verify(proofBytes, item.now ?? verificationNow);
     assert.equal(result.state, 'blocked', item.reason);
     assert.equal(result.reason, item.reason);
     assert.equal(result.selectedEpoch, null);
     assert.equal(result.executionAuthorized, false);
-    assert.throws(() => selectDiagnosticSupervisorEpoch(f.paths, f.root, f.pins, proof, verificationNow));
+    assert.throws(() => selectDiagnosticSupervisorEpoch(f.paths, f.root, f.pins, proofBytes, verificationNow));
     assert.deepEqual(snap(f.supervisor), before);
   }
 
   const incomplete = fixture(t, { evidenceIncomplete: true });
   assert.equal(incomplete.verify().reason, 'evidence-store-unverified');
-  assert.throws(() => selectDiagnosticSupervisorEpoch(incomplete.paths, incomplete.root, incomplete.pins, proof, verificationNow));
+  assert.throws(() => selectDiagnosticSupervisorEpoch(incomplete.paths, incomplete.root, incomplete.pins, proofBytes, verificationNow));
 
   const wrongPlan = fixture(t, {
     evidencePlan: plan => ({ ...plan, planDigest: '1'.repeat(64) }),
@@ -366,29 +370,41 @@ test('handoff, journal, pins, trusted evidence and provider evidence all gate de
   const title = wrongPlan.verify();
   assert.equal(title.state, 'blocked');
   assert.equal(title.reason, 'evidence-mismatch');
-  assert.throws(() => selectDiagnosticSupervisorEpoch(wrongPlan.paths, wrongPlan.root, wrongPlan.pins, proof, verificationNow));
+  assert.throws(() => selectDiagnosticSupervisorEpoch(wrongPlan.paths, wrongPlan.root, wrongPlan.pins, proofBytes, verificationNow));
 
   const wrongEvidenceProvider = fixture(t, {
     evidenceProvider: { ...provider, installationId: '62' },
   });
   assert.equal(wrongEvidenceProvider.verify().reason, 'evidence-mismatch');
   assert.throws(() => selectDiagnosticSupervisorEpoch(
-    wrongEvidenceProvider.paths, wrongEvidenceProvider.root, wrongEvidenceProvider.pins, proof, verificationNow));
+    wrongEvidenceProvider.paths, wrongEvidenceProvider.root, wrongEvidenceProvider.pins, proofBytes, verificationNow));
 
   const providerCases = fixture(t);
   assert.equal(providerCases.verify(null).reason, 'provider-evidence-required');
   let called = 0;
-  const callbackLike = () => { called++; return proof; };
+  const callbackLike = () => { called++; return proofBytes; };
   assert.equal(providerCases.verify(callbackLike).reason, 'provider-evidence-invalid');
   assert.equal(called, 0);
-  assert.equal(providerCases.verify({ ...proof, repository: 'fixture/other' }).reason, 'provider-evidence-mismatch');
-  assert.equal(providerCases.verify({ ...proof, mailboxId: 'MAILBOX-OTHER' }).reason, 'provider-evidence-mismatch');
-  assert.equal(providerCases.verify({ ...proof, observedAt: stamp(500000) }).reason, 'provider-evidence-mismatch');
-  assert.equal(providerCases.verify({ ...proof, observedAt: stamp(0) }, new Date(Date.parse(lastPostAt) + 121000)).reason, 'provider-evidence-mismatch');
-  assert.throws(() => selectDiagnosticSupervisorEpoch(providerCases.paths, providerCases.root, providerCases.pins, { ...proof, pullRequestNumber: 99 }, verificationNow));
+  let getterCalled = 0;
+  const getterEvidence = { get mode() { getterCalled++; return 'declared-provider-mailbox-evidence'; } };
+  assert.equal(providerCases.verify(getterEvidence).reason, 'provider-evidence-invalid');
+  assert.equal(getterCalled, 0);
+  let proxyTraps = 0;
+  const proxyEvidence = new Proxy({}, {
+    get() { proxyTraps++; return proofBytes; },
+    getOwnPropertyDescriptor() { proxyTraps++; return undefined; },
+    ownKeys() { proxyTraps++; return []; },
+  });
+  assert.equal(providerCases.verify(proxyEvidence).reason, 'provider-evidence-invalid');
+  assert.equal(proxyTraps, 0);
+  assert.equal(providerCases.verify(bytes({ ...proof, repository: 'fixture/other' })).reason, 'provider-evidence-mismatch');
+  assert.equal(providerCases.verify(bytes({ ...proof, mailboxId: 'MAILBOX-OTHER' })).reason, 'provider-evidence-mismatch');
+  assert.equal(providerCases.verify(bytes({ ...proof, observedAt: stamp(500000) })).reason, 'provider-evidence-mismatch');
+  assert.equal(providerCases.verify(bytes({ ...proof, observedAt: stamp(0) }), new Date(Date.parse(lastPostAt) + 121000)).reason, 'provider-evidence-mismatch');
+  assert.throws(() => selectDiagnosticSupervisorEpoch(providerCases.paths, providerCases.root, providerCases.pins, bytes({ ...proof, pullRequestNumber: 99 }), verificationNow));
   assert.deepEqual(names(providerCases.supervisor), []);
 
-  const declared = selectDiagnosticSupervisorEpoch(providerCases.paths, providerCases.root, providerCases.pins, proof, verificationNow);
+  const declared = selectDiagnosticSupervisorEpoch(providerCases.paths, providerCases.root, providerCases.pins, proofBytes, verificationNow);
   assert.equal(declared.state, 'offline-ready');
   assert.equal(declared.providerVerified, false);
   assert.equal(declared.providerEvidenceGate, 'declared-unverified-data-matching');
@@ -412,29 +428,29 @@ test('V3 remains explicitly blocked/unverified, fixed in selection, never migrat
   const newGrant = { ...oldGrant, stateDigest: stateDigestFor(f.next) };
   for (const grant of [oldGrant, newGrant]) {
     const withGrant = { ...f.pins, agentObservationGrant: grant };
-    const result = evaluateDiagnosticSupervisorEpoch(f.paths, f.root, withGrant, proof, verificationNow);
+    const result = evaluateDiagnosticSupervisorEpoch(f.paths, f.root, withGrant, proofBytes, verificationNow);
     assert.equal(result.state, 'blocked');
     assert.equal(result.reason, 'v3-grant-unverified');
     assert.equal(result.v3Grant, 'blocked-unverified');
     assert.equal(result.pinsVerified, false);
-    assert.throws(() => selectDiagnosticSupervisorEpoch(f.paths, f.root, withGrant, proof, verificationNow));
+    assert.throws(() => selectDiagnosticSupervisorEpoch(f.paths, f.root, withGrant, proofBytes, verificationNow));
     assert.deepEqual(names(f.supervisor), []);
     assert.deepEqual(snap(grantDir), grantBefore);
     assert.deepEqual(JSON.parse(JSON.stringify(withGrant.agentObservationGrant)), grant);
   }
 
-  const selected = selectDiagnosticSupervisorEpoch(f.paths, f.root, f.pins, proof, verificationNow);
+  const selected = selectDiagnosticSupervisorEpoch(f.paths, f.root, f.pins, proofBytes, verificationNow);
   f.pins.lifecyclePin = selected.lifecyclePin;
   assert.equal(selected.v3Grant, 'not-configured');
   assert.equal(JSON.parse(readFileSync(join(f.supervisor, 'diagnostic-epoch-selection.json'), 'utf8')).v3GrantDigest, null);
   const omittedGrant = { ...f.pins, agentObservationGrant: newGrant };
-  const omitted = evaluateDiagnosticSupervisorEpoch(f.paths, f.root, omittedGrant, proof, verificationNow);
+  const omitted = evaluateDiagnosticSupervisorEpoch(f.paths, f.root, omittedGrant, proofBytes, verificationNow);
   assert.equal(omitted.state, 'blocked');
   assert.equal(omitted.reason, 'v3-grant-unverified');
   assert.equal(omitted.v3Grant, 'blocked-unverified');
   assert.equal(omitted.pinsVerified, false);
-  assert.throws(() => recordDiagnosticSupervisorStart(f.paths, f.root, omittedGrant, proof, new Date('2026-01-01T10:00:11.000Z')));
-  const started = recordDiagnosticSupervisorStart(f.paths, f.root, f.pins, proof, new Date('2026-01-01T10:00:11.000Z'));
+  assert.throws(() => recordDiagnosticSupervisorStart(f.paths, f.root, omittedGrant, proofBytes, new Date('2026-01-01T10:00:11.000Z')));
+  const started = recordDiagnosticSupervisorStart(f.paths, f.root, f.pins, proofBytes, new Date('2026-01-01T10:00:11.000Z'));
   f.pins.lifecyclePin = started.lifecyclePin;
   assert.equal(started.v3Grant, 'not-configured');
   const stopped = recordDiagnosticSupervisorStop(f.paths, f.root, f.pins, new Date('2026-01-01T10:05:00.000Z'));
@@ -449,47 +465,47 @@ test('directory locks fail closed without touching foreign files or other proces
   const held = acquireDirectoryLocks([f.next]);
   try {
     const before = snap(f.supervisor);
-    assert.throws(() => selectDiagnosticSupervisorEpoch(f.paths, f.root, f.pins, proof, verificationNow));
+    assert.throws(() => selectDiagnosticSupervisorEpoch(f.paths, f.root, f.pins, proofBytes, verificationNow));
     assert.deepEqual(snap(f.supervisor), before);
     assert.equal(f.verify().state, 'blocked');
   } finally { held.releaseAll(); }
-  const selected = selectDiagnosticSupervisorEpoch(f.paths, f.root, f.pins, proof, verificationNow);
+  const selected = selectDiagnosticSupervisorEpoch(f.paths, f.root, f.pins, proofBytes, verificationNow);
   f.pins.lifecyclePin = selected.lifecyclePin;
   const lock = acquireDirectoryLocks([f.next]);
   try {
     const before = snap(f.supervisor);
-    assert.throws(() => recordDiagnosticSupervisorStart(f.paths, f.root, f.pins, proof, verificationNow));
+    assert.throws(() => recordDiagnosticSupervisorStart(f.paths, f.root, f.pins, proofBytes, verificationNow));
     assert.deepEqual(snap(f.supervisor), before);
   } finally { lock.releaseAll(); }
 
   const foreign = fixture(t);
   writeFileSync(join(foreign.supervisor, 'foreign.lock'), 'foreign-content', { mode: 0o600 });
   assert.equal(foreign.verify().reason, 'state-unverified');
-  assert.throws(() => selectDiagnosticSupervisorEpoch(foreign.paths, foreign.root, foreign.pins, proof, verificationNow));
+  assert.throws(() => selectDiagnosticSupervisorEpoch(foreign.paths, foreign.root, foreign.pins, proofBytes, verificationNow));
   assert.equal(readFileSync(join(foreign.supervisor, 'foreign.lock'), 'utf8'), 'foreign-content');
 });
 
 test('external lifecycle head pin rejects absence, rollback, lost start and stop mismatch', t => {
   const f = fixture(t);
-  const selected = selectDiagnosticSupervisorEpoch(f.paths, f.root, f.pins, proof, verificationNow);
+  const selected = selectDiagnosticSupervisorEpoch(f.paths, f.root, f.pins, proofBytes, verificationNow);
   const pin0 = selected.lifecyclePin;
-  assert.equal(evaluateDiagnosticSupervisorEpoch(f.paths, f.root, { ...f.pins }, proof, verificationNow).reason,
+  assert.equal(evaluateDiagnosticSupervisorEpoch(f.paths, f.root, { ...f.pins }, proofBytes, verificationNow).reason,
     'lifecycle-pin-required');
   const wrongSelectionPin = { ...pin0, selectionDigest: 'f'.repeat(64) };
-  assert.equal(evaluateDiagnosticSupervisorEpoch(f.paths, f.root, { ...f.pins, lifecyclePin: wrongSelectionPin }, proof, verificationNow).reason,
+  assert.equal(evaluateDiagnosticSupervisorEpoch(f.paths, f.root, { ...f.pins, lifecyclePin: wrongSelectionPin }, proofBytes, verificationNow).reason,
     'lifecycle-pin-mismatch');
-  assert.equal(evaluateDiagnosticSupervisorEpoch(f.paths, f.root, { ...f.pins, lifecyclePin: { ...pin0, sequence: 1, head: 'f'.repeat(64) } }, proof, verificationNow).reason,
+  assert.equal(evaluateDiagnosticSupervisorEpoch(f.paths, f.root, { ...f.pins, lifecyclePin: { ...pin0, sequence: 1, head: 'f'.repeat(64) } }, proofBytes, verificationNow).reason,
     'lifecycle-pin-mismatch');
   f.pins.lifecyclePin = pin0;
 
-  const start1 = recordDiagnosticSupervisorStart(f.paths, f.root, f.pins, proof, new Date('2026-01-01T10:00:11.000Z'));
+  const start1 = recordDiagnosticSupervisorStart(f.paths, f.root, f.pins, proofBytes, new Date('2026-01-01T10:00:11.000Z'));
   f.pins.lifecyclePin = start1.lifecyclePin;
   const stop1 = recordDiagnosticSupervisorStop(f.paths, f.root, f.pins, new Date('2026-01-01T10:00:12.000Z'));
   const pin2 = stop1.lifecyclePin;
   f.pins.lifecyclePin = pin2;
   assert.equal(f.verify().sequence, 1);
 
-  const start2 = recordDiagnosticSupervisorStart(f.paths, f.root, f.pins, proof, new Date('2026-01-01T10:00:13.000Z'));
+  const start2 = recordDiagnosticSupervisorStart(f.paths, f.root, f.pins, proofBytes, new Date('2026-01-01T10:00:13.000Z'));
   const pin3 = start2.lifecyclePin;
   f.pins.lifecyclePin = pin3;
   assert.equal(f.verify().reason, 'crash-ambiguous');
@@ -505,7 +521,7 @@ test('external lifecycle head pin rejects absence, rollback, lost start and stop
   rmSync(start2Path); rmSync(stop2Path);
   const lostStartStop = snap(f.supervisor);
   assert.equal(f.verify().reason, 'lifecycle-pin-mismatch');
-  assert.throws(() => recordDiagnosticSupervisorStart(f.paths, f.root, f.pins, proof, verificationNow));
+  assert.throws(() => recordDiagnosticSupervisorStart(f.paths, f.root, f.pins, proofBytes, verificationNow));
   assert.throws(() => recordDiagnosticSupervisorStop(f.paths, f.root, f.pins, verificationNow));
   assert.deepEqual(snap(f.supervisor), lostStartStop);
   writeFileSync(start2Path, start2Raw, { mode: 0o600 });
@@ -514,16 +530,16 @@ test('external lifecycle head pin rejects absence, rollback, lost start and stop
   rmSync(start2Path);
   const lostLastStart = snap(f.supervisor);
   assert.equal(f.verify().reason, 'state-unverified');
-  assert.throws(() => recordDiagnosticSupervisorStart(f.paths, f.root, f.pins, proof, verificationNow));
+  assert.throws(() => recordDiagnosticSupervisorStart(f.paths, f.root, f.pins, proofBytes, verificationNow));
   assert.deepEqual(snap(f.supervisor), lostLastStart);
   writeFileSync(start2Path, start2Raw, { mode: 0o600 });
 
   rmSync(stop2Path);
   const crashedAfterStart = snap(f.supervisor);
   assert.equal(f.verify().reason, 'lifecycle-pin-mismatch');
-  assert.equal(evaluateDiagnosticSupervisorEpoch(f.paths, f.root, { ...f.pins, lifecyclePin: pin3 }, proof, verificationNow).reason,
+  assert.equal(evaluateDiagnosticSupervisorEpoch(f.paths, f.root, { ...f.pins, lifecyclePin: pin3 }, proofBytes, verificationNow).reason,
     'crash-ambiguous');
-  assert.throws(() => recordDiagnosticSupervisorStart(f.paths, f.root, f.pins, proof, verificationNow));
+  assert.throws(() => recordDiagnosticSupervisorStart(f.paths, f.root, f.pins, proofBytes, verificationNow));
   assert.deepEqual(snap(f.supervisor), crashedAfterStart);
   writeFileSync(stop2Path, stop2Raw, { mode: 0o600 });
 
@@ -532,8 +548,81 @@ test('external lifecycle head pin rejects absence, rollback, lost start and stop
   }
   const rolledBack = snap(f.supervisor);
   assert.equal(f.verify().reason, 'lifecycle-pin-mismatch');
-  assert.throws(() => recordDiagnosticSupervisorStart(f.paths, f.root, f.pins, proof, verificationNow));
+  assert.throws(() => recordDiagnosticSupervisorStart(f.paths, f.root, f.pins, proofBytes, verificationNow));
   assert.deepEqual(snap(f.supervisor), rolledBack);
+});
+
+test('joint rollback of lifecycle records and external pin is an undetected documented limit', t => {
+  const f = fixture(t);
+  const selected = selectDiagnosticSupervisorEpoch(f.paths, f.root, f.pins, proofBytes, verificationNow);
+  f.pins.lifecyclePin = selected.lifecyclePin;
+  const start1 = recordDiagnosticSupervisorStart(f.paths, f.root, f.pins, proofBytes, new Date('2026-01-01T10:00:11.000Z'));
+  f.pins.lifecyclePin = start1.lifecyclePin;
+  const stop1 = recordDiagnosticSupervisorStop(f.paths, f.root, f.pins, new Date('2026-01-01T10:00:12.000Z'));
+  const pin2 = stop1.lifecyclePin;
+  f.pins.lifecyclePin = pin2;
+  const start2 = recordDiagnosticSupervisorStart(f.paths, f.root, f.pins, proofBytes, new Date('2026-01-01T10:00:13.000Z'));
+  f.pins.lifecyclePin = start2.lifecyclePin;
+  const stop2 = recordDiagnosticSupervisorStop(f.paths, f.root, f.pins, new Date('2026-01-01T10:00:14.000Z'));
+  f.pins.lifecyclePin = stop2.lifecyclePin;
+  assert.equal(f.verify().sequence, 2);
+
+  rmSync(join(f.supervisor, 'start-0002.json'));
+  rmSync(join(f.supervisor, 'stop-0002.json'));
+  // Joint rollback: files and the external pin both return to the stop1 prefix.
+  // The module cannot detect this without an independent anti-rollback store;
+  // this test intentionally records the limit, not a detected rejection.
+  const jointRollback = evaluateDiagnosticSupervisorEpoch(
+    f.paths, f.root, { ...f.pins, lifecyclePin: pin2 }, proofBytes, verificationNow);
+  assert.equal(jointRollback.state, 'offline-ready');
+  assert.equal(jointRollback.sequence, 1);
+  assert.equal(jointRollback.workerLaunchPermitted, false);
+  assert.equal(jointRollback.externalAntiRollbackPinStore, false);
+  // With the current external pin, the same prefix loss is detected.
+  const currentPin = evaluateDiagnosticSupervisorEpoch(f.paths, f.root, f.pins, proofBytes, verificationNow);
+  assert.equal(currentPin.state, 'blocked');
+  assert.equal(currentPin.reason, 'lifecycle-pin-mismatch');
+});
+
+test('worker launch requires confirmed prior pin persistence and fails closed on unverified evidence', t => {
+  const f = fixture(t);
+  const selected = selectDiagnosticSupervisorEpoch(f.paths, f.root, f.pins, proofBytes, verificationNow);
+  f.pins.lifecyclePin = selected.lifecyclePin;
+  const started = recordDiagnosticSupervisorStart(f.paths, f.root, f.pins, proofBytes, new Date('2026-01-01T10:00:11.000Z'));
+  assert.equal(started.workerLaunchPermitted, false);
+  f.pins.lifecyclePin = started.lifecyclePin;
+  const snapshot = snap(f.supervisor);
+  const journalBefore = readFileSync(join(f.next, JOURNAL));
+  const launchTime = new Date('2026-01-01T10:00:12.000Z');
+  const launch = (persistence: unknown) => evaluateDiagnosticSupervisorWorkerLaunch(
+    f.paths, f.root, f.pins, proofBytes, persistence, launchTime);
+  const persistence = (pin: unknown) => bytes({
+    schemaVersion: 1, mode: 'declared-external-pin-persistence', pin,
+    storeId: '22222222-3333-4444-8555-666666666666', persistedAt: stamp(5000), receiptDigest: 'f'.repeat(64),
+  });
+
+  const missing = launch(null);
+  assert.equal(missing.state, 'blocked');
+  assert.equal(missing.reason, 'pin-persistence-required');
+  assert.equal(missing.workerLaunchPermitted, false);
+  const invalid = launch(Buffer.from('{"torn":'));
+  assert.equal(invalid.reason, 'pin-persistence-invalid');
+  let traps = 0;
+  const proxyEvidence = new Proxy({}, {
+    get() { traps++; return persistence(started.lifecyclePin); },
+    ownKeys() { traps++; return []; },
+  });
+  assert.equal(launch(proxyEvidence).reason, 'pin-persistence-invalid');
+  assert.equal(traps, 0);
+  const mismatch = launch(persistence({ ...started.lifecyclePin, head: 'f'.repeat(64) }));
+  assert.equal(mismatch.reason, 'pin-persistence-mismatch');
+  const declared = launch(persistence(started.lifecyclePin));
+  assert.equal(declared.state, 'blocked');
+  assert.equal(declared.reason, 'external-pin-persistence-unverified');
+  assert.equal(declared.workerLaunchPermitted, false);
+  assert.equal(declared.externalAntiRollbackPinStore, false);
+  assert.deepEqual(snap(f.supervisor), snapshot);
+  assert.equal(readFileSync(join(f.next, JOURNAL)).compare(journalBefore), 0);
 });
 
 test('legacy pristine state remains unmanaged; retired source requires selection and tampered selection blocks', t => {
@@ -566,7 +655,7 @@ test('legacy pristine state remains unmanaged; retired source requires selection
   assert.equal(legacy.realActivationBlocked, true);
 
   const f = fixture(t);
-  const selected = selectDiagnosticSupervisorEpoch(f.paths, f.root, f.pins, proof, verificationNow);
+  const selected = selectDiagnosticSupervisorEpoch(f.paths, f.root, f.pins, proofBytes, verificationNow);
   f.pins.lifecyclePin = selected.lifecyclePin;
   const selectionPath = join(f.supervisor, 'diagnostic-epoch-selection.json');
   const original = readFileSync(selectionPath);
@@ -576,7 +665,7 @@ test('legacy pristine state remains unmanaged; retired source requires selection
   const blocked = f.verify();
   assert.equal(blocked.state, 'blocked');
   assert.equal(blocked.reason, 'state-unverified');
-  assert.throws(() => recordDiagnosticSupervisorStart(f.paths, f.root, f.pins, proof, verificationNow));
+  assert.throws(() => recordDiagnosticSupervisorStart(f.paths, f.root, f.pins, proofBytes, verificationNow));
   writeFileSync(selectionPath, original, { mode: 0o600 });
   assert.equal(f.verify().state, 'offline-ready');
   assert.equal(existsSync(join(f.prior, 'di-relay-diagnostic-retired.json')), true);

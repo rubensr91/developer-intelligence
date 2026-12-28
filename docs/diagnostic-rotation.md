@@ -349,15 +349,19 @@ exacto; `Recovery` expone `priorJournalVersion`, `nextJournalVersion` y
 worker de una época rotada. No modifica `di-up`, `di-release-supervisor.mjs`,
 el worker, la configuración de ejecución ni `#250`; no lanza ni detiene
 procesos, no crea directorios, no lee la clave de firma, no contacta con
-GitHub. Los flags `moduleInferenceUsed:false`, `moduleExternalNetworkUsed:false`
-y `callerInputsExecuted:false` son **sólo del módulo**: no afirman ausencia
-global de efectos en el entorno del llamador ni ejecutan callbacks aportados;
-la evidencia de proveedor se acepta como datos JSON estrictos y permanece
-marcada como no verificada. La activación real permanece **explícitamente bloqueada**
+GitHub. Los flags `moduleInferenceUsed:false` y
+`moduleExternalNetworkUsed:false` son **sólo del módulo**: no afirman ausencia
+global de efectos en el entorno del llamador ni garantizan nada sobre objetos
+JavaScript ajenos; no se afirma `callerInputsExecuted:false` porque parsear
+objetos JS arbitrarios puede ejecutar getters/Proxy. La evidencia de proveedor
+y la evidencia de persistencia se aceptan exclusivamente como **bytes JSON**
+(`Buffer`) decodificados internamente con el parser estricto; funciones,
+objetos, getters y Proxy se rechazan sin invocarlos. La activación real
+permanece **explícitamente bloqueada**
 (`assertRealDiagnosticSupervisorActivationBlocked` lanza error y todos los
-resultados devuelven `realActivationBlocked:true`,
-`executionAuthorized:false`, `providerVerified:false`,
-`automaticActivation:false`, `automaticReplay:false`,
+resultados devuelven `realActivationBlocked:true`, `workerLaunchPermitted:false`,
+`externalAntiRollbackPinStore:false`, `executionAuthorized:false`,
+`providerVerified:false`, `automaticActivation:false`, `automaticReplay:false`,
 `globalWriterExclusion:false`). La única salida `offline-ready` describe una
 simulación local; no autoriza un arranque productivo.
 
@@ -380,15 +384,29 @@ exclusión `O_EXCL`, comprobación de identidad, fsync de archivo y directorio:
   parada real por el supervisor; enlaza el digest del start exacto. No exige
   evidencia de proveedor fresca para poder detener, pero no inicia nada.
 - `lifecyclePin`: **head externo obligatorio** devuelto por selección/start/stop
-  y conservado fuera de `supervisorDir`, con `{selectionDigest, sequence, head}`
-  donde `sequence` cuenta todos los registros start/stop y `head` es el digest
-  exacto del último. Evaluación, start y stop exigen el pin exacto: ausencia
-  (`lifecycle-pin-required`), prefijo restaurado, último start perdido,
-  rollback, crash sin pin actualizado o mismatch bloquean con
-  `lifecycle-pin-mismatch` sin escribir ni reintentar. Un start sin stop con
-  pin exacto se informa `crash-ambiguous`; no se adopta ni se completa solo.
-  El pin debe persistirse externamente tras cada retorno; perder o revertir
-  ese pin imposibilita continuar (no hay reconstrucción automática).
+  y conservado fuera de `supervisorDir` en un **almacén externo independiente,
+  durable y con anti-rollback/monotonicidad** (por ejemplo ledger/WORM o
+  versión monotónica que no pueda retroceder junto con `supervisorDir`), con
+  `{selectionDigest, sequence, head}` donde `sequence` cuenta todos los
+  registros start/stop y `head` es el digest exacto del último. Evaluación,
+  start y stop exigen el pin exacto: ausencia (`lifecycle-pin-required`),
+  prefijo restaurado, último start perdido, rollback parcial, crash sin pin
+  actualizado o mismatch bloquean con `lifecycle-pin-mismatch` sin escribir ni
+  reintentar. Un start sin stop con pin exacto se informa `crash-ambiguous`; no
+  se adopta ni se completa solo. **Dependencia explícita:** si los registros de
+  `supervisorDir` y el pin externo se revierten **conjuntamente**, el módulo no
+  puede detectarlo: verá un prefijo coherente y lo aceptará como estado
+  offline-ready; esa detección depende íntegramente de que el almacén externo
+  sea independiente y antirrollback. El test de rollback conjunto documenta
+  este límite como no detectado, no como bloqueo. La persistencia del pin
+  start en ese almacén externo debe confirmarse **antes de cualquier permiso
+  de lanzar el worker**; `evaluateDiagnosticSupervisorWorkerLaunch` exige
+  bytes JSON de evidencia de persistencia del pin start exacto, bloquea si
+  faltan/están inválidos/no coinciden y, aun coincidiendo, los marca como
+  declarados no verificados y falla cerrado
+  (`external-pin-persistence-unverified`, `workerLaunchPermitted:false`):
+  como el runtime sigue bloqueado, el módulo no garantiza esa persistencia
+  externa ni emite permiso de lanzamiento.
 
 Un estado sin selección y con retiro presente bloquea; nunca se deduce la
 época origen. Cualquier prefijo ambiguo (start sin stop, stop huérfano,
@@ -419,12 +437,13 @@ diario y marcadores:
   y diario previo), todos expuestos sin relajar B.2/B.3; el estado B.3 debe
   estar `reconciliation-declared` con garantía ancestral `activated-v2-exact`;
 - evidencia de proveedor: el módulo **no ejecuta callbacks** ni verifica al
-  proveedor. Acepta únicamente datos JSON estrictos (`mode:
-  "declared-provider-mailbox-evidence"`) que coincidan en
-  repo/App/instalación/PR/mailbox y sean frescos (≤120 s); aun coincidiendo se
-  marca `providerEvidenceGate:"declared-unverified-data-matching"` y
-  `providerVerified:false`. Datos ausentes, inválidos, desajustados o
-  caducados bloquean;
+  proveedor. Acepta únicamente **bytes JSON** (`Buffer`) con esquema estricto
+  (`mode: "declared-provider-mailbox-evidence"`) decodificados internamente;
+  objetos, funciones, getters o Proxy se rechazan sin invocarlos. Los datos
+  deben coincidir en repo/App/instalación/PR/mailbox y ser frescos (≤120 s);
+  aun coincidiendo se marcan `providerEvidenceGate:
+  "declared-unverified-data-matching"` y `providerVerified:false`. Datos
+  ausentes, inválidos, desajustados o caducados bloquean;
 - binding/PR/mailbox y proveedor de ambas configs no pueden cambiar; el
   almacén B.3 se inspecciona con su pin externo exacto, sin escrituras ni
   reparación.
@@ -454,4 +473,7 @@ producción ni sustituye la verificación real de retiro/identidad/capacidad con
 el transporte autenticado. Las pruebas usan fixtures privados temporales,
 procesos hijo para caídas/parciales y un supervisor simulado; el módulo y sus
 tests no usan red ni modelos, sin afirmar ausencia global de efectos en el
-entorno del llamador.
+entorno del llamador. También se documenta y prueba el límite de rollback
+conjunto de registros+pin externo y la obligatoriedad de evidencia de
+persistencia previa al lanzamiento, incluyendo getters/Proxy rechazados sin
+ejecución al aceptar sólo bytes JSON.
