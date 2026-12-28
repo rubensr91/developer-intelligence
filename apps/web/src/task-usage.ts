@@ -2,7 +2,7 @@ import { classifyBudget, type BudgetDimension } from '../../api/src/delivery/bud
 
 export const dimensions:Readonly<Record<BudgetDimension,string>>={totalTokens:'Tokens totales',estimatedCost:'Coste estimado USD',listPrice:'Precio de lista USD',balanceCharge:'Cargo de saldo USD',allowanceConsumption:'Allowance USD'};
 export type Metric={knownSubtotal:number|null;observedValue:number|null;knownObservations:number;missingObservations:number};
-export type DeclarationStatus='absent'|'not-configured'|'unreadable'|'expired'|'revoked'|'declared'|'ambiguous';
+export type DeclarationStatus='absent'|'not-configured'|'unreadable'|'expired'|'revoked'|'possible-declaration'|'ambiguous';
 export type DeclarationState={status:DeclarationStatus;match:'observation-digest-only'|null;sourceInstanceVerified:false;bindingApplied:false;attribution:'none'};
 export type LinkDeclarations={status:'ok'|'not-configured'|'remote-disabled'|'unavailable';sourceInstanceVerified:false;matchScope:'observation-digest-only';bindingApplied:false;attribution:'none'};
 type Stream={id:string;observations:number;tokens:{totalExcludingDoubleCount:Metric};money:{currency:'USD'}&Record<Exclude<BudgetDimension,'totalTokens'>,Metric>};
@@ -28,7 +28,7 @@ function stream(v:unknown):v is Stream{
   return ['uncachedInput','outputIncludingReasoning','reasoningIncludedInOutput','cacheRead','cacheWrite','totalExcludingDoubleCount'].every(k=>metric(tokens[k],n,count))&&
     ['estimatedCost','listPrice','balanceCharge','allowanceConsumption'].every(k=>metric(costs[k],n,money));
 }
-const declarationStatuses:readonly DeclarationStatus[]=['absent','not-configured','unreadable','expired','revoked','declared','ambiguous'];
+const declarationStatuses:readonly DeclarationStatus[]=['absent','not-configured','unreadable','expired','revoked','possible-declaration','ambiguous'];
 function declarationState(v:unknown):v is DeclarationState{
   if(!obj(v)||!declarationStatuses.includes(v.status as DeclarationStatus)||v.sourceInstanceVerified!==false||
     v.bindingApplied!==false||v.attribution!=='none')return false;

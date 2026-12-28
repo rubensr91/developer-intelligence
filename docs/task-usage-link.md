@@ -156,24 +156,42 @@ posible declaración explícita de operador, nunca como vínculo verificado.
 Tampoco se usa la fecha, el título, el rol, la sesión ni el importe para
 inferir o ampliar la coincidencia, y no se reparten ni duplican streams.
 
-Estados por tarea: `absent` (inventario legible sin coincidencia), `not-configured`
-(sin autenticación local o sin `DI_TASK_USAGE_LINK_DIR`), `unreadable`
-(inventario no disponible, con lock/pending o corrupción; el consumo sigue
-mostrando tareas), `expired`, `revoked`, `declared` (coincidencia activa) y
-`ambiguous` (varias coincidencias activas o conflicto registrado contra la
-declaración activa). El binding de consumo sigue siendo `unlinked-task` y la
-atribución `source-task-only`; `sourceInstanceVerified` es siempre `false`.
+Estados por tarea: `absent` (inventario legible sin coincidencia ni intento
+conflictivo), `not-configured` (sin autenticación local o sin
+`DI_TASK_USAGE_LINK_DIR`), `unreadable` (inventario no disponible, con
+lock/pending o corrupción; el consumo sigue mostrando tareas), `expired`,
+`revoked`, `possible-declaration` (coincidencia activa por digest de
+observación) y `ambiguous`. `possible-declaration` es un literal distinto de
+`declaredTaskLinkStatus=declared`: este último exige igualdad exacta de todo
+el proof, mientras que la proyección solo compara el digest de observación y
+nunca afirma prueba exacta de vínculo. `ambiguous` cubre varias coincidencias
+activas, cualquier conflicto registrado contra una declaración activa (aunque
+el conflicto se deba a `targetTaskDigest` u otro campo y el intento tenga otro
+`sourceObservationDigest`), una observación que solo aparece en un intento
+conflictivo sin declaración persistida (no se presenta como `absent`) y un
+histórico mixto de declaraciones expiradas y revocadas sin activa (no se elige
+una parte del histórico). El binding de consumo sigue siendo `unlinked-task` y
+la atribución `source-task-only`; `sourceInstanceVerified` es siempre `false`.
 El inventario se relee en cada `GET` con el `checkedAt` actual, de modo que
 una expiración o revocación se refleja aunque la proyección de métricas esté
 en caché de 60 s; si el inventario es ilegible no se cae el consumo ni se
 expone ruta, digest de prueba, ID original, etiqueta, modelo o importe.
 
+`GET /api/agents/task-usage/link` solo lee el inventario en modo
+`single-user` local autenticado con `DI_TASK_USAGE_LINK_DIR`; sin credencial
+en `single-user` responde `401`, en modo `local` devuelve `not-configured`
+sin abrir ni listar el directorio, y con origen HTTPS responde
+`remote-disabled`. La consola muestra el estado de declaración fuera del
+bloque de snapshot: `not-configured`, `unavailable` y `remote-disabled`
+tienen mensaje propio y nunca se presentan como ausencia (`absent`).
+
 Las fuentes pueden haber cambiado después de confirmar la declaración y el
 inventario no verifica frescura ni procedencia del origen. La consola etiqueta
-el estado como posible declaración por digest, con instancia de origen sin
-verificar y binding sin cambios, y no atribuye el consumo a ningún agente o
-sesión. La verificación exacta de instancia requeriría una identidad de fuente
-verificable opt-in en el escritor/importador, todavía no disponible.
+el estado como posible declaración explícita por digest (no prueba exacta de
+vínculo), con instancia de origen sin verificar y binding sin cambios, y no
+atribuye el consumo a ningún agente o sesión. La verificación exacta de
+instancia requeriría una identidad de fuente verificable opt-in en el
+escritor/importador, todavía no disponible.
 
 Límites y pendientes: la frontera de confianza es el UID/operador local y el
 inventario no protege frente a un proceso hostil del mismo UID ni detecta

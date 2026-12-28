@@ -12,6 +12,7 @@
     "apps/api/src/metrics/task-usage-http.ts",
     "apps/api/src/metrics-task-usage-http.test.ts",
     "apps/api/src/metrics-task-usage-link-projection.test.ts",
+    "apps/api/src/metrics-task-usage-link-http.test.ts",
     "apps/web/src/task-usage.ts",
     "apps/web/src/agent-task-usage.component.ts",
     "apps/web/e2e/agent-task-usage.spec.ts",
@@ -28,6 +29,7 @@
     "apps/api/src/metrics/task-usage-http.ts",
     "apps/api/src/metrics-task-usage-http.test.ts",
     "apps/api/src/metrics-task-usage-link-projection.test.ts",
+    "apps/api/src/metrics-task-usage-link-http.test.ts",
     "apps/web/e2e/agent-task-usage.spec.ts",
     "apps/web/e2e/agent-task-budget-attention.spec.ts",
     "apps/web/e2e/task-budget-attention.pure.spec.ts",
@@ -35,15 +37,15 @@
   ],
   "trace": {
     "revision": 1,
-    "objective": "Conectar el inventario persistido de declaraciones #186 con la lectura de consumo por tarea y la consola mediante una proyección honesta solo por digest de observación: sin afirmar instancia de origen ni cambiar binding o atribución, con estados diferenciados, límites documentados y pruebas de expiración, aislamiento, privacidad y UI accesible.",
+    "objective": "Conectar el inventario persistido de declaraciones #186 con la lectura de consumo por tarea y la consola mediante proyección honesta solo por digest de observación: sin afirmar instancia ni cambiar binding/atribución; estados y conflictos coherentes, UI accesible con estados de fuente, límites documentados y tests.",
     "requirements": [
       {
         "id": "REQ-DI-186-PROJECTION",
-        "statement": "GET /api/agents/task-usage proyecta el inventario de declaraciones solo por digest de observación (adaptador y taskId), sin afirmar instancia de origen ni cambiar binding unlinked-task o atribución source-task-only; distingue ausente, no configurado, ilegible, expirado, revocado, declaración explícita y ambiguo, falla cerrado y mantiene streams.",
+        "statement": "GET /api/agents/task-usage proyecta el inventario como possible-declaration/ambiguous/expired/revoked/absent/not-configured/unreadable usando solo digest de observación, sin afirmar instancia ni cambiar binding unlinked-task o atribución source-task-only; conflictos contra activa o intentos solos no se ocultan y GET link no lee sin single-user autenticado.",
         "criteria": [
           {
             "id": "AC-DI-186-PROJECTION",
-            "expected": "Pruebas API cubren coincidencia por digest, no coincidencia, adaptador distinto, aislamiento entre tareas, expiración, revocación, inventario no configurado e ilegible, conflicto o coincidencias múltiples ambiguas, binding unlinked-task y attribution source-task-only intactos, sourceInstanceVerified false y ausencia de datos privados; checks verdes.",
+            "expected": "Pruebas API cubren coincidencia por digest, aislamiento, expiración, revocación, histórico mixto ambiguo, conflicto por tarea destino entre dos observaciones, intento conflictivo sin declaración, inventario no configurado/ilegible, binding unlinked-task y attribution source-task-only intactos, sourceInstanceVerified false, sin datos privados y GET link sin lectura no autenticada; checks verdes.",
             "checks": [
               "scope",
               "test",
@@ -58,6 +60,7 @@
               "apps/api/src/metrics/task-usage-link-projection.ts",
               "apps/api/src/metrics/task-usage-http.ts",
               "apps/api/src/metrics-task-usage-link-projection.test.ts",
+              "apps/api/src/metrics-task-usage-link-http.test.ts",
               "apps/api/src/metrics-task-usage-http.test.ts",
               "docs/task-usage-link.md"
             ]
@@ -66,11 +69,11 @@
       },
       {
         "id": "REQ-DI-186-CONSOLE",
-        "statement": "La consola existente muestra el estado de declaración persistida por tarea seleccionada como posible coincidencia por digest, sin afirmar instancia de origen, vínculo ni atribución al agente, con textos accesibles y sin mutar el consumo.",
+        "statement": "La consola existente muestra el estado de declaración persistida por tarea como posible declaración por digest y distingue no configurado, ilegible, remoto, expirado, revocado, ambiguo y ausente, sin afirmar instancia, vínculo ni atribución, incluso sin snapshot.",
         "criteria": [
           {
             "id": "AC-DI-186-CONSOLE",
-            "expected": "Playwright y axe cubren declaración explícita posible, expirada, revocada, ambigua, ausente, no configurado e ilegible, texto de límites sin datos privados, binding unlinked-task visible, teclado y viewports, cero peticiones de mutación; web tsc, lint, build, smoke y documentación verdes.",
+            "expected": "Playwright y axe cubren declaración posible, expirada, revocada, ambigua, ausente, sin configurar, ilegible y remoto sin snapshot; texto de límites sin datos privados, binding unlinked-task visible, teclado, viewports, cero mutaciones; web tsc, lint, build, smoke y docs verdes.",
             "checks": [
               "scope",
               "test",

@@ -2,7 +2,7 @@ import { taskLinkObservationDigest } from '../delivery/task-usage-link';
 import type { TaskUsageLinkInventoryView } from '../delivery/task-usage-link-inventory';
 
 export type TaskLinkDeclarationStatus =
-  'absent' | 'not-configured' | 'unreadable' | 'expired' | 'revoked' | 'declared' | 'ambiguous';
+  'absent' | 'not-configured' | 'unreadable' | 'expired' | 'revoked' | 'possible-declaration' | 'ambiguous';
 
 export interface TaskLinkDeclarationProjection {
   readonly status: TaskLinkDeclarationStatus;
@@ -56,21 +56,30 @@ export function projectTaskLinkDeclaration(
   );
   const active = matches.filter((item) => item.status === 'active');
   const statuses = new Set(matches.map((item) => item.status));
-  const conflictingAttempt = view.conflicts.some((conflict) =>
-    conflict.attemptedDeclaration.sourceObservationDigest === observationDigest &&
+  // Any recorded conflict against a matching active declaration is ambiguous,
+  // even when the conflict was triggered by another field (target task, source
+  // key) and the attempted declaration has a different observation digest.
+  const conflictAgainstActive = view.conflicts.some((conflict) =>
     active.some((item) => conflict.existingAssociationDigests.includes(item.associationDigest)),
   );
+  // A conflict attempt for this observation without a persisted declaration is
+  // not an absent observation; it remains an unresolved ambiguous attempt.
+  const attemptedForObservation = view.conflicts.some((conflict) =>
+    conflict.attemptedDeclaration.sourceObservationDigest === observationDigest,
+  );
   let status: TaskLinkDeclarationStatus;
-  if (active.length > 1 || conflictingAttempt) status = 'ambiguous';
-  else if (active.length === 1) status = 'declared';
-  else if (matches.length === 0) status = 'absent';
+  if (active.length > 1 || conflictAgainstActive) status = 'ambiguous';
+  else if (active.length === 1) status = 'possible-declaration';
+  else if (matches.length === 0) status = attemptedForObservation ? 'ambiguous' : 'absent';
+  // Mixed historical states (expired and revoked, no active) remain ambiguous
+  // instead of hiding part of the persisted history.
   else if (statuses.size > 1) status = 'ambiguous';
   else if (statuses.has('expired')) status = 'expired';
   else if (statuses.has('revoked')) status = 'revoked';
   else status = 'absent';
   return {
     status,
-    match: matches.length > 0 ? 'observation-digest-only' : null,
+    match: matches.length > 0 || attemptedForObservation ? 'observation-digest-only' : null,
     ...boundary,
   };
 }

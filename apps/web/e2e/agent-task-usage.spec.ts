@@ -14,9 +14,9 @@ const tasks=[{taskId:id,binding:'unlinked-task',usageCoverage:'partial',streams:
 function feed(status='ok',linkStatus='ok',items=tasks){return {schemaVersion:1,checkedAt:CHECKED_AT,readAt:CHECKED_AT,cached:false,status,readOnly:true,executionAuthorized:false,ledgerEnforced:false,
   attribution:'source-task-only',crossStreamTotal:null,sourceFreshness:'not-observed',linkDeclarations:linkDeclarations(linkStatus),
   snapshot:status==='ok'?{adapter:{id:'opencode',version:1},coverage:'partial',omittedEvents:1,totalTasks:2,returnedTasks:2,omittedTasks:0,tasks:items}:null};}
-type DeclarationPhase='declared'|'expired'|'revoked'|'ambiguous'|'absent'|'not-configured'|'unreadable';
+type DeclarationPhase='possible-declaration'|'expired'|'revoked'|'ambiguous'|'absent'|'not-configured'|'unreadable';
 function declarationFeed(phase:DeclarationPhase){
-  const matched=['declared','expired','revoked','ambiguous'].includes(phase)?'observation-digest-only':null;
+  const matched=['possible-declaration','expired','revoked','ambiguous'].includes(phase)?'observation-digest-only':null;
   const first={...tasks[0],declaration:dec(phase,matched)};
   const second=phase==='not-configured'||phase==='unreadable'
     ?{...tasks[1],declaration:dec(phase,null)}:{...tasks[1],declaration:dec('absent',null)};
@@ -78,8 +78,8 @@ test('missing source clears prior observations; local invalid preferences and na
   await expect(task).toHaveCount(0);await expect(panel.getByText('Umbral indeterminado',{exact:false})).toHaveCount(0);
 });
 
-test('declaration projection distinguishes declared, expired, revoked, ambiguous, absent, unconfigured and unreadable without mutation or attribution',async({page},info)=>{
-  let phase:DeclarationPhase='declared';
+test('declaration projection distinguishes possible declaration, expired, revoked, ambiguous, absent, unconfigured and unreadable without mutation or attribution',async({page},info)=>{
+  let phase:DeclarationPhase='possible-declaration';
   const mock=await installApiMocks(page,{taskUsage:()=>declarationFeed(phase)});
   const mutations:string[]=[];
   page.on('request',request=>{if(new URL(request.url()).pathname.startsWith('/api/')&&request.method()!=='GET')mutations.push(request.method());});
@@ -91,6 +91,7 @@ test('declaration projection distinguishes declared, expired, revoked, ambiguous
   await expect(declaration).toContainText('Inventario de declaraciones disponible; selecciona una tarea');
   await panel.getByLabel('Tarea de origen').selectOption(id);
   await expect(declaration).toContainText('posible declaración explícita de operador');
+  await expect(declaration).toContainText('no es prueba exacta de vínculo');
   await expect(declaration).toContainText('instancia de origen sin verificar');
   await expect(declaration).toContainText('binding sin cambios');
   await expect(panel.getByText('las fuentes pueden haber cambiado después de confirmar',{exact:false})).toBeVisible();
@@ -100,7 +101,7 @@ test('declaration projection distinguishes declared, expired, revoked, ambiguous
   await next('expired','expirada');
   await expect(declaration).toContainText('instancia de origen sin verificar');
   await next('revoked','revocada');
-  await next('ambiguous','ambigua por varias coincidencias o conflicto');
+  await next('ambiguous','ambigua por varias coincidencias o conflicto, o por histórico mixto');
   await expect(declaration).not.toContainText('instancia de origen sin verificar');
   await next('absent','ausente para esta observación');
   await expect(declaration).toContainText('no se afirma vínculo ni instancia de origen');
@@ -113,4 +114,23 @@ test('declaration projection distinguishes declared, expired, revoked, ambiguous
   expect(mutations).toEqual([]);
   expect(mock.unexpectedApiRequests).toEqual([]);expect(mock.externalRequests).toEqual([]);
   await panel.screenshot({path:info.outputPath('agent-task-usage-declaration-state.png'),animations:'disabled'});
+});
+
+test('declaration source states remain visible without a snapshot and never claim absence',async({page})=>{
+  let status:'not-configured'|'unavailable'|'remote-disabled'='not-configured';
+  const mock=await installApiMocks(page,{taskUsage:()=>feed(status,status)});
+  await page.goto('/#agentes');
+  const panel=page.getByRole('region',{name:'Consumo por tarea importada'});
+  const declaration=panel.getByRole('status',{name:'Estado de declaración persistida'});
+  await expect(declaration).toContainText('sin configurar');
+  await expect(declaration).not.toContainText('ausente');
+  const refresh=panel.getByRole('button',{name:'Actualizar consumo'});
+  status='unavailable';await refresh.click();
+  await expect(declaration).toContainText('Fuente de consumo no disponible; estado de declaraciones desconocido');
+  await expect(declaration).not.toContainText('ausente');
+  status='remote-disabled';await refresh.click();
+  await expect(declaration).toContainText('no disponibles en acceso remoto');
+  await expect(declaration).not.toContainText('ausente');
+  await expect(panel.getByLabel('Tarea de origen')).toHaveCount(0);
+  expect(mock.unexpectedApiRequests).toEqual([]);expect(mock.externalRequests).toEqual([]);
 });

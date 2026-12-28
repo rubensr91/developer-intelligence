@@ -448,3 +448,56 @@ test('opt-in is disabled without directory and remote mode cannot expose or muta
     } finally { await app.close(); }
   } finally { f.cleanup(); }
 });
+
+test('GET task-usage link never reads inventory outside local authenticated single-user opt-in', async () => {
+  const f = setup();
+  try {
+    const localEnv = {
+      ...f.env, DI_AUTH_MODE: 'local', DI_AUTH_PASSWORD: undefined, DI_HTTPS_ORIGIN: undefined,
+      DI_TASK_USAGE_LINK_DIR: f.inventory,
+    } as NodeJS.ProcessEnv;
+    const localService = createTaskUsageLinkService(localEnv, projectRoot, () => new Date(f.base + 15_000));
+    const localSnapshot = localService.snapshot();
+    assert.equal(localSnapshot.status, 'not-configured');
+    assert.deepEqual(localSnapshot.declarations, []);
+    const localAction = localService.act({
+      schemaVersion: 1, action: 'preview', selection: f.selection(f.source.tasks[0].taskId),
+    });
+    assert.equal(localAction.ok, false);
+    const missingLocal = createTaskUsageLinkService({
+      ...localEnv, DI_TASK_USAGE_LINK_DIR: join(f.parent, 'missing-local-inventory'),
+    }, projectRoot, () => new Date(f.base + 15_000));
+    assert.equal(missingLocal.snapshot().status, 'not-configured');
+    const remote = createTaskUsageLinkService({
+      ...f.env, DI_HTTPS_ORIGIN: 'https://di.example.invalid',
+    }, projectRoot, () => new Date(f.base + 15_000));
+    const remoteSnapshot = remote.snapshot();
+    assert.equal(remoteSnapshot.status, 'remote-disabled');
+    assert.deepEqual(remoteSnapshot.declarations, []);
+
+    const app = await NestFactory.create(AppModule.register({ pool: null, env: localEnv }), {
+      logger: false, bodyParser: false,
+    });
+    try {
+      await app.listen(0, '127.0.0.1');
+      const base = await app.getUrl();
+      const url = base + '/api/agents/task-usage/link';
+      const response = await fetch(url);
+      assert.equal(response.status, 200);
+      assert.equal(response.headers.get('cache-control'), 'no-store');
+      const body = await response.json() as { status: string; declarations: unknown[]; revision: string | null };
+      assert.equal(body.status, 'not-configured');
+      assert.deepEqual(body.declarations, []);
+      assert.equal(body.revision, null);
+      const post = await fetch(url, {
+        method: 'POST',
+        headers: {
+          origin: base, 'sec-fetch-site': 'same-origin',
+          'content-type': 'application/json', 'x-di-operator-action': '1',
+        },
+        body: '{}',
+      });
+      assert.equal(post.status, 403);
+    } finally { await app.close(); }
+  } finally { f.cleanup(); }
+});

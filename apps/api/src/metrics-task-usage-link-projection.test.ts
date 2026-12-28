@@ -106,7 +106,7 @@ test('projection distinguishes absent, not-configured, unreadable and digest mat
     const read = (now: string) => readTaskUsageLinkInventory(f.inventory, projectRoot, now);
     const active = projectTaskLinkDeclaration(read(at(30)), adapter, observation);
     assert.deepEqual(active, {
-      status: 'declared', match: 'observation-digest-only',
+      status: 'possible-declaration', match: 'observation-digest-only',
       sourceInstanceVerified: false, bindingApplied: false, attribution: 'none',
     });
     assert.equal(projectTaskLinkDeclaration(read(at(30)), { id: 'other-adapter', version: 1 }, observation).status, 'absent');
@@ -145,8 +145,8 @@ test('projection isolates task observations and marks conflicts or multiple acti
     assert.equal(putDeclaration(f.inventory, second, at(1)).status, 'recorded');
     const view = readTaskUsageLinkInventory(f.inventory, projectRoot, at(30));
     assert.equal(view.status, 'ok');
-    assert.equal(projectTaskLinkDeclaration(view, adapter, observationA).status, 'declared');
-    assert.equal(projectTaskLinkDeclaration(view, adapter, observationB).status, 'declared');
+    assert.equal(projectTaskLinkDeclaration(view, adapter, observationA).status, 'possible-declaration');
+    assert.equal(projectTaskLinkDeclaration(view, adapter, observationB).status, 'possible-declaration');
     assert.equal(projectTaskLinkDeclaration(view, adapter, taskIdFor(uuid(3))).status, 'absent');
 
     const conflictInventory = join(f.parent, 'conflict-inventory');
@@ -181,6 +181,69 @@ test('projection isolates task observations and marks conflicts or multiple acti
   } finally { f.cleanup(); }
 });
 
+test('target task conflict against an active declaration makes both observations ambiguous', () => {
+  const f = fixture();
+  try {
+    const observationA = taskIdFor(uuid(1));
+    const observationB = taskIdFor(uuid(2));
+    const sharedTarget = fill('4');
+    const active = declaration(taskLinkObservationDigest(adapter, observationA), {
+      targetTaskDigest: sharedTarget,
+    });
+    const activeOutcome = putDeclaration(f.inventory, active, at(0));
+    assert.equal(activeOutcome.status, 'recorded');
+    if (activeOutcome.status !== 'recorded') throw new Error('expected recorded');
+    const competing = declaration(taskLinkObservationDigest(adapter, observationB), {
+      selectionDigest: fill('a'), sourceKey: fill('b'), targetTaskDigest: sharedTarget,
+      sourceEvidenceDigest: fill('c'), targetEvidenceDigest: fill('d'),
+    });
+    const conflict = withTaskUsageLinkInventory(f.inventory, projectRoot, at(10), (tx) =>
+      tx.confirm(activeOutcome.revision, taskLinkAssociationDigest(competing), competing));
+    assert.equal(conflict.status, 'conflict');
+    const view = readTaskUsageLinkInventory(f.inventory, projectRoot, at(30));
+    if (view.status !== 'ok') throw new Error('expected inventory');
+    assert.deepEqual(view.conflicts[0].reasons, ['target-task']);
+    assert.ok(view.conflicts[0].existingAssociationDigests.includes(activeOutcome.associationDigest));
+    for (const observation of [observationA, observationB]) {
+      assert.deepEqual(projectTaskLinkDeclaration(view, adapter, observation), {
+        status: 'ambiguous', match: 'observation-digest-only',
+        sourceInstanceVerified: false, bindingApplied: false, attribution: 'none',
+      });
+    }
+    assert.equal(projectTaskLinkDeclaration(view, adapter, taskIdFor(uuid(3))).status, 'absent');
+  } finally { f.cleanup(); }
+});
+
+test('mixed expired and revoked declarations for one observation stay ambiguous', () => {
+  const f = fixture();
+  try {
+    const observation = taskIdFor(uuid(1));
+    const observationDigest = taskLinkObservationDigest(adapter, observation);
+    const first = declaration(observationDigest, { expiresAt: at(40) });
+    const firstOutcome = putDeclaration(f.inventory, first, at(0));
+    assert.equal(firstOutcome.status, 'recorded');
+    if (firstOutcome.status !== 'recorded') throw new Error('expected recorded');
+    const revoked = withTaskUsageLinkInventory(f.inventory, projectRoot, at(10), (tx) =>
+      tx.revoke(firstOutcome.revision, taskLinkAssociationDigest(first)));
+    assert.equal(revoked.status, 'revoked');
+    if (revoked.status !== 'revoked') throw new Error('expected revoked');
+    const second = declaration(observationDigest, {
+      selectionDigest: fill('a'), sourceKey: fill('b'), targetTaskDigest: fill('c'),
+      sourceEvidenceDigest: fill('d'), targetEvidenceDigest: fill('e'),
+      confirmedAt: at(20), expiresAt: at(40),
+    });
+    const secondOutcome = putDeclaration(f.inventory, second, at(20));
+    assert.equal(secondOutcome.status, 'recorded');
+    const view = readTaskUsageLinkInventory(f.inventory, projectRoot, at(50));
+    if (view.status !== 'ok') throw new Error('expected inventory');
+    assert.deepEqual(view.declarations.map((item) => item.status).sort(), ['expired', 'revoked']);
+    assert.deepEqual(projectTaskLinkDeclaration(view, adapter, observation), {
+      status: 'ambiguous', match: 'observation-digest-only',
+      sourceInstanceVerified: false, bindingApplied: false, attribution: 'none',
+    });
+  } finally { f.cleanup(); }
+});
+
 test('task usage reader keeps unlinked binding and source-task-only attribution while projecting declaration states', () => {
   const f = fixture();
   try {
@@ -204,7 +267,7 @@ test('task usage reader keeps unlinked binding and source-task-only attribution 
     assert.equal(first.linkDeclarations.sourceInstanceVerified, false);
     assert.equal(first.linkDeclarations.bindingApplied, false);
     assert.equal(first.linkDeclarations.attribution, 'none');
-    const match = first.snapshot!.tasks.find((task) => task.declaration.status === 'declared');
+    const match = first.snapshot!.tasks.find((task) => task.declaration.status === 'possible-declaration');
     const other = first.snapshot!.tasks.find((task) => task.declaration.status === 'absent');
     assert.ok(match && other);
     assert.equal(match.binding, 'unlinked-task');
@@ -275,7 +338,7 @@ test('authenticated task usage HTTP exposes declaration projection without priva
     assert.equal(body.linkDeclarations.status, 'ok');
     assert.equal(body.snapshot.tasks.length, 1);
     assert.equal(body.snapshot.tasks[0].binding, 'unlinked-task');
-    assert.equal(body.snapshot.tasks[0].declaration.status, 'declared');
+    assert.equal(body.snapshot.tasks[0].declaration.status, 'possible-declaration');
     assert.equal(body.snapshot.tasks[0].declaration.sourceInstanceVerified, false);
     assert.equal(body.snapshot.tasks[0].declaration.match, 'observation-digest-only');
     for (const hidden of [f.metrics, f.inventory, digest, value.sourceKey, uuid(1), 'session-', 'agentId', 'sourceInstanceId']) {
