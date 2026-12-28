@@ -6,7 +6,7 @@ import { z } from 'zod';
 import {
   AGENT_SNAPSHOT_MAX_BYTES, agentBindingSchema, agentManifestSchema, agentModelSchema, agentObservedRoleSchema,
   applyAgentSnapshot, restoreAgentSnapshot, checkAgentRegistryRoot, openAgentRegistryRoot, readAgentRegistryFile,
-  type AgentRegistry, type AgentSession
+  sanitizeObservedTitle, type AgentRegistry, type AgentSession
 } from './agent-registry';
 import { OpenCodeInterruptJournal, type InterruptJournalCandidate, type InterruptOutcome } from './opencode-interrupt-journal';
 import { canonicalDeliveryJson } from './snapshots';
@@ -17,6 +17,7 @@ const openCodeId = z.string().regex(/^ses_[A-Za-z0-9]{1,96}$/);
 const localId = (prefix: string) => z.string().regex(new RegExp(`^${prefix}-[A-Z0-9][A-Z0-9_-]{0,62}$`));
 const explicitSelectionSchema = z.strictObject({
   instanceId: localId('INSTANCE'),
+  includeTitle: z.boolean().optional(),
   sessions: z.array(z.strictObject({
     openCodeSessionId: openCodeId,
     agentId: localId('AGENT'),
@@ -27,7 +28,8 @@ const explicitSelectionSchema = z.strictObject({
 const autoSelectionSchema = z.strictObject({
   schemaVersion: z.literal(2),
   instanceId: localId('INSTANCE'),
-  discovery: z.literal('active')
+  discovery: z.literal('active'),
+  includeTitle: z.boolean().optional()
 });
 const selectionSchema = z.union([explicitSelectionSchema, autoSelectionSchema]);
 const milliseconds = z.number().int().min(0).max(253402300799999);
@@ -35,6 +37,7 @@ const sessionSchema = z.object({
   id: openCodeId,
   parentID: openCodeId.nullable().optional(),
   agent: z.unknown().optional(),
+  title: z.unknown().optional(),
   time: z.object({created: milliseconds, updated: milliseconds, busy: milliseconds.optional()}),
   model: z.unknown().optional(),
   tokens: z.unknown().optional()
@@ -294,6 +297,7 @@ function fitSnapshotSize(next:SnapshotDraft):{snapshot:SnapshotDraft;encoded:Buf
 export async function observeOpenCode(directory: string, port: number, credential: string, agent?:Agent): Promise<number> {
   const {root, selection, source} = registeredSelection(directory);
   const explicit = 'sessions' in selection ? selection.sessions : null;
+  const includeTitle = selection.includeTitle === true;
   const name = `${source.instanceId}.json`;
   const lock = join(directory, `${source.instanceId}.lock`);
   mkdirSync(lock, {mode:0o700});
@@ -417,9 +421,11 @@ export async function observeOpenCode(directory: string, port: number, credentia
       // model/consumption; only immediate parents of active sessions are read.
       const parentSessionId = selected.parentOnly ? old?.parentSessionId : observedParent ?? old?.parentSessionId;
       const observedRole = agentObservedRoleSchema.safeParse(data.agent);
+      const observedTitle = includeTitle ? sanitizeObservedTitle(data.title) : undefined;
       return {
         sessionId, agentId:selected.agentId, binding:selected.binding, model,
         ...(observedRole.success ? {observedRole:observedRole.data} : {}),
+        ...(observedTitle ? {observedTitle} : {}),
         ...(parentSessionId ? {parentSessionId} : {}),
         ...evidence(data, work, now.getTime()),
         startedAt:new Date(data.time.created).toISOString(), lastActivityAt:new Date(data.time.updated).toISOString(),

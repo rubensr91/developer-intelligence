@@ -80,6 +80,9 @@
 .session-row h3 { margin: 0; font-size: .96rem; }
 .session-row .meta { margin: 2px 0 0; font-size: .79rem; }
 .assignment strong, .metrics strong { display: block; font-size: .85rem; }
+.row-facts { display: grid; gap: 6px; margin: 0; }
+.row-facts dt { color: var(--muted); font-size: .77rem; }
+.row-facts dd { margin: 1px 0 0; font-size: .85rem; font-weight: 600; }
 .identity { order: 0; }
 .row-state { order: 1; }
 .assignment { order: 2; }

@@ -3,9 +3,10 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, writeFileSync, rmSync, chmodSync, symlinkSync, renameSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { createHash } from 'node:crypto';
 import { NestFactory } from '@nestjs/core';
 import { AppModule } from './app';
-import { AgentRegistry } from './delivery/agent-registry';
+import { AgentRegistry, OBSERVED_TITLE_MAX_LENGTH, sanitizeObservedTitle } from './delivery/agent-registry';
 
 const at='2026-12-25T10:00:00.000Z';
 const source={instanceId:'INSTANCE-DEMO',adapter:'fixture',version:'1',mode:'fixture'};
@@ -161,6 +162,47 @@ test('observed role is optional and bounded without inference',()=>{
   }finally{absent.clean();}
 });
 
+test('observed title is optional, sanitized, mutable on a new revision and absent when removed without changing task',()=>{
+  assert.equal(sanitizeObservedTitle('  Sesión\u202e ficticia\u0085  de\tprueba  '), 'Sesión ficticia de prueba');
+  assert.equal(sanitizeObservedTitle('\u061c\u200e\u200f\u200bCaso\u2066 bidi\u2069'), 'Caso bidi');
+  assert.equal(sanitizeObservedTitle('cafe\u0301'), 'café');
+  assert.equal(sanitizeObservedTitle('<img src=x onerror=alert(1)>'), '<img src=x onerror=alert(1)>');
+  assert.equal(sanitizeObservedTitle('\u0000\u202e \n'), undefined);
+  assert.equal(sanitizeObservedTitle(42), undefined);
+  const truncated = sanitizeObservedTitle('x'.repeat(OBSERVED_TITLE_MAX_LENGTH + 50))!;
+  assert.equal(Array.from(truncated).length, OBSERVED_TITLE_MAX_LENGTH);
+  assert.ok(truncated.endsWith('…'));
+
+  const f = fixture();try{
+    f.put(snapshot(1,[{...session,observedTitle:'Sesión de prueba ficticia'}]));
+    assert.equal(f.registry.snapshot().sessions[0].observedTitle,'Sesión de prueba ficticia');
+    for(const invalid of [{observedTitle:'Sesión\u202e falsa'},{observedTitle:'x'.repeat(OBSERVED_TITLE_MAX_LENGTH + 1)},{observedTitle:''},{observedTitle:42}]){
+      f.put(snapshot(2,[{...session,...invalid}]));assert.equal(f.registry.snapshot().status,'unavailable');
+    }
+    f.put(snapshot(1,[{...session,observedTitle:'Sesión de prueba ficticia'}]));
+    assert.equal(f.registry.snapshot().status,'ok');
+    f.advance(1000);
+    const t = new Date(Date.parse(at) + 1000).toISOString();
+    const update = (extra:Record<string,unknown>) => ({...session,...extra,revision:2,heartbeatAt:t,lastActivityAt:t,
+      events:[...session.events,{revision:2,at:t,state:'active',kind:'heartbeat',referenceId:null}]});
+    f.put(snapshot(2,[update({observedTitle:'Título ficticio actualizado'})],'delta',t));
+    let result = f.registry.snapshot();
+    assert.equal(result.status,'ok');assert.equal(result.sessions[0].observedTitle,'Título ficticio actualizado');
+    assert.equal(result.sessions[0].binding,null);
+    f.put(snapshot(2,[update({observedTitle:'Título ficticio distinto'})],'delta',t));
+    assert.equal(f.registry.snapshot().status,'unavailable');
+    f.put(snapshot(2,[update({observedTitle:'Título ficticio actualizado'})],'delta',t));
+    f.advance(2000);
+    const t2 = new Date(Date.parse(at) + 2000).toISOString();
+    f.put(snapshot(3,[{...session,revision:3,heartbeatAt:t2,lastActivityAt:t2,
+      events:[...session.events,{revision:2,at:t,state:'active',kind:'heartbeat',referenceId:null},
+        {revision:3,at:t2,state:'active',kind:'heartbeat',referenceId:null}]}],'delta',t2));
+    result = f.registry.snapshot();
+    assert.equal(result.status,'ok');assert.equal(result.sessions[0].observedTitle,undefined);
+    assert.equal(result.sessions[0].binding,null);
+  }finally{f.clean();}
+});
+
 test('rejects private fields, duplicates, unknown file mode, symlinks, and unconfigured instance',()=>{
   const f=fixture();try{
     f.put(snapshot(1,[{...session,prompt:'fixture private text'}]));assert.deepEqual(f.registry.snapshot().sessions,[]);
@@ -204,7 +246,7 @@ test('active snapshot coverage counts linked parent rows separately from selecte
 });
 
 test('HTTP agent registry is guarded and no-store, with no mutation route',async()=>{
-  const f=fixture();const t=new Date().toISOString();f.put(snapshot(1,[{...session,startedAt:t,heartbeatAt:t,lastActivityAt:t,events:[{...session.events[0],at:t}]}],'snapshot',t));
+  const f=fixture();const t=new Date().toISOString();f.put(snapshot(1,[{...session,observedTitle:'Título ficticio local',startedAt:t,heartbeatAt:t,lastActivityAt:t,events:[{...session.events[0],at:t}]}],'snapshot',t));
   const app=await NestFactory.create(AppModule.register({pool:null,env:{DI_AGENT_REGISTRY_DIR:f.root,RADAR_SOURCES:'none'}}),{logger:false,bodyParser:false});
   try{
     await app.listen(0,'127.0.0.1');
@@ -212,11 +254,12 @@ test('HTTP agent registry is guarded and no-store, with no mutation route',async
     const ok=await fetch(base+'/api/agents');assert.equal(ok.status,200);assert.equal(ok.headers.get('cache-control'),'no-store');
     const body=await ok.json();assert.equal(body.readOnly,true);assert.equal(body.sessions.length,1);
     assert.equal(body.sessions[0].observedRole,'persistente-coder');
+    assert.equal(body.sessions[0].observedTitle,'Título ficticio local');
     assert.equal((await fetch(base+'/api/agents',{headers:{Origin:'https://example.invalid'}})).status,403);
     assert.notEqual((await fetch(base+'/api/agents',{method:'POST'})).status,200);
     assert.equal(JSON.stringify(body).includes(f.root),false);
     const prior=body.sessions[0];
-    const retained={...session,startedAt:t,heartbeatAt:t,lastActivityAt:t,events:[{...session.events[0],at:t}]};
+    const retained={...session,observedTitle:'Título ficticio local',startedAt:t,heartbeatAt:t,lastActivityAt:t,events:[{...session.events[0],at:t}]};
     const fresh={...retained,sessionId:'SESSION-SECOND',agentId:'AGENT-SECOND'};
     f.put({...snapshot(2,[retained,fresh],'snapshot',t),coverage:{selected:2,unavailable:1,omittedSessionIds:[session.sessionId]}});
     const partial=await (await fetch(base+'/api/agents')).json();
@@ -226,6 +269,25 @@ test('HTTP agent registry is guarded and no-store, with no mutation route',async
     const health=await (await fetch(base+'/api/agents/health')).json();
     assert.equal(health.registry.status,'partial');assert.equal(health.registry.fixture.byState.active,1);
     assert.equal(health.registry.fixture.byState.stale,1);
+  }finally{await app.close();f.clean();}
+});
+
+test('remote HTTPS deployment omits observed titles from the authenticated agent feed',async()=>{
+  const f=fixture();const exampleCredential=createHash('sha256').update('synthetic remote title test').digest('hex');
+  const auth='Basic '+Buffer.from('operator:'+exampleCredential).toString('base64');
+  const t=new Date().toISOString();
+  f.put(snapshot(1,[{...session,observedTitle:'Título ficticio remoto',startedAt:t,heartbeatAt:t,lastActivityAt:t,
+    events:[{...session.events[0],at:t}]}],'snapshot',t));
+  const app=await NestFactory.create(AppModule.register({pool:null,env:{DI_AUTH_MODE:'single-user',DI_AUTH_PASSWORD:exampleCredential,
+    DI_HTTPS_ORIGIN:'https://di.example.invalid',DI_AGENT_REGISTRY_DIR:f.root,RADAR_SOURCES:'none'}}),{logger:false,bodyParser:false});
+  try{
+    await app.listen(0,'127.0.0.1');const url=await app.getUrl()+'/api/agents';
+    assert.equal((await fetch(url)).status,401);
+    const response=await fetch(url,{headers:{Authorization:auth}});assert.equal(response.status,200);
+    const body=await response.json();
+    assert.equal(body.sessions[0].observedRole,'persistente-coder');
+    assert.equal(Object.hasOwn(body.sessions[0],'observedTitle'),false);
+    assert.equal(JSON.stringify(body).includes('Título ficticio remoto'),false);
   }finally{await app.close();f.clean();}
 });
 

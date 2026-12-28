@@ -8,6 +8,29 @@ import type { CacheUsage } from './cache-efficiency-math';
 
 const id = (prefix: string) => z.string().regex(new RegExp('^'+prefix+'-[A-Z0-9][A-Z0-9_-]{0,62}$'));
 const label = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$/);
+export const OBSERVED_TITLE_MAX_LENGTH = 160;
+export function sanitizeObservedTitle(value: unknown): string | undefined {
+  if (typeof value !== 'string') return undefined;
+  let cleaned = '';
+  for (const character of value.normalize('NFC')) {
+    const code = character.codePointAt(0) ?? 0;
+    const forbidden = code < 32 || (code >= 127 && code <= 159) || (code >= 0xd800 && code <= 0xdfff) ||
+      code === 0x061c || (code >= 0x200b && code <= 0x200f) ||
+      (code >= 0x202a && code <= 0x202e) || (code >= 0x2066 && code <= 0x2069);
+    if (forbidden) {
+      if (code === 9 || code === 10 || code === 13) cleaned += ' ';
+      continue;
+    }
+    cleaned += character;
+  }
+  cleaned = cleaned.replace(/\s+/g, ' ').trim();
+  if (!cleaned) return undefined;
+  const characters = Array.from(cleaned);
+  if (characters.length > OBSERVED_TITLE_MAX_LENGTH) {
+    cleaned = characters.slice(0, OBSERVED_TITLE_MAX_LENGTH - 1).join('').trimEnd() + '…';
+  }
+  return cleaned;
+}
 const model = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}(?:\/[A-Za-z0-9][A-Za-z0-9._:-]{0,63})?$/);
 const utc = z.string().refine(v => /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/.test(v) && Number.isFinite(Date.parse(v)) && new Date(v).toISOString()===v);
 const sequence = z.number().int().min(1).max(Number.MAX_SAFE_INTEGER);
@@ -35,10 +58,14 @@ const cacheBreakdown=z.strictObject({kind:z.literal('actor-bound-usage-v1'),asOf
     c.models.reduce((n,m)=>n+m.usage.observations,0)<=c.aggregate.observations);
 const stream = z.strictObject({id:label, tokens:metric, estimatedCostUsd:money, listPriceUsd:money, balanceChargeUsd:money, allowanceConsumptionUsd:money,
   cacheBreakdown:cacheBreakdown.optional()}).refine(s=>!s.cacheBreakdown||s.cacheBreakdown.aggregate.observations===s.tokens.knownObservations+s.tokens.missingObservations);
-// Only opaque IDs and typed metadata. No messages, arbitrary activity text, paths or prompts.
+// Only opaque IDs and typed metadata plus one bounded sanitized session title.
+// No messages, prompts, paths or provider IDs.
 const event = z.strictObject({revision:sequence,at:utc,state,kind:z.enum(['registered','heartbeat','state-changed','milestone','evidence']),referenceId:id('REF').nullable()});
+const observedTitle = z.string().min(1).max(OBSERVED_TITLE_MAX_LENGTH * 4)
+  .refine(value => sanitizeObservedTitle(value) === value);
 const session = z.strictObject({sessionId:id('SESSION'),agentId:id('AGENT'),binding:binding.nullable(),model:model.nullable(),
   observedRole:label.optional(),
+  observedTitle:observedTitle.optional(),
   parentSessionId:id('SESSION').optional(),
   executionStartedAt:utc.optional(),executionRef:id('REF').optional(),
   startedAt:utc,heartbeatAt:utc,lastActivityAt:utc,state,revision:sequence,declaredCapabilities:z.array(capability).max(5),probedCapabilities:z.array(z.literal('observe')).max(1),

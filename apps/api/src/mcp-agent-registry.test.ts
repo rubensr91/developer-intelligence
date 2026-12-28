@@ -15,7 +15,7 @@ const binding={projectId:'PROJECT-DEMO',taskId:'TASK-DEMO',runId:'RUN-DEMO',atte
 const time=new Date('2026-01-01T10:00:00.000Z');
 const stamp=time.toISOString();
 const session=(n:number)=>({
-  sessionId:`SESSION-${n}`,agentId:`AGENT-${n}`,binding,model:'fixture-private-model',
+  sessionId:`SESSION-${n}`,agentId:`AGENT-${n}`,binding,model:'fixture-private-model',observedTitle:'Título ficticio MCP',
   startedAt:stamp,heartbeatAt:stamp,lastActivityAt:stamp,state:n===0?'active':'idle',revision:1,
   declaredCapabilities:['observe'],probedCapabilities:['observe'],usage:null,
   events:[{revision:1,at:stamp,state:n===0?'active':'idle',kind:'registered',referenceId:null}]
@@ -42,7 +42,7 @@ test('projection contains only explicitly observed bounded metadata, labels fixt
     assert.equal(result.items[0].state,'active');assert.deepEqual(result.items[0].binding,binding);
     assert.equal(result.items[0].mode,'external');
     const output=JSON.stringify(result);
-    for(const secret of [dir,'fixture-private-model','events','usage','questions','executionRef'])assert(!output.includes(secret));
+    for(const secret of [dir,'fixture-private-model','Título ficticio MCP','events','usage','questions','executionRef'])assert(!output.includes(secret));
     const one=agentRegistryView(registry,1);assert.equal(one.omitted,49);
     const stale=agentRegistryView(new AgentRegistry(dir,()=>new Date(+time+121000)),20);
     assert.equal(stale.status,'unavailable');assert(stale.items.every(row=>row.state==='stale'));
@@ -111,6 +111,7 @@ test('actual MCP stdio exposes only agent metadata, rejects selectors and treats
       assert.equal(result.isError,undefined);
       assert.equal((result.structuredContent as {items:unknown[]}).items.length,1);
       assert(!JSON.stringify(result).includes('fixture-private-model'));
+      assert(!JSON.stringify(result).includes('Título ficticio MCP'));
       const invalid=await client.callTool({name:'agent_observations',arguments:{path:'/etc/passwd'}}).catch(()=>({isError:true}));
       assert.equal(invalid.isError,true);
       await unlink(join(dir,source.instanceId+'.json'));

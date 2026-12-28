@@ -13,7 +13,7 @@ const external={instanceId:'INSTANCE-PRIVATE-EXTERNAL',adapter:'test-adapter',ve
 const fixture={instanceId:'INSTANCE-PRIVATE-FIXTURE',adapter:'fixture',version:'1',mode:'fixture'};
 const session=(n:number,time=stamp)=>({sessionId:`SESSION-PRIVATE-${n}`,agentId:`AGENT-PRIVATE-${n}`,
   binding:n===0?{projectId:'PROJECT-PRIVATE',taskId:'TASK-DEMO',runId:'RUN-PRIVATE',attempt:1,roleId:'ROLE-PRIVATE'}:null,
-  model:'private-model-example',startedAt:time,heartbeatAt:time,lastActivityAt:time,
+  model:'private-model-example',observedTitle:'Título ficticio relay',startedAt:time,heartbeatAt:time,lastActivityAt:time,
   state:n===0?'active':'idle',revision:1,declaredCapabilities:['observe'],probedCapabilities:['observe'],usage:null,
   events:[{revision:1,at:time,state:n===0?'active':'idle',kind:'registered',referenceId:null}]});
 async function dir(fn:(root:string)=>Promise<void>){const root=await mkdtemp(join(await realpath(tmpdir()),'di-relay-agent-fixture-'));try{await fn(root);}finally{await rm(root,{recursive:true,force:true});}}
@@ -37,7 +37,7 @@ test('agent relay projection shares at most four external rows, sanitized IDs, e
     assert.equal(report.status,'ok');assert.equal(report.knownTotal,6);assert.equal(report.omittedKnown,2);assert.equal(report.items.length,4);assert.deepEqual(report.sources,{observed:1,stale:0,unknown:0,incomplete:0});
     assert.deepEqual(report.items[0].binding,{taskId:'TASK-DEMO',attempt:1});assert.equal(report.items[1].binding,null);
     assert.equal(report.items[0].state,'active');assert.match(report.items[0].observationRef,/^OBS-[a-f0-9]{32}$/);
-    const serialized=JSON.stringify(report);for(const field of ['INSTANCE-PRIVATE','SESSION-PRIVATE','AGENT-PRIVATE','RUN-PRIVATE','ROLE-PRIVATE','PROJECT-PRIVATE','private-model-example',root,'fixture','events','usage'])assert(!serialized.includes(field),field);
+    const serialized=JSON.stringify(report);for(const field of ['INSTANCE-PRIVATE','SESSION-PRIVATE','AGENT-PRIVATE','RUN-PRIVATE','ROLE-PRIVATE','PROJECT-PRIVATE','private-model-example','Título ficticio relay',root,'fixture','events','usage'])assert(!serialized.includes(field),field);
     const stale=collectRelayAgentObservations(new AgentRegistry(root,()=>new Date(+baseTime+121000)));
     assert.equal(stale.status,'unavailable');assert.equal(stale.knownTotal,null);assert.equal(stale.omittedKnown,null);
     assert.deepEqual(stale.items,[]);
