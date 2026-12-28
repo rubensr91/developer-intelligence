@@ -180,15 +180,28 @@ detalle de cada sesión activa; no descarga la lista histórica paginada ni
 conserva títulos, prompts, mensajes, comandos, rutas, `location` ni nombres
 de agente. Del `parentID` real expuesto por `/api/session/{id}` solo deriva un
 `parentSessionId` opaco (misma clave determinista de sesión de la instancia);
-el ID crudo del proveedor no se conserva ni se publica. La API real 2.6.7 devuelve `/api/session` paginado con
+el ID crudo del proveedor no se conserva ni se publica. Si el hijo observado
+apunta a un padre que no está en `/api/session/active` ni en shells en
+ejecución, el descubrimiento consulta una sola lectura dirigida
+`/api/session/{parentID}` (sin listar histórico ni ampliar a otras sesiones)
+para poder mostrar la relación real; ese padre se marca activo o inactivo
+según los workloads reales. Si la lectura del padre falla o no existe, el hijo
+se publica con su `parentSessionId` y la cobertura parcial explícita, sin
+inventar una fila padre. La API real 2.6.7 devuelve `/api/session` paginado con
 hasta 200 elementos por página y metadatos de título; el descubrimiento
 automático no usa esa lista. Se admiten como máximo 64 sesiones activas
-distintas (incluidas las de shells en ejecución): un exceso falla cerrado,
+distintas (incluidas las de shells en ejecución y los padres enlazados por
+`parentID` que se añadan a la observación): un exceso falla cerrado,
 conserva la última observación publicada y la CLI sin `--watch` emite el motivo
 cerrado `active-session-limit` (en `--watch`, `status: unavailable` con ese
 motivo). Una versión no coincidente, autenticación/redirección rechazada o
 fallo global de `/api/info`, `/api/session/active` o `/api/shell` también falla
-cerrado y conserva la última observación publicada.
+cerrado y conserva la última observación publicada. Un `parentID` que cambie
+respecto a la relación ya observada para la misma sesión es un conflicto real:
+falla cerrado con el motivo tipado `parent-conflict`, conserva la última
+observación válida y no oculta ni reemplaza la evidencia anterior; una
+ausencia posterior de `parentID` (o `null`) conserva el `parentSessionId` ya
+observado en lugar de invalidar el snapshot.
 
 Un fallo atribuible a una sola sesión activa (404, detalle malformado, entrada
 de actividad malformada para esa sesión, HTTP no-auth, respuesta excesiva o
@@ -233,7 +246,7 @@ monotonicidad. La profundidad retenida puede variar según el presupuesto de
 bytes; la UI evalúa la ventana cruda `agent.events` (no la lista filtrada de
 actividad) y avisa cuando el primer evento retenido tiene revisión >1 de que el
 historial anterior se omitió por límite, incluso si solo quedan heartbeats, sin
-presentar el sufijo como historial completo. Si incluso el payload mínimo (identidades, metadatos, historial
+presentar el sufijo como historial completo. Si incluso el payload mínimo (identidades, metadatos, `parentSessionId` incluidos, historial
 explícito exacto y un evento por sesión actual) supera ese presupuesto efectivo, falla cerrado con
 el error tipado `snapshot-size-limit` (`code`, `reason:
 minimal-payload-exceeds-limit`; la CLI directa emite ese motivo cerrado y sale
@@ -249,8 +262,9 @@ snapshot; el servicio no se inició, detuvo ni reinició. OpenCode 2.6.7 expone
 hijos/forks) además de `agent`, `projectID`, `parentID` o `location`, pero no
 un campo de tarea estándar; DI no usa ni infiere tarea desde esos campos,
 `title` ni mensajes. De `parentID` solo deriva la relación opaca
-`parentSessionId` (inmutable una vez observada); no se hereda tarea, rol,
-binding ni estado del padre. Un uso futuro de `metadata` exigiría un namespace cerrado
+`parentSessionId` (inmutable una vez observada; se conserva si una lectura
+posterior lo omite y un valor distinto falla con `parent-conflict`); no se
+hereda tarea, rol, binding ni estado del padre. Un uso futuro de `metadata` exigiría un namespace cerrado
 y decisión explícita del operador sobre quién lo escribe y qué IDs opacos son
 publicables; nunca se publicaría contenido libre.
 
@@ -259,10 +273,13 @@ publicables; nunca se publicaría contenido libre.
 Cada fila del registro puede incluir `parentSessionId`, un `SESSION-` opaco
 derivado del `parentID` real de OpenCode en el mismo espacio de sesiones de la
 fuente (explícito o automático). El registro lo valida, rechaza que una sesión
-sea su propio padre y conserva el valor inmutable una vez observado; un padre
-fuera de la selección o sin turno activo no se inventa, solo queda como
-`parentSessionId` sin fila observada. No se expone el ID crudo `ses_` ni se
-atribuyen tareas o roles por la relación.
+sea su propio padre y conserva el valor inmutable una vez observado. En modo
+automático el padre enlazado por un hijo activo se intenta resolver con una
+lectura dirigida aunque no tenga turno activo; en modo explícito solo aparecen
+las sesiones seleccionadas y un padre no seleccionado queda solo como
+`parentSessionId` sin fila observada. Un padre ausente o ilegible no se
+inventa ni se completa con datos aproximados. No se expone el ID crudo `ses_`
+ni se atribuyen tareas o roles por la relación.
 
 El Centro de control muestra en cada fila un resumen de relación cuando
 existe (`Subagente de AGENT-…`, `N subagentes observados`) y, en el detalle,
@@ -271,9 +288,13 @@ estado declarados propios, aviso explícito si el padre no está observado, y
 lista de subagentes observados con la tarea y rol propios de cada hijo. Las
 ausencias se indican como «Sin sesión padre observada» y «Sin subagentes
 observados»; el hijo sin binding sigue mostrando «Sin atribución explícita» y
-nunca hereda la tarea del padre. Los identificadores opacos se conservan en
-`<details>` de identificadores. La prueba E2E cubre relación, ausencia de padre,
-no herencia de tarea, axe y peticiones sin cambios.
+nunca hereda la tarea del padre. Los recuentos de subagentes y relaciones
+reflejan el snapshot completo del registro, también cuando el filtro de filas
+oculta al padre o a algún hijo; el filtro de búsqueda sigue aplicando campos
+propios de cada fila y el detalle abierto conserva la relación real del
+snapshot. Los identificadores opacos se conservan en `<details>` de
+identificadores. La prueba E2E cubre relación, tarea distinta en hijo, ausencia
+de padre, no herencia, filtros, axe y peticiones sin cambios.
 
 Con `DI_AGENT_REGISTRY_DIR` apuntando a ese directorio tanto para la API de DI
 como para el observador, compilar y ejecutar desde la raíz:

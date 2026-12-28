@@ -9,6 +9,7 @@
     ".github/di-change-scope.json",
     "apps/api/src/delivery/agent-registry.ts",
     "apps/api/src/delivery/opencode-observer.ts",
+    "apps/api/src/opencode-observer-cli.ts",
     "apps/api/src/delivery-agent-registry.test.ts",
     "apps/api/src/delivery-opencode-observer.test.ts",
     "apps/web/src/agent-console.component.ts",
@@ -25,15 +26,15 @@
   ],
   "trace": {
     "revision": 1,
-    "objective": "Visualizar en la consola de agentes la relación real padre-subagente observada en OpenCode (parentID opaco) sin inferir tareas ni identidades, con estados ausentes explícitos y cobertura de pruebas.",
+    "objective": "Visualizar en la consola de agentes la relación real padre-subagente observada en OpenCode (parentID opaco) sin inferir tareas ni identidades, preservando evidencia ante omisiones y conflictos, con estados ausentes explícitos y cobertura de pruebas.",
     "requirements": [
       {
         "id": "REQ-DI-246-HIERARCHY",
-        "statement": "El observador OpenCode y el registro aceptan y validan el parentID real como parentSessionId opaco e inmutable, sin filtrar IDs crudos; la API lo expone como metadato de solo lectura y la UI muestra padre/subagentes observados y ausencias sin heredar tarea.",
+        "statement": "El observador y el registro validan parentID real como parentSessionId opaco e inmutable, preservan el hecho previo si se omite, fallan seguro ante conflicto sin ocultar evidencia, resuelven el padre legible en descubrimiento y la UI muestra padre/subagentes y ausencias sin inferir tarea.",
         "criteria": [
           {
             "id": "AC-HIERARCHY-BACKEND",
-            "expected": "Pruebas backend cubren parentID explícito y automático, ausencia, rechazo de padre propio/malformado, inmutabilidad, identidad opaca y presupuesto; lint, build, tests y secretos verdes.",
+            "expected": "Pruebas backend cubren parentID explícito y automático, ausencia, padre en espera no activo resuelto por parentID, omisión preservada, conflicto real seguro, rechazo de padre propio/malformado, inmutabilidad, identidad opaca y presupuesto con padre; lint, build, tests y secretos verdes.",
             "checks": [
               "scope",
               "test",
@@ -45,6 +46,7 @@
               ".github/di-change-scope.json",
               "apps/api/src/delivery/agent-registry.ts",
               "apps/api/src/delivery/opencode-observer.ts",
+              "apps/api/src/opencode-observer-cli.ts",
               "apps/api/src/delivery-agent-registry.test.ts",
               "apps/api/src/delivery-opencode-observer.test.ts",
               "docs/agent-console.md"
@@ -52,7 +54,7 @@
           },
           {
             "id": "AC-HIERARCHY-UI",
-            "expected": "Componente y E2E cubren relación padre/subagente, tarea propia del hijo sin herencia, padre no observado, estados ausentes, accesibilidad axe, responsive y sin peticiones extra; browser verde.",
+            "expected": "Componente y E2E cubren relación padre/subagente, tarea distinta del hijo sin herencia, padre no observado, etiquetas/recuentos y filtros coherentes, estados ausentes, accesibilidad axe, responsive y sin peticiones extra; browser verde.",
             "checks": [
               "scope",
               "test",

@@ -76,6 +76,10 @@ export class OpenCodeSnapshotSizeLimitExceeded extends Error {
     super('OpenCode snapshot too large');this.name='OpenCodeSnapshotSizeLimitExceeded';
   }
 }
+export class OpenCodeParentConflictError extends Error {
+  readonly code='parent-conflict';
+  constructor() {super('OpenCode parent relation conflict');this.name='OpenCodeParentConflictError';}
+}
 export const OPENCODE_SNAPSHOT_BUDGET_BYTES=Math.floor(AGENT_SNAPSHOT_MAX_BYTES*99/100);
 
 async function exchange(port: number, path: string, signal: AbortSignal, authorization: string,
@@ -298,9 +302,12 @@ export async function observeOpenCode(directory: string, port: number, credentia
     const info = serverInfo.parse(await read('/api/info'));
     if (info.version !== source.version) throw new Error('OpenCode version mismatch');
     const current = await workloads(read);
-    let targets;
+    const opaqueSessionId = (openCodeSessionId:string) =>
+      explicit === null ? autoSessionKey(source.instanceId, openCodeSessionId) : sessionKey(source.instanceId, openCodeSessionId);
+    type Target = {openCodeSessionId:string;sessionId:string;agentId:string;binding:AgentSession['binding'];unavailable:boolean};
+    let targets:Target[];
+    const ids = new Set<string>();
     if (explicit === null) {
-      const ids = new Set<string>();
       const invalidActive = new Set<string>();
       for (const key of Object.keys(current.active)) {
         if (!openCodeId.safeParse(key).success) throw new MalformedOpenCodeObservation();
@@ -323,29 +330,46 @@ export async function observeOpenCode(directory: string, port: number, credentia
         sessionId:sessionKey(source.instanceId,selected.openCodeSessionId),
         agentId:selected.agentId,binding:selected.binding,unavailable:false}));
     }
-    const settled = await Promise.allSettled(targets.map(async selected => {
-      if (selected.unavailable) return null;
-      try {
-        const data = await readSession(read, selected.openCodeSessionId);
-        return {selected, data, work:runningWork(data,current)};
-      } catch (error) {
-        if (error instanceof MissingOpenCodeSession || error instanceof MalformedOpenCodeObservation) return null;
-        if (explicit === null) {
-          if (error instanceof OpenCodeRequestError && (error.reason==='authentication'||error.reason==='redirect')) throw error;
-          return null;
-        }
-        throw error;
-      }
-    }));
-    // Wait for every read while holding the lock. A global failure in any
-    // result aborts the poll, even if a sibling happened to be healthy.
     const unavailable = new Set<string>();
-    const observations = settled.flatMap((result, i) => {
-      if (result.status === 'rejected') throw result.reason;
-      if (result.value) return [result.value];
-      unavailable.add(targets[i].sessionId);
-      return [];
-    });
+    const observations:Array<{selected:Target;data:z.infer<typeof sessionSchema>;work:ReturnType<typeof runningWork>}> = [];
+    let pending = targets;
+    while (pending.length) {
+      const settled = await Promise.allSettled(pending.map(async selected => {
+        if (selected.unavailable) return null;
+        try {
+          const data = await readSession(read, selected.openCodeSessionId);
+          return {selected, data, work:runningWork(data,current)};
+        } catch (error) {
+          if (error instanceof MissingOpenCodeSession || error instanceof MalformedOpenCodeObservation) return null;
+          if (explicit === null) {
+            if (error instanceof OpenCodeRequestError && (error.reason==='authentication'||error.reason==='redirect')) throw error;
+            return null;
+          }
+          throw error;
+        }
+      }));
+      // Wait for every read while holding the lock. A global failure in any
+      // result aborts the poll, even if a sibling happened to be healthy.
+      const found = settled.flatMap((result, index) => {
+        if (result.status === 'rejected') throw result.reason;
+        if (result.value) { observations.push(result.value); return [result.value]; }
+        unavailable.add(pending[index].sessionId);
+        return [];
+      });
+      if (explicit !== null) break;
+      const parents = new Set<string>();
+      for (const {data} of found) if (data.parentID && !ids.has(data.parentID)) parents.add(data.parentID);
+      if (!parents.size) break;
+      if (ids.size + parents.size > maxDiscoveredSessions) throw new OpenCodeActiveSessionLimitExceeded();
+      pending = [...parents].sort().flatMap(id => {
+        if (ids.has(id)) return [];
+        ids.add(id);
+        return [{openCodeSessionId:id,sessionId:opaqueSessionId(id),agentId:autoAgentKey(source.instanceId,id),
+          binding:null,unavailable:false}];
+      });
+      targets = [...targets, ...pending];
+    }
+    if (explicit === null) observations.sort((left, right) => left.selected.openCodeSessionId.localeCompare(right.selected.openCodeSessionId));
 
     const now = new Date();
     const at = now.toISOString();
@@ -358,9 +382,12 @@ export async function observeOpenCode(directory: string, port: number, credentia
       const model = choice.success ? agentModelSchema.safeParse(`${choice.data.providerID}/${choice.data.id}`).data ?? null : null;
       const kind:'registered'|'heartbeat'|'state-changed' = !old ? 'registered' : old.state === state ? 'heartbeat' : 'state-changed';
       const event = {revision, at, state, referenceId:null, kind};
-      const parentSessionId = data.parentID
-        ? (explicit === null ? autoSessionKey(source.instanceId, data.parentID) : sessionKey(source.instanceId, data.parentID))
-        : undefined;
+      const observedParent = data.parentID ? opaqueSessionId(data.parentID) : undefined;
+      if (observedParent !== undefined && old?.parentSessionId !== undefined && observedParent !== old.parentSessionId)
+        throw new OpenCodeParentConflictError();
+      // A previously observed parent relation is an immutable fact; an omitted
+      // field keeps it instead of invalidating the whole registry snapshot.
+      const parentSessionId = observedParent ?? old?.parentSessionId;
       return {
         sessionId, agentId:selected.agentId, binding:selected.binding, model,
         ...(parentSessionId ? {parentSessionId} : {}),
