@@ -435,3 +435,13 @@ test('owned lock release cannot unlink a foreign lock in replaced diagnostic dir
   assert.equal(lstatSync(join(f.prior+'-old',lock)).size,0);
  }finally{f.cleanup();}
 });
+
+test('V4 pilot reservation is retained by offline rotation and cannot authorize replay',()=>{
+ const f=rotationFixture({reserve:false});try{
+  const grantId='e99354c1-a74f-4479-a0af-bd167cdbf23b',id='MSG-PILOT-'+grantId.replace(/-/g,'').toUpperCase();
+  const old={...request(id),schemaVersion:4,grantId,kind:'agent-pilot-request',request:'di-agent-create-queue-pilot'};
+  f.journal.reserve({...f.journal.read(),posts:1,lastPostAt:time.toISOString(),lastFingerprint:'a'.repeat(64),requests:[{id,digest:relayEnvelopeConfirmation(JSON.stringify(old))}]});
+  const plan=planDiagnosticRotation(f.input,f.root);const moved={...old,mailboxId:f.nextBinding.mailboxId};
+  assert.deepEqual(checkDiagnosticRotationRequest(f.input,f.root,plan.planDigest,JSON.stringify(moved)),{state:'blocked-previous-request',executionAuthorized:false,providerVerified:false});
+ }finally{f.cleanup();}
+});

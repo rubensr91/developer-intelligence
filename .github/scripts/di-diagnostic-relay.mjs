@@ -11,6 +11,7 @@ import { createGitHubRelayTransport, relayEnvelopeConfirmation, GitHubRelayTrans
 import { localRelayConfig, privateRelayFile, withLocalRelaySendLock } from '../../apps/api/src/delivery/relay-local-config.ts';
 import { canonicalDeliveryJson, decodeDeliveryJson } from '../../apps/api/src/delivery/snapshots.ts';
 import { agentObservationGrantId, openAgentObservationState, lockDiagnosticState } from './di-agent-observation-grant.mjs';
+import { readArmedPilot, pilotTick } from './di-remote-agent-pilot.mjs';
 
 const ROOT=resolve(dirname(fileURLToPath(import.meta.url)),'../..'), minRequestMs=60_000,minStatusMs=300_000;
 const hex=/^[a-f0-9]{64}$/, msg=/^MSG-[A-Z0-9_-]{1,59}$/;
@@ -149,7 +150,7 @@ async function main(){
  if(opts.preview){console.log(JSON.stringify(previewAgentObservation(opts,root,cfg)));return;}
  // Standalone manual start still requires three explicit flags. Managed
  // starts must present the preview pin and never generate one themselves.
- let collectAgents,managed;
+ let collectAgents,managed,armedPilot;
  const observationState=openAgentObservationState(opts.dir);
  // A new physical journal directory cannot inherit old capacity or grant.
  if(opts.agentGrant?.pin&&opts.agentGrant.pin.stateDigest!==observationState.stateDigest){
@@ -159,7 +160,7 @@ async function main(){
  const control=new AbortController(),stop=()=>control.abort();process.on('SIGINT',stop);process.on('SIGTERM',stop);let key;
  const event=state=>console.log(JSON.stringify({state,executionAuthorized:false}));
  try{
-  const journal=openDiagnosticJournal(opts.dir,root,cfg.github.binding,opts.agentGrant?.pin?observationState:undefined);
+  const journal=openDiagnosticJournal(opts.dir,root,cfg.github.binding,observationState);
   if(opts.agentGrant?.pin){
    managed=openPinnedAgentObservation(opts,root,cfg,observationState);
    if(!managed)event('agent-observation-revoked');
@@ -167,7 +168,7 @@ async function main(){
   }else if(opts.agentGrant)collectAgents=pinnedGrant(opts,root,cfg,null).read;
   // No key or transport exists before checking the pinned scope.
   key=privateRelayFile(cfg.privateKeyPath);
-  const connect=()=>createGitHubRelayTransport(cfg.github,key,{diagnosticsEnabled:true,...(collectAgents?{agentObservationRefs:opts.agentGrant.refs}:{})});
+  const connect=()=>createGitHubRelayTransport(cfg.github,key,{diagnosticsEnabled:true,...(collectAgents?{agentObservationRefs:opts.agentGrant.refs}:{}),...(armedPilot?{agentPilotRefs:armedPilot.refs}:{})});
   let transport=connect(),retries=0,warned=false;
   function verifyMailbox(){
    if(opts.agentGrant?.pin){
@@ -187,8 +188,19 @@ async function main(){
     managed.revoke();collectAgents=undefined;transport=connect();event('agent-observation-revoked');
    }
   }
+  function refreshPilot(){
+   // Only the explicit, locally armed one-shot file can enable v4. A missing,
+   // expired, consumed, mismatched or malformed grant never prevents v2.
+   let next;
+   try{
+    observationState.assertCurrent();next=readArmedPilot({root,dir:opts.dir,config:opts.config});
+    if(next&&collectAgents&&(next.refs.baseRef!==opts.agentGrant.refs.baseRef||next.refs.headRef!==opts.agentGrant.refs.headRef))next=null;
+   }catch{next=null;}
+   if((next?.grant.requestId??null)!==(armedPilot?.grant.requestId??null)){armedPilot=next;transport=connect();if(next)event('agent-pilot-armed');}
+   else armedPilot=next;
+  }
   while(!control.signal.aborted){
-   verifyMailbox();refreshGrant();
+   verifyMailbox();refreshGrant();refreshPilot();
    const {inbox:observedInbox,delay,retries:nextRetries}=await pollDiagnosticInbox(transport,retries);
    let inbox=observedInbox;retries=nextRetries;
    if(control.signal.aborted)break;
@@ -196,11 +208,31 @@ async function main(){
     // If the grant shrank or was revoked during the poll, do not deliver
     // pending V3 rows to the V2 collector; fetch next cycle under V2.
     const before=collectAgents;verifyMailbox();refreshGrant();
-    if(before&&!collectAgents)inbox={...inbox,messages:inbox.messages.filter(row=>row.envelope.schemaVersion===2)};
+    if(before&&!collectAgents)inbox={...inbox,messages:inbox.messages.filter(row=>row.envelope.schemaVersion!==3)};
     const capacity=diagnosticCapacity(inbox,journal.read());console.log(JSON.stringify({state:'mailbox-checked',remaining:capacity.remaining,executionAuthorized:false}));
     if(managed&&collectAgents)event('agent-observation-ready');
     if(capacity.nearCapacity&&!warned){console.log(JSON.stringify({state:'mailbox-near-capacity',remaining:capacity.remaining,executionAuthorized:false}));warned=true;}
-    const r=await diagnosticTick({binding:cfg.github.binding,expectedServices:opts.expected,journal,inbox,signal:control.signal,
+    let pilotHandled=false;
+    if(armedPilot&&!capacity.nearCapacity){
+     try{
+      const currentTransport=transport;
+      pilotHandled=await pilotTick({armed:armedPilot,binding:cfg.github.binding,journal,inbox,capacity,signal:control.signal,
+       verifyMailbox:async row=>{
+        verifyMailbox();observationState.assertCurrent();const latest=await currentTransport.inbox();
+        if(latest.mailboxCount>=80||!latest.messages.some(r=>r.commentId===row.commentId&&r.messageId===row.messageId&&r.digest===row.digest))throw invalid();
+       },send:(body,confirm)=>withLocalRelaySendLock(opts.config,()=>{
+        if(control.signal.aborted)throw invalid();verifyMailbox();observationState.assertCurrent();return currentTransport.inbox().then(latest=>{if(latest.mailboxCount>=80)throw invalid();return currentTransport.send(body,confirm);});
+       })});
+      if(pilotHandled)event('agent-pilot-request-consumed');
+     }catch(error){
+      // Do not execute again after an uncertain mutation; the reservation and
+      // one-shot marker survive. Definitive provider mismatch stops the loop.
+      if(error instanceof GitHubRelayMailboxMismatchError)throw error;
+      event('agent-pilot-blocked-or-unknown');
+     }
+    }
+    inbox={...inbox,messages:inbox.messages.filter(row=>row.envelope.schemaVersion!==4)};
+    const r=pilotHandled?{state:'pilot-handled',sent:false}:await diagnosticTick({binding:cfg.github.binding,expectedServices:opts.expected,journal,inbox,signal:control.signal,
      collect:()=>collectDoctor(root,{stateDir:opts.dir}),collectAgentObservations:collectAgents,
      send:(body,confirm)=>withLocalRelaySendLock(opts.config,()=>{
       if(control.signal.aborted)throw invalid();
