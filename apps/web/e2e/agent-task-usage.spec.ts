@@ -7,17 +7,19 @@ const id='a'.repeat(64), other='b'.repeat(64);
 const m=(n:number|null,partial=false)=>({knownSubtotal:n,observedValue:partial?null:n,knownObservations:n===null?0:1,missingObservations:partial?(n===null?2:1):0});
 const stream=(id:string,n:number)=>({id,observations:2,tokens:{uncachedInput:m(n,true),outputIncludingReasoning:m(0,true),reasoningIncludedInOutput:m(0,true),cacheRead:m(0,true),cacheWrite:m(0,true),totalExcludingDoubleCount:m(n,true)},
   money:{currency:'USD',estimatedCost:m(0.7,true),listPrice:m(0.9,true),balanceCharge:m(null,true),allowanceConsumption:m(1,true)}});
-const dec=(status:string,match:string|null=null)=>({status,match,sourceInstanceVerified:false,bindingApplied:false,attribution:'none'});
+const dec=(status:string,match:string|null=null,declarationPersisted=false,conflictAttempt=false)=>({status,match,declarationPersisted,conflictAttempt,sourceInstanceVerified:false,bindingApplied:false,attribution:'none'});
 const linkDeclarations=(status='ok')=>({status,sourceInstanceVerified:false,matchScope:'observation-digest-only',bindingApplied:false,attribution:'none'});
 const tasks=[{taskId:id,binding:'unlinked-task',usageCoverage:'partial',streams:[stream('native',100),stream('go',60)],declaration:dec('absent')},
   {taskId:other,binding:'unlinked-task',usageCoverage:'partial',streams:[stream('native',50)],declaration:dec('absent')}];
 function feed(status='ok',linkStatus='ok',items=tasks){return {schemaVersion:1,checkedAt:CHECKED_AT,readAt:CHECKED_AT,cached:false,status,readOnly:true,executionAuthorized:false,ledgerEnforced:false,
   attribution:'source-task-only',crossStreamTotal:null,sourceFreshness:'not-observed',linkDeclarations:linkDeclarations(linkStatus),
   snapshot:status==='ok'?{adapter:{id:'opencode',version:1},coverage:'partial',omittedEvents:1,totalTasks:2,returnedTasks:2,omittedTasks:0,tasks:items}:null};}
-type DeclarationPhase='possible-declaration'|'expired'|'revoked'|'ambiguous'|'absent'|'not-configured'|'unreadable';
+type DeclarationPhase='possible-declaration'|'expired'|'revoked'|'ambiguous'|'ambiguous-attempt'|'absent'|'not-configured'|'unreadable';
 function declarationFeed(phase:DeclarationPhase){
-  const matched=['possible-declaration','expired','revoked','ambiguous'].includes(phase)?'observation-digest-only':null;
-  const first={...tasks[0],declaration:dec(phase,matched)};
+  const status=phase==='ambiguous-attempt'?'ambiguous':phase;
+  const matched=['possible-declaration','expired','revoked','ambiguous','ambiguous-attempt'].includes(phase)?'observation-digest-only':null;
+  const persisted=['possible-declaration','expired','revoked','ambiguous'].includes(phase);
+  const first={...tasks[0],declaration:dec(status,matched,persisted,phase==='ambiguous-attempt')};
   const second=phase==='not-configured'||phase==='unreadable'
     ?{...tasks[1],declaration:dec(phase,null)}:{...tasks[1],declaration:dec('absent',null)};
   const inventoryStatus=phase==='not-configured'?'not-configured':phase==='unreadable'?'unavailable':'ok';
@@ -101,8 +103,10 @@ test('declaration projection distinguishes possible declaration, expired, revoke
   await next('expired','expirada');
   await expect(declaration).toContainText('instancia de origen sin verificar');
   await next('revoked','revocada');
-  await next('ambiguous','ambigua por varias coincidencias o conflicto, o por histórico mixto');
+  await next('ambiguous','ambigua por conflicto contra la declaración activa, varias coincidencias o histórico mixto');
   await expect(declaration).not.toContainText('instancia de origen sin verificar');
+  await next('ambiguous-attempt','ambigua por intento conflictivo sin declaración persistida');
+  await expect(declaration).not.toContainText('declaración activa');
   await next('absent','ausente para esta observación');
   await expect(declaration).toContainText('no se afirma vínculo ni instancia de origen');
   await next('not-configured','sin configurar');
@@ -126,11 +130,51 @@ test('declaration source states remain visible without a snapshot and never clai
   await expect(declaration).not.toContainText('ausente');
   const refresh=panel.getByRole('button',{name:'Actualizar consumo'});
   status='unavailable';await refresh.click();
-  await expect(declaration).toContainText('Fuente de consumo no disponible; estado de declaraciones desconocido');
+  await expect(declaration).toContainText('Inventario de declaraciones ilegible o no disponible; estado desconocido');
   await expect(declaration).not.toContainText('ausente');
   status='remote-disabled';await refresh.click();
   await expect(declaration).toContainText('no disponibles en acceso remoto');
   await expect(declaration).not.toContainText('ausente');
   await expect(panel.getByLabel('Tarea de origen')).toHaveCount(0);
+  expect(mock.unexpectedApiRequests).toEqual([]);expect(mock.externalRequests).toEqual([]);
+});
+
+test('consumption and inventory states render independently across all combinations without false absence',async({page})=>{
+  const feedStatuses=['ok','not-configured','unavailable','remote-disabled'] as const;
+  const inventoryStatuses=['ok','not-configured','unavailable','remote-disabled'] as const;
+  type FeedStatus=typeof feedStatuses[number];
+  type InventoryStatus=typeof inventoryStatuses[number];
+  let current:{feed:FeedStatus;inventory:InventoryStatus}={feed:'not-configured',inventory:'ok'};
+  const mock=await installApiMocks(page,{taskUsage:()=>feed(current.feed,current.inventory)});
+  await page.goto('/#agentes');
+  const panel=page.getByRole('region',{name:'Consumo por tarea importada'});
+  const consumption=panel.getByRole('status',{name:'Estado de la fuente de consumo'});
+  const declaration=panel.getByRole('status',{name:'Estado de declaración persistida'});
+  const refresh=panel.getByRole('button',{name:'Actualizar consumo'});
+  const consumptionText:Record<FeedStatus,string>={
+    ok:'Datos de consumo importados',
+    'not-configured':'Consumo sin configurar: DI_TASK_METRICS_DIR',
+    unavailable:'Fuente de consumo no disponible',
+    'remote-disabled':'Consumo local no disponible en acceso remoto',
+  };
+  for(const feedStatus of feedStatuses){
+    for(const inventoryStatus of inventoryStatuses){
+      current={feed:feedStatus,inventory:inventoryStatus};
+      await refresh.click();
+      await expect(consumption).toContainText(consumptionText[feedStatus]);
+      const expected=inventoryStatus==='ok'
+        ?(feedStatus==='ok'
+          ?'Inventario de declaraciones disponible; selecciona una tarea'
+          :'Inventario de declaraciones disponible; sin snapshot de consumo')
+        :inventoryStatus==='not-configured'
+          ?'Declaraciones persistentes: sin configurar (DI_TASK_USAGE_LINK_DIR)'
+          :inventoryStatus==='unavailable'
+            ?'Inventario de declaraciones ilegible o no disponible'
+            :'Declaraciones persistentes no disponibles en acceso remoto';
+      await expect(declaration).toContainText(expected);
+      await expect(declaration).not.toContainText('ausente');
+      await expect(panel.getByLabel('Tarea de origen')).toHaveCount(feedStatus==='ok'?1:0);
+    }
+  }
   expect(mock.unexpectedApiRequests).toEqual([]);expect(mock.externalRequests).toEqual([]);
 });

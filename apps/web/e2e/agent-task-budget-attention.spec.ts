@@ -9,7 +9,7 @@ const at=(ms=0)=>new Date(Date.parse(CHECKED_AT)+ms).toISOString();
 const m=(n:number|null,partial=false)=>({knownSubtotal:n,observedValue:partial?null:n,knownObservations:n===null?0:1,missingObservations:partial?(n===null?2:1):0});
 const stream=(id:string,n:number)=>({id,observations:2,tokens:{uncachedInput:m(n,true),outputIncludingReasoning:m(0,true),reasoningIncludedInOutput:m(0,true),cacheRead:m(0,true),cacheWrite:m(0,true),totalExcludingDoubleCount:m(n,true)},
   money:{currency:'USD',estimatedCost:m(0.7,true),listPrice:m(0.9,true),balanceCharge:m(null,true),allowanceConsumption:m(1,true)}});
-const declaration={status:'absent',match:null,sourceInstanceVerified:false,bindingApplied:false,attribution:'none'};
+const declaration={status:'absent',match:null,declarationPersisted:false,conflictAttempt:false,sourceInstanceVerified:false,bindingApplied:false,attribution:'none'};
 const tasks=[{taskId:id,binding:'unlinked-task',usageCoverage:'partial',streams:[stream('native',100),stream('go',60)],declaration},
   {taskId:other,binding:'unlinked-task',usageCoverage:'partial',streams:[stream('native',50)],declaration}];
 function feed(status='ok',checkedAt=at(),readAt:string|null=at(),cached=false){return {schemaVersion:1,checkedAt,readAt,cached,status,readOnly:true,executionAuthorized:false,ledgerEnforced:false,

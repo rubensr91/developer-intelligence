@@ -88,7 +88,8 @@ test('projection distinguishes absent, not-configured, unreadable and digest mat
       sourceInstanceVerified: false, bindingApplied: false, attribution: 'none',
     });
     assert.deepEqual(projectTaskLinkDeclaration(empty, adapter, observation), {
-      status: 'absent', match: null, sourceInstanceVerified: false, bindingApplied: false, attribution: 'none',
+      status: 'absent', match: null, declarationPersisted: false, conflictAttempt: false,
+      sourceInstanceVerified: false, bindingApplied: false, attribution: 'none',
     });
     assert.equal(projectTaskLinkDeclaration(
       emptyTaskUsageLinkInventoryView('not-configured'), adapter, observation,
@@ -107,6 +108,7 @@ test('projection distinguishes absent, not-configured, unreadable and digest mat
     const active = projectTaskLinkDeclaration(read(at(30)), adapter, observation);
     assert.deepEqual(active, {
       status: 'possible-declaration', match: 'observation-digest-only',
+      declarationPersisted: true, conflictAttempt: false,
       sourceInstanceVerified: false, bindingApplied: false, attribution: 'none',
     });
     assert.equal(projectTaskLinkDeclaration(read(at(30)), { id: 'other-adapter', version: 1 }, observation).status, 'absent');
@@ -128,6 +130,8 @@ test('projection distinguishes absent, not-configured, unreadable and digest mat
     );
     assert.equal(revoked.status, 'revoked');
     assert.equal(revoked.match, 'observation-digest-only');
+    assert.equal(revoked.declarationPersisted, true);
+    assert.equal(revoked.conflictAttempt, false);
     assert.equal(revoked.sourceInstanceVerified, false);
   } finally { f.cleanup(); }
 });
@@ -167,6 +171,7 @@ test('projection isolates task observations and marks conflicts or multiple acti
     );
     assert.deepEqual(ambiguous, {
       status: 'ambiguous', match: 'observation-digest-only',
+      declarationPersisted: true, conflictAttempt: true,
       sourceInstanceVerified: false, bindingApplied: false, attribution: 'none',
     });
 
@@ -204,13 +209,20 @@ test('target task conflict against an active declaration makes both observations
     if (view.status !== 'ok') throw new Error('expected inventory');
     assert.deepEqual(view.conflicts[0].reasons, ['target-task']);
     assert.ok(view.conflicts[0].existingAssociationDigests.includes(activeOutcome.associationDigest));
-    for (const observation of [observationA, observationB]) {
-      assert.deepEqual(projectTaskLinkDeclaration(view, adapter, observation), {
-        status: 'ambiguous', match: 'observation-digest-only',
-        sourceInstanceVerified: false, bindingApplied: false, attribution: 'none',
-      });
-    }
-    assert.equal(projectTaskLinkDeclaration(view, adapter, taskIdFor(uuid(3))).status, 'absent');
+    assert.deepEqual(projectTaskLinkDeclaration(view, adapter, observationA), {
+      status: 'ambiguous', match: 'observation-digest-only',
+      declarationPersisted: true, conflictAttempt: false,
+      sourceInstanceVerified: false, bindingApplied: false, attribution: 'none',
+    });
+    assert.deepEqual(projectTaskLinkDeclaration(view, adapter, observationB), {
+      status: 'ambiguous', match: 'observation-digest-only',
+      declarationPersisted: false, conflictAttempt: true,
+      sourceInstanceVerified: false, bindingApplied: false, attribution: 'none',
+    });
+    assert.deepEqual(projectTaskLinkDeclaration(view, adapter, taskIdFor(uuid(3))), {
+      status: 'absent', match: null, declarationPersisted: false, conflictAttempt: false,
+      sourceInstanceVerified: false, bindingApplied: false, attribution: 'none',
+    });
   } finally { f.cleanup(); }
 });
 
@@ -239,6 +251,7 @@ test('mixed expired and revoked declarations for one observation stay ambiguous'
     assert.deepEqual(view.declarations.map((item) => item.status).sort(), ['expired', 'revoked']);
     assert.deepEqual(projectTaskLinkDeclaration(view, adapter, observation), {
       status: 'ambiguous', match: 'observation-digest-only',
+      declarationPersisted: true, conflictAttempt: false,
       sourceInstanceVerified: false, bindingApplied: false, attribution: 'none',
     });
   } finally { f.cleanup(); }
@@ -272,10 +285,14 @@ test('task usage reader keeps unlinked binding and source-task-only attribution 
     assert.ok(match && other);
     assert.equal(match.binding, 'unlinked-task');
     assert.equal(match.declaration.match, 'observation-digest-only');
+    assert.equal(match.declaration.declarationPersisted, true);
+    assert.equal(match.declaration.conflictAttempt, false);
     assert.equal(match.declaration.sourceInstanceVerified, false);
     assert.equal(match.declaration.bindingApplied, false);
     assert.equal(match.declaration.attribution, 'none');
     assert.equal(other.declaration.match, null);
+    assert.equal(other.declaration.declarationPersisted, false);
+    assert.equal(other.declaration.conflictAttempt, false);
     assert.equal(first.snapshot!.tasks.some((task) => 'agentId' in task || 'sourceInstanceId' in task), false);
 
     now = start + 60_000;
@@ -303,6 +320,14 @@ test('task usage reader keeps unlinked binding and source-task-only attribution 
     }, projectRoot, () => new Date(start + 30_000)).snapshot();
     assert.equal(local.linkDeclarations.status, 'not-configured');
     assert.ok(local.snapshot!.tasks.every((task) => task.declaration.status === 'not-configured'));
+
+    const noMetrics = createTaskUsageReader({
+      DI_TASK_USAGE_LINK_DIR: f.inventory,
+      DI_AUTH_MODE: 'single-user', DI_AUTH_PASSWORD: cred,
+    }, projectRoot, () => new Date(start + 30_000)).snapshot();
+    assert.equal(noMetrics.status, 'not-configured');
+    assert.equal(noMetrics.snapshot, null);
+    assert.equal(noMetrics.linkDeclarations.status, 'ok');
 
     const remote = createTaskUsageReader({
       DI_TASK_METRICS_DIR: f.metrics, DI_TASK_USAGE_LINK_DIR: f.inventory,
@@ -341,6 +366,8 @@ test('authenticated task usage HTTP exposes declaration projection without priva
     assert.equal(body.snapshot.tasks[0].declaration.status, 'possible-declaration');
     assert.equal(body.snapshot.tasks[0].declaration.sourceInstanceVerified, false);
     assert.equal(body.snapshot.tasks[0].declaration.match, 'observation-digest-only');
+    assert.equal(body.snapshot.tasks[0].declaration.declarationPersisted, true);
+    assert.equal(body.snapshot.tasks[0].declaration.conflictAttempt, false);
     for (const hidden of [f.metrics, f.inventory, digest, value.sourceKey, uuid(1), 'session-', 'agentId', 'sourceInstanceId']) {
       assert.equal(JSON.stringify(body).includes(hidden), false);
     }

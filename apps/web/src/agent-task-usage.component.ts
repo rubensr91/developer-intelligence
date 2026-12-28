@@ -26,7 +26,7 @@ import { panelStyles } from './panel-ui';
     <header><div><h2 id="task-usage-heading">Consumo por tarea importada</h2>
       <p>Datos de tareas del adaptador, sin vincular a agentes o sesiones. Las fuentes pueden solaparse y nunca se suman.</p></div>
       <button type="button" class="secondary" [disabled]="loading()" (click)="refresh()">Actualizar consumo</button></header>
-    <p role="status">{{ connection() }}</p>
+    <p role="status" aria-label="Estado de la fuente de consumo">{{ connection() }}</p>
     @if (feed()?.snapshot; as snapshot) {
       <p class="meta">Adaptador: {{ snapshot.adapter.id }} · {{ snapshot.adapter.version }}. {{ snapshot.returnedTasks }} de {{ snapshot.totalTasks }} tareas; {{ snapshot.omittedEvents }} eventos omitidos.
         Última lectura: {{ feed()?.readAt }}. {{ feed()?.cached ? 'Lectura en caché.' : '' }} Frescura de ejecución no observada; no es consumo en directo.</p>
@@ -112,24 +112,21 @@ export class AgentTaskUsage {
         ? 'No se pudo leer el consumo; estado de declaraciones desconocido; no se afirma vínculo.'
         : 'Estado de declaraciones: consultando…';
     }
-    if(feed.status==='not-configured')return 'Declaraciones persistentes: sin configurar (DI_TASK_USAGE_LINK_DIR); el consumo sigue sin vincular.';
-    if(feed.status==='remote-disabled')return 'Declaraciones persistentes no disponibles en acceso remoto; no se afirma vínculo alguno.';
-    if(feed.status==='unavailable')return 'Fuente de consumo no disponible; estado de declaraciones desconocido; no se afirma vínculo alguno.';
-    if(!task){
-      if(feed.linkDeclarations.status==='ok')return 'Inventario de declaraciones disponible; selecciona una tarea para ver la coincidencia por digest de observación (instancia de origen sin verificar).';
-      if(feed.linkDeclarations.status==='unavailable')return 'Inventario de declaraciones ilegible o no disponible; estado desconocido.';
-      if(feed.linkDeclarations.status==='remote-disabled')return 'Declaraciones persistentes no disponibles en acceso remoto.';
-      return 'Declaraciones persistentes: sin configurar (DI_TASK_USAGE_LINK_DIR); el consumo sigue sin vincular.';
-    }
+    if(feed.linkDeclarations.status==='not-configured')return 'Declaraciones persistentes: sin configurar (DI_TASK_USAGE_LINK_DIR); no se afirma vínculo alguno.';
+    if(feed.linkDeclarations.status==='unavailable')return 'Inventario de declaraciones ilegible o no disponible; estado desconocido; no se afirma vínculo.';
+    if(feed.linkDeclarations.status==='remote-disabled')return 'Declaraciones persistentes no disponibles en acceso remoto; no se afirma vínculo alguno.';
+    if(feed.status!=='ok')return 'Inventario de declaraciones disponible; sin snapshot de consumo no hay tareas para seleccionar; no se afirma vínculo.';
+    if(!task)return 'Inventario de declaraciones disponible; selecciona una tarea para ver la coincidencia por digest de observación (instancia de origen sin verificar).';
     const status=task.declaration.status,match=task.declaration.match;
     if(status==='absent')return 'Declaración persistida: ausente para esta observación; no se afirma vínculo ni instancia de origen.';
-    if(status==='not-configured')return 'Declaraciones persistentes: sin configurar (DI_TASK_USAGE_LINK_DIR); el consumo sigue sin vincular.';
+    if(status==='not-configured')return 'Declaraciones persistentes: sin configurar (DI_TASK_USAGE_LINK_DIR); no se afirma vínculo alguno.';
     if(status==='unreadable')return 'Declaraciones persistentes: inventario ilegible o no disponible; estado desconocido; no se afirma vínculo.';
     const suffix=match==='observation-digest-only'?'; coincidencia solo por digest de observación, instancia de origen sin verificar y binding sin cambios.':'';
     if(status==='possible-declaration')return 'Declaración persistida: posible declaración explícita de operador; coincidencia solo por digest de observación (no es prueba exacta de vínculo), instancia de origen sin verificar y binding sin cambios.';
     if(status==='expired')return 'Declaración persistida: expirada'+suffix;
     if(status==='revoked')return 'Declaración persistida: revocada'+suffix;
-    return 'Declaración persistida: ambigua por varias coincidencias o conflicto, o por histórico mixto; no se afirma vínculo ni instancia de origen.';
+    if(!task.declaration.declarationPersisted&&task.declaration.conflictAttempt)return 'Declaración persistida: ambigua por intento conflictivo sin declaración persistida; no se afirma vínculo ni instancia de origen.';
+    return 'Declaración persistida: ambigua por conflicto contra la declaración activa, varias coincidencias o histórico mixto; no se afirma vínculo ni instancia de origen.';
   });
   readonly selection=computed<BudgetKey|null>(()=>{
     const s=this.feed()?.snapshot,t=this.selectedTask(),stream=this.selectedStream(),dimension=this.dimensionId();

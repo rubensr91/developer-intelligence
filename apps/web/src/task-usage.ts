@@ -3,7 +3,7 @@ import { classifyBudget, type BudgetDimension } from '../../api/src/delivery/bud
 export const dimensions:Readonly<Record<BudgetDimension,string>>={totalTokens:'Tokens totales',estimatedCost:'Coste estimado USD',listPrice:'Precio de lista USD',balanceCharge:'Cargo de saldo USD',allowanceConsumption:'Allowance USD'};
 export type Metric={knownSubtotal:number|null;observedValue:number|null;knownObservations:number;missingObservations:number};
 export type DeclarationStatus='absent'|'not-configured'|'unreadable'|'expired'|'revoked'|'possible-declaration'|'ambiguous';
-export type DeclarationState={status:DeclarationStatus;match:'observation-digest-only'|null;sourceInstanceVerified:false;bindingApplied:false;attribution:'none'};
+export type DeclarationState={status:DeclarationStatus;match:'observation-digest-only'|null;declarationPersisted:boolean;conflictAttempt:boolean;sourceInstanceVerified:false;bindingApplied:false;attribution:'none'};
 export type LinkDeclarations={status:'ok'|'not-configured'|'remote-disabled'|'unavailable';sourceInstanceVerified:false;matchScope:'observation-digest-only';bindingApplied:false;attribution:'none'};
 type Stream={id:string;observations:number;tokens:{totalExcludingDoubleCount:Metric};money:{currency:'USD'}&Record<Exclude<BudgetDimension,'totalTokens'>,Metric>};
 type Task={taskId:string;binding:'unlinked-task';usageCoverage:'partial'|'none';streams:Stream[];declaration:DeclarationState};
@@ -30,10 +30,15 @@ function stream(v:unknown):v is Stream{
 }
 const declarationStatuses:readonly DeclarationStatus[]=['absent','not-configured','unreadable','expired','revoked','possible-declaration','ambiguous'];
 function declarationState(v:unknown):v is DeclarationState{
-  if(!obj(v)||!declarationStatuses.includes(v.status as DeclarationStatus)||v.sourceInstanceVerified!==false||
-    v.bindingApplied!==false||v.attribution!=='none')return false;
-  if(v.status==='absent'||v.status==='not-configured'||v.status==='unreadable')return v.match===null;
-  return v.match==='observation-digest-only';
+  if(!obj(v)||!declarationStatuses.includes(v.status as DeclarationStatus)||
+    typeof v.declarationPersisted!=='boolean'||typeof v.conflictAttempt!=='boolean'||
+    v.sourceInstanceVerified!==false||v.bindingApplied!==false||v.attribution!=='none')return false;
+  if(v.status==='absent'||v.status==='not-configured'||v.status==='unreadable'){
+    return v.match===null&&!v.declarationPersisted&&!v.conflictAttempt;
+  }
+  if(v.match!=='observation-digest-only')return false;
+  if(v.status==='possible-declaration'||v.status==='expired'||v.status==='revoked')return v.declarationPersisted;
+  return v.declarationPersisted||v.conflictAttempt;
 }
 function linkDeclarations(v:unknown):v is LinkDeclarations{
   return obj(v)&&['ok','not-configured','remote-disabled','unavailable'].includes(String(v.status))&&

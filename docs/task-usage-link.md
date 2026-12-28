@@ -146,8 +146,10 @@ un pending duplicado. Procedimiento explícito sin tocar procesos ajenos:
 
 `GET /api/agents/task-usage` añade `linkDeclarations` (estado del inventario:
 `ok`, `not-configured`, `remote-disabled` o `unavailable`) y, por cada tarea,
-`declaration` con `status`, `match`, `sourceInstanceVerified: false`,
-`bindingApplied: false` y `attribution: "none"`. La coincidencia usa solo
+`declaration` con `status`, `match`, `declarationPersisted`, `conflictAttempt`,
+`sourceInstanceVerified: false`, `bindingApplied: false` y
+`attribution: "none"`. El estado de consumo (`status`/`snapshot`) y el del
+inventario (`linkDeclarations.status`) son independientes. La coincidencia usa solo
 `sourceObservationDigest`: digest de `{adapter, observation}` donde
 `observation` es el `taskId` opaco de la proyección myopencode. Ese digest no
 incluye la instancia de origen (`sourceInstanceId`), por lo que una coincidencia
@@ -170,8 +172,14 @@ el conflicto se deba a `targetTaskDigest` u otro campo y el intento tenga otro
 `sourceObservationDigest`), una observación que solo aparece en un intento
 conflictivo sin declaración persistida (no se presenta como `absent`) y un
 histórico mixto de declaraciones expiradas y revocadas sin activa (no se elige
-una parte del histórico). El binding de consumo sigue siendo `unlinked-task` y
-la atribución `source-task-only`; `sourceInstanceVerified` es siempre `false`.
+una parte del histórico). `match: "observation-digest-only"` no implica una
+declaración persistida: para un intento conflictivo sin declaración,
+`declarationPersisted` es `false` y `conflictAttempt` es `true`; para una
+declaración persistida (aunque sea ambigua), `declarationPersisted` es `true`.
+La UI usa esos campos para distinguir el intento conflictivo sin declaración
+persistida de la ambigüedad con declaración. El binding de consumo sigue siendo
+`unlinked-task` y la atribución `source-task-only`; `sourceInstanceVerified` es
+siempre `false`.
 El inventario se relee en cada `GET` con el `checkedAt` actual, de modo que
 una expiración o revocación se refleja aunque la proyección de métricas esté
 en caché de 60 s; si el inventario es ilegible no se cae el consumo ni se
@@ -182,8 +190,12 @@ expone ruta, digest de prueba, ID original, etiqueta, modelo o importe.
 en `single-user` responde `401`, en modo `local` devuelve `not-configured`
 sin abrir ni listar el directorio, y con origen HTTPS responde
 `remote-disabled`. La consola muestra el estado de declaración fuera del
-bloque de snapshot: `not-configured`, `unavailable` y `remote-disabled`
-tienen mensaje propio y nunca se presentan como ausencia (`absent`).
+bloque de snapshot y deriva el estado del inventario solo de
+`linkDeclarations.status`, separado del estado de consumo (`feed.status`):
+`not-configured`, `unavailable` y `remote-disabled` tienen mensaje propio,
+un inventario `ok` sin snapshot de consumo no se muestra como ausencia ni como
+`DI_TASK_USAGE_LINK_DIR` sin configurar, y nunca se presenta falsa ausencia
+(`absent`).
 
 Las fuentes pueden haber cambiado después de confirmar la declaración y el
 inventario no verifica frescura ni procedencia del origen. La consola etiqueta

@@ -7,6 +7,8 @@ export type TaskLinkDeclarationStatus =
 export interface TaskLinkDeclarationProjection {
   readonly status: TaskLinkDeclarationStatus;
   readonly match: 'observation-digest-only' | null;
+  readonly declarationPersisted: boolean;
+  readonly conflictAttempt: boolean;
   readonly sourceInstanceVerified: false;
   readonly bindingApplied: false;
   readonly attribution: 'none';
@@ -45,10 +47,10 @@ export function projectTaskLinkDeclaration(
   observation: string,
 ): TaskLinkDeclarationProjection {
   if (view.status === 'not-configured' || view.status === 'remote-disabled') {
-    return { status: 'not-configured', match: null, ...boundary };
+    return { status: 'not-configured', match: null, declarationPersisted: false, conflictAttempt: false, ...boundary };
   }
   if (view.status !== 'ok') {
-    return { status: 'unreadable', match: null, ...boundary };
+    return { status: 'unreadable', match: null, declarationPersisted: false, conflictAttempt: false, ...boundary };
   }
   const observationDigest = taskLinkObservationDigest(adapter, observation);
   const matches = view.declarations.filter(
@@ -80,6 +82,8 @@ export function projectTaskLinkDeclaration(
   return {
     status,
     match: matches.length > 0 || attemptedForObservation ? 'observation-digest-only' : null,
+    declarationPersisted: matches.length > 0,
+    conflictAttempt: attemptedForObservation,
     ...boundary,
   };
 }

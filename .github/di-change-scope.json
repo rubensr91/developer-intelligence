@@ -21,6 +21,7 @@
     "apps/web/e2e/support/api-mocks.ts",
     "docs/task-usage-link.md",
     "docs/agent-console.md",
+    "docs/metrics-import.md",
     "docs/STATUS.md"
   ],
   "sensitivePrefixes": [
@@ -37,15 +38,15 @@
   ],
   "trace": {
     "revision": 1,
-    "objective": "Conectar el inventario persistido de declaraciones #186 con la lectura de consumo por tarea y la consola mediante proyección honesta solo por digest de observación: sin afirmar instancia ni cambiar binding/atribución; estados y conflictos coherentes, UI accesible con estados de fuente, límites documentados y tests.",
+    "objective": "Conectar el inventario de declaraciones #186 con consumo por tarea y consola: proyección honesta por digest sin instancia ni cambio de binding/atribución; separar consumo e inventario en UI, distinguir intento conflictivo sin declaración persistida, actualizar contrato y docs, con pruebas y estados accesibles.",
     "requirements": [
       {
         "id": "REQ-DI-186-PROJECTION",
-        "statement": "GET /api/agents/task-usage proyecta el inventario como possible-declaration/ambiguous/expired/revoked/absent/not-configured/unreadable usando solo digest de observación, sin afirmar instancia ni cambiar binding unlinked-task o atribución source-task-only; conflictos contra activa o intentos solos no se ocultan y GET link no lee sin single-user autenticado.",
+        "statement": "GET /api/agents/task-usage proyecta el inventario como possible-declaration/ambiguous/expired/revoked/absent/not-configured/unreadable usando solo digest de observación, con declarationPersisted y conflictAttempt, sin afirmar instancia ni cambiar binding unlinked-task o atribución source-task-only; GET link no lee sin single-user autenticado.",
         "criteria": [
           {
             "id": "AC-DI-186-PROJECTION",
-            "expected": "Pruebas API cubren coincidencia por digest, aislamiento, expiración, revocación, histórico mixto ambiguo, conflicto por tarea destino entre dos observaciones, intento conflictivo sin declaración, inventario no configurado/ilegible, binding unlinked-task y attribution source-task-only intactos, sourceInstanceVerified false, sin datos privados y GET link sin lectura no autenticada; checks verdes.",
+            "expected": "Pruebas API cubren coincidencia por digest, aislamiento, expiración, revocación, histórico mixto ambiguo, conflicto por tarea destino entre dos observaciones, intento conflictivo sin declaración con declarationPersisted=false y conflictAttempt=true, binding unlinked-task y attribution source-task-only intactos, sin datos privados, GET link sin lectura no autenticada y docs; checks verdes.",
             "checks": [
               "scope",
               "test",
@@ -62,18 +63,19 @@
               "apps/api/src/metrics-task-usage-link-projection.test.ts",
               "apps/api/src/metrics-task-usage-link-http.test.ts",
               "apps/api/src/metrics-task-usage-http.test.ts",
-              "docs/task-usage-link.md"
+              "docs/task-usage-link.md",
+              "docs/metrics-import.md"
             ]
           }
         ]
       },
       {
         "id": "REQ-DI-186-CONSOLE",
-        "statement": "La consola existente muestra el estado de declaración persistida por tarea como posible declaración por digest y distingue no configurado, ilegible, remoto, expirado, revocado, ambiguo y ausente, sin afirmar instancia, vínculo ni atribución, incluso sin snapshot.",
+        "statement": "La consola separa estado de consumo (feed) y estado real de inventario (linkDeclarations), muestra declaración por tarea como posible declaración por digest y distingue intento conflictivo sin declaración persistida de ambigüedad con declaración, además de no configurado, ilegible, remoto, expirado, revocado, ambiguo y ausente, sin falsas atribuciones.",
         "criteria": [
           {
             "id": "AC-DI-186-CONSOLE",
-            "expected": "Playwright y axe cubren declaración posible, expirada, revocada, ambigua, ausente, sin configurar, ilegible y remoto sin snapshot; texto de límites sin datos privados, binding unlinked-task visible, teclado, viewports, cero mutaciones; web tsc, lint, build, smoke y docs verdes.",
+            "expected": "Playwright y axe cubren combinaciones independientes de feed y linkDeclarations, declaración posible, expirada, revocada, ambigua con y sin declaración persistida, ausente, sin configurar, ilegible y remoto; texto de límites sin datos privados, binding unlinked-task visible, teclado, viewports, cero mutaciones; web tsc, lint, build, smoke y docs verdes.",
             "checks": [
               "scope",
               "test",
@@ -93,6 +95,7 @@
               "apps/web/e2e/support/api-mocks.ts",
               "docs/task-usage-link.md",
               "docs/agent-console.md",
+              "docs/metrics-import.md",
               "docs/STATUS.md"
             ]
           }

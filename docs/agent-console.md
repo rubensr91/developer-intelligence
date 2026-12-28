@@ -812,12 +812,18 @@ La identidad exacta es adaptador/versión, digest de tarea de origen, stream y
 dimensión; no se enlaza ni se atribuye a agente, sesión, fixture o ejecución DI.
 El panel muestra además el estado de la declaración persistida (#186): posible
 declaración explícita por digest de observación (no prueba exacta de vínculo),
-expirada, revocada, ambigua por coincidencias/conflicto/histórico mixto, ausente,
-sin configurar o ilegible. El estado se muestra también sin snapshot para
-`not-configured`, `unavailable` y `remote-disabled`, sin presentarlos nunca
-como ausencia. La coincidencia no verifica la instancia de origen, no cambia el
-binding `unlinked-task` ni atribuye consumo a un agente; las fuentes pueden
-haber cambiado desde la confirmación. [Detalle](task-usage-link.md).
+expirada, revocada, ambigua por coincidencias/conflicto/histórico mixto,
+ambigua por intento conflictivo sin declaración persistida, ausente, sin
+configurar o ilegible. El estado del inventario (`linkDeclarations`) se muestra
+separado del estado de consumo (`feed.status`) y fuera del snapshot: un
+consumo `not-configured`/`unavailable` con inventario `ok` no se etiqueta como
+`DI_TASK_USAGE_LINK_DIR` sin configurar ni como ausencia; `not-configured`,
+`unavailable` y `remote-disabled` tienen mensaje propio. La UI usa
+`declarationPersisted`/`conflictAttempt` para no asumir que
+`match: observation-digest-only` implica una declaración persistida. La
+coincidencia no verifica la instancia de origen, no cambia el binding
+`unlinked-task` ni atribuye consumo a un agente; las fuentes pueden haber
+cambiado desde la confirmación. [Detalle](task-usage-link.md).
 Se reutiliza `taskThreshold` para los umbrales de 70/90/100 %. Los subtotales son
 importados, de colección parcial y **frescura de ejecución no observada**. Una
 lectura en caché válida (<60 s desde `readAt` a `checkedAt`) se etiqueta como
