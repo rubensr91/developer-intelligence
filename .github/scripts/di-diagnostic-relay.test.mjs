@@ -462,6 +462,7 @@ test('B.4 offline activation retires old source and destination runtime keeps co
   assert.throws(()=>openAgentObservationState(f.prior));
   let journal=openDiagnosticJournal(f.next,f.root,f.nextBinding);
   const state=journal.read();
+  assert.equal(state.schemaVersion,2);assert.equal(state.mode,'activated-diagnostic-journal');
   assert.equal(state.posts,0);assert.deepEqual(state.requests,[]);assert.equal(state.ancestors.length,1);
   assert.equal(state.lastPostAt,new Date('2026-01-01T10:00:00.000Z').toISOString());
   assert.equal(state.lastFingerprint,'a'.repeat(64));
@@ -482,17 +483,45 @@ test('B.4 offline activation retires old source and destination runtime keeps co
  }finally{for(const dir of [f.prior,f.state]){try{chmodSync(dir,0o700);}catch{/* fixture cleanup best effort */}}f.cleanup();}
 });
 
-test('B.4 materialized journal without exact epoch marker cannot start the worker',()=>{
+test('B.4 missing or altered epoch marker and legacy journal in active epoch are rejected',()=>{
+ const bindHash=f=>createHash('sha256').update(JSON.stringify(parseRelayBinding(f.nextBinding))).digest('hex');
  const a=rotationFixture();try{
-  const journal={schemaVersion:1,bindingDigest:createHash('sha256').update(JSON.stringify(parseRelayBinding(a.nextBinding))).digest('hex'),
+  const journal={schemaVersion:2,mode:'activated-diagnostic-journal',bindingDigest:bindHash(a),
    lastFingerprint:'a'.repeat(64),lastPostAt:'2026-01-01T10:00:00.000Z',posts:0,requests:[],ancestors:[]};
   writeFileSync(join(a.next,'di-relay-diagnostic-journal.json'),JSON.stringify(journal),{mode:0o600});
   assert.throws(()=>openDiagnosticJournal(a.next,a.root,a.nextBinding));
  }finally{a.cleanup();}
  const b=rotationFixture();try{
-  const journal={schemaVersion:1,bindingDigest:createHash('sha256').update(JSON.stringify(parseRelayBinding(b.nextBinding))).digest('hex'),
+  const journal={schemaVersion:1,bindingDigest:bindHash(b),
    lastFingerprint:'a'.repeat(64),lastPostAt:'2026-01-01T10:00:00.000Z',posts:0,requests:[]};
   writeFileSync(join(b.next,'di-relay-diagnostic-journal.json'),JSON.stringify(journal),{mode:0o600});
   assert.throws(()=>openDiagnosticJournal(b.next,b.root,b.nextBinding));
  }finally{b.cleanup();}
+ const activated=()=>{const f=rotationFixture();
+   activateDiagnosticRotation(f.input,f.root,{planDigest:planDiagnosticRotation(f.input,f.root).planDigest,consentDigest:'e'.repeat(64)});
+   return f;};
+ const cleanup=f=>{for(const dir of [f.prior,f.state]){try{chmodSync(dir,0o700);}catch{/* fixture cleanup best effort */}}f.cleanup();};
+ // Epoch present + journal deleted must never fall back to creating an empty journal.
+ const c=activated();try{
+  rmSync(join(c.next,'di-relay-diagnostic-journal.json'));
+  assert.throws(()=>openDiagnosticJournal(c.next,c.root,c.nextBinding));
+  assert.throws(()=>openDiagnosticJournal(c.next,c.root,b));
+  assert.equal(readdirSync(c.next).includes('di-relay-diagnostic-journal.json'),false);
+ }finally{cleanup(c);}
+ // Corrupt marker must be rejected even with a valid v2 journal; deleting it must not fall back to legacy.
+ const d=activated();try{
+  const epochPath=join(d.next,'di-relay-diagnostic-epoch.json'),good=readFileSync(epochPath);
+  writeFileSync(epochPath,good.subarray(0,Math.floor(good.length/2)),{mode:0o600});
+  assert.throws(()=>openDiagnosticJournal(d.next,d.root,d.nextBinding));
+  rmSync(epochPath);
+  assert.throws(()=>openDiagnosticJournal(d.next,d.root,d.nextBinding));
+  assert.equal(readdirSync(d.next).includes('di-relay-diagnostic-epoch.json'),false);
+ }finally{cleanup(d);}
+ // A legacy v1 journal is rejected whenever the activation marker exists.
+ const e=activated();try{
+  const legacy={schemaVersion:1,bindingDigest:bindHash(e),lastFingerprint:'a'.repeat(64),
+   lastPostAt:'2026-01-01T10:00:00.000Z',posts:0,requests:[]};
+  writeFileSync(join(e.next,'di-relay-diagnostic-journal.json'),JSON.stringify(legacy),{mode:0o600});
+  assert.throws(()=>openDiagnosticJournal(e.next,e.root,e.nextBinding));
+ }finally{cleanup(e);}
 });

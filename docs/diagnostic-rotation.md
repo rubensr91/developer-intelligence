@@ -198,48 +198,73 @@ funciones operan sólo sobre directorios privados seleccionados y devuelven
 La activación explícita (`activateDiagnosticRotation`, con `planDigest` B.1 y
 un `consentDigest` externo) realiza, en este orden y con fallo cerrado:
 
-1. Adquiere locks exclusivos por creación `O_EXCL` en los directorios fuente
-   (`--state-dir` y `--prior-journal-dir`, únicos) y en el destino, con token
-   de transición. Si un lock existe o no coincide, no adopta, borra ni espera.
-2. Relee bajo lock configs, diario fuente y objetos de directorio, y exige que
-   el plan B.1 recalculado conserve el mismo `planDigest`. Comprueba de nuevo
-   ausencia de locks de envío, diario fuente byte a byte y destino vacío.
+1. Adquiere locks exclusivos por creación `O_EXCL` y orden estable para los
+   `send.lock` de las configs origen y destino, y después para los locks de
+   directorio fuente (`--state-dir` y `--prior-journal-dir`, únicos) y destino,
+   con valor de transición. Si un lock existe o no coincide, no adopta, borra
+   ni espera; libera sólo sus locks propios si aún no mutó nada.
+2. Relee bajo lock configs, diario fuente, tokens de `send.lock` y objetos de
+   directorio, y exige que el plan B.1 recalculado conserve el mismo
+   `planDigest`. Comprueba de nuevo diario fuente byte a byte y destino vacío.
 3. Publica `di-relay-diagnostic-retired.json` por creación exclusiva y fsync
    en los directorios fuente; el diario antiguo y sus reservas **no** se
-   modifican ni se borran. Retiene el lock fuente de forma permanente y deja
-   el directorio fuente en modo `0500` (solo lectura/ejecución), tras sincronizar.
-4. Materializa `di-relay-diagnostic-journal.json` en destino con `posts:0`,
+   modifican ni se borran. Retiene el lock de diario y el `send.lock` de la
+   config origen de forma permanente y deja el directorio fuente en modo
+   `0500` (solo lectura/ejecución), tras sincronizar.
+4. Materializa `di-relay-diagnostic-journal.json` en destino con
+   `schemaVersion:2`, `mode:"activated-diagnostic-journal"`, `posts:0`,
    `requests:[]`, el mismo `lastPostAt` y `lastFingerprint` del origen y una
-   lista `ancestors` con todos los IDs/digests reservados previamente. No
-   resetea el cooldown ni reutiliza el buzón anterior.
+   lista `ancestors` obligatoria con todos los IDs/digests reservados
+   previamente. No resetea el cooldown ni reutiliza el buzón anterior.
 5. Publica `di-relay-diagnostic-epoch.json` con identidades de dispositivo/inode
    de los directorios, digests de binding/diario/ancestros/retiro, digest de
-   activación y flags sin autoridad; sólo libera su lock de destino tras fsync
-   y verificación. El lock fuente nunca se libera.
+   activación y flags sin autoridad; fsync de archivo y directorio antes de
+   liberar primero el `send.lock` destino y después el lock de diario destino.
+   El lock de diario y el `send.lock` fuente nunca se liberan.
 
-`reconcileDiagnosticRotationTransition` sólo reconoce prefijos exactos de
-caída (retiro durable, diario materializado sin marcador o marcador publicado
-con el lock propio aún presente) y completa los pasos deterministas que
-faltan; nunca envía, no reescribe el diario fuente y no repara archivos
-parciales, locks ajenos, directorios sustituidos ni marcadores alterados:
-esos casos quedan bloqueados sin mutación. Un estado limpio no se activa
-implícitamente. Los directorios `0500` y los locks retenidos forman parte del
-retiro; cualquier actor del mismo UID puede alterarlos manualmente, por lo que
-la frontera de confianza sigue siendo el operador local, no un atacante
-homónimo.
+`reconcileDiagnosticRotationTransition` adquiere un lock exclusivo
+independiente (`di-relay-diagnostic-reconcile.lock`) antes de inspeccionar o
+mutar, fsync archivo y directorio de todo diario/marcador/lock existente que
+acepta como prefijo, y libera locks propios sólo tras validar token e inode a
+través del directorio abierto (no borra un lock nuevo de worker ni uno
+sustituido). Sólo reconoce prefijos exactos de caída (retiro durable, diario
+materializado sin marcador, marcador publicado con lock propio) y completa
+los pasos deterministas que faltan; nunca envía, no reescribe el diario fuente
+y no repara archivos parciales, locks ajenos, directorios sustituidos ni
+marcadores alterados: esos casos quedan bloqueados sin mutación. Un estado
+limpio no se activa implícitamente. Los directorios `0500` y los locks
+retenidos forman parte del retiro; cualquier actor del mismo UID puede
+alterarlos manualmente, por lo que la frontera de confianza sigue siendo el
+operador local, no un atacante homónimo. Un fallo abrupto del propio
+reconciliador deja su lock independiente y bloquea reintentos automáticos
+hasta revisión local.
 
 En runtime, `openDiagnosticJournal` rechaza cualquier directorio con marca de
-retiro y rechaza un diario materializado (`posts:0` con `lastPostAt` no nulo)
-sin marcador de época. Si el diario incluye `ancestors`, verifica el marcador
-de época contra identidad de directorio, binding, hash inicial del diario,
-ancestros y cooldown heredado; al reabrir tras nuevos envíos exige que el
-cooldown no retroceda y conserva los ancestros. Las revisiones antiguas del
-worker rechazan el campo desconocido `ancestors` y el directorio fuente
-retirado (modo/lock/marca), de modo que no arrancan sobre el destino nuevo ni
-sobre el origen. `diagnosticTick` mantiene el cooldown heredado y no responde
-ningún ID ancestral: un digest divergente bloquea el worker y el mismo digest
-no se vuelve a responder. El esquema B.2 acepta `ancestors` sólo si coincide
-con toda la cadena ancestral y conserva las comprobaciones previas.
+retiro. Si existe marcador de época, exige diario presente `schemaVersion:2`
+con `ancestors` válido y verifica siempre el marcador contra identidad de
+directorio, binding, hash inicial del diario, ancestros y cooldown heredado;
+si el diario falta no crea uno vacío y un diario legacy o un marcador ausente
+o alterado se rechazan. Sin marcador sólo se admite el diario legacy v1 y se
+rechaza un diario materializado (`posts:0` con `lastPostAt` no nulo). Al
+reabrir tras nuevos envíos exige que el cooldown no retroceda y conserva los
+ancestros. Las revisiones antiguas del worker rechazan el diario `schemaVersion:2`
+y el directorio fuente retirado (modo/lock/marca), de modo que no arrancan
+sobre el destino nuevo ni sobre el origen. `diagnosticTick` mantiene el
+cooldown heredado y no responde ningún ID ancestral: un digest divergente
+bloquea el worker y el mismo digest no se vuelve a responder. El protocolo
+B.2 distingue explícitamente el diario legacy v1 (compatibilidad de evidencia
+declarada sin activación) del diario activado v2, para el que exige la lista
+`ancestors` exacta; omitirla o alterarla se rechaza.
+
+**Límite de exclusión de escritores:** los `send.lock` coordinan sólo
+escritores que usan la misma ruta de config (worker, `relay-local-cli` y MCP
+dentro de su ventana de lock) y se retienen en la config origen tras el corte,
+pero `relay-local-cli`/MCP no consultan el marcador de retiro ni conocen una
+copia de config con otra ruta. Por ello este corte **no ofrece exclusión
+global** de escritores (`globalWriterExclusion:false`) y no debe tratarse
+como activable en producción hasta disponer de un gate compartido en el
+transporte/CLI/MCP o delimitar el despliegue completo. Una copia de config o
+un proceso del mismo UID que ignore locks/markers queda fuera de la garantía.
 
 **Sigue pendiente la fase operativa B.4:** no se ha activado ningún mailbox ni
 worker reales, no se ha verificado el nuevo proveedor/PR/identidad/capacidad

@@ -3,7 +3,7 @@ import {
   chmodSync, closeSync, constants, fstatSync, fsyncSync, lstatSync, openSync, opendirSync,
   readSync, realpathSync, unlinkSync, writeFileSync, type BigIntStats,
 } from 'node:fs';
-import { isAbsolute, join, relative, resolve } from 'node:path';
+import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import { z } from 'zod';
 import { localRelayConfig, privateRelayFile } from './relay-local-config';
 import { parseRelayBinding } from './relay';
@@ -14,6 +14,8 @@ const LOCK = 'di-relay-diagnostic-journal.lock';
 const RETIRED = 'di-relay-diagnostic-retired.json';
 const EPOCH = 'di-relay-diagnostic-epoch.json';
 const LOCK_PREFIX = 'di-rotation-transition-lock-v1:';
+const RECONCILE_LOCK = 'di-relay-diagnostic-reconcile.lock';
+const RECONCILE_PREFIX = 'di-rotation-reconcile-lock-v1:';
 const MAX_RECORD = 32768;
 
 const hash = z.string().regex(/^[a-f0-9]{64}$/);
@@ -24,13 +26,19 @@ const utc = z.string().regex(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/)
 const msg = z.string().regex(/^MSG-[A-Z0-9_-]{1,59}$/);
 const reservation = z.strictObject({ id: msg, digest: hash });
 const uniqueReservations = (a: Array<{ id: string }>) => new Set(a.map(r => r.id)).size === a.length;
-const journalSchema = z.strictObject({
-  schemaVersion: z.literal(1), bindingDigest: hash, lastFingerprint: hash.nullable(), lastPostAt: utc.nullable(),
+const journalBase = {
+  bindingDigest: hash, lastFingerprint: hash.nullable(), lastPostAt: utc.nullable(),
   posts: z.number().int().min(0).max(100), requests: z.array(reservation).max(100),
-  ancestors: z.array(reservation).max(100).optional(),
+};
+const legacyJournalSchema = z.strictObject({
+  schemaVersion: z.literal(1), ...journalBase,
+}).refine(j => j.requests.length <= j.posts && uniqueReservations(j.requests));
+const activatedJournalSchema = z.strictObject({
+  schemaVersion: z.literal(2), mode: z.literal('activated-diagnostic-journal'), ...journalBase,
+  ancestors: z.array(reservation).max(100),
 }).refine(j => j.requests.length <= j.posts && uniqueReservations(j.requests) &&
-  (!j.ancestors || (uniqueReservations(j.ancestors) && !j.ancestors.some(a => j.requests.some(r => r.id === a.id)))));
-type Journal = z.infer<typeof journalSchema>;
+  uniqueReservations(j.ancestors) && !j.ancestors.some(a => j.requests.some(r => r.id === a.id)));
+type ActivatedJournal = z.infer<typeof activatedJournalSchema>;
 
 const planSchema = z.strictObject({
   schemaVersion: z.literal(1), mode: z.literal('offline-first-rotation-plan'), planDigest: hash,
@@ -75,7 +83,8 @@ const uid = () => {
 };
 const sha256 = (v: Uint8Array | string) => createHash('sha256').update(v).digest('hex');
 const bindingDigest = (binding: unknown) => sha256(JSON.stringify(parseRelayBinding(binding)));
-const lockToken = (transitionId: string, role: 'source' | 'destination') => `${LOCK_PREFIX}${transitionId}:${role}\n`;
+type LockRole = 'source' | 'destination' | 'source-send' | 'destination-send';
+const lockToken = (transitionId: string, role: LockRole) => `${LOCK_PREFIX}${transitionId}:${role}\n`;
 const markerRaw = (value: unknown) => canonicalDeliveryJson(value) + '\n';
 const activationDigest = (marker: Omit<EpochMarker, 'activationDigest'>) =>
   deliveryDigest('evidence', { diagnosticRotationActivation: marker });
@@ -135,8 +144,44 @@ function readPrivate(path: string, max = MAX_RECORD): Buffer {
     return out;
   } finally { closeSync(fd); }
 }
+function syncPrivateFile(dir: string, expected: DirectoryIdentity, path: string, max = MAX_RECORD): Buffer {
+  const before = assertPrivateFile(path, max);
+  const fd = openSync(path, constants.O_RDWR | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+  try {
+    const opened = fstatSync(fd, { bigint: true });
+    if (!opened.isFile() || opened.dev !== before.dev || opened.ino !== before.ino || opened.uid !== before.uid ||
+      opened.mode !== before.mode || opened.nlink !== before.nlink || opened.size !== before.size) return invalid();
+    const out = Buffer.alloc(Number(opened.size));
+    let read = 0;
+    while (read < out.length) {
+      const n = readSync(fd, out, read, out.length - read, null);
+      if (n === 0) return invalid();
+      read += n;
+    }
+    const synced = fstatSync(fd, { bigint: true });
+    if (synced.dev !== opened.dev || synced.ino !== opened.ino || synced.uid !== opened.uid ||
+      synced.mode !== opened.mode || synced.nlink !== opened.nlink || synced.size !== opened.size ||
+      synced.mtimeNs !== opened.mtimeNs) return invalid();
+    fsyncSync(fd);
+    const after = fstatSync(fd, { bigint: true });
+    if (after.dev !== synced.dev || after.ino !== synced.ino || after.uid !== synced.uid ||
+      after.mode !== synced.mode || after.nlink !== synced.nlink || after.size !== synced.size ||
+      after.mtimeNs !== synced.mtimeNs) return invalid();
+    const linked = lstatSync(path, { bigint: true });
+    if (linked.dev !== after.dev || linked.ino !== after.ino || linked.uid !== after.uid ||
+      linked.mode !== after.mode || linked.nlink !== after.nlink || linked.size !== after.size) return invalid();
+    syncDirectory(dir, expected);
+    return out;
+  } finally { closeSync(fd); }
+}
 function readMarkedJson(path: string, max = MAX_RECORD): { raw: Buffer; value: unknown } {
   const raw = readPrivate(path, max);
+  const value = decodeDeliveryJson(raw);
+  if (Buffer.from(markerRaw(value), 'utf8').compare(raw) !== 0) return invalid();
+  return { raw, value };
+}
+function syncMarkedJson(dir: string, expected: DirectoryIdentity, path: string, max = MAX_RECORD): { raw: Buffer; value: unknown } {
+  const raw = syncPrivateFile(dir, expected, path, max);
   const value = decodeDeliveryJson(raw);
   if (Buffer.from(markerRaw(value), 'utf8').compare(raw) !== 0) return invalid();
   return { raw, value };
@@ -161,6 +206,9 @@ function readLock(dir: string): string {
   if (s.nlink !== 1n) return invalid();
   return readPrivate(join(dir, LOCK), 160).toString('utf8');
 }
+function readSyncedLock(dir: string, expected: DirectoryIdentity): string {
+  return syncPrivateFile(dir, expected, join(dir, LOCK), 160).toString('utf8');
+}
 function acquireLock(dir: string, expected: DirectoryIdentity, token: string) {
   const path = join(dir, LOCK);
   const fd = openSync(path, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW, 0o600);
@@ -173,10 +221,87 @@ function acquireLock(dir: string, expected: DirectoryIdentity, token: string) {
     syncDirectory(dir, expected);
   } finally { closeSync(fd); }
 }
+function unlinkOwnedNamedLock(dir: string, expected: DirectoryIdentity, name: string, expectedValue: string, max = 160) {
+  const dirFd = openSync(dir, constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW);
+  try {
+    const dirStat = fstatSync(dirFd, { bigint: true });
+    if (!dirStat.isDirectory() || canonicalDeliveryJson(dirIdentity(dirStat)) !== canonicalDeliveryJson(expected)) return invalid();
+    const entry = `/proc/self/fd/${dirFd}/${name}`;
+    const before = assertPrivateFile(entry, max);
+    const fd = openSync(entry, constants.O_RDWR | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+    try {
+      const s = fstatSync(fd, { bigint: true });
+      if (!s.isFile() || s.dev !== before.dev || s.ino !== before.ino || s.uid !== before.uid ||
+        s.mode !== before.mode || s.nlink !== before.nlink || s.size !== before.size) return invalid();
+      const out = Buffer.alloc(Number(s.size));
+      let read = 0;
+      while (read < out.length) {
+        const n = readSync(fd, out, read, out.length - read, null);
+        if (n === 0) return invalid();
+        read += n;
+      }
+      if (out.toString('utf8') !== expectedValue || Buffer.byteLength(expectedValue) !== Number(s.size)) return invalid();
+      fsyncSync(fd);
+      const after = fstatSync(fd, { bigint: true });
+      if (after.dev !== s.dev || after.ino !== s.ino || after.uid !== s.uid || after.mode !== s.mode ||
+        after.nlink !== s.nlink || after.size !== s.size || after.mtimeNs !== s.mtimeNs) return invalid();
+      const linked = lstatSync(entry, { bigint: true });
+      if (linked.dev !== after.dev || linked.ino !== after.ino || linked.uid !== after.uid ||
+        linked.mode !== after.mode || linked.nlink !== after.nlink || linked.size !== after.size) return invalid();
+    } finally { closeSync(fd); }
+    unlinkSync(entry);
+    fsyncSync(dirFd);
+  } finally { closeSync(dirFd); }
+}
 function releaseOwnLock(dir: string, expected: DirectoryIdentity, token: string) {
-  if (readLock(dir) !== token) return invalid();
-  unlinkSync(join(dir, LOCK));
-  syncDirectory(dir, expected);
+  unlinkOwnedNamedLock(dir, expected, LOCK, token);
+}
+function acquireNamedLock(dir: string, expected: DirectoryIdentity, name: string, value: string) {
+  const path = join(dir, name);
+  const fd = openSync(path, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW, 0o600);
+  try {
+    writeFileSync(fd, value);
+    fsyncSync(fd);
+    const s = fstatSync(fd, { bigint: true });
+    if (!s.isFile() || s.uid !== BigInt(uid()) || (s.mode & 0o7777n) !== 0o600n ||
+      s.nlink !== 1n || s.size !== BigInt(Buffer.byteLength(value))) return invalid();
+    syncDirectory(dir, expected);
+  } finally { closeSync(fd); }
+}
+interface SendLockInfo { path: string; parent: string; id: DirectoryIdentity; }
+function sendLockInfo(configPath: string): SendLockInfo {
+  const parent = dirname(configPath);
+  canonicalPath(parent);
+  const s = lstatSync(parent, { bigint: true });
+  if (!s.isDirectory() || s.uid !== BigInt(uid()) || (s.mode & 0o077n) !== 0n) return invalid();
+  return { path: configPath + '.send.lock', parent, id: dirIdentity(s) };
+}
+function sendLockExists(configPath: string): boolean {
+  const info = sendLockInfo(configPath);
+  try { lstatSync(info.path); return true; }
+  catch (error) { if ((error as NodeJS.ErrnoException).code === 'ENOENT') return false; throw error; }
+}
+function readSendLock(configPath: string, sync = false): string {
+  const info = sendLockInfo(configPath);
+  return (sync ? syncPrivateFile(info.parent, info.id, info.path, 160) : readPrivate(info.path, 160)).toString('utf8');
+}
+function acquireSendLock(configPath: string, lockValue: string): SendLockInfo {
+  const info = sendLockInfo(configPath);
+  const fd = openSync(info.path, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW, 0o600);
+  try {
+    writeFileSync(fd, lockValue);
+    fsyncSync(fd);
+    const s = fstatSync(fd, { bigint: true });
+    if (!s.isFile() || s.uid !== BigInt(uid()) || (s.mode & 0o7777n) !== 0o600n ||
+      s.nlink !== 1n || s.size !== BigInt(Buffer.byteLength(lockValue))) return invalid();
+    syncDirectory(info.parent, info.id);
+    return info;
+  } finally { closeSync(fd); }
+}
+function releaseOwnSendLock(configPath: string, expected: DirectoryIdentity, lockValue: string) {
+  const info = sendLockInfo(configPath);
+  if (canonicalDeliveryJson(info.id) !== canonicalDeliveryJson(expected)) return invalid();
+  unlinkOwnedNamedLock(info.parent, expected, info.path.slice(info.parent.length + 1), lockValue);
 }
 function assertMissing(path: string) {
   try { lstatSync(path); return invalid(); }
@@ -238,8 +363,8 @@ function readPriorJournal(dir: string, binding: unknown) {
   const raw = privateRelayFile(path);
   if (raw.length > 16384) return invalid();
   const decoded = decodeDeliveryJson(raw);
-  const journal = journalSchema.parse(decoded);
-  if (journal.ancestors !== undefined || journal.bindingDigest !== bindingDigest(binding) ||
+  const journal = legacyJournalSchema.parse(decoded);
+  if (journal.bindingDigest !== bindingDigest(binding) ||
     journal.posts < 1 || journal.lastPostAt === null || journal.lastFingerprint === null ||
     canonicalDeliveryJson(journal) !== canonicalDeliveryJson(decoded)) return invalid();
   const rawSha = sha256(raw);
@@ -279,10 +404,10 @@ function prepare(input: unknown, rootInput: string, phase: 'pre' | 'locked', loc
   }
   assertMissing(join(o.nextJournalDir, RETIRED));
   assertMissing(join(o.nextJournalDir, EPOCH));
-  assertMissing(o.priorConfig + '.send.lock');
-  assertMissing(o.nextConfig + '.send.lock');
   const nextNames = listNames(o.nextJournalDir);
   if (phase === 'pre') {
+    assertMissing(o.priorConfig + '.send.lock');
+    assertMissing(o.nextConfig + '.send.lock');
     assertMissing(join(o.stateDir, LOCK));
     assertMissing(join(o.priorJournalDir, LOCK));
     if (nextNames.length !== 0) return invalid();
@@ -312,8 +437,8 @@ function prepare(input: unknown, rootInput: string, phase: 'pre' | 'locked', loc
     const destinationLockValue = lockToken(lockState.transitionId, 'destination');
     for (const dir of sourceDirs) if (readLock(dir) !== sourceLockValue) return invalid();
     if (readLock(o.nextJournalDir) !== destinationLockValue) return invalid();
-    assertMissing(o.priorConfig + '.send.lock');
-    assertMissing(o.nextConfig + '.send.lock');
+    if (readSendLock(o.priorConfig) !== lockToken(lockState.transitionId, 'source-send')) return invalid();
+    if (readSendLock(o.nextConfig) !== lockToken(lockState.transitionId, 'destination-send')) return invalid();
     if (!listNames(o.priorJournalDir).includes(JOURNAL)) return invalid();
     if (o.stateDir !== o.priorJournalDir) assertMissing(join(o.stateDir, JOURNAL));
   }
@@ -339,8 +464,8 @@ function buildArtifacts(prepared: Prepared, transitionId: string, consentDigest:
   if (prepared.prior.journal.lastPostAt === null || prepared.prior.journal.lastFingerprint === null) return invalid();
   const inheritedLastPostAt = prepared.prior.journal.lastPostAt;
   const inheritedLastFingerprint = prepared.prior.journal.lastFingerprint;
-  const nextJournal: Journal = {
-    schemaVersion: 1, bindingDigest: bindingDigest(nextBinding),
+  const nextJournal: ActivatedJournal = {
+    schemaVersion: 2, mode: 'activated-diagnostic-journal', bindingDigest: bindingDigest(nextBinding),
     lastFingerprint: inheritedLastFingerprint, lastPostAt: inheritedLastPostAt,
     posts: 0, requests: [], ancestors,
   };
@@ -362,9 +487,12 @@ function buildArtifacts(prepared: Prepared, transitionId: string, consentDigest:
   const epoch = epochSchema.parse({ ...epochBaseValue, activationDigest: activationDigest(epochBaseValue) });
   return { retired, retiredRaw, nextJournal, journalRaw, epoch, epochRaw: markerRaw(epoch) };
 }
+function sourceDirId(prepared: Prepared, dir: string) {
+  return dir === prepared.priorDir ? prepared.dirs.prior : prepared.dirs.state;
+}
 function sourceRetiredUnchanged(prepared: Prepared, retiredRaw: string) {
   for (const dir of prepared.sourceDirs) {
-    const { raw, value } = readMarkedJson(join(dir, RETIRED));
+    const { raw, value } = syncMarkedJson(dir, sourceDirId(prepared, dir), join(dir, RETIRED));
     if (raw.toString('utf8') !== retiredRaw) return invalid();
     retiredSchema.parse(value);
   }
@@ -413,9 +541,21 @@ export function activateDiagnosticRotation(input: unknown, root: string, optionI
   const sourceIds = new Map<string, DirectoryIdentity>([
     [pre.priorDir, pre.dirs.prior], [pre.stateDir, pre.dirs.state],
   ]);
+  const destinationSendValue = lockToken(transitionId, 'destination-send');
+  const sourceSendValue = lockToken(transitionId, 'source-send');
+  const sendLocks = [
+    { config: pre.input.priorConfig, value: sourceSendValue, role: 'source-send' as const },
+    { config: pre.input.nextConfig, value: destinationSendValue, role: 'destination-send' as const },
+  ].sort((a, b) => sendLockInfo(a.config).path < sendLockInfo(b.config).path ? -1 :
+    sendLockInfo(a.config).path > sendLockInfo(b.config).path ? 1 : 0);
+  const acquiredSend: Array<{ config: string; value: string; info: SendLockInfo }> = [];
   const acquired: string[] = [];
   let mutated = false;
   try {
+    for (const lock of sendLocks) {
+      const info = acquireSendLock(lock.config, lock.value);
+      acquiredSend.push({ config: lock.config, value: lock.value, info });
+    }
     for (const dir of pre.sourceDirs) {
       acquireLock(dir, sourceIds.get(dir)!, sourceLockValue);
       acquired.push(dir);
@@ -432,6 +572,12 @@ export function activateDiagnosticRotation(input: unknown, root: string, optionI
     protectSourceDirectories(locked);
     writeExclusive(locked.nextDir, locked.dirs.next, JOURNAL, artifacts.journalRaw, 16384);
     writeExclusive(locked.nextDir, locked.dirs.next, EPOCH, artifacts.epochRaw);
+    // Destination send lock must free before the worker can acquire the journal lock.
+    const destSendIndex = acquiredSend.findIndex(lock => lock.config === locked.input.nextConfig);
+    if (destSendIndex < 0) return invalid();
+    const destSend = acquiredSend[destSendIndex];
+    releaseOwnSendLock(locked.input.nextConfig, destSend.info.id, destinationSendValue);
+    acquiredSend.splice(destSendIndex, 1);
     releaseOwnLock(locked.nextDir, locked.dirs.next, destinationLockValue);
     acquired.splice(acquired.indexOf(locked.nextDir), 1);
     return Object.freeze({
@@ -439,8 +585,9 @@ export function activateDiagnosticRotation(input: unknown, root: string, optionI
       status: 'activated' as const, planDigest: locked.plan.planDigest, consentDigest: opts.consentDigest,
       transitionId, activationDigest: artifacts.epoch.activationDigest,
       priorPosts: locked.plan.priorPosts, priorReservedRequests: locked.plan.priorReservedRequests,
-      ancestors: artifacts.nextJournal.ancestors?.length ?? 0,
-      sourceRetirementLockRetained: true as const, priorJournalRetained: true as const,
+      ancestors: artifacts.nextJournal.ancestors.length,
+      sourceRetirementLockRetained: true as const, sourceSendLockRetained: true as const,
+      priorJournalRetained: true as const, globalWriterExclusion: false as const,
       providerVerified: false as const, externalNetworkUsed: false as const,
       executionAuthorized: false as const, automaticReplay: false as const,
     });
@@ -448,13 +595,14 @@ export function activateDiagnosticRotation(input: unknown, root: string, optionI
     if (!mutated) {
       for (const dir of acquired.reverse()) {
         try {
-          const expectedLock = dir === pre.nextDir ? destinationLockValue : sourceLockValue;
-          if (readLock(dir) === expectedLock) {
-            unlinkSync(join(dir, LOCK));
-            const id = dir === pre.nextDir ? pre.dirs.next : sourceIds.get(dir)!;
-            syncDirectory(dir, id);
-          }
+          const expectedLockValue = dir === pre.nextDir ? destinationLockValue : sourceLockValue;
+          const id = dir === pre.nextDir ? pre.dirs.next : sourceIds.get(dir)!;
+          releaseOwnLock(dir, id, expectedLockValue);
         } catch { /* Unknown residue remains fail-closed. */ }
+      }
+      for (const lock of acquiredSend.reverse()) {
+        try { releaseOwnSendLock(lock.config, lock.info.id, lock.value); }
+        catch { /* Unknown residue remains fail-closed. */ }
       }
     }
     throw error;
@@ -478,12 +626,15 @@ function assertRetiredLocks(prepared: Prepared, retired: z.infer<typeof retiredS
   const sourceLockValue = lockToken(retired.transitionId, 'source');
   const destinationLockValue = lockToken(retired.transitionId, 'destination');
   for (const dir of prepared.sourceDirs) {
-    if (readLock(dir) !== sourceLockValue) return invalid();
-    const marker = readMarkedJson(join(dir, RETIRED));
+    if (readSyncedLock(dir, sourceDirId(prepared, dir)) !== sourceLockValue) return invalid();
+    const marker = syncMarkedJson(dir, sourceDirId(prepared, dir), join(dir, RETIRED));
     if (marker.raw.toString('utf8') !== retiredRaw) return invalid();
   }
+  const sourceSendValue = lockToken(retired.transitionId, 'source-send');
+  if (readSendLock(prepared.input.priorConfig, true) !== sourceSendValue) return invalid();
   if (retired.consentDigest.length !== 64) return invalid();
-  return { sourceLockValue, destinationLockValue };
+  return { sourceLockValue, destinationLockValue, sourceSendValue,
+    destinationSendValue: lockToken(retired.transitionId, 'destination-send') };
 }
 function epochMatches(epoch: EpochMarker, prepared: Prepared, retired: z.infer<typeof retiredSchema>,
   retiredRaw: string, expectedJournalRaw: string, expectedAncestors: Array<{ id: string; digest: string }>) {
@@ -507,7 +658,9 @@ function epochMatches(epoch: EpochMarker, prepared: Prepared, retired: z.infer<t
 }
 
 /** Reconcile only exact, recognizable crash prefixes. Partial, foreign or
- * ambiguous state is rejected and never repaired or replayed. */
+ * ambiguous state is rejected and never repaired or replayed. An independent
+ * exclusive reconcile lock serializes concurrent reconcilers; ownership is
+ * verified through the opened directory before unlinking any lock. */
 export function reconcileDiagnosticRotationTransition(input: unknown, root: string, optionInput: unknown) {
   const opts = transitionOptions(optionInput);
   const o = options(input);
@@ -517,115 +670,135 @@ export function reconcileDiagnosticRotationTransition(input: unknown, root: stri
     (o.priorJournalDir !== o.stateDir && !disjoint(o.priorJournalDir, o.stateDir)) ||
     !disjoint(o.nextJournalDir, o.priorConfig) || !disjoint(o.nextJournalDir, o.nextConfig)) return invalid();
   const sourceDirs = [...new Set([o.priorJournalDir, o.stateDir])].sort();
-  const nextNames = listNames(o.nextJournalDir);
-  if (nextNames.some(name => ![LOCK, JOURNAL, EPOCH].includes(name))) return invalid();
-  if (!listNames(o.priorJournalDir).includes(JOURNAL)) return invalid();
-  // Allow read-only retired source directories and still-private destinations.
   const stateId = privateDirectory(o.stateDir, canonicalRoot, [0o700, 0o500]);
   const priorId = privateDirectory(o.priorJournalDir, canonicalRoot, [0o700, 0o500]);
   const nextId = privateDirectory(o.nextJournalDir, canonicalRoot, [0o700]);
-  const retiredPresent = sourceDirs.map(dir => {
-    try { return lstatSync(join(dir, RETIRED)); }
-    catch (error) { if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null; throw error; }
-  });
-  if (retiredPresent.every(v => v === null)) {
-    // No mutation started: reconcile never implicitly runs activation.
-    if (sourceDirs.some(dir => {
-      try { lstatSync(join(dir, LOCK)); return true; }
+  const reconcileLockValue = `${RECONCILE_PREFIX}${randomUUID()}\n`;
+  let reconcileHeld = false;
+  try {
+    try { acquireNamedLock(o.nextJournalDir, nextId, RECONCILE_LOCK, reconcileLockValue); }
+    catch { return invalid(); }
+    reconcileHeld = true;
+    const nextNames = listNames(o.nextJournalDir).filter(name => name !== RECONCILE_LOCK);
+    if (nextNames.some(name => ![LOCK, JOURNAL, EPOCH].includes(name))) return invalid();
+    if (!listNames(o.priorJournalDir).includes(JOURNAL)) return invalid();
+    const retiredPresent = sourceDirs.map(dir => {
+      try { return lstatSync(join(dir, RETIRED)) ? true : false; }
       catch (error) { if ((error as NodeJS.ErrnoException).code === 'ENOENT') return false; throw error; }
-    }) || nextNames.length > 0) return invalid();
-    return Object.freeze({ schemaVersion: 1 as const, mode: 'offline-diagnostic-rotation-reconcile' as const,
-      status: 'pristine-not-activated' as const, planDigest: opts.planDigest,
-      providerVerified: false as const, executionAuthorized: false as const });
-  }
-  if (retiredPresent.some(v => v === null)) return invalid();
-  const rootPrep = { // Reuse prepared config/journal checks without pre-lock assumptions.
-    input: o, dirs: { state: stateId, prior: priorId, next: nextId },
-    stateDir: o.stateDir, priorDir: o.priorJournalDir, nextDir: o.nextJournalDir, sourceDirs,
-  } as Prepared;
-  const priorCfg = readConfig(o.priorConfig, canonicalRoot);
-  const nextCfg = readConfig(o.nextConfig, canonicalRoot);
-  matchIdentity(priorCfg.cfg, nextCfg.cfg);
-  if (!disjoint(o.nextJournalDir, priorCfg.cfg.privateKeyPath) ||
-    !disjoint(o.nextJournalDir, nextCfg.cfg.privateKeyPath)) return invalid();
-  const prior = readPriorJournal(o.priorJournalDir, priorCfg.cfg.github.binding);
-  const summary = {
-    schemaVersion: 1 as const, mode: 'offline-first-rotation-plan' as const,
-    priorJournalSha256: prior.sha256, priorConfigSha256: priorCfg.sha256, nextConfigSha256: nextCfg.sha256,
-    priorBindingDigest: prior.journal.bindingDigest,
-    nextBindingDigest: bindingDigest(nextCfg.cfg.github.binding),
-    priorPosts: prior.journal.posts, priorReservedRequests: prior.journal.requests.length,
-    priorJournalRetained: true as const, providerVerified: false as const,
-    executionAuthorized: false as const, externalNetworkUsed: false as const,
-  };
-  const planDigest = deliveryDigest('evidence', {
-    diagnosticRotation: { root: canonicalRoot, paths: o, dirs: { state: stateId, prior: priorId, next: nextId }, summary },
-  });
-  if (planDigest !== opts.planDigest) return invalid();
-  const prepared: Prepared = {
-    ...rootPrep, priorCfg, nextCfg, prior, plan: { ...summary, planDigest },
-  };
-  const retiredPath = join(o.priorJournalDir, RETIRED);
-  const retiredRead = readMarkedJson(retiredPath);
-  const retired = retiredSchema.parse(retiredRead.value);
-  const retiredRaw = retiredRead.raw.toString('utf8');
-  if (retired.consentDigest !== opts.consentDigest) return invalid();
-  const { destinationLockValue } = assertRetiredLocks(prepared, retired, retiredRaw);
-  sourceRetiredUnchanged(prepared, retiredRaw);
-  const artifacts = buildArtifacts(prepared, retired.transitionId, retired.consentDigest);
-  if (artifacts.retiredRaw !== retiredRaw ||
-    artifacts.nextJournal.bindingDigest !== prepared.plan.nextBindingDigest) return invalid();
-  const expectedAncestors = artifacts.nextJournal.ancestors ?? [];
-  const epochPath = join(o.nextJournalDir, EPOCH);
-  const journalPath = join(o.nextJournalDir, JOURNAL);
-  const hasEpoch = nextNames.includes(EPOCH);
-  const hasJournal = nextNames.includes(JOURNAL);
-  const hasDestLock = nextNames.includes(LOCK);
-  if (hasEpoch) {
-    const epochRead = readMarkedJson(epochPath);
-    const epoch = epochSchema.parse(epochRead.value);
-    epochMatches(epoch, prepared, retired, retiredRaw, artifacts.journalRaw, expectedAncestors);
-    if (hasDestLock) {
-      if (readLock(o.nextJournalDir) !== destinationLockValue) return invalid();
-      const raw = readPrivate(journalPath, 16384);
-      if (raw.toString('utf8') !== artifacts.journalRaw) return invalid();
-      journalSchema.parse(decodeDeliveryJson(raw));
-      protectSourceDirectories(prepared);
-      releaseOwnLock(o.nextJournalDir, nextId, destinationLockValue);
-    } else {
-      const raw = readPrivate(journalPath, 16384);
-      const current = journalSchema.parse(decodeDeliveryJson(raw));
-      const currentAncestors = current.ancestors ?? [];
-      if (current.bindingDigest !== prepared.plan.nextBindingDigest ||
-        canonicalDeliveryJson(currentAncestors) !== canonicalDeliveryJson(expectedAncestors)) return invalid();
+    });
+    if (retiredPresent.every(v => !v)) {
+      if (sourceDirs.some(dir => {
+        try { lstatSync(join(dir, LOCK)); return true; }
+        catch (error) { if ((error as NodeJS.ErrnoException).code === 'ENOENT') return false; throw error; }
+      }) || nextNames.length > 0 || sendLockExists(o.priorConfig) || sendLockExists(o.nextConfig)) return invalid();
+      return Object.freeze({ schemaVersion: 1 as const, mode: 'offline-diagnostic-rotation-reconcile' as const,
+        status: 'pristine-not-activated' as const, planDigest: opts.planDigest,
+        globalWriterExclusion: false as const, providerVerified: false as const, executionAuthorized: false as const });
     }
+    if (retiredPresent.some(v => !v)) return invalid();
+    const rootPrep = {
+      input: o, dirs: { state: stateId, prior: priorId, next: nextId },
+      stateDir: o.stateDir, priorDir: o.priorJournalDir, nextDir: o.nextJournalDir, sourceDirs,
+    } as Prepared;
+    const priorCfg = readConfig(o.priorConfig, canonicalRoot);
+    const nextCfg = readConfig(o.nextConfig, canonicalRoot);
+    matchIdentity(priorCfg.cfg, nextCfg.cfg);
+    if (!disjoint(o.nextJournalDir, priorCfg.cfg.privateKeyPath) ||
+      !disjoint(o.nextJournalDir, nextCfg.cfg.privateKeyPath)) return invalid();
+    const prior = readPriorJournal(o.priorJournalDir, priorCfg.cfg.github.binding);
+    const summary = {
+      schemaVersion: 1 as const, mode: 'offline-first-rotation-plan' as const,
+      priorJournalSha256: prior.sha256, priorConfigSha256: priorCfg.sha256, nextConfigSha256: nextCfg.sha256,
+      priorBindingDigest: prior.journal.bindingDigest,
+      nextBindingDigest: bindingDigest(nextCfg.cfg.github.binding),
+      priorPosts: prior.journal.posts, priorReservedRequests: prior.journal.requests.length,
+      priorJournalRetained: true as const, providerVerified: false as const,
+      executionAuthorized: false as const, externalNetworkUsed: false as const,
+    };
+    const planDigest = deliveryDigest('evidence', {
+      diagnosticRotation: { root: canonicalRoot, paths: o, dirs: { state: stateId, prior: priorId, next: nextId }, summary },
+    });
+    if (planDigest !== opts.planDigest) return invalid();
+    const prepared: Prepared = {
+      ...rootPrep, priorCfg, nextCfg, prior, plan: { ...summary, planDigest },
+    };
+    const retiredRead = syncMarkedJson(o.priorJournalDir, priorId, join(o.priorJournalDir, RETIRED));
+    const retired = retiredSchema.parse(retiredRead.value);
+    const retiredRaw = retiredRead.raw.toString('utf8');
+    if (retired.consentDigest !== opts.consentDigest) return invalid();
+    const locks = assertRetiredLocks(prepared, retired, retiredRaw);
+    sourceRetiredUnchanged(prepared, retiredRaw);
+    const artifacts = buildArtifacts(prepared, retired.transitionId, retired.consentDigest);
+    if (artifacts.retiredRaw !== retiredRaw ||
+      artifacts.nextJournal.bindingDigest !== prepared.plan.nextBindingDigest) return invalid();
+    const expectedAncestors = artifacts.nextJournal.ancestors;
+    const epochPath = join(o.nextJournalDir, EPOCH);
+    const journalPath = join(o.nextJournalDir, JOURNAL);
+    const hasEpoch = nextNames.includes(EPOCH);
+    const hasJournal = nextNames.includes(JOURNAL);
+    const hasDestLock = nextNames.includes(LOCK);
+    const destSendInfo = sendLockInfo(o.nextConfig);
+    const destSendPresent = sendLockExists(o.nextConfig);
+    if (hasEpoch) {
+      const epochRead = syncMarkedJson(o.nextJournalDir, nextId, epochPath);
+      const epoch = epochSchema.parse(epochRead.value);
+      epochMatches(epoch, prepared, retired, retiredRaw, artifacts.journalRaw, expectedAncestors);
+      if (hasDestLock) {
+        if (readSyncedLock(o.nextJournalDir, nextId) !== locks.destinationLockValue) return invalid();
+        if (destSendPresent) {
+          if (readSendLock(o.nextConfig, true) !== locks.destinationSendValue) return invalid();
+        }
+        const raw = syncPrivateFile(o.nextJournalDir, nextId, journalPath, 16384);
+        if (raw.toString('utf8') !== artifacts.journalRaw) return invalid();
+        activatedJournalSchema.parse(decodeDeliveryJson(raw));
+        protectSourceDirectories(prepared);
+        if (destSendPresent) releaseOwnSendLock(o.nextConfig, destSendInfo.id, locks.destinationSendValue);
+        releaseOwnLock(o.nextJournalDir, nextId, locks.destinationLockValue);
+      } else {
+        if (destSendPresent) return invalid();
+        const raw = syncPrivateFile(o.nextJournalDir, nextId, journalPath, 16384);
+        const current = activatedJournalSchema.parse(decodeDeliveryJson(raw));
+        if (current.bindingDigest !== prepared.plan.nextBindingDigest ||
+          canonicalDeliveryJson(current.ancestors) !== canonicalDeliveryJson(expectedAncestors)) return invalid();
+      }
+      return Object.freeze({
+        schemaVersion: 1 as const, mode: 'offline-diagnostic-rotation-reconcile' as const,
+        status: hasDestLock ? 'reconciled-activated' as const : 'already-activated' as const,
+        planDigest, consentDigest: opts.consentDigest, transitionId: epoch.transitionId,
+        activationDigest: epoch.activationDigest, globalWriterExclusion: false as const,
+        providerVerified: false as const, externalNetworkUsed: false as const,
+        executionAuthorized: false as const, automaticReplay: false as const,
+      });
+    }
+    if (!hasDestLock) return invalid();
+    if (readSyncedLock(o.nextJournalDir, nextId) !== locks.destinationLockValue) return invalid();
+    if (!destSendPresent || readSendLock(o.nextConfig, true) !== locks.destinationSendValue) return invalid();
+    if (hasJournal) {
+      const raw = syncPrivateFile(o.nextJournalDir, nextId, journalPath, 16384);
+      if (raw.toString('utf8') !== artifacts.journalRaw) return invalid();
+      activatedJournalSchema.parse(decodeDeliveryJson(raw));
+    } else {
+      writeExclusive(o.nextJournalDir, nextId, JOURNAL, artifacts.journalRaw, 16384);
+    }
+    protectSourceDirectories(prepared);
+    writeExclusive(o.nextJournalDir, nextId, EPOCH, artifacts.epochRaw);
+    activatedJournalSchema.parse(decodeDeliveryJson(Buffer.from(artifacts.journalRaw, 'utf8')));
+    releaseOwnSendLock(o.nextConfig, destSendInfo.id, locks.destinationSendValue);
+    releaseOwnLock(o.nextJournalDir, nextId, locks.destinationLockValue);
     return Object.freeze({
       schemaVersion: 1 as const, mode: 'offline-diagnostic-rotation-reconcile' as const,
-      status: hasDestLock ? 'reconciled-activated' as const : 'already-activated' as const,
-      planDigest, consentDigest: opts.consentDigest, transitionId: epoch.transitionId,
-      activationDigest: epoch.activationDigest, providerVerified: false as const,
-      externalNetworkUsed: false as const, executionAuthorized: false as const, automaticReplay: false as const,
+      status: 'reconciled-activated' as const, planDigest, consentDigest: opts.consentDigest,
+      transitionId: retired.transitionId, activationDigest: artifacts.epoch.activationDigest,
+      globalWriterExclusion: false as const,
+      providerVerified: false as const, externalNetworkUsed: false as const,
+      executionAuthorized: false as const, automaticReplay: false as const,
     });
+  } finally {
+    if (reconcileHeld) {
+      try { unlinkOwnedNamedLock(o.nextJournalDir, nextId, RECONCILE_LOCK, reconcileLockValue, 160); }
+      catch { /* Unknown reconcile-lock residue remains fail-closed. */ }
+    }
   }
-  if (!hasDestLock) return invalid();
-  if (readLock(o.nextJournalDir) !== destinationLockValue) return invalid();
-  if (hasJournal) {
-    const raw = readPrivate(journalPath, 16384);
-    if (raw.toString('utf8') !== artifacts.journalRaw) return invalid();
-  } else {
-    writeExclusive(o.nextJournalDir, nextId, JOURNAL, artifacts.journalRaw, 16384);
-  }
-  protectSourceDirectories(prepared);
-  writeExclusive(o.nextJournalDir, nextId, EPOCH, artifacts.epochRaw);
-  journalSchema.parse(decodeDeliveryJson(Buffer.from(artifacts.journalRaw, 'utf8')));
-  releaseOwnLock(o.nextJournalDir, nextId, destinationLockValue);
-  return Object.freeze({
-    schemaVersion: 1 as const, mode: 'offline-diagnostic-rotation-reconcile' as const,
-    status: 'reconciled-activated' as const, planDigest, consentDigest: opts.consentDigest,
-    transitionId: retired.transitionId, activationDigest: artifacts.epoch.activationDigest,
-    providerVerified: false as const, externalNetworkUsed: false as const,
-    executionAuthorized: false as const, automaticReplay: false as const,
-  });
 }
 
 /** Read-only local observation of whether a transition can be started or
@@ -674,8 +847,8 @@ export function verifyDiagnosticRuntimeActivation(
   activationPath = EPOCH,
 ) {
   try {
-  const parsed = journalSchema.parse(decodeDeliveryJson(rawJournal));
-  if (!parsed.ancestors || canonicalDeliveryJson(parsed) !== canonicalDeliveryJson(journal)) return invalid();
+  const parsed = activatedJournalSchema.parse(decodeDeliveryJson(rawJournal));
+  if (canonicalDeliveryJson(parsed) !== canonicalDeliveryJson(journal)) return invalid();
   const s = lstatSync(dir, { bigint: true });
   if (!s.isDirectory() || s.uid !== BigInt(uid()) ||
     (s.mode & 0o7777n) !== 0o700n || realpathSync(dir) !== dir || resolve(dir) !== dir) return invalid();
@@ -710,6 +883,18 @@ export function assertDiagnosticRuntimeNotRetired(dir: string) {
     return invalid();
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === 'ENOENT') return;
+    return invalid();
+  }
+}
+
+/** Presence check for an activation marker; errors other than ENOENT fail
+ * closed so a worker can never silently create a legacy journal beside it. */
+export function hasDiagnosticRuntimeEpochMarker(dir: string) {
+  try {
+    lstatSync(join(dir, EPOCH));
+    return true;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return false;
     return invalid();
   }
 }

@@ -164,13 +164,23 @@ test('V4 pilot reservations remain blocked across a mailbox epoch; no authority 
  const result=checkDiagnosticRotationTransactionRequest(chain.records,chain.head,JSON.stringify(q));assert.equal(result.state,'blocked-ancestor-request');assert.equal(result.executionAuthorized,false);
 });
 
-test('destination evidence accepts exact ancestral reservations and rejects altered ancestor digests',()=>{
+test('v2 activated destination requires exact ancestors while legacy v1 B.2 compatibility remains explicit',()=>{
  const f=fixture(),chain=empty(),i=add(chain,f.intent);
  add(chain,f.retirement(i.recordDigest));
  const destination=f.destination(i.recordDigest),base=JSON.parse(destination.nextJournalRaw);
- const good=JSON.stringify({...base,ancestors:[{id:'MSG-OLD-1',digest:hash('MSG-OLD-1')}]});
- const wrong={...destination,nextJournalRaw:JSON.stringify({...base,ancestors:[{id:'MSG-OLD-1',digest:hash('changed')}]})};
- assert.throws(()=>appendDiagnosticRotationRecord(chain.records,chain.head,wrong));
+ const v2={...base,schemaVersion:2,mode:'activated-diagnostic-journal',ancestors:[{id:'MSG-OLD-1',digest:hash('MSG-OLD-1')}]};
+ const {ancestors:_omitted,...withoutAncestors}=v2;
+ void _omitted;
+ const good=JSON.stringify(v2);
+ for(const bad of [
+  {...v2,ancestors:[{id:'MSG-OLD-1',digest:hash('changed')}]},
+  {...v2,ancestors:[]},
+  withoutAncestors,
+  {...v2,mode:'legacy'},
+ ])assert.throws(()=>appendDiagnosticRotationRecord(chain.records,chain.head,{...destination,nextJournalRaw:JSON.stringify(bad)}));
+ // Legacy schemaVersion 1 destination without ancestors stays accepted as B.2 staging evidence only.
+ const legacy=empty(),li=add(legacy,f.intent);add(legacy,f.retirement(li.recordDigest));add(legacy,f.destination(li.recordDigest));
+ assert.equal(inspectDiagnosticRotationTransaction(legacy.records,legacy.head).state,'destination-declared');
  add(chain,{...destination,nextJournalRaw:good});
  add(chain,{...f.reconcile(i.recordDigest),nextJournalSha256:hash(good)});
  const recovery=inspectDiagnosticRotationTransaction(chain.records,chain.head);

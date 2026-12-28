@@ -12,7 +12,7 @@ import { localRelayConfig, privateRelayFile, withLocalRelaySendLock } from '../.
 import { canonicalDeliveryJson, decodeDeliveryJson } from '../../apps/api/src/delivery/snapshots.ts';
 import { agentObservationGrantId, openAgentObservationState, lockDiagnosticState } from './di-agent-observation-grant.mjs';
 import { readArmedPilot, pilotTick } from './di-remote-agent-pilot.mjs';
-import { assertDiagnosticRuntimeNotRetired, verifyDiagnosticRuntimeActivation } from '../../apps/api/src/delivery/diagnostic-rotation-activation.ts';
+import { assertDiagnosticRuntimeNotRetired, hasDiagnosticRuntimeEpochMarker, verifyDiagnosticRuntimeActivation } from '../../apps/api/src/delivery/diagnostic-rotation-activation.ts';
 
 const ROOT=resolve(dirname(fileURLToPath(import.meta.url)),'../..'), minRequestMs=60_000,minStatusMs=300_000;
 const hex=/^[a-f0-9]{64}$/, msg=/^MSG-[A-Z0-9_-]{1,59}$/;
@@ -23,15 +23,33 @@ const inside=(root,p)=>{const r=relative(root,p);return r===''||(!r.startsWith('
 function directory(dir,root){if(process.getuid===undefined||!isAbsolute(dir)||resolve(dir)!==dir||realpathSync(dir)!==dir||inside(root,dir)||inside(dir,root))throw invalid();const s=lstatSync(dir);if(!s.isDirectory()||s.uid!==process.getuid()||(s.mode&0o077)!==0)throw invalid();}
 function exists(path){try{const s=lstatSync(path);if(!s.isFile()||s.uid!==process.getuid()||(s.mode&0o077)!==0||s.nlink!==1||s.size>16384)throw invalid();return true;}catch(e){if(e.code==='ENOENT')return false;throw e;}}
 const reservationList=a=>Array.isArray(a)&&a.length<=100&&new Set(a.map(r=>r.id)).size===a.length&&a.every(r=>r&&Object.keys(r).sort().join(',')==='digest,id'&&typeof r.id==='string'&&msg.test(r.id)&&typeof r.digest==='string'&&hex.test(r.digest));
-function validJournal(j,bind){const keys=j&&Object.keys(j).sort().join(',');return j&&(keys==='bindingDigest,lastFingerprint,lastPostAt,posts,requests,schemaVersion'||keys==='ancestors,bindingDigest,lastFingerprint,lastPostAt,posts,requests,schemaVersion')&&j.schemaVersion===1&&j.bindingDigest===bind&&Number.isInteger(j.posts)&&j.posts>=0&&j.posts<=GITHUB_RELAY_MAILBOX_LIMIT&&(j.lastPostAt===null||iso(j.lastPostAt))&&(j.lastFingerprint===null||(typeof j.lastFingerprint==='string'&&hex.test(j.lastFingerprint)))&&Array.isArray(j.requests)&&j.requests.length<=j.posts&&new Set(j.requests.map(r=>r.id)).size===j.requests.length&&j.requests.every(r=>r&&Object.keys(r).sort().join(',')==='digest,id'&&typeof r.id==='string'&&msg.test(r.id)&&typeof r.digest==='string'&&hex.test(r.digest))&&(j.ancestors===undefined||(reservationList(j.ancestors)&&!j.ancestors.some(a=>j.requests.some(r=>r.id===a.id))));}
-export function openDiagnosticJournal(dir,root,binding,state){state?.assertCurrent();directory(dir,root);assertDiagnosticRuntimeNotRetired(dir);const path=join(dir,'di-relay-diagnostic-journal.json'),bind=digest(parseRelayBinding(binding));let current={schemaVersion:1,bindingDigest:bind,lastFingerprint:null,lastPostAt:null,posts:0,requests:[]},raw=null;
+const legacyJournalKeys='bindingDigest,lastFingerprint,lastPostAt,posts,requests,schemaVersion';
+const activatedJournalKeys='ancestors,bindingDigest,lastFingerprint,lastPostAt,mode,posts,requests,schemaVersion';
+function validJournal(j,bind){
+ const keys=j&&Object.keys(j).sort().join(',');
+ const versionOk=keys===legacyJournalKeys?j.schemaVersion===1:
+  keys===activatedJournalKeys?j.schemaVersion===2&&j.mode==='activated-diagnostic-journal'&&reservationList(j.ancestors)&&
+   !j.ancestors.some(a=>j.requests.some(r=>r.id===a.id)):false;
+ return !!j&&versionOk&&j.bindingDigest===bind&&Number.isInteger(j.posts)&&j.posts>=0&&j.posts<=GITHUB_RELAY_MAILBOX_LIMIT&&
+  (j.lastPostAt===null||iso(j.lastPostAt))&&(j.lastFingerprint===null||(typeof j.lastFingerprint==='string'&&hex.test(j.lastFingerprint)))&&
+  Array.isArray(j.requests)&&j.requests.length<=j.posts&&new Set(j.requests.map(r=>r.id)).size===j.requests.length&&
+  j.requests.every(r=>r&&Object.keys(r).sort().join(',')==='digest,id'&&typeof r.id==='string'&&msg.test(r.id)&&typeof r.digest==='string'&&hex.test(r.digest));
+}
+export function openDiagnosticJournal(dir,root,binding,state){state?.assertCurrent();directory(dir,root);assertDiagnosticRuntimeNotRetired(dir);const path=join(dir,'di-relay-diagnostic-journal.json'),bind=digest(parseRelayBinding(binding));let raw=null,current=null;
  if(exists(path)){const fd=openSync(path,constants.O_RDONLY|constants.O_NOFOLLOW|constants.O_NONBLOCK);try{const s=fstatSync(fd);if(!s.isFile()||s.uid!==process.getuid()||(s.mode&0o077)!==0||s.nlink!==1||s.size<=0||s.size>16384)throw invalid();raw=Buffer.alloc(s.size);if(readSync(fd,raw,0,raw.length,null)!==s.size||fstatSync(fd).size!==s.size)throw invalid();current=decodeDeliveryJson(raw);}finally{closeSync(fd);}}
- if(!validJournal(current,bind))throw invalid();
- if(current.ancestors!==undefined){if(!raw)throw invalid();verifyDiagnosticRuntimeActivation(dir,bind,raw,current);}
- else if(current.posts===0&&current.lastPostAt!==null)throw invalid();
- const ancestors=current.ancestors===undefined?[]:structuredClone(current.ancestors);
+ const hasMarker=hasDiagnosticRuntimeEpochMarker(dir);
+ if(hasMarker){
+  if(!raw||!current||current.schemaVersion!==2||!Array.isArray(current.ancestors))throw invalid();
+  if(!validJournal(current,bind))throw invalid();
+  verifyDiagnosticRuntimeActivation(dir,bind,raw,current);
+ }else{
+  if(current===null)current={schemaVersion:1,bindingDigest:bind,lastFingerprint:null,lastPostAt:null,posts:0,requests:[]};
+  if(!validJournal(current,bind)||current.schemaVersion!==1)throw invalid();
+  if(current.posts===0&&current.lastPostAt!==null)throw invalid();
+ }
+ const ancestors=current.schemaVersion===2?structuredClone(current.ancestors):[];
  return {read:()=>structuredClone(current),ancestorRequest(id){return structuredClone(ancestors.find(r=>r.id===id)??null);},reserve(next){if(!validJournal(next,bind)||next.posts!==current.posts+1||next.lastPostAt===null||next.lastFingerprint===null||
-   (current.ancestors===undefined)!==(next.ancestors===undefined)||(current.ancestors!==undefined&&JSON.stringify(next.ancestors)!==JSON.stringify(current.ancestors))||
+   next.schemaVersion!==current.schemaVersion||(current.schemaVersion===2&&(next.mode!==current.mode||JSON.stringify(next.ancestors)!==JSON.stringify(current.ancestors)))||
    (current.lastPostAt!==null&&Date.parse(next.lastPostAt)<=Date.parse(current.lastPostAt))||
    next.requests.length<current.requests.length||next.requests.length>current.requests.length+1||
    !current.requests.every((r,i)=>r.id===next.requests[i]?.id&&r.digest===next.requests[i]?.digest)||Buffer.byteLength(JSON.stringify(next))>16384)throw invalid();state?.assertCurrent();directory(dir,root);exists(path);const tmp=join(dir,'.di-telemetry-'+randomUUID()+'.tmp');let fd;try{fd=openSync(tmp,constants.O_WRONLY|constants.O_CREAT|constants.O_EXCL|constants.O_NOFOLLOW,0o600);writeFileSync(fd,JSON.stringify(next));fsyncSync(fd);closeSync(fd);fd=undefined;state?.assertCurrent();exists(path);renameSync(tmp,path);const parent=openSync(dir,constants.O_RDONLY|constants.O_DIRECTORY);try{fsyncSync(parent);}finally{closeSync(parent);}state?.assertCurrent();current=structuredClone(next);}finally{if(fd!==undefined)closeSync(fd);rmSync(tmp,{force:true});}}};}
