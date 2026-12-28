@@ -1,102 +1,89 @@
 {
   "schemaVersion": 1,
-  "taskId": "TASK-DI-186",
+  "taskId": "TASK-DI-241",
   "base": {
     "algorithm": "sha1",
-    "hash": "fb73b9cca7c7a99835439303a00b153f0b0cd9ca"
+    "hash": "c4a3441e81cef5e8892bed56f315e08598f013dc"
   },
   "allowedPrefixes": [
     ".github/di-change-scope.json",
-    "apps/api/src/delivery/task-usage-link.ts",
-    "apps/api/src/metrics/task-usage-link-projection.ts",
-    "apps/api/src/metrics/task-usage-http.ts",
-    "apps/api/src/metrics-task-usage-http.test.ts",
-    "apps/api/src/metrics-task-usage-link-projection.test.ts",
-    "apps/api/src/metrics-task-usage-link-http.test.ts",
-    "apps/web/src/task-usage.ts",
-    "apps/web/src/agent-task-usage.component.ts",
-    "apps/web/e2e/agent-task-usage.spec.ts",
-    "apps/web/e2e/agent-task-budget-attention.spec.ts",
-    "apps/web/e2e/task-budget-attention.pure.spec.ts",
-    "apps/web/e2e/support/api-mocks.ts",
-    "docs/task-usage-link.md",
+    ".github/scripts/di-opencode-service.mjs",
+    ".github/scripts/di-opencode-service.test.mjs",
+    "apps/api/src/delivery-opencode-observer.test.ts",
     "docs/agent-console.md",
-    "docs/metrics-import.md",
-    "docs/STATUS.md"
+    "docs/diagnostics.md"
   ],
   "sensitivePrefixes": [
     ".github",
-    "apps/api/src/delivery/task-usage-link.ts",
-    "apps/api/src/metrics/task-usage-http.ts",
-    "apps/api/src/metrics-task-usage-http.test.ts",
-    "apps/api/src/metrics-task-usage-link-projection.test.ts",
-    "apps/api/src/metrics-task-usage-link-http.test.ts",
-    "apps/web/e2e/agent-task-usage.spec.ts",
-    "apps/web/e2e/agent-task-budget-attention.spec.ts",
-    "apps/web/e2e/task-budget-attention.pure.spec.ts",
-    "apps/web/e2e/support/api-mocks.ts"
+    ".github/scripts/di-opencode-service.mjs",
+    ".github/scripts/di-opencode-service.test.mjs",
+    "apps/api/src/delivery-opencode-observer.test.ts"
   ],
   "trace": {
     "revision": 1,
-    "objective": "Conectar el inventario de declaraciones #186 con consumo por tarea y consola: proyección honesta por digest sin instancia ni cambio de binding/atribución; separar consumo e inventario en UI, distinguir intento conflictivo sin declaración persistida, actualizar contrato y docs, con pruebas y estados accesibles.",
+    "objective": "Preserve verified shared OpenCode observation with real TCP_DEFER_ACCEPT compatibility and #246 parent/child discovery while adding focused no-credential-leak tests and accurate local diagnostics.",
     "requirements": [
       {
-        "id": "REQ-DI-186-PROJECTION",
-        "statement": "GET /api/agents/task-usage proyecta el inventario como possible-declaration/ambiguous/expired/revoked/absent/not-configured/unreadable usando solo digest de observación, con declarationPersisted y conflictAttempt, sin afirmar instancia ni cambiar binding unlinked-task o atribución source-task-only; GET link no lee sin single-user autenticado.",
+        "id": "REQ-SHARED-DEFER-ACCEPT",
+        "statement": "Shared OpenCode transport keeps the verified listener/SYN_RECV path for real TCP_DEFER_ACCEPT without sending Authorization to an unverified replacement, delayed inode-0 accept queue, or accepted socket owned by another PID; normal requests remain plain HTTP with no leading bytes, and direct agent failures distinguish identity verification from timeout without changing generic service errors.",
         "criteria": [
           {
-            "id": "AC-DI-186-PROJECTION",
-            "expected": "Pruebas API cubren coincidencia por digest, aislamiento, expiración, revocación, histórico mixto ambiguo, conflicto por tarea destino entre dos observaciones, intento conflictivo sin declaración con declarationPersisted=false y conflictAttempt=true, binding unlinked-task y attribution source-task-only intactos, sin datos privados, GET link sin lectura no autenticada y docs; checks verdes.",
+            "id": "AC-SHARED-DEFER-ACCEPT",
+            "expected": "Focused tests cover a real TCP_DEFER_ACCEPT server, delayed accept timeout without Authorization, accepted socket owned by another PID without Authorization, deterministic identity change during wait without Authorization distinguished by explicit identity error, substitution before connect without Authorization, and a strict HTTP parser receiving only a valid request line.",
             "checks": [
               "scope",
               "test",
               "lint",
               "build",
-              "smoke",
               "secrets"
             ],
             "paths": [
               ".github/di-change-scope.json",
-              "apps/api/src/delivery/task-usage-link.ts",
-              "apps/api/src/metrics/task-usage-link-projection.ts",
-              "apps/api/src/metrics/task-usage-http.ts",
-              "apps/api/src/metrics-task-usage-link-projection.test.ts",
-              "apps/api/src/metrics-task-usage-link-http.test.ts",
-              "apps/api/src/metrics-task-usage-http.test.ts",
-              "docs/task-usage-link.md",
-              "docs/metrics-import.md"
+              ".github/scripts/di-opencode-service.mjs",
+              ".github/scripts/di-opencode-service.test.mjs"
             ]
           }
         ]
       },
       {
-        "id": "REQ-DI-186-CONSOLE",
-        "statement": "La consola separa estado de consumo (feed) y estado real de inventario (linkDeclarations), muestra declaración por tarea como posible declaración por digest y distingue intento conflictivo sin declaración persistida de ambigüedad con declaración, además de no configurado, ilegible, remoto, expirado, revocado, ambiguo y ausente, sin falsas atribuciones.",
+        "id": "REQ-EXPLICIT-PARENT-SCOPE",
+        "statement": "Explicit OpenCode selection never auto-discovers or exposes unselected child sessions while existing #246 automatic parent/child discovery remains unchanged.",
         "criteria": [
           {
-            "id": "AC-DI-186-CONSOLE",
-            "expected": "Playwright y axe cubren combinaciones independientes de feed y linkDeclarations, declaración posible, expirada, revocada, ambigua con y sin declaración persistida, ausente, sin configurar, ilegible y remoto; texto de límites sin datos privados, binding unlinked-task visible, teclado, viewports, cero mutaciones; web tsc, lint, build, smoke y docs verdes.",
+            "id": "AC-EXPLICIT-PARENT-SCOPE",
+            "expected": "Observer test proves an explicitly selected parent is observed without requesting or publishing its unselected child session or private prompt, with the repository snapshot containing only the selected parent.",
             "checks": [
               "scope",
               "test",
               "lint",
               "build",
-              "smoke",
-              "secrets",
-              "browser"
+              "secrets"
             ],
             "paths": [
               ".github/di-change-scope.json",
-              "apps/web/src/task-usage.ts",
-              "apps/web/src/agent-task-usage.component.ts",
-              "apps/web/e2e/agent-task-usage.spec.ts",
-              "apps/web/e2e/agent-task-budget-attention.spec.ts",
-              "apps/web/e2e/task-budget-attention.pure.spec.ts",
-              "apps/web/e2e/support/api-mocks.ts",
-              "docs/task-usage-link.md",
+              "apps/api/src/delivery-opencode-observer.test.ts"
+            ]
+          }
+        ]
+      },
+      {
+        "id": "REQ-LOCAL-DIAGNOSTICS",
+        "statement": "Documentation states the Linux /proc dependency, bounded fail-closed verification and same-UID boundary, and explains Centro de control visibility against /api/agents and di-up status while preserving #246 parent/child behavior, including an inactive child appearing as the linked immediate parent of an active granddaughter.",
+        "criteria": [
+          {
+            "id": "AC-LOCAL-DIAGNOSTICS",
+            "expected": "Docs record the verified listener/SYN_RECV boundary, no-credential fail-closed behavior, shared descriptor checks, and accurate explicit/automatic parent-child visibility including inactive linked immediate parents without regressing documented #246 behavior.",
+            "checks": [
+              "scope",
+              "test",
+              "lint",
+              "build",
+              "secrets"
+            ],
+            "paths": [
+              ".github/di-change-scope.json",
               "docs/agent-console.md",
-              "docs/metrics-import.md",
-              "docs/STATUS.md"
+              "docs/diagnostics.md"
             ]
           }
         ]

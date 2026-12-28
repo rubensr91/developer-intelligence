@@ -143,6 +143,42 @@ Enviar una instrucción y recibir una respuesta de esa sesión sigue siendo
 otra aceptación: V3 no despierta, asigna, pausa ni ejecuta nada.
 
 
+### Comprobación local de visibilidad en el Centro de control
+
+El puerto 4200 muestra las filas del mismo snapshot que sirve
+`GET /api/agents` en la API local; no descubre sesiones por su cuenta. Si
+falta una sesión conocida o aparece `selected-session-unavailable`, comparar
+primero `di-up status` (`observer.source`, estado y motivo) con
+`/api/agents` y con el proceso OpenCode que contiene realmente el ID
+seleccionado. En modo `shared`, DI solo acepta el proceso y listener
+descritos por el archivo privado `opencode/service.json` (0600, directorio
+no escribible por grupo u otros); un puerto dedicado distinto no observa
+sesiones del servicio compartido. El motivo `observer-source-unavailable`
+indica que esa verificación falló, sin usar el registro o el puerto como
+prueba de identidad.
+
+En modo automático (`discovery: "active"`), el observador deriva
+`parentSessionId` del `parentID` real y lee como máximo el padre inmediato de
+cada sesión activa para publicar su fila cuando falta; nunca sigue la cadena
+a ancestros adicionales. Por ello una hija inactiva puede aparecer como fila
+padre enlazada si es el padre inmediato de una sesión activa (por ejemplo,
+de una nieta activa); de esa fila padre no se sigue su propio `parentID` ni
+se leen abuelos. En modo explícito solo se consultan los IDs seleccionados:
+un padre no seleccionado puede quedar referido por `parentSessionId` sin
+fila observada, y seleccionar un padre no incorpora ni autoriza a sus hijas.
+Una hija solo aparece si se añade explícitamente en modo explícito o, en
+modo automático, si está activa (sesión o shell activa) o si es el padre
+inmediato de una sesión activa y se publica como fila padre enlazada.
+Comprobar la relación
+padre/hijo solo con metadatos locales de sesión (ID y `parentID`), sin copiar
+títulos, prompts ni credenciales. Un estado `unavailable` o una lista vacía
+no demuestran que no existan sesiones: pueden reflejar una selección o un
+proceso observado incorrectos. La verificación del observador compartido
+depende de `/proc/net/tcp` y `/proc/PID/fd` de Linux y espera como máximo 1 s
+evidencia positiva del listener o socket verificado; si no la obtiene falla
+cerrado sin enviar credenciales. No cubre a un proceso comprometido del
+mismo UID que comparta, herede o transfiera descriptores del PID verificado.
+
 ### Concesión persistente en di-up
 
 Solo el operador local puede aprobar el alcance para reinicios supervisados.
