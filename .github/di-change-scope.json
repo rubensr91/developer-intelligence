@@ -1,83 +1,50 @@
 {
   "schemaVersion": 1,
-  "taskId": "TASK-DI-254",
+  "taskId": "TASK-DI-259",
   "base": {
     "algorithm": "sha1",
-    "hash": "d5ba1cf0420ce8df9f1cc0a470f3078c7463219f"
+    "hash": "387f7c513524cf1cbd18693f27838ff6efa8a099"
   },
   "allowedPrefixes": [
     ".github/di-change-scope.json",
-    "apps/api/src/delivery/agent-registry.ts",
-    "apps/api/src/delivery-agent-registry.test.ts",
-    "apps/api/src/delivery-opencode-observer.test.ts",
-    "apps/web/src/agent-title.ts",
-    "apps/web/src/agent-console.component.ts",
-    "apps/web/src/agent-console.component.html",
-    "apps/web/e2e/agent-console.spec.ts",
-    "docs/agent-console.md",
-    "docs/security.md",
-    "docs/STATUS.md"
+    ".github/scripts/di-issue-workflow.mjs",
+    ".github/scripts/di-issue-workflow.test.mjs",
+    ".github/workflows/issue-lifecycle.yml",
+    ".github/workflows/ci.yml",
+    "AGENTS.md",
+    "docs/issue-workflow.md"
   ],
   "sensitivePrefixes": [
     ".github",
-    "apps/api/src/delivery-agent-registry.test.ts",
-    "apps/api/src/delivery-opencode-observer.test.ts",
-    "apps/web/e2e/agent-console.spec.ts"
+    "AGENTS.md",
+    ".github/scripts/di-issue-workflow.test.mjs"
   ],
   "trace": {
     "revision": 1,
-    "objective": "Corrección de #254 sobre develop actual: saneado idempotente del título observado de OpenCode (NFC tras filtrado y truncado), paridad API/web, pruebas de frontera, aviso de contenido/persistencia 0600, compatibilidad observador/API y verificación local/remota.",
+    "objective": "Normalize DI issue owner and metadata; update status only from trusted issue/PR lifecycle evidence without automatic closure or executing PR code.",
     "requirements": [
       {
-        "id": "REQ-DI-254-IDEMPOTENT",
-        "statement": "sanitizeObservedTitle y su gemelo UI son idempotentes y NFC aunque el título supere 160 puntos de código con controles, bidi o marcas combinantes; el truncado conserva longitud y paridad API/web sin regresión.",
+        "id": "REQ-DI-259-LIFECYCLE",
+        "statement": "Versioned label taxonomy, owner assignment, exclusive state and priority, explicit issue-to-PR correlation and blocked/validation distinction.",
         "criteria": [
           {
-            "id": "AC-DI-254-IDEMPOTENT",
-            "expected": "Tests API, observador y UI cubren e\\u200B\\u0301, truncado >160 con combinantes cerca y después del corte, NFC/longitud/idempotencia, paridad API/web y flujo observador→registro; lint, test, build, smoke y secretos verdes.",
+            "id": "AC-DI-259-LIFECYCLE",
+            "expected": "Synthetic tests prove issue create/reopen/close, explicit labels, trusted PR draft/review/merge/unmerged, no false closure, no foreign PR or unrelated issue mutation, safe bounded GitHub API calls, preserve unrelated labels. CI tests, scope, lint, build and secrets pass.",
             "checks": [
               "scope",
               "test",
               "lint",
               "build",
-              "smoke",
               "secrets"
             ],
             "paths": [
-              "apps/api/src/delivery/agent-registry.ts",
-              "apps/api/src/delivery-agent-registry.test.ts",
-              "apps/api/src/delivery-opencode-observer.test.ts",
-              "apps/web/src/agent-title.ts",
-              "apps/web/e2e/agent-console.spec.ts"
-            ]
-          }
-        ]
-      },
-      {
-        "id": "REQ-DI-254-INTERFACE",
-        "statement": "UI y docs declaran que el título puede contener fragmentos o resúmenes de mensajes y se persiste local 0600 aunque la API remota lo omita; aclaran modo local/proxy y compatibilidad schemaVersion 1, sin exponerlo a MCP, relay, health ni logs.",
-        "criteria": [
-          {
-            "id": "AC-DI-254-INTERFACE",
-            "expected": "HTTP single-user local frente a HTTPS remoto, Playwright/axe, aviso de contenido y 0600, paridad API/web y docs verificadas; scope exacto, self-check sobre base actual y checks/browser verdes.",
-            "checks": [
-              "scope",
-              "test",
-              "lint",
-              "build",
-              "smoke",
-              "secrets",
-              "browser"
-            ],
-            "paths": [
               ".github/di-change-scope.json",
-              "apps/web/src/agent-console.component.ts",
-              "apps/web/src/agent-console.component.html",
-              "apps/web/src/agent-title.ts",
-              "apps/web/e2e/agent-console.spec.ts",
-              "docs/agent-console.md",
-              "docs/security.md",
-              "docs/STATUS.md"
+              ".github/scripts/di-issue-workflow.mjs",
+              ".github/scripts/di-issue-workflow.test.mjs",
+              ".github/workflows/issue-lifecycle.yml",
+              ".github/workflows/ci.yml",
+              "AGENTS.md",
+              "docs/issue-workflow.md"
             ]
           }
         ]

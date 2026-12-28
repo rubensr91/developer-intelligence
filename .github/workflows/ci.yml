@@ -73,6 +73,8 @@ jobs:
         run: node --test .github/scripts/di-release-pilot.test.mjs
       - name: Local DI doctor synthetic tests
         run: node --test .github/scripts/di-doctor.test.mjs
+      - name: Issue lifecycle synthetic tests
+        run: node --test .github/scripts/di-issue-workflow.test.mjs
       - name: Secret scanner synthetic tests
         env:
           GITLEAKS_BIN: ${{ runner.temp }}/di-gitleaks/gitleaks
