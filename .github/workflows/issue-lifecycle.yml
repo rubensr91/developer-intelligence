@@ -1,0 +1,43 @@
+name: Issue lifecycle
+on:
+  issues:
+    types: [opened, reopened, closed, labeled, unlabeled, assigned, unassigned, edited]
+  pull_request_target:
+    branches: [develop]
+    types: [opened, reopened, synchronize, ready_for_review, converted_to_draft, closed, edited]
+  push:
+    branches: [develop]
+    paths:
+      - '.github/workflows/issue-lifecycle.yml'
+      - '.github/scripts/di-issue-workflow.mjs'
+  schedule:
+    - cron: '21 5 * * *'
+  workflow_dispatch:
+    inputs:
+      issue_number:
+        description: 'Optional issue number; blank reconciles all open issues'
+        required: false
+        type: string
+permissions:
+  contents: read
+  issues: write
+  pull-requests: read
+jobs:
+  reconcile:
+    # The script verifies live repository identity and rejects forks.
+    # Never checkout a PR head or merge ref.
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: refs/heads/develop
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24.24.0'
+          package-manager-cache: false
+      - name: Reconcile issue metadata
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: node .github/scripts/di-issue-workflow.mjs

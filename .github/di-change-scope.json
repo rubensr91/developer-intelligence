@@ -3,7 +3,7 @@
   "taskId": "TASK-DI-186",
   "base": {
     "algorithm": "sha1",
-    "hash": "387f7c513524cf1cbd18693f27838ff6efa8a099"
+    "hash": "fb73b9cca7c7a99835439303a00b153f0b0cd9ca"
   },
   "allowedPrefixes": [
     ".github/di-change-scope.json",
