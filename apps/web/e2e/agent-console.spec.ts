@@ -273,6 +273,21 @@ test('observed title sanitizer is idempotent after removing separators and trunc
   }
   expect(sanitizeObservedTitle('\u0000\u202e \n')).toBeUndefined();
   expect(sanitizeApiObservedTitle('\u0000\u202e \n')).toBeUndefined();
+  const boundaryCases=[
+    `A${'q\u0301'.repeat(100)}`,
+    `${'x'.repeat(158)}e\u0301${'z'.repeat(20)}`,
+  ];
+  for(const raw of boundaryCases){
+    expect(Array.from(raw).length).toBeGreaterThan(OBSERVED_TITLE_MAX_LENGTH);
+    const once=sanitizeObservedTitle(raw);
+    expect(once).toBeTruthy();
+    expect(once).toBe(sanitizeApiObservedTitle(raw));
+    expect(once!.normalize('NFC')).toBe(once);
+    expect(Array.from(once!).length).toBeLessThanOrEqual(OBSERVED_TITLE_MAX_LENGTH);
+    expect(sanitizeObservedTitle(once)).toBe(once);
+    expect(sanitizeApiObservedTitle(once)).toBe(once);
+  }
+  expect(sanitizeObservedTitle(boundaryCases[1]!)).toBe(`${'x'.repeat(158)}é…`);
 });
 
 test('agent console shows mutable observed titles and explicit project labels without treating untrusted text as HTML',async({page})=>{

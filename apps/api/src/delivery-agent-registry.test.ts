@@ -211,6 +211,22 @@ test('observed title is optional, sanitized, mutable on a new revision and absen
   }finally{f.clean();}
 });
 
+test('observed title truncation with combining marks near and after the cut stays NFC and idempotent',()=>{
+  const cases = [
+    `A${'q\u0301'.repeat(100)}`,
+    `${'x'.repeat(158)}e\u0301${'z'.repeat(20)}`,
+  ];
+  for(const raw of cases){
+    assert.ok(Array.from(raw).length > OBSERVED_TITLE_MAX_LENGTH);
+    const output = sanitizeObservedTitle(raw);
+    assert.ok(output);
+    assert.equal(output.normalize('NFC'), output);
+    assert.ok(Array.from(output).length <= OBSERVED_TITLE_MAX_LENGTH);
+    assert.equal(sanitizeObservedTitle(output), output);
+  }
+  assert.equal(sanitizeObservedTitle(cases[1]!), `${'x'.repeat(158)}é…`);
+});
+
 test('rejects private fields, duplicates, unknown file mode, symlinks, and unconfigured instance',()=>{
   const f=fixture();try{
     f.put(snapshot(1,[{...session,prompt:'fixture private text'}]));assert.deepEqual(f.registry.snapshot().sessions,[]);
