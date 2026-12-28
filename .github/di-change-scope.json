@@ -3,36 +3,45 @@
   "taskId": "TASK-DI-246",
   "base": {
     "algorithm": "sha1",
-    "hash": "7d9807fe2ea929b715498f8fb4896e6aabd82526"
+    "hash": "7a3911e45bcc2f1dc35bb2a887a3c5cf1725dd7a"
   },
   "allowedPrefixes": [
     ".github/di-change-scope.json",
-    "apps/api/src/delivery/agent-registry.ts",
-    "apps/api/src/delivery/opencode-observer.ts",
-    "apps/api/src/delivery/relay-agent-observation.ts",
+    ".github/scripts/di-opencode-service.mjs",
+    ".github/scripts/di-opencode-service.test.mjs",
+    ".github/scripts/di-up.mjs",
+    ".github/scripts/di-up.test.mjs",
+    "README.md",
     "apps/api/src/delivery-agent-registry.test.ts",
     "apps/api/src/delivery-opencode-observer.test.ts",
     "apps/api/src/delivery-relay-agent-observation.test.ts",
+    "apps/api/src/delivery/agent-registry.ts",
+    "apps/api/src/delivery/opencode-observer.ts",
+    "apps/api/src/delivery/relay-agent-observation.ts",
+    "apps/api/src/opencode-observer-cli.ts",
     "docs/agent-console.md",
-    "docs/diagnostics.md"
+    "docs/diagnostics.md",
+    "docs/mcp.md"
   ],
   "sensitivePrefixes": [
     ".github",
+    ".github/scripts/di-opencode-service.test.mjs",
+    ".github/scripts/di-up.test.mjs",
     "apps/api/src/delivery-agent-registry.test.ts",
     "apps/api/src/delivery-opencode-observer.test.ts",
     "apps/api/src/delivery-relay-agent-observation.test.ts"
   ],
   "trace": {
     "revision": 1,
-    "objective": "Corregir regresiones de revisión sobre 7d9807f: preservar identidad/revisión explícita a través de auto, knownTotal null en fuentes no observadas y validar contrato discovery/retention.",
+    "objective": "Entrega completa PR #247: descubrimiento activo de OpenCode, correcciones de migración/parcial/relay/límite y protección de snapshots de 256 KiB.",
     "requirements": [
       {
-        "id": "REQ-REVIEW-FIXES",
-        "statement": "La migración explícito→auto→explícito conserva revisión monótona, binding y agentId inmutables, y el journal de interrupción puede reservar con monotonicidad; relay devuelve knownTotal null y sin filas cuando no hay fuente observada; el registro rechaza discovery active o live-retention incompatible y no borra filas en silencio.",
+        "id": "REQ-PR-247",
+        "statement": "El descubrimiento activo y las correcciones de revisión mantienen solo lectura, identidad y binding inmutables, revisión monótona y journal seguro; el relay informa knownTotal null sin fuente observada; el registro valida discovery/retention/adaptador; los snapshots mayores de 256 KiB no se escriben y conservan la última observación válida.",
         "criteria": [
           {
-            "id": "AC-REVIEW-FIXES",
-            "expected": "Pruebas focalizadas verifican roundtrip explícito↔auto con revisión creciente, binding inmutable y reserva de journal monotónica; relay stale/unknown con filas antiguas devuelve null/items vacíos y mezcla observada+stale cuenta solo observada; registro rechaza discovery active en fuente no live/no opencode y snapshot live sin discovery conservando filas; lint, build, tests y secretos verdes.",
+            "id": "AC-PR-247",
+            "expected": "Pruebas sintéticas cubren descubrimiento y límite, migración explícito↔auto con revisión/binding/historial, fallos parciales, vacío/knownTotal, contrato discovery/retention y snapshots de 64 sesiones/historial >256 KiB sin escritura conservando la última observación; lint, build, tests y secretos verdes.",
             "checks": [
               "scope",
               "test",
@@ -42,14 +51,21 @@
             ],
             "paths": [
               ".github/di-change-scope.json",
-              "apps/api/src/delivery/agent-registry.ts",
-              "apps/api/src/delivery/opencode-observer.ts",
-              "apps/api/src/delivery/relay-agent-observation.ts",
+              ".github/scripts/di-opencode-service.mjs",
+              ".github/scripts/di-opencode-service.test.mjs",
+              ".github/scripts/di-up.mjs",
+              ".github/scripts/di-up.test.mjs",
+              "README.md",
               "apps/api/src/delivery-agent-registry.test.ts",
               "apps/api/src/delivery-opencode-observer.test.ts",
               "apps/api/src/delivery-relay-agent-observation.test.ts",
+              "apps/api/src/delivery/agent-registry.ts",
+              "apps/api/src/delivery/opencode-observer.ts",
+              "apps/api/src/delivery/relay-agent-observation.ts",
+              "apps/api/src/opencode-observer-cli.ts",
               "docs/agent-console.md",
-              "docs/diagnostics.md"
+              "docs/diagnostics.md",
+              "docs/mcp.md"
             ]
           }
         ]

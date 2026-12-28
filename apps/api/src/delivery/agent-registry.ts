@@ -65,7 +65,8 @@ type Envelope = z.infer<typeof envelope>;
 const invalid = ():never=>{throw new Error('Invalid local agent registry observation');};
 const same=(a:unknown,b:unknown)=>canonicalDeliveryJson(a)===canonicalDeliveryJson(b);
 const ttl=120_000;
-const maxBytes=256*1024;
+export const AGENT_SNAPSHOT_MAX_BYTES=256*1024;
+const maxBytes=AGENT_SNAPSHOT_MAX_BYTES;
 type Root={path:string;dev:number;ino:number;uid:number};
 function privateRoot(path:string):Root {
   if(!process.getuid||!isAbsolute(path)||resolve(path)!==path||realpathSync(path)!==path) return invalid();

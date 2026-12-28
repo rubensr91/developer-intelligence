@@ -217,7 +217,12 @@ interrupción siga pudiendo reservar; un `binding`/`agentId` distinto para la
 misma sesión explícita se rechaza. El registro exige `discovery:"active"` solo
 en fuentes `opencode` externas con `retention:"live"`, y exige esa retención
 para todo snapshot activo; un snapshot incompatible se rechaza conservando las
-filas en caché sin borrarlas silenciosamente. Comprobación local con el servicio
+filas en caché sin borrarlas silenciosamente. El snapshot serializado máximo es
+256 KiB (64 sesiones, eventos e historial explícito incluidos): si el siguiente
+snapshot lo supera, el observador falla cerrado antes de reemplazar el archivo,
+conserva la última observación válida (que envejece a stale/unknown sin fingir
+salud) y puede recuperarse cuando el volumen baja; nunca escribe un archivo que
+el lector vaya a rechazar. Comprobación local con el servicio
 OpenCode 2.6.7 activo: se observaron dos sesiones activas con IDs opacos,
 `binding: null`, solo lectura y sin títulos, IDs crudos ni credencial en el
 snapshot; el servicio no se inició, detuvo ni reinició. OpenCode 2.6.7 expone

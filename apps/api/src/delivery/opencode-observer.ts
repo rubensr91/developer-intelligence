@@ -4,7 +4,7 @@ import { request as httpRequest, type IncomingMessage, type Agent } from 'node:h
 import { join } from 'node:path';
 import { z } from 'zod';
 import {
-  agentBindingSchema, agentManifestSchema, agentModelSchema, applyAgentSnapshot, restoreAgentSnapshot,
+  AGENT_SNAPSHOT_MAX_BYTES, agentBindingSchema, agentManifestSchema, agentModelSchema, applyAgentSnapshot, restoreAgentSnapshot,
   checkAgentRegistryRoot, openAgentRegistryRoot, readAgentRegistryFile, type AgentRegistry
 } from './agent-registry';
 import { OpenCodeInterruptJournal, type InterruptJournalCandidate, type InterruptOutcome } from './opencode-interrupt-journal';
@@ -330,11 +330,13 @@ export async function observeOpenCode(directory: string, port: number, credentia
     };
     applyAgentSnapshot(source, previous, next, now);
     checkAgentRegistryRoot(root);
+    const encoded=Buffer.from(JSON.stringify(next));
+    if(encoded.length>AGENT_SNAPSHOT_MAX_BYTES) throw new Error('OpenCode snapshot too large');
     const temporary = join(directory, `.${randomUUID()}.tmp`);
     const fd = openSync(temporary, 'wx', 0o600);
     try {
       try {
-        writeFileSync(fd, JSON.stringify(next));
+        writeFileSync(fd, encoded);
       } finally {
         closeSync(fd);
       }

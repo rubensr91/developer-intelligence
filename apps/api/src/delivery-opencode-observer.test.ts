@@ -10,7 +10,7 @@ import { join, resolve } from 'node:path';
 import { test } from 'node:test';
 import { NestFactory } from '@nestjs/core';
 import { AppModule } from './app';
-import { AgentRegistry } from './delivery/agent-registry';
+import { AGENT_SNAPSHOT_MAX_BYTES, AgentRegistry } from './delivery/agent-registry';
 import { OpenCodeInterrupt, observeOpenCode } from './delivery/opencode-observer';
 import { initializeOpenCodeInterruptJournal, OpenCodeInterruptJournal } from './delivery/opencode-interrupt-journal';
 
@@ -238,6 +238,77 @@ test('auto discovery enforces exact supported version, live retention, determini
     write();
     writeFileSync(join(root,'registry.json'),JSON.stringify({schemaVersion:1,sources:[{...sourceAuto,version:'2.6.8'}]}),{mode:0o600});
     await assert.rejects(observeOpenCode(root,address.port,credential),/Unsupported/);
+  }finally{
+    await new Promise<void>(resolve=>server.close(()=>resolve()));
+    rmSync(root,{recursive:true,force:true});
+  }
+});
+
+test('oversized snapshots with 64 sessions, growth and hidden history are not written and preserve the last valid observation', async () => {
+  const root=mkdtempSync(join(tmpdir(),'di-opencode-limit-'));
+  const credential=randomUUID();
+  const sourceAuto={instanceId:'INSTANCE-LIMIT',adapter:'opencode',version:'2.6.7',mode:'external',retention:'live'};
+  const filename=join(root,`${sourceAuto.instanceId}.json`);
+  const ids=Array.from({length:64},(_,i)=>`ses_s${String(i).padStart(2,'0')}`);
+  const started=Date.now()-5_000;
+  const baseTime=new Date(started).toISOString();
+  let activeIds=ids;
+  const sid=(id:string)=>'SESSION-'+createHash('sha256').update(`di-opencode-auto-session-v1\0${sourceAuto.instanceId}:${id}`).digest('hex').slice(0,40).toUpperCase();
+  const aid=(id:string)=>'AGENT-'+createHash('sha256').update(`di-opencode-auto-agent-v1\0${sourceAuto.instanceId}:${id}`).digest('hex').slice(0,40).toUpperCase();
+  const usage=[{id:'opencode-input-output',tokens:{knownSubtotal:15,knownObservations:1,missingObservations:0},
+    estimatedCostUsd:{knownSubtotal:null,missingObservations:1,knownObservations:0},
+    listPriceUsd:{knownSubtotal:null,missingObservations:1,knownObservations:0},
+    balanceChargeUsd:{knownSubtotal:null,missingObservations:1,knownObservations:0},
+    allowanceConsumptionUsd:{knownSubtotal:null,missingObservations:1,knownObservations:0}}];
+  const event=(revision:number)=>({revision,at:baseTime,state:'active',kind:revision===1?'registered':'heartbeat',referenceId:null});
+  const row=(sessionId:string,agentId:string,events:number,withUsage:boolean)=>({
+    sessionId,agentId,binding:null,model:withUsage?'fixture/model':null,
+    startedAt:baseTime,heartbeatAt:baseTime,lastActivityAt:baseTime,state:'active',revision:events,
+    declaredCapabilities:['observe'],probedCapabilities:['observe'],usage:withUsage?usage:null,
+    events:Array.from({length:events},(_,i)=>event(i+1))
+  });
+  const history=Array.from({length:64},(_,i)=>row(`SESSION-HIST${String(i).padStart(2,'0')}`,`AGENT-HIST${String(i).padStart(2,'0')}`,1,false));
+  const snapshot=(events:number)=>JSON.stringify({schemaVersion:1,instanceId:sourceAuto.instanceId,adapter:sourceAuto.adapter,
+    version:sourceAuto.version,sequence:1,observedAt:baseTime,kind:'snapshot',discovery:'active',history,
+    sessions:ids.map(id=>row(sid(id),aid(id),events,true))});
+  let previousEvents=0;
+  for(let n=1;n<31;n++)if(Buffer.byteLength(snapshot(n))<=AGENT_SNAPSHOT_MAX_BYTES)previousEvents=n;
+  assert.ok(previousEvents>=1&&previousEvents<31);
+  assert.ok(Buffer.byteLength(snapshot(previousEvents+1))>AGENT_SNAPSHOT_MAX_BYTES);
+  const server=createServer((req,res)=>{
+    if(req.headers.authorization!==`Basic ${Buffer.from(`opencode:${credential}`).toString('base64')}`){res.statusCode=401;return res.end();}
+    res.setHeader('content-type','application/json');
+    if(req.url==='/api/info')return res.end(JSON.stringify({version:'2.6.7'}));
+    if(req.url==='/api/session/active')return res.end(JSON.stringify({data:Object.fromEntries(activeIds.map(id=>[id,{type:'running'}]))}));
+    if(req.url==='/api/shell')return res.end(JSON.stringify({data:[]}));
+    const id=req.url?.split('/').at(-1)??'';
+    if(!ids.includes(id)){res.statusCode=404;return res.end();}
+    res.end(JSON.stringify({data:{id,title:'private limit title',time:{created:started,updated:started},
+      model:{providerID:'fixture',id:'model'},tokens:{input:12,output:3}}}));
+  });
+  try{
+    writeFileSync(join(root,'registry.json'),JSON.stringify({schemaVersion:1,sources:[sourceAuto]}),{mode:0o600});
+    writeFileSync(join(root,'opencode-observer.json'),JSON.stringify({schemaVersion:2,instanceId:sourceAuto.instanceId,discovery:'active'}),{mode:0o600});
+    const previous=snapshot(previousEvents);
+    assert.ok(Buffer.byteLength(previous)<=AGENT_SNAPSHOT_MAX_BYTES);
+    writeFileSync(filename,previous,{mode:0o600});
+    await new Promise<void>(resolve=>server.listen(0,'127.0.0.1',resolve));
+    const address=server.address();assert.ok(address&&typeof address!=='string');
+    const registry=new AgentRegistry(root);
+    assert.equal(registry.snapshot().status,'ok');
+    assert.equal(registry.snapshot().sessions.length,64);
+    await assert.rejects(observeOpenCode(root,address.port,credential),/snapshot too large/);
+    assert.equal(readFileSync(filename,'utf8'),previous);
+    const after=registry.snapshot();
+    assert.equal(after.status,'ok');assert.equal(after.sessions.length,64);
+    assert.equal(after.sources[0].observedAt,baseTime);
+    assert.equal(after.sessions.every(row=>row.effectiveState==='active'),true);
+
+    activeIds=[ids[0]];
+    assert.equal(await observeOpenCode(root,address.port,credential),1);
+    const recovered=new AgentRegistry(root).snapshot();
+    assert.equal(recovered.status,'ok');assert.equal(recovered.sessions.length,1);
+    assert(Buffer.byteLength(readFileSync(filename))<=AGENT_SNAPSHOT_MAX_BYTES);
   }finally{
     await new Promise<void>(resolve=>server.close(()=>resolve()));
     rmSync(root,{recursive:true,force:true});
