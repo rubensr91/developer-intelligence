@@ -16,8 +16,8 @@ Los digests y la reproducción comprueban consistencia estructural, no autentica
 ## Inventario privado y acción local autenticada (backend)
 
 El backend añade el almacén privado `task-usage-link-inventory` y la acción local
-`GET/POST /api/agents/task-usage/link`, sin modificar la UI ni la proyección
-`GET /api/agents/task-usage`, que sigue devolviendo `unlinked-task`. La acción
+`GET/POST /api/agents/task-usage/link`; la proyección de consumo sigue
+devolviendo `unlinked-task` con la declaración posible descrita más abajo. La acción
 está deshabilitada salvo configuración local explícita: modo `single-user` con
 contraseña aleatoria, sin `DI_HTTPS_ORIGIN`, mismo origen, cabecera
 `x-di-operator-action: 1` en mutaciones y variable `DI_TASK_USAGE_LINK_DIR`
@@ -142,11 +142,75 @@ un pending duplicado. Procedimiento explícito sin tocar procesos ajenos:
    de escritura del destino, el origen sigue intacto y el destino parcial se
    descarta creando uno nuevo vacío; no se reutiliza.
 
+## Proyección honesta en consumo por tarea y consola
+
+`GET /api/agents/task-usage` añade `linkDeclarations` (estado del inventario:
+`ok`, `not-configured`, `remote-disabled` o `unavailable`) y, por cada tarea,
+`declaration` con `status`, `match`, `declarationPersisted`, `conflictAttempt`,
+`sourceInstanceVerified: false`, `bindingApplied: false` y
+`attribution: "none"`. El estado de consumo (`status`/`snapshot`) y el del
+inventario (`linkDeclarations.status`) son independientes. La coincidencia usa solo
+`sourceObservationDigest`: digest de `{adapter, observation}` donde
+`observation` es el `taskId` opaco de la proyección myopencode. Ese digest no
+incluye la instancia de origen (`sourceInstanceId`), por lo que una coincidencia
+no demuestra que la fuente actual sea la instancia declarada: se presenta como
+posible declaración explícita de operador, nunca como vínculo verificado.
+Tampoco se usa la fecha, el título, el rol, la sesión ni el importe para
+inferir o ampliar la coincidencia, y no se reparten ni duplican streams.
+
+Estados por tarea: `absent` (inventario legible sin coincidencia ni intento
+conflictivo), `not-configured` (sin autenticación local o sin
+`DI_TASK_USAGE_LINK_DIR`), `unreadable` (inventario no disponible, con
+lock/pending o corrupción; el consumo sigue mostrando tareas), `expired`,
+`revoked`, `possible-declaration` (coincidencia activa por digest de
+observación) y `ambiguous`. `possible-declaration` es un literal distinto de
+`declaredTaskLinkStatus=declared`: este último exige igualdad exacta de todo
+el proof, mientras que la proyección solo compara el digest de observación y
+nunca afirma prueba exacta de vínculo. `ambiguous` cubre varias coincidencias
+activas, cualquier conflicto registrado contra una declaración activa (aunque
+el conflicto se deba a `targetTaskDigest` u otro campo y el intento tenga otro
+`sourceObservationDigest`), una observación que solo aparece en un intento
+conflictivo sin declaración persistida (no se presenta como `absent`) y un
+histórico mixto de declaraciones expiradas y revocadas sin activa (no se elige
+una parte del histórico). `match: "observation-digest-only"` no implica una
+declaración persistida: para un intento conflictivo sin declaración,
+`declarationPersisted` es `false` y `conflictAttempt` es `true`; para una
+declaración persistida (aunque sea ambigua), `declarationPersisted` es `true`.
+La UI usa esos campos para distinguir el intento conflictivo sin declaración
+persistida de la ambigüedad con declaración. El binding de consumo sigue siendo
+`unlinked-task` y la atribución `source-task-only`; `sourceInstanceVerified` es
+siempre `false`.
+El inventario se relee en cada `GET` con el `checkedAt` actual, de modo que
+una expiración o revocación se refleja aunque la proyección de métricas esté
+en caché de 60 s; si el inventario es ilegible no se cae el consumo ni se
+expone ruta, digest de prueba, ID original, etiqueta, modelo o importe.
+
+`GET /api/agents/task-usage/link` solo lee el inventario en modo
+`single-user` local autenticado con `DI_TASK_USAGE_LINK_DIR`; sin credencial
+en `single-user` responde `401`, en modo `local` devuelve `not-configured`
+sin abrir ni listar el directorio, y con origen HTTPS responde
+`remote-disabled`. La consola muestra el estado de declaración fuera del
+bloque de snapshot y deriva el estado del inventario solo de
+`linkDeclarations.status`, separado del estado de consumo (`feed.status`):
+`not-configured`, `unavailable` y `remote-disabled` tienen mensaje propio,
+un inventario `ok` sin snapshot de consumo no se muestra como ausencia ni como
+`DI_TASK_USAGE_LINK_DIR` sin configurar, y nunca se presenta falsa ausencia
+(`absent`).
+
+Las fuentes pueden haber cambiado después de confirmar la declaración y el
+inventario no verifica frescura ni procedencia del origen. La consola etiqueta
+el estado como posible declaración explícita por digest (no prueba exacta de
+vínculo), con instancia de origen sin verificar y binding sin cambios, y no
+atribuye el consumo a ningún agente o sesión. La verificación exacta de
+instancia requeriría una identidad de fuente verificable opt-in en el
+escritor/importador, todavía no disponible.
+
 Límites y pendientes: la frontera de confianza es el UID/operador local y el
 inventario no protege frente a un proceso hostil del mismo UID ni detecta
 rollback completo del directorio sin una copia/pin externa. La identidad de
 tarea del origen sigue siendo un identificador pseudonimizado del importador y
 la vinculación es una **declaración de operador**, no una asociación probada por
 el origen; falta la ampliación versionada del escritor de myopencode para una
-identidad DI verificable y el flujo visual/API de presentación. Esta entrega no
-activa fuentes privadas reales, no lee el PC del operador y no cambia la UI.
+identidad DI verificable. Esta entrega no activa fuentes privadas reales ni lee
+el PC del operador; solo proyecta el inventario persistido de forma honesta y
+acotada en la consola existente.

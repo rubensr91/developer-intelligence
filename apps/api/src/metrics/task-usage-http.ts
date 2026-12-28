@@ -4,8 +4,14 @@ import type { IncomingMessage } from 'node:http';
 import { realpathSync } from 'node:fs';
 import { isAbsolute, relative, resolve, sep } from 'node:path';
 import { ApiSecurityGuard, securityConfig } from '../security';
+import {
+  emptyTaskUsageLinkInventoryView, readTaskUsageLinkInventory,
+} from '../delivery/task-usage-link-inventory';
 import type { MetricsAdapterV1, MetricsImportV1, ObservedMetricV1, TaskMetricsV1, UsageStreamV1 } from './contract';
 import { opencodeMetricsAdapter } from './opencode';
+import {
+  projectTaskLinkDeclaration, taskUsageLinkDeclarationsSummary,
+} from './task-usage-link-projection';
 
 const READER=Symbol('task-usage-reader');
 const GUARD=Symbol('task-usage-guard');
@@ -60,12 +66,17 @@ const common={schemaVersion:1,readOnly:true,executionAuthorized:false,attributio
 export function createTaskUsageReader(env:NodeJS.ProcessEnv,root:string,clock=()=>new Date(),adapter:MetricsAdapterV1<string>=opencodeMetricsAdapter){
   const config=securityConfig(env);
   const remote=config.mode==='single-user'&&config.origin!==null;
+  const authenticated=config.mode==='single-user'&&config.origin===null;
   const directory=env.DI_TASK_METRICS_DIR;
+  const linkDirectory=authenticated?env.DI_TASK_USAGE_LINK_DIR:undefined;
   let cache:{at:string;millis:number;projection:Projection|null}|undefined;
   return {snapshot(){
     const now=clock(),checkedAt=now.toISOString();
-    if(remote)return {...common,checkedAt,status:'remote-disabled',readAt:null,cached:false,snapshot:null} as const;
-    if(directory===undefined)return {...common,checkedAt,status:'not-configured',readAt:null,cached:false,snapshot:null} as const;
+    const link=remote?emptyTaskUsageLinkInventoryView('remote-disabled')
+      :readTaskUsageLinkInventory(linkDirectory,root,checkedAt);
+    const linkDeclarations=taskUsageLinkDeclarationsSummary(link);
+    if(remote)return {...common,linkDeclarations,checkedAt,status:'remote-disabled',readAt:null,cached:false,snapshot:null} as const;
+    if(directory===undefined)return {...common,linkDeclarations,checkedAt,status:'not-configured',readAt:null,cached:false,snapshot:null} as const;
     const cached=cache!==undefined&&now.getTime()-cache.millis<CACHE_MS;
     // Cache failures too; clock rollback must not allow repeated sync import.
     if(!cached){
@@ -74,7 +85,10 @@ export function createTaskUsageReader(env:NodeJS.ProcessEnv,root:string,clock=()
       cache={at:checkedAt,millis:now.getTime(),projection};
     }
     const current=cache!;
-    return {...common,checkedAt,status:current.projection?'ok':'unavailable',readAt:current.at,cached,snapshot:structuredClone(current.projection)} as const;
+    if(!current.projection)return {...common,linkDeclarations,checkedAt,status:'unavailable',readAt:current.at,cached,snapshot:null} as const;
+    const snapshot=structuredClone(current.projection);
+    const tasks=snapshot.tasks.map(row=>({...row,declaration:projectTaskLinkDeclaration(link,snapshot.adapter,row.taskId)}));
+    return {...common,linkDeclarations,checkedAt,status:'ok',readAt:current.at,cached,snapshot:{...snapshot,tasks}} as const;
   }};
 }
 type Reader=ReturnType<typeof createTaskUsageReader>;

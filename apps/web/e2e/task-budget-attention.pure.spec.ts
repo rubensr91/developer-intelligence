@@ -12,10 +12,12 @@ const stream=(id:string,n:number)=>({id,observations:2,tokens:{uncachedInput:m(n
   money:{currency:'USD',estimatedCost:m(0.7),listPrice:m(0.9),balanceCharge:m(null),allowanceConsumption:m(1)}});
 const complete=(n:number)=>{const s=stream('complete',n);return {...s,observations:1,tokens:{uncachedInput:m(n,false),outputIncludingReasoning:m(0,false),reasoningIncludedInOutput:m(0,false),cacheRead:m(0,false),cacheWrite:m(0,false),totalExcludingDoubleCount:m(n,false)},
   money:{currency:'USD',estimatedCost:m(0.1,false),listPrice:m(0.1,false),balanceCharge:m(0,false),allowanceConsumption:m(0,false)}};};
-const task=(id:string)=>({taskId:id,binding:'unlinked-task',usageCoverage:'partial',streams:[stream('native',100),stream('go',60),complete(30)]});
+const declaration={status:'absent',match:null,declarationPersisted:false,conflictAttempt:false,sourceInstanceVerified:false,bindingApplied:false,attribution:'none'};
+const task=(id:string)=>({taskId:id,binding:'unlinked-task',usageCoverage:'partial',streams:[stream('native',100),stream('go',60),complete(30)],declaration});
 function feed(tasks=[task(taskId),task(otherId)],checkedAt=at,readAt:string|null=at,cached=false,status='ok'){
   return {schemaVersion:1,checkedAt,readAt,cached,status,readOnly:true,executionAuthorized:false,ledgerEnforced:false,
-    attribution:'source-task-only',crossStreamTotal:null,sourceFreshness:'not-observed',snapshot:status==='ok'?{adapter:{id:'opencode',version:1},coverage:'partial',omittedEvents:1,totalTasks:tasks.length,returnedTasks:tasks.length,omittedTasks:0,tasks}:null};
+    attribution:'source-task-only',crossStreamTotal:null,sourceFreshness:'not-observed',linkDeclarations:{status:'ok',sourceInstanceVerified:false,matchScope:'observation-digest-only',bindingApplied:false,attribution:'none'},
+    snapshot:status==='ok'?{adapter:{id:'opencode',version:1},coverage:'partial',omittedEvents:1,totalTasks:tasks.length,returnedTasks:tasks.length,omittedTasks:0,tasks}:null};
 }
 const budget=(taskId:string,streamId:string,dimension:BudgetDimension,limit:number)=>updateBudget([],{adapterId:'opencode',adapterVersion:1,taskId,streamId,dimension},limit)[0];
 const native=budget(taskId,'native','totalTokens',100),go=budget(taskId,'go','totalTokens',100),price=budget(taskId,'native','listPrice',1_000_000);
