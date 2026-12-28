@@ -74,6 +74,7 @@ test('recovery matrix: every pinned crash prefix blocks automatic execution and 
   const bound=inspectDiagnosticRotationTransaction(chain.records,chain.head);
   assert.deepEqual(bound.latestIntent,{
     planDigest:f.intent.plan.planDigest,operatorConsentDigest:f.intent.operatorConsentDigest,
+    provider:f.intent.provider,
     priorConfigSha256:f.intent.plan.priorConfigSha256,nextConfigSha256:f.intent.plan.nextConfigSha256,
     priorBindingDigest:f.intent.plan.priorBindingDigest,nextBindingDigest:f.intent.plan.nextBindingDigest,
     priorJournalSha256:f.intent.plan.priorJournalSha256,

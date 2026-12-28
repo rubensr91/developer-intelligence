@@ -125,8 +125,9 @@ fase.
 `inspectDiagnosticRotationTransaction`/`inspectDiagnosticRotationStore`
 añaden `latestIntent` (o `null` sin intent) con sólo los campos necesarios para
 que el contrato offline del supervisor compruebe que el pin B.3 corresponde al
-mismo plan, consentimiento, configs, bindings y diario previo de la
-activación: `planDigest`, `operatorConsentDigest`, `priorConfigSha256`,
+mismo plan, consentimiento, proveedor declarado, configs, bindings y diario
+previo de la activación: `planDigest`, `operatorConsentDigest`,
+`provider:{repository,appId,appSlug,installationId}`, `priorConfigSha256`,
 `nextConfigSha256`, `priorBindingDigest`, `nextBindingDigest` y
 `priorJournalSha256`. Son metadatos de correlación de evidencia declarada, no
 autoridad: el almacén sigue siendo `offline-evidence-only`, el estado debe

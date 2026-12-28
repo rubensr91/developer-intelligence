@@ -82,8 +82,12 @@ function samePrincipal(a:RelayBindingV1,b:RelayBindingV1){
 type State='empty'|'intent-recorded'|'retirement-declared'|'destination-declared'|'reconciliation-declared';
 interface Epoch{intent:Intent;digest:string;prior:Journal;nextJournalSha256:string|null;nextJournalVersion:1|2|null;state:State;}
 type AncestralGuarantee='none'|'legacy-v1-unspecified'|'activated-v2-exact';
+interface LatestIntentProvider{
+  repository:string;appId:string;appSlug:string;installationId:string;
+}
 interface LatestIntentBinding{
-  planDigest:string;operatorConsentDigest:string;priorConfigSha256:string;nextConfigSha256:string;
+  planDigest:string;operatorConsentDigest:string;provider:LatestIntentProvider;
+  priorConfigSha256:string;nextConfigSha256:string;
   priorBindingDigest:string;nextBindingDigest:string;priorJournalSha256:string;
 }
 interface Recovery{
@@ -165,6 +169,7 @@ function derive(records:readonly unknown[],pinnedHead:unknown){
     nextJournalVersion===1?'legacy-v1-unspecified':'none';
   const latestIntent:LatestIntentBinding|null=epoch?{
     planDigest:epoch.intent.plan.planDigest,operatorConsentDigest:epoch.intent.operatorConsentDigest,
+    provider:Object.freeze({...epoch.intent.provider}),
     priorConfigSha256:epoch.intent.plan.priorConfigSha256,nextConfigSha256:epoch.intent.plan.nextConfigSha256,
     priorBindingDigest:epoch.intent.plan.priorBindingDigest,nextBindingDigest:epoch.intent.plan.nextBindingDigest,
     priorJournalSha256:epoch.intent.plan.priorJournalSha256,

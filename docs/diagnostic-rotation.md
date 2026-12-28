@@ -349,8 +349,11 @@ exacto; `Recovery` expone `priorJournalVersion`, `nextJournalVersion` y
 worker de una época rotada. No modifica `di-up`, `di-release-supervisor.mjs`,
 el worker, la configuración de ejecución ni `#250`; no lanza ni detiene
 procesos, no crea directorios, no lee la clave de firma, no contacta con
-GitHub y no infiere nada (`inferenceUsed:false`, `externalNetworkUsed:false`).
-La activación real permanece **explícitamente bloqueada**
+GitHub. Los flags `moduleInferenceUsed:false`, `moduleExternalNetworkUsed:false`
+y `callerInputsExecuted:false` son **sólo del módulo**: no afirman ausencia
+global de efectos en el entorno del llamador ni ejecutan callbacks aportados;
+la evidencia de proveedor se acepta como datos JSON estrictos y permanece
+marcada como no verificada. La activación real permanece **explícitamente bloqueada**
 (`assertRealDiagnosticSupervisorActivationBlocked` lanza error y todos los
 resultados devuelven `realActivationBlocked:true`,
 `executionAuthorized:false`, `providerVerified:false`,
@@ -376,6 +379,16 @@ exclusión `O_EXCL`, comprobación de identidad, fsync de archivo y directorio:
 - `stop-NNNN.json`: confirmación de parada emitida sólo tras verificar la
   parada real por el supervisor; enlaza el digest del start exacto. No exige
   evidencia de proveedor fresca para poder detener, pero no inicia nada.
+- `lifecyclePin`: **head externo obligatorio** devuelto por selección/start/stop
+  y conservado fuera de `supervisorDir`, con `{selectionDigest, sequence, head}`
+  donde `sequence` cuenta todos los registros start/stop y `head` es el digest
+  exacto del último. Evaluación, start y stop exigen el pin exacto: ausencia
+  (`lifecycle-pin-required`), prefijo restaurado, último start perdido,
+  rollback, crash sin pin actualizado o mismatch bloquean con
+  `lifecycle-pin-mismatch` sin escribir ni reintentar. Un start sin stop con
+  pin exacto se informa `crash-ambiguous`; no se adopta ni se completa solo.
+  El pin debe persistirse externamente tras cada retorno; perder o revertir
+  ese pin imposibilita continuar (no hay reconstrucción automática).
 
 Un estado sin selección y con retiro presente bloquea; nunca se deduce la
 época origen. Cualquier prefijo ambiguo (start sin stop, stop huérfano,
@@ -400,28 +413,34 @@ diario y marcadores:
   marcador pendiente+completado de la config destino y
   `verifyDiagnosticRuntimeActivation` sobre el diario `schemaVersion:2`;
 - pins externos exactos (`planDigest`, `consentDigest`, `transitionId`,
-  `activationDigest`, pin B.3) y correlación con el último intent B.3
-  (`latestIntent`: plan, consentimiento, hashes de configs, bindings y diario
-  previo), todos expuestos sin relajar B.2/B.3; el estado B.3 debe estar
-  `reconciliation-declared` con garantía ancestral `activated-v2-exact`;
-- evidencia de proveedor: el módulo no implementa verificación remota; sólo
-  acepta un verificador síncrono inyectado por el supervisor y exige un proof
-  tipado que coincida en repo/App/instalación/PR/mailbox y sea fresco (≤120 s).
-  Sin verificador o con desajuste/expiración bloquea. Aun con un verificador
-  de prueba, `providerVerified` sigue en `false` porque no hay adaptador real;
-- binding/PR/mailbox del config destino no pueden cambiar; el almacén B.3 se
-  inspecciona con su pin externo exacto, sin escrituras ni reparación.
+  `activationDigest`, pin B.3) más el head externo de la cadena start/stop y
+  correlación con el último intent B.3 (`latestIntent`: plan, consentimiento,
+  **identidad exacta repository/App/instalación**, hashes de configs, bindings
+  y diario previo), todos expuestos sin relajar B.2/B.3; el estado B.3 debe
+  estar `reconciliation-declared` con garantía ancestral `activated-v2-exact`;
+- evidencia de proveedor: el módulo **no ejecuta callbacks** ni verifica al
+  proveedor. Acepta únicamente datos JSON estrictos (`mode:
+  "declared-provider-mailbox-evidence"`) que coincidan en
+  repo/App/instalación/PR/mailbox y sean frescos (≤120 s); aun coincidiendo se
+  marca `providerEvidenceGate:"declared-unverified-data-matching"` y
+  `providerVerified:false`. Datos ausentes, inválidos, desajustados o
+  caducados bloquean;
+- binding/PR/mailbox y proveedor de ambas configs no pueden cambiar; el
+  almacén B.3 se inspecciona con su pin externo exacto, sin escrituras ni
+  reparación.
 
 ### Grants V3 y no interferencia
 
-El pin de concesión V3 (`baseRef`, `headRef`, `grantId`, `grantDigest`,
-`stateDigest`) sólo es válido si su `stateDigest` corresponde exactamente al
-directorio destino seleccionado. Un pin de la época anterior, o de cualquier
-otro directorio, bloquea con `v3-grant-requires-explicit-new-preview`: no se
-migra, copia, revoca ni reescribe ningún grant, marcador de revocación o
-archivo del registro. Una concesión nueva debe obtenerse con el preview local
-explícito existente para el destino; el módulo no la crea. Los pilotos V4 de
-`#250` no se leen ni modifican y quedan fuera de esta garantía.
+En esta fase **V3 queda explícitamente bloqueado/no verificado**
+(`v3-grant-unverified`, `v3Grant:"blocked-unverified"`): el módulo no dispone
+de fuente confiable para contrastar el grant completo ni sus revocaciones, así
+que no acepta `stateDigest` aislado ni afirma `pinsVerified` por un grant. La
+selección fija `v3GrantDigest:null`; si se presenta cualquier grant en
+evaluación, selección o reinicio se bloquea sin migrarlo, copiarlo, revocarlo
+ni reescribir marcadores o archivos del registro. No se inventa una garantía
+de grant verificado; obtener una concesión y verificarla sigue fuera de este
+contrato offline. Los pilotos V4 de `#250` no se leen ni modifican y quedan
+fuera de esta garantía.
 
 Selección e inicio usan `flock` no bloqueante sobre los inodos de los
 directorios seleccionados (origen, destino, padres de configs, evidencia y
@@ -433,5 +452,6 @@ config, revisiones antiguas o NFS: `globalWriterExclusion:false` y
 `di-up` continúan pendientes y bloqueadas; esta fase no cierra #169, no autoriza
 producción ni sustituye la verificación real de retiro/identidad/capacidad con
 el transporte autenticado. Las pruebas usan fixtures privados temporales,
-procesos hijo para caídas/parciales y un supervisor simulado, sin red, modelos
-ni inferencia.
+procesos hijo para caídas/parciales y un supervisor simulado; el módulo y sus
+tests no usan red ni modelos, sin afirmar ausencia global de efectos en el
+entorno del llamador.

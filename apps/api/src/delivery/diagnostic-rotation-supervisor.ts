@@ -48,10 +48,15 @@ const evidencePinSchema = z.strictObject({
 const grantPinSchema = z.strictObject({
   baseRef: ref, headRef: ref, grantId: uuid, grantDigest: hash, stateDigest: hash,
 }).refine(v => v.baseRef !== v.headRef);
+const lifecyclePinSchema = z.strictObject({
+  schemaVersion: z.literal(1), mode: z.literal('offline-supervisor-lifecycle-head'),
+  selectionDigest: hash, sequence: z.number().int().min(0).max(MAX_ATTEMPTS * 2), head: hash.nullable(),
+}).refine(p => (p.sequence === 0) === (p.head === null));
 const pinsSchema = z.strictObject({
   planDigest: hash, consentDigest: hash, activationDigest: hash, transitionId: uuid,
   evidencePin: evidencePinSchema,
   agentObservationGrant: grantPinSchema.nullable().optional(),
+  lifecyclePin: lifecyclePinSchema.optional(),
 });
 const selectionBaseSchema = z.strictObject({
   schemaVersion: z.literal(1), mode: z.literal('offline-supervisor-epoch-selection'),
@@ -60,6 +65,7 @@ const selectionBaseSchema = z.strictObject({
   nextConfigSha256: hash,
   nextDirectory: directoryIdentity, evidenceDirectory: directoryIdentity, supervisorDirectory: directoryIdentity,
   evidencePin: evidencePinSchema,
+  v3GrantDigest: hash.nullable(),
 });
 const selectionSchema = z.strictObject({
   ...selectionBaseSchema.shape, selectionId: uuid, selectionDigest: hash,
@@ -74,9 +80,8 @@ const stopSchema = z.strictObject({
   sequence: z.number().int().min(1).max(MAX_ATTEMPTS), selectionDigest: hash,
   startDigest: hash, stoppedAt: utc,
 });
-const providerProofSchema = z.strictObject({
-  schemaVersion: z.literal(1), mode: z.literal('verified-provider-mailbox-evidence'),
-  providerVerified: z.literal(true),
+const providerEvidenceSchema = z.strictObject({
+  schemaVersion: z.literal(1), mode: z.literal('declared-provider-mailbox-evidence'),
   repository: z.string().regex(/^[A-Za-z0-9_.-]{1,39}\/[A-Za-z0-9_.-]{1,100}$/),
   appId: providerId, appSlug: z.string().regex(/^[a-z0-9][a-z0-9-]{0,78}$/), installationId: providerId,
   mailboxId: z.string().regex(/^[A-Z][A-Z0-9_-]{1,63}$/),
@@ -96,8 +101,8 @@ type GateFlags = {
   handoffVerified: boolean;
   pinsVerified: boolean;
   evidenceStoreVerified: boolean;
-  providerEvidenceGate: 'unverified' | 'matched-injected-verifier';
-  v3Grant: 'unverified' | 'not-configured' | 'explicit-for-selected-directory' | 'requires-explicit-new-preview';
+  providerEvidenceGate: 'unverified' | 'declared-unverified-data-matching';
+  v3Grant: 'unverified' | 'not-configured' | 'blocked-unverified';
 };
 class SupervisorBlocked extends Error {
   constructor(readonly reason: string, readonly flags: Partial<GateFlags> = {}) {
@@ -120,6 +125,7 @@ const disjoint = (a: string, b: string) => !inside(a, b) && !inside(b, a);
 const dirIdentity = (s: BigIntStats): DirectoryIdentity =>
   ({ device: String(s.dev), inode: String(s.ino), uid: String(s.uid) });
 const bindingDigest = (binding: unknown) => sha256(JSON.stringify(parseRelayBinding(binding)));
+const grantPinDigest = (grant: NonNullable<Pins['agentObservationGrant']>) => sha256(canonicalDeliveryJson(grant));
 const selectionDigestOf = (value: unknown) => {
   const { selectionDigest: _digest, ...base } = value as Record<string, unknown>;
   void _digest;
@@ -294,8 +300,9 @@ function result(
     realActivationBlockedReason: 'missing-shared-external-guarantees-and-provider-adapter' as const,
     executionAuthorized: false as const,
     providerVerified: false as const,
-    externalNetworkUsed: false as const,
-    inferenceUsed: false as const,
+    callerInputsExecuted: false as const,
+    moduleExternalNetworkUsed: false as const,
+    moduleInferenceUsed: false as const,
     automaticActivation: false as const,
     automaticReplay: false as const,
     globalWriterExclusion: false as const,
@@ -322,12 +329,6 @@ function readConfig(path: string, root: string) {
     resolve(cfg.privateKeyPath) !== cfg.privateKeyPath) return invalid();
   return { cfg, raw: beforeRaw, sha256: sha256(beforeRaw) };
 }
-function agentObservationStateDigest(dir: string) {
-  const info = lstatSync(dir);
-  if (!info.isDirectory() || info.uid !== uid() || (info.mode & 0o7777) !== 0o700) return invalid();
-  const original = { path: dir, dev: info.dev, ino: info.ino, uid: info.uid };
-  return sha256('di-agent-observation-state-v1\0' + JSON.stringify(original));
-}
 function selectionBase(paths: PathInput, pins: Pins, nextConfigSha256: string, dirs: ReturnType<typeof validateLayout>['dirs']): z.infer<typeof selectionBaseSchema> {
   return selectionBaseSchema.parse({
     schemaVersion: 1, mode: 'offline-supervisor-epoch-selection', epoch: 'next',
@@ -336,6 +337,7 @@ function selectionBase(paths: PathInput, pins: Pins, nextConfigSha256: string, d
     nextConfigSha256,
     nextDirectory: dirs.next, evidenceDirectory: dirs.evidence, supervisorDirectory: dirs.supervisor,
     evidencePin: pins.evidencePin,
+    v3GrantDigest: pins.agentObservationGrant ? grantPinDigest(pins.agentObservationGrant) : null,
   });
 }
 function readSupervisorState(dir: string, dirId: DirectoryIdentity) {
@@ -347,13 +349,14 @@ function readSupervisorState(dir: string, dirId: DirectoryIdentity) {
   const lifecycleNames = names.filter(name => name !== SELECTION);
   if (!hasSelection) {
     if (lifecycleNames.length > 0) throw new SupervisorBlocked('selection-required');
-    return { selection: null as Selection | null, selectionRaw: null as Buffer | null, starts: [] as StartRecord[], stops: [] as StopRecord[], unmatched: false, lastStopDigest: null as string | null, lifecycle: 'none' as const };
+    return { selection: null as Selection | null, selectionRaw: null as Buffer | null, starts: [] as StartRecord[], stops: [] as StopRecord[], unmatched: false, lastStopDigest: null as string | null, lifecycle: 'none' as const, chainLength: 0, headDigest: null as string | null };
   }
   const selectionRead = readCanonical(join(dir, SELECTION), MAX_SELECTION);
   const selection = selectionSchema.parse(selectionRead.value);
   if (!same(selection.supervisorDirectory, dirId)) return invalid();
   const starts: StartRecord[] = [];
   const stops: StopRecord[] = [];
+  const chain: string[] = [];
   let previousStopDigest: string | null = null;
   const startNames = lifecycleNames.filter(name => name.startsWith('start-')).sort();
   const stopNames = lifecycleNames.filter(name => name.startsWith('stop-')).sort();
@@ -383,11 +386,13 @@ function readSupervisorState(dir: string, dirId: DirectoryIdentity) {
     if (!start || start.value.sequence !== i || start.value.selectionDigest !== selection.selectionDigest ||
       start.value.previousStopDigest !== previousStopDigest) return invalid();
     starts.push(start.value);
+    chain.push(sha256(start.raw));
     if (stop) {
       if (stop.value.sequence !== i || stop.value.selectionDigest !== selection.selectionDigest ||
         stop.value.startDigest !== sha256(start.raw)) return invalid();
       stops.push(stop.value);
       previousStopDigest = sha256(stop.raw);
+      chain.push(previousStopDigest);
     } else {
       if (i !== startBySeq.size) return invalid();
       unmatched = true;
@@ -395,7 +400,29 @@ function readSupervisorState(dir: string, dirId: DirectoryIdentity) {
   }
   if (stopBySeq.size === startBySeq.size && startBySeq.size === 0 && stopBySeq.size !== 0) return invalid();
   const lifecycle = unmatched ? 'ambiguous' as const : starts.length === 0 ? 'none' as const : 'stopped' as const;
-  return { selection, selectionRaw: selectionRead.raw, starts, stops, unmatched, lastStopDigest: previousStopDigest, lifecycle };
+  return {
+    selection, selectionRaw: selectionRead.raw, starts, stops, unmatched,
+    lastStopDigest: previousStopDigest, lifecycle,
+    chainLength: chain.length, headDigest: chain.at(-1) ?? null,
+  };
+}
+function assertLifecycleHead(
+  state: ReturnType<typeof readSupervisorState>, pin: z.infer<typeof lifecyclePinSchema> | undefined,
+) {
+  if (!state.selection) return invalid();
+  if (!pin) throw new SupervisorBlocked('lifecycle-pin-required');
+  if (pin.selectionDigest !== state.selection.selectionDigest ||
+    pin.sequence !== state.chainLength || pin.head !== state.headDigest) {
+    throw new SupervisorBlocked('lifecycle-pin-mismatch');
+  }
+}
+function nextLifecyclePin(
+  selectionDigest: string, state: ReturnType<typeof readSupervisorState>,
+) {
+  return lifecyclePinSchema.parse({
+    schemaVersion: 1, mode: 'offline-supervisor-lifecycle-head',
+    selectionDigest, sequence: state.chainLength, head: state.headDigest,
+  });
 }
 function selectionMatches(selection: Selection, base: z.infer<typeof selectionBaseSchema>) {
   const { selectionId: _id, selectionDigest: _digest, ...actual } = selection;
@@ -403,7 +430,7 @@ function selectionMatches(selection: Selection, base: z.infer<typeof selectionBa
   return same(actual, base);
 }
 
-function verifyGates(paths: PathInput, root: string, pins: Pins, providerVerifier: unknown, now: Date) {
+function verifyGates(paths: PathInput, root: string, pins: Pins, providerEvidence: unknown, now: Date) {
   const flags: Partial<GateFlags> = {};
   const rotationInput = {
     stateDir: paths.stateDir, priorConfig: paths.priorConfig, priorJournalDir: paths.priorJournalDir,
@@ -419,6 +446,20 @@ function verifyGates(paths: PathInput, root: string, pins: Pins, providerVerifie
       priorRaw = prior.raw; nextRaw = next.raw;
     } catch { throw new SupervisorBlocked('configuration-unverified', flags); }
     if (priorCfg.privateKeyPath !== nextCfg.privateKeyPath) {
+      throw new SupervisorBlocked('configuration-unverified', flags);
+    }
+    if (priorCfg.github.repository !== nextCfg.github.repository ||
+      priorCfg.github.appId !== nextCfg.github.appId || priorCfg.github.appSlug !== nextCfg.github.appSlug ||
+      priorCfg.github.installationId !== nextCfg.github.installationId ||
+      priorCfg.github.binding.repositoryId !== nextCfg.github.binding.repositoryId ||
+      priorCfg.github.binding.dotPrincipalId !== nextCfg.github.binding.dotPrincipalId ||
+      priorCfg.github.binding.agentPrincipalId !== nextCfg.github.binding.agentPrincipalId ||
+      priorCfg.github.binding.sessionId !== nextCfg.github.binding.sessionId ||
+      priorCfg.github.binding.taskId !== nextCfg.github.binding.taskId ||
+      priorCfg.github.binding.runId !== nextCfg.github.binding.runId ||
+      priorCfg.github.binding.attempt !== nextCfg.github.binding.attempt ||
+      priorCfg.github.binding.mailboxId === nextCfg.github.binding.mailboxId ||
+      priorCfg.github.binding.pullRequestNumber === nextCfg.github.binding.pullRequestNumber) {
       throw new SupervisorBlocked('configuration-unverified', flags);
     }
     for (const selected of [paths.supervisorDir, paths.evidenceDir]) {
@@ -537,7 +578,12 @@ function verifyGates(paths: PathInput, root: string, pins: Pins, providerVerifie
         pins.evidencePin.sequence !== recovery.epochs * 4) throw new Error('store state');
     } catch { throw new SupervisorBlocked('evidence-store-unverified', flags); }
     const intent = recovery.latestIntent;
+    const configProvider = {
+      repository: nextCfg.github.repository, appId: nextCfg.github.appId,
+      appSlug: nextCfg.github.appSlug, installationId: nextCfg.github.installationId,
+    };
     if (intent.planDigest !== pins.planDigest || intent.operatorConsentDigest !== pins.consentDigest ||
+      !same(intent.provider, configProvider) ||
       intent.priorConfigSha256 !== sha256(priorRaw) || intent.nextConfigSha256 !== sha256(nextRaw) ||
       intent.priorBindingDigest !== priorBindingHash || intent.nextBindingDigest !== nextBindingHash ||
       intent.priorJournalSha256 !== sha256(priorJournalRaw)) {
@@ -545,44 +591,31 @@ function verifyGates(paths: PathInput, root: string, pins: Pins, providerVerifie
     }
     flags.evidenceStoreVerified = true;
 
-    if (typeof providerVerifier !== 'function' || !(now instanceof Date) || !Number.isFinite(now.getTime())) {
-      throw new SupervisorBlocked('provider-unverified', flags);
+    if (!(now instanceof Date) || !Number.isFinite(now.getTime())) {
+      throw new SupervisorBlocked('provider-evidence-mismatch', flags);
     }
-    let proof;
+    if (providerEvidence === null || providerEvidence === undefined) {
+      throw new SupervisorBlocked('provider-evidence-required', flags);
+    }
+    let evidence;
     try {
-      const expectedContext = Object.freeze({
-        repository: nextCfg.github.repository, appId: nextCfg.github.appId,
-        appSlug: nextCfg.github.appSlug, installationId: nextCfg.github.installationId,
-        mailboxId: nextCfg.github.binding.mailboxId,
-        pullRequestNumber: nextCfg.github.binding.pullRequestNumber,
-        transitionId: pins.transitionId, planDigest: pins.planDigest, consentDigest: pins.consentDigest,
-        activationDigest: pins.activationDigest,
-      });
-      proof = providerProofSchema.parse(providerVerifier(expectedContext));
-    } catch { throw new SupervisorBlocked('provider-unverified', flags); }
-    const nowMs = now.getTime(), observedMs = Date.parse(proof.observedAt);
-    if (proof.repository !== nextCfg.github.repository || proof.appId !== nextCfg.github.appId ||
-      proof.appSlug !== nextCfg.github.appSlug || proof.installationId !== nextCfg.github.installationId ||
-      proof.mailboxId !== nextCfg.github.binding.mailboxId ||
-      proof.pullRequestNumber !== nextCfg.github.binding.pullRequestNumber ||
+      evidence = providerEvidenceSchema.parse(providerEvidence);
+    } catch { throw new SupervisorBlocked('provider-evidence-invalid', flags); }
+    const nowMs = now.getTime(), observedMs = Date.parse(evidence.observedAt);
+    if (evidence.repository !== configProvider.repository || evidence.appId !== configProvider.appId ||
+      evidence.appSlug !== configProvider.appSlug || evidence.installationId !== configProvider.installationId ||
+      evidence.mailboxId !== nextCfg.github.binding.mailboxId ||
+      evidence.pullRequestNumber !== nextCfg.github.binding.pullRequestNumber ||
       observedMs > nowMs || nowMs - observedMs > PROVIDER_TTL_MS) {
       throw new SupervisorBlocked('provider-evidence-mismatch', flags);
     }
-    flags.providerEvidenceGate = 'matched-injected-verifier';
+    flags.providerEvidenceGate = 'declared-unverified-data-matching';
 
     if (pins.agentObservationGrant) {
-      const expectedStateDigest = (() => {
-        try { return agentObservationStateDigest(paths.nextJournalDir); }
-        catch { return null; }
-      })();
-      if (expectedStateDigest === null || pins.agentObservationGrant.stateDigest !== expectedStateDigest) {
-        flags.v3Grant = 'requires-explicit-new-preview';
-        throw new SupervisorBlocked('v3-grant-requires-explicit-new-preview', flags);
-      }
-      flags.v3Grant = 'explicit-for-selected-directory';
-    } else {
-      flags.v3Grant = 'not-configured';
+      flags.v3Grant = 'blocked-unverified';
+      throw new SupervisorBlocked('v3-grant-unverified', flags);
     }
+    flags.v3Grant = 'not-configured';
     if (privateRelayFile(paths.priorConfig).compare(priorRaw) !== 0 ||
       privateRelayFile(paths.nextConfig).compare(nextRaw) !== 0) {
       throw new SupervisorBlocked('state-changed-during-verification', flags);
@@ -619,7 +652,7 @@ export type DiagnosticSupervisorDecision = ReturnType<typeof result>;
  * signing keys, contacts the provider or grants real activation. */
 export function evaluateDiagnosticSupervisorEpoch(
   pathsInput: unknown, rootInput: string, pinsInput: unknown,
-  providerVerifier: unknown, now: Date = new Date(),
+  providerEvidence: unknown, now: Date = new Date(),
 ): DiagnosticSupervisorDecision {
   let flags: Partial<GateFlags> = {};
   try {
@@ -637,7 +670,7 @@ export function evaluateDiagnosticSupervisorEpoch(
       if (!markers.any) return result('unmanaged-legacy', 'pristine-no-rotation');
       if (!markers.retired) return result('blocked', 'selection-required');
       try {
-        verifyGates(paths, layout.root, pins, providerVerifier, now);
+        verifyGates(paths, layout.root, pins, providerEvidence, now);
       } catch (error) {
         if (error instanceof SupervisorBlocked) {
           return result('blocked', error.reason, { flags: { ...flags, ...error.flags } });
@@ -646,14 +679,14 @@ export function evaluateDiagnosticSupervisorEpoch(
       }
       return result('blocked', 'retired-source-without-selection');
     }
-    if (supervisorState.unmatched) {
-      return result('blocked', 'crash-ambiguous', {
-        selectedEpoch: 'next', selectionDigest: supervisorState.selection.selectionDigest,
-        lifecycle: 'ambiguous', sequence: supervisorState.starts.length,
-      });
+    if (pins.lifecyclePin === undefined) {
+      throw new SupervisorBlocked('lifecycle-pin-required', flags);
     }
-    if (supervisorState.lifecycle === 'none') {
-      // Continue with selection verification and gates below.
+    assertLifecycleHead(supervisorState, pins.lifecyclePin);
+    const expectedGrantDigest = pins.agentObservationGrant ? grantPinDigest(pins.agentObservationGrant) : null;
+    if (pins.agentObservationGrant &&
+      supervisorState.selection.v3GrantDigest !== expectedGrantDigest) {
+      throw new SupervisorBlocked('v3-grant-unverified', { v3Grant: 'blocked-unverified' });
     }
     let nextRaw: Buffer;
     try {
@@ -664,7 +697,13 @@ export function evaluateDiagnosticSupervisorEpoch(
     if (!selectionMatches(supervisorState.selection, base)) {
       throw new SupervisorBlocked('selection-mismatch');
     }
-    const gates = verifyGates(paths, layout.root, pins, providerVerifier, now);
+    if (supervisorState.unmatched) {
+      return result('blocked', 'crash-ambiguous', {
+        selectedEpoch: 'next', selectionDigest: supervisorState.selection.selectionDigest,
+        lifecycle: 'ambiguous', sequence: supervisorState.starts.length,
+      });
+    }
+    const gates = verifyGates(paths, layout.root, pins, providerEvidence, now);
     flags = gates.flags;
     return result('offline-ready', 'offline-gates-satisfied', {
       selectedEpoch: 'next', selectionDigest: supervisorState.selection.selectionDigest,
@@ -681,19 +720,20 @@ export function evaluateDiagnosticSupervisorEpoch(
  * the immutable selection record in the selected supervisor directory. */
 export function selectDiagnosticSupervisorEpoch(
   pathsInput: unknown, rootInput: string, pinsInput: unknown,
-  providerVerifier: unknown, now: Date = new Date(),
+  providerEvidence: unknown, now: Date = new Date(),
 ) {
   let gate: ReturnType<typeof acquireDirectoryLocks> | null = null;
   try {
     const layout = validateLayout(pathInput(pathsInput), rootInput);
     const { paths } = layout;
     const pins = parsePins(pinsInput);
+    if (pins.lifecyclePin !== undefined) return invalid();
     gate = acquireDirectoryLocks(lockSet(paths));
     let state: ReturnType<typeof readSupervisorState>;
     try { state = readSupervisorState(paths.supervisorDir, layout.dirs.supervisor); }
     catch { return invalid(); }
     if (state.selection || listNames(paths.supervisorDir).length !== 0) return invalid();
-    const gates = verifyGates(paths, layout.root, pins, providerVerifier, now);
+    const gates = verifyGates(paths, layout.root, pins, providerEvidence, now);
     if (listNames(paths.supervisorDir).length !== 0) return invalid();
     const base = selectionBase(paths, pins, sha256(gates.nextRaw), layout.dirs);
     const record = selectionBaseSchema.parse({ ...base });
@@ -706,12 +746,14 @@ export function selectDiagnosticSupervisorEpoch(
     writeExclusive(paths.supervisorDir, layout.dirs.supervisor, SELECTION, raw, MAX_SELECTION);
     const reread = readSupervisorState(paths.supervisorDir, layout.dirs.supervisor);
     if (!reread.selection || reread.selection.selectionDigest !== selection.selectionDigest) return invalid();
+    const lifecyclePin = nextLifecyclePin(selection.selectionDigest, reread);
     return Object.freeze({
       ...result('offline-ready', 'selection-recorded', {
         selectedEpoch: 'next', selectionDigest: selection.selectionDigest,
         lifecycle: 'selected-not-started', sequence: 0, flags: gates.flags,
       }),
       selectionStatus: 'sealed' as const,
+      lifecyclePin,
     });
   } catch {
     return invalid();
@@ -726,7 +768,7 @@ export function selectDiagnosticSupervisorEpoch(
  * Revalidates every gate and refuses an unmatched or conflicting state. */
 export function recordDiagnosticSupervisorStart(
   pathsInput: unknown, rootInput: string, pinsInput: unknown,
-  providerVerifier: unknown, now: Date = new Date(),
+  providerEvidence: unknown, now: Date = new Date(),
 ) {
   let gate: ReturnType<typeof acquireDirectoryLocks> | null = null;
   try {
@@ -737,14 +779,18 @@ export function recordDiagnosticSupervisorStart(
     gate = acquireDirectoryLocks(lockSet(paths));
     const state = readSupervisorState(paths.supervisorDir, layout.dirs.supervisor);
     if (!state.selection || state.unmatched) return invalid();
+    assertLifecycleHead(state, pins.lifecyclePin);
+    const expectedGrantDigest = pins.agentObservationGrant ? grantPinDigest(pins.agentObservationGrant) : null;
+    if (pins.agentObservationGrant && state.selection.v3GrantDigest !== expectedGrantDigest) return invalid();
     const nextRead = readConfig(paths.nextConfig, layout.root);
     const base = selectionBase(paths, pins, sha256(nextRead.raw), layout.dirs);
     if (!selectionMatches(state.selection, base)) return invalid();
-    const gates = verifyGates(paths, layout.root, pins, providerVerifier, now);
+    const gates = verifyGates(paths, layout.root, pins, providerEvidence, now);
     const rechecked = readSupervisorState(paths.supervisorDir, layout.dirs.supervisor);
     if (!rechecked.selection || rechecked.selection.selectionDigest !== state.selection.selectionDigest ||
       rechecked.unmatched || rechecked.starts.length !== state.starts.length ||
       rechecked.lastStopDigest !== state.lastStopDigest) return invalid();
+    assertLifecycleHead(rechecked, pins.lifecyclePin);
     const sequence = rechecked.starts.length + 1;
     if (sequence > MAX_ATTEMPTS) return invalid();
     const start = startSchema.parse({
@@ -753,16 +799,18 @@ export function recordDiagnosticSupervisorStart(
       previousStopDigest: rechecked.lastStopDigest,
       startedAt: now.toISOString(),
     });
+    const startRaw = canonicalDeliveryJson(start) + '\n';
     writeExclusive(paths.supervisorDir, layout.dirs.supervisor,
-      `start-${String(sequence).padStart(4, '0')}.json`, canonicalDeliveryJson(start) + '\n', MAX_LIFECYCLE);
+      `start-${String(sequence).padStart(4, '0')}.json`, startRaw, MAX_LIFECYCLE);
     const after = readSupervisorState(paths.supervisorDir, layout.dirs.supervisor);
-    if (!after.unmatched || after.starts.length !== sequence) return invalid();
+    if (!after.unmatched || after.starts.length !== sequence || after.headDigest !== sha256(startRaw)) return invalid();
     return Object.freeze({
       ...result('offline-ready', 'start-intent-recorded', {
         selectedEpoch: 'next', selectionDigest: rechecked.selection.selectionDigest,
         lifecycle: 'ambiguous', sequence, flags: gates.flags,
       }),
-      startDigest: sha256(canonicalDeliveryJson(start) + '\n'),
+      startDigest: sha256(startRaw),
+      lifecyclePin: nextLifecyclePin(rechecked.selection.selectionDigest, after),
     });
   } catch {
     return invalid();
@@ -777,16 +825,18 @@ export function recordDiagnosticSupervisorStart(
  * It intentionally does not require fresh provider evidence, but never starts
  * anything, contacts the provider or removes artifacts. */
 export function recordDiagnosticSupervisorStop(
-  pathsInput: unknown, rootInput: string, now: Date = new Date(),
+  pathsInput: unknown, rootInput: string, pinsInput: unknown, now: Date = new Date(),
 ) {
   let gate: ReturnType<typeof acquireDirectoryLocks> | null = null;
   try {
     const layout = validateLayout(pathInput(pathsInput), rootInput);
     const { paths } = layout;
     if (!(now instanceof Date) || !Number.isFinite(now.getTime())) return invalid();
+    const pins = parsePins(pinsInput);
     gate = acquireDirectoryLocks([paths.supervisorDir]);
     const state = readSupervisorState(paths.supervisorDir, layout.dirs.supervisor);
     if (!state.selection || !state.unmatched) return invalid();
+    assertLifecycleHead(state, pins.lifecyclePin);
     const sequence = state.starts.length;
     const startRaw = readCanonical(join(paths.supervisorDir, `start-${String(sequence).padStart(4, '0')}.json`), MAX_LIFECYCLE).raw;
     const stop = stopSchema.parse({
@@ -794,16 +844,18 @@ export function recordDiagnosticSupervisorStop(
       selectionDigest: state.selection.selectionDigest, startDigest: sha256(startRaw),
       stoppedAt: now.toISOString(),
     });
+    const stopRaw = canonicalDeliveryJson(stop) + '\n';
     writeExclusive(paths.supervisorDir, layout.dirs.supervisor,
-      `stop-${String(sequence).padStart(4, '0')}.json`, canonicalDeliveryJson(stop) + '\n', MAX_LIFECYCLE);
+      `stop-${String(sequence).padStart(4, '0')}.json`, stopRaw, MAX_LIFECYCLE);
     const after = readSupervisorState(paths.supervisorDir, layout.dirs.supervisor);
-    if (after.unmatched || after.stops.length !== sequence) return invalid();
+    if (after.unmatched || after.stops.length !== sequence || after.headDigest !== sha256(stopRaw)) return invalid();
     return Object.freeze({
       ...result('offline-ready', 'stop-confirmed', {
         selectedEpoch: 'next', selectionDigest: state.selection.selectionDigest,
         lifecycle: 'stopped', sequence,
       }),
-      stopDigest: sha256(canonicalDeliveryJson(stop) + '\n'),
+      stopDigest: sha256(stopRaw),
+      lifecyclePin: nextLifecyclePin(state.selection.selectionDigest, after),
     });
   } catch {
     return invalid();
