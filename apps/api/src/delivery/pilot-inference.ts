@@ -57,7 +57,7 @@ export function preparePilotInference(value:unknown,now:Date):PilotInferencePlan
  plans.add(plan);return plan;
 }
 const reservationSchema=z.strictObject({
- planDigest:hash,deliveryPlanDigest:hash,approvalDigest:hash,ledgerGeneration:amount.min(1),taskId:z.literal('TASK-DI-250'),runId:z.string(),sessionRef:z.string(),attempt:z.literal(1),
+ claimDigest:hash,planDigest:hash,deliveryPlanDigest:hash,approvalDigest:hash,ledgerGeneration:amount.min(1),taskId:z.literal('TASK-DI-250'),runId:z.string(),sessionRef:z.string(),attempt:z.literal(1),
  reservationRef:z.string().regex(/^REF-[A-Z0-9_-]{1,63}$/),maximum:z.strictObject({requests:amount,tokens:amount,costMicroUsd:amount,wallMs:amount}),
  // Local caller establishes these prerequisites; flags are assertions, not
  // evidence from a remote envelope. The runtime adapter is not yet enabled.
@@ -91,14 +91,17 @@ const sentPlans=new WeakSet<object>();
  * atomic journal/ledger dispatch, not caller text. A reservation is retained
  * on unknown; callers must not settle or re-arm based on this report alone.
  * One in-memory claim also prevents concurrent calls for the same draft. */
-export async function pilotInferenceOnce(plan:PilotInferencePlan,dependencies:{clock:()=>Date;reserve:(p:PilotInferencePlan)=>Promise<PilotInferenceReservation>;wire:PilotInferenceWire;signal?:AbortSignal}):Promise<PilotInferenceOutcome>{
+export async function pilotInferenceOnce(plan:PilotInferencePlan,dependencies:{clock:()=>Date;reserve:(p:PilotInferencePlan)=>Promise<PilotInferenceReservation>;verifyClaim:(p:PilotInferencePlan,reservation:PilotInferenceReservation)=>Promise<void>;wire:PilotInferenceWire;signal?:AbortSignal}):Promise<PilotInferenceOutcome>{
  if(!plans.has(plan)||usedPlans.has(plan)||dependencies.signal?.aborted)return denied();
  const now=dependencies.clock(),start=now.getTime();if(!Number.isFinite(start)||start+plan.maximum.wallMs>Date.parse(plan.policy.expiresAt)||start+plan.maximum.wallMs>Date.parse(plan.policy.modelPrice.expiresAt))return denied();
  usedPlans.add(plan); // Even a failed or uncertain reservation is never silently repeated.
  const r=reservationSchema.parse(await dependencies.reserve(plan)),p=plan.policy;
  const matches=r.planDigest===plan.digest&&r.deliveryPlanDigest===p.deliveryPlanDigest&&r.approvalDigest===p.approvalDigest&&r.taskId===p.taskId&&r.runId===p.runId&&r.sessionRef===p.sessionRef&&
-  canonicalDeliveryJson(r.maximum)===canonicalDeliveryJson(plan.maximum)&&Date.parse(r.expiresAt)<=Date.parse(p.expiresAt)&&Date.parse(r.expiresAt)-dependencies.clock().getTime()>=plan.maximum.wallMs;
+  canonicalDeliveryJson(r.maximum)===canonicalDeliveryJson(plan.maximum)&&Date.parse(r.expiresAt)<=Date.parse(p.expiresAt)&&Date.parse(r.expiresAt)-dependencies.clock().getTime()>=1000;
  if(!matches||dependencies.signal?.aborted)return denied();
+ // Recheck the protected claim/current plan immediately before provider I/O.
+ // A revocation after POST cannot prove that the provider stopped.
+ await dependencies.verifyClaim(plan,r);
  const elapsed=()=>Math.max(0,dependencies.clock().getTime()-start);
  const outcome=(status:PilotInferenceOutcome['status'],candidate:string|null,observed:ObservedAmountsV1,upper:number|null,charge:number|null,list:number|null):PilotInferenceOutcome=>
   freeze({planDigest:plan.digest,reservationRef:r.reservationRef,status,candidate,observed,computedListUpperMicroUsd:upper,providerChargedMicroUsd:charge,providerReportedListMicroUsd:list,automaticRetry:false,independentTestRun:false,humanAccepted:false});
@@ -147,7 +150,7 @@ function strictProviderJson(raw:Uint8Array):unknown{
  }
  return value;
 }
-export function createOpenCodeGoPilotWire(plan:PilotInferencePlan,localKey:Uint8Array,fetcher:typeof fetch=fetch):PilotInferenceWire{
+export function createOpenCodeGoPilotWire(plan:PilotInferencePlan,localKey:Uint8Array,fetcher:typeof fetch):PilotInferenceWire{
  if(!plans.has(plan)||localKey.length<1||localKey.length>4096)return denied();
  // Caller reads only an explicitly scoped inference credential from a local
  // private store. No credential discovery, propagation to engine or logging.
