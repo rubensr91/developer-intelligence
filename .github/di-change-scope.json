@@ -3,29 +3,32 @@
   "taskId": "TASK-DI-250",
   "base": {
     "algorithm": "sha1",
-    "hash": "feb18324fc67a466b3da0adcf94a7f9378119b57"
+    "hash": "2a417ae3d3b9f2597c16b5dd0db3ea05fd194129"
   },
   "allowedPrefixes": [
     ".github/di-change-scope.json",
+    "apps/api/src/delivery/private-store.ts",
+    "apps/api/src/delivery-pilot-ledger-claim.test.ts",
+    "docs/remote-agent-pilot.md",
     "apps/api/src/delivery/pilot-inference.ts",
-    "apps/api/src/delivery-pilot-inference.test.ts",
-    "docs/remote-agent-pilot.md"
+    "apps/api/src/delivery-pilot-inference.test.ts"
   ],
   "sensitivePrefixes": [
     ".github",
+    "apps/api/src/delivery-pilot-ledger-claim.test.ts",
     "apps/api/src/delivery-pilot-inference.test.ts"
   ],
   "trace": {
     "revision": 1,
-    "objective": "Prepare a provider-agnostic, single-use bounded inference adapter and arithmetic candidate validation for the local remote pilot. No live model or transport activation.",
+    "objective": "Connect the fixed bounded model pilot to the existing protected delivery ledger through an atomic, one-use local claim. No network or provider start.",
     "requirements": [
       {
-        "id": "REQ-DI-250-MODEL-BUDGET",
-        "statement": "A fixed task has an exact model and price evidence, conservative resource admission, one durable reservation before any provider request, no retries, bounded response, honest unknown or overrun, and safe candidate verification. No unapproved execution or credential reading.",
+        "id": "REQ-DI-250-LEDGER-CLAIM",
+        "statement": "Claim only an exact already dispatched reservation with current approved plan, authorized local actor, matching broker digest, task/run/session and maximum; durable no-overwrite marker before any future provider I/O; no settlement or execution authority.",
         "criteria": [
           {
-            "id": "AC-DI-250-MODEL-BUDGET",
-            "expected": "Synthetic tests prove conservative ceiling and integer cost, denial of expired or unknown model tariff/capacity, reservation before a single request, no retry after failures, unsupported response rejection and arithmetic-only candidate validation. No real model or account access.",
+            "id": "AC-DI-250-LEDGER-CLAIM",
+            "expected": "Protected store fixtures prove wrong/expired/revoked approval, mismatched reservation, unauthorized roles, replay after reopening and reservation retained; no model, transport or credential access.",
             "checks": [
               "scope",
               "test",
@@ -35,9 +38,11 @@
             ],
             "paths": [
               ".github/di-change-scope.json",
+              "apps/api/src/delivery/private-store.ts",
+              "apps/api/src/delivery-pilot-ledger-claim.test.ts",
+              "docs/remote-agent-pilot.md",
               "apps/api/src/delivery/pilot-inference.ts",
-              "apps/api/src/delivery-pilot-inference.test.ts",
-              "docs/remote-agent-pilot.md"
+              "apps/api/src/delivery-pilot-inference.test.ts"
             ]
           }
         ]
