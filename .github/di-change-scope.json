@@ -3,49 +3,39 @@
   "taskId": "TASK-DI-169",
   "base": {
     "algorithm": "sha1",
-    "hash": "753fab4b707cf323443e5c21b71f7bd0adcdb5dd"
+    "hash": "8e285971e8cc97b809eb61e698d4ef2b777a672b"
   },
   "allowedPrefixes": [
     ".github/di-change-scope.json",
-    ".github/scripts/di-agent-observation-grant.mjs",
-    ".github/scripts/di-diagnostic-relay.mjs",
-    ".github/scripts/di-diagnostic-relay.test.mjs",
-    ".github/scripts/di-diagnostic-rotation.mjs",
-    "apps/api/tsconfig.json",
-    "apps/api/src/delivery/directory-lock.js",
-    "apps/api/src/delivery/diagnostic-rotation-activation.ts",
-    "apps/api/src/delivery/diagnostic-rotation-markers.ts",
-    "apps/api/src/delivery/diagnostic-rotation-transaction.ts",
-    "apps/api/src/delivery/relay-local-config.ts",
-    "apps/api/src/delivery-diagnostic-rotation-activation.test.ts",
-    "apps/api/src/delivery-diagnostic-rotation-transaction.test.ts",
+    ".github/scripts/di-rotation-startup-guard.mjs",
+    ".github/scripts/di-rotation-startup-guard.test.mjs",
+    ".github/scripts/di-release-supervisor.mjs",
+    ".github/scripts/di-release-supervisor.test.mjs",
+    ".github/scripts/di-up.mjs",
+    ".github/scripts/di-up.test.mjs",
     "docs/diagnostic-rotation.md",
     "docs/diagnostics.md"
   ],
   "sensitivePrefixes": [
     ".github",
-    ".github/scripts/di-agent-observation-grant.mjs",
-    ".github/scripts/di-diagnostic-relay.mjs",
-    ".github/scripts/di-diagnostic-relay.test.mjs",
-    ".github/scripts/di-diagnostic-rotation.mjs",
-    "apps/api/src/delivery/directory-lock.js",
-    "apps/api/src/delivery/diagnostic-rotation-activation.ts",
-    "apps/api/src/delivery/diagnostic-rotation-markers.ts",
-    "apps/api/src/delivery/relay-local-config.ts",
-    "apps/api/src/delivery-diagnostic-rotation-activation.test.ts",
-    "apps/api/src/delivery-diagnostic-rotation-transaction.test.ts"
+    ".github/scripts/di-rotation-startup-guard.mjs",
+    ".github/scripts/di-rotation-startup-guard.test.mjs",
+    ".github/scripts/di-release-supervisor.mjs",
+    ".github/scripts/di-release-supervisor.test.mjs",
+    ".github/scripts/di-up.mjs",
+    ".github/scripts/di-up.test.mjs"
   ],
   "trace": {
     "revision": 1,
-    "objective": "Rediseño #169: locks OS exclusivos estables, handoff exacto antes de diario/transporte, reutilización de gate same-dir, gate cooperativo previo a reserva durable de diagnóstico/V3 hasta completar POST sin replay, planner B.1 y contrato B.4 alineados en layout de configs, pilotos fuera de garantía y límites explícitos.",
+    "objective": "Guardia defensiva fail-closed de arranque en supervisor/di-up para #169 etapa 3: sin almacén externo clasificado no se habilita arranque rotado ni se simula autorización; selección/marcadores de época/handoff ambiguos o retiro bloquean legacy y destino sin fallback/reintento destructivo; legacy sin rotación permanece igual y la parada segura no depende de red ni pin.",
     "requirements": [
       {
-        "id": "REQ-OS-EXCLUSION",
-        "statement": "Activación y reconciliación comparten un lock exclusivo del sistema operativo sobre inodos existentes que nunca se eliminan ni se liberan por nombre; el kernel lo libera al terminar el proceso, una transición viva nunca es adoptada y la falta de la primitiva bloquea antes de mutar.",
+        "id": "REQ-STARTUP-GUARD",
+        "statement": "La guardia de solo lectura detecta selección de época, ciclo de vida, retiro, marcadores de época/transición, marcadores de config pendiente/completado/send lock, diario rotado/ambiguo y lock legacy en los directorios conocidos de supervisor/di-up; cualquier hallazgo o estado no verificable bloquea sin modificar archivos, sin red, sin credenciales y sin habilitar ruta positiva rotada.",
         "criteria": [
           {
-            "id": "AC-OS-EXCLUSION",
-            "expected": "Pruebas offline: serialización de dos transiciones, activación y reconciliación excluyentes con transición viva rechazada sin cambios, terminación abrupta que libera el lock y permite recuperación legítima, fail-closed sin mutación si la primitiva falta o no acredita exclusión, locks no eliminados y preservación de ajeno.",
+            "id": "AC-STARTUP-GUARD",
+            "expected": "Pruebas offline en supervisor simulado con reinicio y prefijos de caída: cada prefijo ambiguo o de retiro bloquea; estado limpio legacy queda intacto byte a byte y permite el mismo comportamiento; resultado declara banderas de ejecución/red/proveedor en false y no expone rutas ni datos privados; sin escrituras, borrados, replay ni reintento.",
             "checks": [
               "scope",
               "test",
@@ -55,21 +45,19 @@
             ],
             "paths": [
               ".github/di-change-scope.json",
-              "apps/api/src/delivery/directory-lock.js",
-              "apps/api/src/delivery/diagnostic-rotation-activation.ts",
-              "apps/api/src/delivery-diagnostic-rotation-activation.test.ts",
-              "apps/api/tsconfig.json"
+              ".github/scripts/di-rotation-startup-guard.mjs",
+              ".github/scripts/di-rotation-startup-guard.test.mjs"
             ]
           }
         ]
       },
       {
-        "id": "REQ-HANDOFF-MARKERS",
-        "statement": "Trabajadores y remitentes validan handoff exacto bajo exclusión; el worker de diagnóstico/V3 adquiere el gate cooperativo de config antes de la reserva durable y lo mantiene hasta completar el POST, reutilizando gate del mismo directorio sin segundo flock. Contención devuelve busy sin reservar ni POST; reserva previa a POST y sin replay se preservan; pilotos quedan fuera de esta garantía.",
+        "id": "REQ-SUPERVISOR-DIUP-WIRING",
+        "statement": "Supervisor y di-up consultan la guardia antes de lanzar release/supervisor/worker diagnóstico; un bloqueo devuelve estado blocked con motivo fijo de guardia y evita fallback o reintento destructivo; sin rotación el comportamiento previo se conserva y la parada segura (señales/stop) no depende de red, guardia ni pin.",
         "criteria": [
           {
-            "id": "AC-HANDOFF-MARKERS",
-            "expected": "Pruebas offline: bloqueo antes de diario/transporte tras caída entre época y completado sin tocar bytes y reconciliación posterior posible, reutilización segura same-dir, contención entre configs del mismo padre sin reserva ni POST y reserva intacta, orden reserva antes de POST sin replay, rechazo de locks/marcadores legacy, y planner B.1 y contrato B.4 coinciden en layout de configs.",
+            "id": "AC-SUPERVISOR-DIUP-WIRING",
+            "expected": "Supervisor acepta relay-config opcional y aplica la guardia antes de lock/estado/lanzamiento y en cada launch/rollback; di-up aplica la guardia en start antes de mutaciones y al arrancar el watcher diagnóstico; el evento bloqueado se conserva en releaseStatusFromEvent; pruebas de integración y unitarias sin procesos reales ni red confirman bloqueo y parada segura.",
             "checks": [
               "scope",
               "test",
@@ -79,27 +67,22 @@
             ],
             "paths": [
               ".github/di-change-scope.json",
-              ".github/scripts/di-agent-observation-grant.mjs",
-              ".github/scripts/di-diagnostic-relay.mjs",
-              ".github/scripts/di-diagnostic-relay.test.mjs",
-              ".github/scripts/di-diagnostic-rotation.mjs",
-              "apps/api/src/delivery/diagnostic-rotation-activation.ts",
-              "apps/api/src/delivery/diagnostic-rotation-markers.ts",
-              "apps/api/src/delivery/diagnostic-rotation-transaction.ts",
-              "apps/api/src/delivery/relay-local-config.ts",
-              "apps/api/src/delivery-diagnostic-rotation-activation.test.ts",
-              "apps/api/src/delivery-diagnostic-rotation-transaction.test.ts"
+              ".github/scripts/di-rotation-startup-guard.mjs",
+              ".github/scripts/di-release-supervisor.mjs",
+              ".github/scripts/di-release-supervisor.test.mjs",
+              ".github/scripts/di-up.mjs",
+              ".github/scripts/di-up.test.mjs"
             ]
           }
         ]
       },
       {
-        "id": "REQ-OFFLINE-LIMITS",
-        "statement": "La documentación declara límites sin autorizar producción: estados v2 del borrador c3ff6e0 incompatibles conservados y bloqueados sin migración automática; armado/revocación piloto no cooperan y pilotos quedan fuera de la garantía de gate previo a reserva; layout de configs alineado B.1/B.4; activación real bloqueada y gates de proveedor/supervisor/época/Dot pendientes.",
+        "id": "REQ-LIMITS-DOCS",
+        "statement": "La documentación declara que la guardia es negativa y offline, no sustituye el almacén externo antirrollback ni autoriza arranque rotado, enumera marcadores y directorios observados, el comportamiento de parada segura y los límites de cobertura de rutas no visibles o cambios simultáneos.",
         "criteria": [
           {
-            "id": "AC-OFFLINE-LIMITS",
-            "expected": "Documentos describen primitiva OS, fail-closed, handoff, reutilización y pre-reserva/post gate, pilotos fuera de garantía, incompatibilidad c3ff6e0 sin migración, layout de configs B.1/B.4 y todos los gates pendientes, manteniendo flags false y sin afirmar aprobación ni activación.",
+            "id": "AC-LIMITS-DOCS",
+            "expected": "docs/diagnostic-rotation.md y docs/diagnostics.md describen la guardia, sus motivos, ausencia de autorización/red/credenciales, preservación legacy, independencia de la parada y dependencia pendiente de etapas posteriores para ruta positiva; no afirman cierre de #169 ni activación operativa.",
             "checks": [
               "scope",
               "test",

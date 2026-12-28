@@ -303,8 +303,9 @@ exacto; `Recovery` expone `priorJournalVersion`, `nextJournalVersion` y
 ### Límites y gates operativos pendientes (NO aprobación de producción)
 
 - **Proveedor, supervisor y activación real pendientes:** no se ha verificado
-  el nuevo proveedor/PR/identidad/capacidad, no hay integración con `di-up` ni
-  flujo operador de retiro/reinicio, no se ha activado ni retirado ningún
+  el nuevo proveedor/PR/identidad/capacidad, no hay arranque rotado positivo
+  conectado a `di-up` ni flujo operador de retiro/reinicio (solo la guardia
+  negativa descrita abajo), no se ha activado ni retirado ningún
   mailbox/worker real y falta el round-trip real con Dot. `providerVerified`,
   `executionAuthorized`, `automaticReplay` y `automaticActivation` siguen en
   `false`; este corte no cierra #169.
@@ -341,3 +342,51 @@ exacto; `Recovery` expone `priorJournalVersion`, `nextJournalVersion` y
 - **Auditoría y aceptación:** esto es evidencia técnica local offline, no
   auditoría independiente ni aceptación funcional de Dot; no autoriza
   ejecución, gasto, envío, ampliación de límites ni borrado de diarios/locks.
+
+## Guardia defensiva de arranque de supervisor/di-up (#169 etapa 3)
+
+`.github/scripts/di-rotation-startup-guard.mjs` añade una comprobación
+**negativa, de solo lectura y offline** al arranque de
+`di-release-supervisor.mjs` y `di-up.mjs`. No habilita arranque rotado, no
+simula autorización ni sustituye el almacén externo antirrollback: sin ese
+almacén clasificado y sin verificación real de proveedor/retiro no existe
+ruta positiva. Solo impide que un supervisor o `di-up` compatibles lancen el
+legado o el destino cuando observan estado de rotación ambiguo o retirado.
+
+La guardia observa los directorios conocidos de cada arranque: estado del
+supervisor/release, control de `di-up`, directorio de diagnóstico/diario y
+directorio de la config del relay. Bloquea sin borrar, renombrar, reparar ni
+reintentar si aparece cualquiera de estos artefactos, aunque sea parcial o
+inválido:
+
+- selección de época (`diagnostic-epoch-selection.json`) o rastros de ciclo de
+  vida `start-NNNN.json`/`stop-NNNN.json` que no tengan un estado soportado;
+- retiro (`di-relay-diagnostic-retired.json`);
+- marcadores de época o transición
+  (`di-relay-diagnostic-epoch.json`, `di-relay-diagnostic-transition.json`);
+- marcadores de config `*.rotation-pending.json`, `*.rotation-completed.json`
+  o locks legacy de path `*.send.lock`, `di-relay-diagnostic-journal.lock`;
+- diario `schemaVersion:2`/activado, con `mode` o `ancestors`, o un diario
+  inválido/no verificable; un directorio limpio sin diario o con diario legacy
+  v1 se considera compatible.
+
+Un resultado bloqueado usa el motivo fijo `rotation-startup-guard` en el
+evento del supervisor y en el estado de `di-up`; no imprime rutas ni nombres
+de artefactos. El supervisor comprueba la guardia antes de configurar o
+mutar su journal y en cada `launch`/rollback/switch, de modo que un prefijo
+ambiguo no provoca fallback al release anterior ni reintentos destructivos.
+`di-up` la aplica en `start` antes de detener/revocar componentes y antes de
+lanzar el watcher diagnóstico. Sin artefactos de rotación el comportamiento
+existente no cambia y el resto de pruebas del supervisor siguen iguales.
+
+La parada segura no consulta la guardia: `di-up stop` y la parada ordenada
+del supervisor por señal siguen disponibles aunque falten red, pin externo o
+credenciales. La guardia no adquiere locks, no lee claves, no abre red ni
+modifica procesos, diarios, buzones, `#250` o el runtime real. Sus límites
+son explícitos: solo ve los directorios que el arranque conoce; una selección
+o directorio de destino ajeno al layout, un artefacto añadido después del
+arranque o la desaparición simultánea de marcadores/diario no se detectan.
+La ruta positiva seguirá dependiendo de las etapas 2/4, del almacén externo
+antirrollback, de la verificación real del proveedor y del round-trip con
+Dot. La prueba offline usa un supervisor simulado con reinicio, prefijos de
+caída, fuente retirada bloqueada y legado intacto, sin red ni credenciales.

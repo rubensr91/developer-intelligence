@@ -17,6 +17,7 @@ import { linuxBootTime, portsFree } from './di-release-supervisor.mjs';
 import { readSharedOpenCodeService, sameSharedOpenCodeIdentity } from './di-opencode-service.mjs';
 import { agentObservationGrantId, openAgentObservationState, revokeStoppedAgentObservation } from './di-agent-observation-grant.mjs';
 import { verifyLocalHeadRepo } from './di-release-local.mjs';
+import { rotationStartupGuard } from './di-rotation-startup-guard.mjs';
 
 const script = fileURLToPath(import.meta.url);
 const root = realpathSync(resolve(dirname(script), '../..'));
@@ -34,7 +35,7 @@ const supervisorEvents = [
 const stageErrors = [
   'runtime', 'lock-or-dependency', 'install', 'disk-limit', 'journal-capacity', 'source-changed',
   'cancelled', 'unknown', 'project-policy', 'candidate-moved', 'checkout', 'build', 'git-clone', 'tree-policy',
-  'state-or-configuration-unverified', ...releaseFailureCodes
+  'state-or-configuration-unverified', 'rotation-startup-guard', ...releaseFailureCodes
 ];
 const childEvents = ['started', 'exited', 'retry', 'stop-unconfirmed', 'mailbox-checked', 'posted', 'agent-observation-ready', 'agent-observation-revoked'];
 const status = (state, reason, extra = {}) => ({ state, reason, ...extra });
@@ -115,6 +116,15 @@ function validAgentObservation(value) {
     validRef(value.baseRef) && validRef(value.headRef) && value.baseRef !== value.headRef &&
     typeof value.grantId === 'string' && agentObservationGrantId.test(value.grantId) &&
     [value.grantDigest,value.stateDigest].every(digest=>typeof digest==='string'&&/^[a-f0-9]{64}$/.test(digest));
+}
+
+export function diUpRotationGuard(paths, config = {}) {
+  return rotationStartupGuard({
+    stateDir: config.releaseMode === 'local-head' ? paths.localRelease : paths.release,
+    diagnosticDir: paths.diagnostics,
+    controlDir: paths.control,
+    relayConfig: paths.relayConfig
+  });
 }
 
 export function diagnosticWorkerPlan(paths, active, grant, supported) {
@@ -479,6 +489,9 @@ function startController(paths) {
       }
       throw error;
     }
+    if (diUpRotationGuard(paths, nextConfig).state !== 'clear') {
+      return status('blocked', 'rotation-startup-guard');
+    }
     const before=diagnosticWorkerPlan(paths,null,config.agentObservation,false).key;
     const after=diagnosticWorkerPlan(paths,null,nextConfig.agentObservation,false).key;
     if (before!==after) {
@@ -543,6 +556,7 @@ function startController(paths) {
     if (config.taskMetricsDir) verifyReleaseDirectory(privateDirectory(config.taskMetricsDir), root);
     const args = [...(localMode ? ['--local-head-repo', root, '--state-dir', releaseDir]
       : ['--config', paths.releaseConfig, '--state-dir', releaseDir]), '--diagnostic-dir', paths.diagnostics,
+      '--relay-config', paths.relayConfig,
       '--agent-registry-dir', paths.registry, '--history-dir', paths.history,
       '--pnpm', pnpm, '--allow-network-install', '--allow-start', '--recover-after-boot', '--execute'];
     if (config.taskMetricsDir) args.push('--task-metrics-dir', config.taskMetricsDir);
@@ -608,6 +622,10 @@ function startController(paths) {
     const prior = retry.get(name);
     if (prior && now < prior.next) return;
     const [relative, args, extra] = watchers[name];
+    if (name === 'diagnostics' && diUpRotationGuard(paths, config).state !== 'clear') {
+      outcomes.set(name, status('blocked', 'rotation-startup-guard'));
+      return;
+    }
     if (name==='diagnostics'&&config.agentObservation) {
       // Even unsupported releases cannot start a V2 journal in a replacement
       // state directory under an existing explicit observation grant.

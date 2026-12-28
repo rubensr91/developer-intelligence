@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
-import { chmod, mkdir, mkdtemp, rm, stat, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -9,7 +9,7 @@ import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { archivePreviousBootLock, rotationCandidate } from './di-release-state.mjs';
 import { portsFree } from './di-release-supervisor.mjs';
-import { diagnosticCapacityStatus, diagnosticWorkerPlan, ownsLoopbackListener, registryEvidence, relayEvidence, releaseStatusFromEvent, settings } from './di-up.mjs';
+import { diagnosticCapacityStatus, diagnosticWorkerPlan, diUpRotationGuard, ownsLoopbackListener, registryEvidence, relayEvidence, releaseStatusFromEvent, settings } from './di-up.mjs';
 import { dependencyEvidence } from './di-doctor.mjs';
 
 const bash = fileURLToPath(new URL('./di-up.sh', import.meta.url));
@@ -209,6 +209,30 @@ test('startup preserves the running release and exposes only validated verificat
     { state: 'degraded', reason: 'ci-pending' });
   assert.deepEqual(releaseStatusFromEvent({ ...update, reason: 'secret from provider' }, 'a'.repeat(40)),
     { state: 'degraded', reason: 'update-unverified' });
+  assert.deepEqual(releaseStatusFromEvent({ state: 'blocked', reason: 'rotation-startup-guard' }, null),
+    { state: 'blocked', reason: 'rotation-startup-guard' });
+});
+
+test('rotation guard blocks di-up startup before mutations while stop remains available', async t => {
+  const dir = await stateDir(t);
+  const paths = {
+    control: join(dir, 'di-up'), diagnostics: join(dir, 'di-diagnostics'),
+    relay: join(dir, 'di-relay'), release: join(dir, 'di-releases'), localRelease: join(dir, 'di-releases-local'),
+    relayConfig: join(dir, 'di-relay', 'relay.json')
+  };
+  const marker = join(paths.diagnostics, 'di-relay-diagnostic-retired.json');
+  await mkdir(paths.control, { mode: 0o700 });
+  await mkdir(paths.diagnostics, { mode: 0o700 });
+  await mkdir(paths.relay, { mode: 0o700 });
+  await writeFile(marker, '{"retired":true}', { mode: 0o600 });
+  assert.equal(diUpRotationGuard(paths, {}).state, 'blocked');
+  assert.equal(diUpRotationGuard(paths, {}).reason, 'rotation-retired');
+  const started = await invoke(dir, 'start');
+  assert.deepEqual(started, { code: 1, value: { state: 'blocked', reason: 'rotation-startup-guard' } });
+  assert.equal(await readFile(marker, 'utf8'), '{"retired":true}');
+  const stopped = await invoke(dir, 'stop');
+  assert.equal(stopped.value.state, 'healthy');
+  assert.equal(await readFile(marker, 'utf8'), '{"retired":true}');
 });
 
 test('persistent agent observation is explicit, strict and scoped to fixed managed paths', async t => {
