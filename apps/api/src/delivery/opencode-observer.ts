@@ -51,19 +51,35 @@ const requestSchema = z.strictObject({
 });
 const absentMetric = {knownSubtotal:null, knownObservations:0, missingObservations:1};
 // These typed failures are only isolated at a selected session read. Auth,
-// redirects, unexpected HTTP status, transport and byte limits remain global.
+// redirects, unexpected HTTP status, transport and byte limits remain global
+// in explicit mode; auto discovery isolates per-session data failures.
 class MissingOpenCodeSession extends Error {
   constructor() {super('OpenCode session unavailable');}
 }
 class MalformedOpenCodeObservation extends Error {
   constructor() {super('Invalid OpenCode session observation');}
 }
+class OpenCodeRequestError extends Error {
+  constructor(readonly reason:'authentication'|'redirect'|'http'|'oversized'|'transport') {
+    super(reason==='oversized'?'OpenCode response too large':'OpenCode observation unavailable');
+    this.name='OpenCodeRequestError';
+  }
+}
+export class OpenCodeActiveSessionLimitExceeded extends Error {
+  readonly code='active-session-limit';
+  constructor() {super('OpenCode active session limit exceeded');this.name='OpenCodeActiveSessionLimitExceeded';}
+}
 
 async function exchange(port: number, path: string, signal: AbortSignal, authorization: string,
                        method: 'GET'|'POST'|'DELETE' = 'GET', agent?:Agent): Promise<unknown> {
-  const response = await new Promise<IncomingMessage>((resolve, reject) => {
-    httpRequest({host:'127.0.0.1', port, path, method, agent:agent??false, signal, headers:{authorization}}, resolve).once('error', reject).end();
-  });
+  let response:IncomingMessage;
+  try {
+    response = await new Promise<IncomingMessage>((resolve, reject) => {
+      httpRequest({host:'127.0.0.1', port, path, method, agent:agent??false, signal, headers:{authorization}}, resolve).once('error', reject).end();
+    });
+  } catch {
+    throw new OpenCodeRequestError('transport');
+  }
   if (method === 'DELETE' && response.statusCode === 204) {
     response.resume();
     return null;
@@ -72,15 +88,23 @@ async function exchange(port: number, path: string, signal: AbortSignal, authori
     response.destroy();
     throw new MissingOpenCodeSession();
   }
+  if (response.statusCode === 401 || response.statusCode === 403) {
+    response.destroy();
+    throw new OpenCodeRequestError('authentication');
+  }
+  if (response.statusCode !== undefined && response.statusCode >= 300 && response.statusCode < 400) {
+    response.destroy();
+    throw new OpenCodeRequestError('redirect');
+  }
   if (response.statusCode !== 200 || !response.headers['content-type']?.startsWith('application/json')) {
     response.destroy();
-    throw new Error('OpenCode observation unavailable');
+    throw new OpenCodeRequestError('http');
   }
   const chunks: Buffer[] = [];
   let bytes = 0;
   for await (const chunk of response as AsyncIterable<Buffer>) {
     bytes += chunk.length;
-    if (bytes > 256 * 1024) throw new Error('OpenCode response too large');
+    if (bytes > 256 * 1024) throw new OpenCodeRequestError('oversized');
     chunks.push(chunk);
   }
   try {
@@ -94,12 +118,15 @@ function connect(port: number, credential: string, agent?:Agent) {
   if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error('Invalid loopback port');
   if (!credential || credential.length > 1024) throw new Error('Invalid OpenCode credentials');
   const authorization = `Basic ${Buffer.from(`opencode:${credential}`).toString('base64')}`;
-  const signal = AbortSignal.timeout(8_000);
-  return (path:string, method?:'GET'|'POST'|'DELETE') => exchange(port, path, signal, authorization, method, agent);
+  return (path:string, method?:'GET'|'POST'|'DELETE') => exchange(port, path, AbortSignal.timeout(8_000), authorization, method, agent);
 }
 
 function sessionKey(instanceId:string, openCodeSessionId:string) {
   const digest = createHash('sha256').update(`${instanceId}:${openCodeSessionId}`).digest('hex');
+  return `SESSION-${digest.slice(0, 40).toUpperCase()}`;
+}
+function autoSessionKey(instanceId:string, openCodeSessionId:string) {
+  const digest = createHash('sha256').update(`di-opencode-auto-session-v1\0${instanceId}:${openCodeSessionId}`).digest('hex');
   return `SESSION-${digest.slice(0, 40).toUpperCase()}`;
 }
 function autoAgentKey(instanceId:string, openCodeSessionId:string) {
@@ -211,15 +238,17 @@ export async function observeOpenCode(directory: string, port: number, credentia
     let targets;
     if (explicit === null) {
       const ids = new Set<string>();
+      const invalidActive = new Set<string>();
       for (const key of Object.keys(current.active)) {
         if (!openCodeId.safeParse(key).success) throw new MalformedOpenCodeObservation();
-        runningSchema.parse(current.active[key]);
         ids.add(key);
+        if (!runningSchema.safeParse(current.active[key]).success) invalidActive.add(key);
       }
       for (const shell of current.shells) ids.add(shell.metadata.sessionID);
-      if (ids.size > maxDiscoveredSessions) throw new Error('OpenCode active session limit exceeded');
+      if (ids.size > maxDiscoveredSessions) throw new OpenCodeActiveSessionLimitExceeded();
       targets = [...ids].sort().map(id => ({openCodeSessionId:id,
-        agentId:autoAgentKey(source.instanceId,id),binding:null}));
+        sessionId:autoSessionKey(source.instanceId,id),agentId:autoAgentKey(source.instanceId,id),
+        binding:null,unavailable:invalidActive.has(id)}));
     } else {
       // A selected session may disappear entirely, but a malformed global active
       // entry for it is still a workload failure. Do not mask it with omission.
@@ -228,14 +257,20 @@ export async function observeOpenCode(directory: string, port: number, credentia
         if (active !== undefined) runningSchema.parse(active);
       }
       targets = explicit.map(selected => ({openCodeSessionId:selected.openCodeSessionId,
-        agentId:selected.agentId,binding:selected.binding}));
+        sessionId:sessionKey(source.instanceId,selected.openCodeSessionId),
+        agentId:selected.agentId,binding:selected.binding,unavailable:false}));
     }
     const settled = await Promise.allSettled(targets.map(async selected => {
+      if (selected.unavailable) return null;
       try {
         const data = await readSession(read, selected.openCodeSessionId);
         return {selected, data, work:runningWork(data,current)};
       } catch (error) {
         if (error instanceof MissingOpenCodeSession || error instanceof MalformedOpenCodeObservation) return null;
+        if (explicit === null) {
+          if (error instanceof OpenCodeRequestError && (error.reason==='authentication'||error.reason==='redirect')) throw error;
+          return null;
+        }
         throw error;
       }
     }));
@@ -245,14 +280,14 @@ export async function observeOpenCode(directory: string, port: number, credentia
     const observations = settled.flatMap((result, i) => {
       if (result.status === 'rejected') throw result.reason;
       if (result.value) return [result.value];
-      unavailable.add(sessionKey(source.instanceId, targets[i].openCodeSessionId));
+      unavailable.add(targets[i].sessionId);
       return [];
     });
 
     const now = new Date();
     const at = now.toISOString();
     const sessions = observations.map(({selected, data, work}) => {
-      const sessionId = sessionKey(source.instanceId, selected.openCodeSessionId);
+      const sessionId = selected.sessionId;
       const old = previous?.sessions.get(sessionId);
       const state = work.running ? 'active' : 'idle';
       const revision = (old?.revision ?? 0) + 1;
@@ -279,6 +314,7 @@ export async function observeOpenCode(directory: string, port: number, credentia
       schemaVersion:1, instanceId:source.instanceId, adapter:source.adapter, version:source.version,
       sequence:(previous?.last.sequence ?? 0) + 1, observedAt:at, kind:'snapshot',
       sessions:[...sessions,...retained],
+      ...(explicit===null?{discovery:'active'}:{}),
       ...(unavailable.size ? {coverage:{selected:targets.length,unavailable:unavailable.size,
         omittedSessionIds:retained.map(s=>s.sessionId)}} : {})
     };

@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { execFile } from 'node:child_process';
 import { createRequire } from 'node:module';
 import { promisify } from 'node:util';
@@ -177,9 +177,13 @@ test('auto discovery observes all active turns and running shells with opaque ID
     assert.deepEqual(snapshot.sessions,[]);
 
     active={[a]:{type:'invalid'}};
-    const before=readFileSync(filename,'utf8');
     await assert.rejects(observeOpenCode(root,address.port,credential));
-    assert.equal(readFileSync(filename,'utf8'),before);
+    snapshot=registry.snapshot();
+    assert.equal(snapshot.status,'unavailable');
+    assert.deepEqual(snapshot.sessions,[]);
+    assert.deepEqual(snapshot.sources[0].coverage,{selected:1,unavailable:1});
+    assert.deepEqual(JSON.parse(readFileSync(filename,'utf8')).coverage,
+      {selected:1,unavailable:1,omittedSessionIds:[]});
   }finally{
     await new Promise<void>(resolve=>server.close(()=>resolve()));
     rmSync(root,{recursive:true,force:true});
@@ -212,7 +216,16 @@ test('auto discovery enforces exact supported version, live retention, determini
     assert.equal(await observeOpenCode(root,address.port,credential),1);
     const before=readFileSync(join(root,`${sourceAuto.instanceId}.json`),'utf8');
     activeIds=Array.from({length:65},(_,i)=>`ses_${String(i).padStart(3,'0')}`);
-    await assert.rejects(observeOpenCode(root,address.port,credential),/limit/);
+    await assert.rejects(observeOpenCode(root,address.port,credential),(error:unknown)=>
+      error instanceof Error&&(error as {code?:string}).code==='active-session-limit');
+    assert.equal(readFileSync(join(root,`${sourceAuto.instanceId}.json`),'utf8'),before);
+    await assert.rejects(promisify(execFile)(process.execPath,['--import','tsx',join(__dirname,'opencode-observer-cli.ts'),
+      '--execute','--port',String(address.port)],{cwd:resolve(__dirname,'..'),timeout:12000,
+      env:{PATH:process.env.PATH,HOME:process.env.HOME,DI_AGENT_REGISTRY_DIR:root,['OPENCODE_SERVER_PASSWORD']:credential}}),(error:unknown)=>{
+      const e=error as {code?:number;stderr?:string};
+      try{return e.code===1&&JSON.stringify(JSON.parse(e.stderr?.trim()??''))===JSON.stringify({status:'unavailable',reason:'active-session-limit'});}
+      catch{return false;}
+    });
     assert.equal(readFileSync(join(root,`${sourceAuto.instanceId}.json`),'utf8'),before);
     activeIds=['ses_one'];version='2.6.6';
     await assert.rejects(observeOpenCode(root,address.port,credential),/version/);
@@ -225,6 +238,146 @@ test('auto discovery enforces exact supported version, live retention, determini
     write();
     writeFileSync(join(root,'registry.json'),JSON.stringify({schemaVersion:1,sources:[{...sourceAuto,version:'2.6.8'}]}),{mode:0o600});
     await assert.rejects(observeOpenCode(root,address.port,credential),/Unsupported/);
+  }finally{
+    await new Promise<void>(resolve=>server.close(()=>resolve()));
+    rmSync(root,{recursive:true,force:true});
+  }
+});
+
+test('explicit and auto modes migrate on the same instance without relabelling identities or retaining prior-mode rows', async () => {
+  const root=mkdtempSync(join(tmpdir(),'di-opencode-migrate-'));
+  const credential=randomUUID();
+  const instanceId='INSTANCE-MIGRATE', id='ses_migrate';
+  const explicitSource={instanceId,adapter:'opencode',version:'2.6.7',mode:'external'};
+  const binding={projectId:'PROJECT-MIGRATE',taskId:'TASK-MIGRATE',runId:'RUN-MIGRATE',attempt:1,roleId:'ROLE-MIGRATE'};
+  const started=Date.now()-10_000;
+  const server=createServer((req,res)=>{
+    if(req.headers.authorization!==`Basic ${Buffer.from(`opencode:${credential}`).toString('base64')}`){res.statusCode=401;return res.end();}
+    res.setHeader('content-type','application/json');
+    if(req.url==='/api/info')return res.end(JSON.stringify({version:'2.6.7'}));
+    if(req.url==='/api/session/active')return res.end(JSON.stringify({data:{[id]:{type:'running'}}}));
+    if(req.url==='/api/shell')return res.end(JSON.stringify({data:[]}));
+    if(req.url===`/api/session/${id}`)return res.end(JSON.stringify({data:{id,title:'private migration title',
+      time:{created:started,updated:started,busy:started}}}));
+    res.statusCode=404;return res.end();
+  });
+  const writeMode=(auto:boolean)=>{
+    writeFileSync(join(root,'registry.json'),JSON.stringify({schemaVersion:1,sources:[auto?{...explicitSource,retention:'live'}:explicitSource]}),{mode:0o600});
+    writeFileSync(join(root,'opencode-observer.json'),JSON.stringify(auto?{schemaVersion:2,instanceId,discovery:'active'}:
+      {instanceId,sessions:[{openCodeSessionId:id,agentId:'AGENT-MIGRATE',binding}]}),{mode:0o600});
+  };
+  try{
+    writeMode(false);
+    await new Promise<void>(resolve=>server.listen(0,'127.0.0.1',resolve));
+    const address=server.address();assert.ok(address&&typeof address!=='string');
+    assert.equal(await observeOpenCode(root,address.port,credential),1);
+    let snapshot=new AgentRegistry(root).snapshot();
+    assert.equal(snapshot.status,'ok');
+    const explicitRow=snapshot.sessions[0];
+    assert.equal(explicitRow.agentId,'AGENT-MIGRATE');assert.deepEqual(explicitRow.binding,binding);
+
+    writeMode(true);
+    assert.equal(await observeOpenCode(root,address.port,credential),1);
+    snapshot=new AgentRegistry(root).snapshot();
+    assert.equal(snapshot.status,'ok');assert.equal(snapshot.sessions.length,1);
+    const autoRow=snapshot.sessions[0];
+    assert.equal(autoRow.binding,null);assert.match(autoRow.agentId,/^AGENT-[A-F0-9]{40}$/);
+    assert.match(autoRow.sessionId,/^SESSION-[A-F0-9]{40}$/);assert.notEqual(autoRow.sessionId,explicitRow.sessionId);
+    assert.equal(JSON.parse(readFileSync(join(root,`${instanceId}.json`),'utf8')).discovery,'active');
+
+    writeMode(false);
+    assert.equal(await observeOpenCode(root,address.port,credential),1);
+    snapshot=new AgentRegistry(root).snapshot();
+    assert.equal(snapshot.status,'ok');assert.equal(snapshot.sessions.length,1);
+    const restored=snapshot.sessions[0];
+    assert.equal(restored.sessionId,explicitRow.sessionId);assert.equal(restored.agentId,'AGENT-MIGRATE');
+    assert.deepEqual(restored.binding,binding);
+    assert.equal(JSON.parse(readFileSync(join(root,`${instanceId}.json`),'utf8')).discovery,undefined);
+  }finally{
+    await new Promise<void>(resolve=>server.close(()=>resolve()));
+    rmSync(root,{recursive:true,force:true});
+  }
+});
+
+test('auto discovery isolates session failures into partial coverage and keeps global auth failures fail-closed', async () => {
+  const root=mkdtempSync(join(tmpdir(),'di-opencode-partial-'));
+  const credential=randomUUID();
+  const sourceAuto={instanceId:'INSTANCE-PARTIAL',adapter:'opencode',version:'2.6.7',mode:'external',retention:'live'};
+  const filename=join(root,`${sourceAuto.instanceId}.json`);
+  const a='ses_partiala', b='ses_partialb', c='ses_partialc';
+  const started=Date.now()-10_000;
+  let activeData:Record<string,{type:string}>={[a]:{type:'running'},[b]:{type:'running'}};
+  const faults=new Map<string,'http'|'malformed'|'auth'>();
+  const server=createServer((req,res)=>{
+    if(req.headers.authorization!==`Basic ${Buffer.from(`opencode:${credential}`).toString('base64')}`){res.statusCode=401;return res.end();}
+    res.setHeader('content-type','application/json');
+    if(req.url==='/api/info')return res.end(JSON.stringify({version:'2.6.7'}));
+    if(req.url==='/api/session/active')return res.end(JSON.stringify({data:activeData}));
+    if(req.url==='/api/shell')return res.end(JSON.stringify({data:[]}));
+    const id=req.url?.split('/').at(-1)??'';
+    if(![a,b,c].includes(id)){res.statusCode=404;return res.end();}
+    const fault=faults.get(id);
+    if(fault==='http'){res.statusCode=500;return res.end('{}');}
+    if(fault==='malformed')return res.end('{');
+    if(fault==='auth'){res.statusCode=401;return res.end();}
+    res.end(JSON.stringify({data:{id,title:'private partial title',time:{created:started,updated:started,busy:started}}}));
+  });
+  try{
+    writeFileSync(join(root,'registry.json'),JSON.stringify({schemaVersion:1,sources:[sourceAuto]}),{mode:0o600});
+    writeFileSync(join(root,'opencode-observer.json'),JSON.stringify({schemaVersion:2,instanceId:sourceAuto.instanceId,discovery:'active'}),{mode:0o600});
+    await new Promise<void>(resolve=>server.listen(0,'127.0.0.1',resolve));
+    const address=server.address();assert.ok(address&&typeof address!=='string');
+    const registry=new AgentRegistry(root);
+    assert.equal(await observeOpenCode(root,address.port,credential),2);
+    let snapshot=registry.snapshot();
+    assert.equal(snapshot.status,'ok');
+    const sid=(id:string)=>'SESSION-'+createHash('sha256')
+      .update(`di-opencode-auto-session-v1\0${sourceAuto.instanceId}:${id}`).digest('hex').slice(0,40).toUpperCase();
+    const bSessionId=sid(b);
+    const beforeB=snapshot.sessions.find(row=>row.sessionId===bSessionId);
+    assert.ok(beforeB);
+
+    activeData={[a]:{type:'running'},[b]:{type:'running'},[c]:{type:'running'}};
+    faults.set(c,'http');
+    assert.equal(await observeOpenCode(root,address.port,credential),2);
+    snapshot=registry.snapshot();
+    assert.equal(snapshot.status,'partial');assert.equal(snapshot.sessions.length,2);
+    assert.equal(snapshot.sessions.some(row=>row.sessionId===sid(c)),false);
+    assert.deepEqual(snapshot.sources[0].coverage,{selected:3,unavailable:1});
+    const latestB=snapshot.sessions.find(row=>row.sessionId===bSessionId);
+    assert.ok(latestB);
+    const stableBRev=latestB.revision,stableBHeartbeat=latestB.heartbeatAt;
+
+    faults.set(b,'malformed');
+    assert.equal(await observeOpenCode(root,address.port,credential),1);
+    snapshot=registry.snapshot();
+    assert.equal(snapshot.status,'partial');assert.equal(snapshot.sessions.length,2);
+    const staleB=snapshot.sessions.find(row=>row.sessionId===bSessionId);
+    assert.ok(staleB);assert.equal(staleB.effectiveState,'stale');
+    assert.equal(staleB.revision,stableBRev);assert.equal(staleB.heartbeatAt,stableBHeartbeat);
+    assert.equal(snapshot.sessions.some(row=>row.sessionId===sid(c)),false);
+    const recorded=JSON.parse(readFileSync(filename,'utf8'));
+    assert.deepEqual(recorded.coverage,{selected:3,unavailable:2,omittedSessionIds:[bSessionId]});
+
+    activeData={[a]:{type:'running'},[b]:{type:'invalid'}};
+    faults.delete(b);faults.delete(c);
+    assert.equal(await observeOpenCode(root,address.port,credential),1);
+    snapshot=registry.snapshot();
+    assert.equal(snapshot.status,'partial');
+    assert.deepEqual(snapshot.sources[0].coverage,{selected:2,unavailable:1});
+    assert.equal(snapshot.sessions.find(row=>row.sessionId===bSessionId)?.effectiveState,'stale');
+
+    activeData={[a]:{type:'running'},[b]:{type:'running'}};
+    faults.set(b,'auth');
+    const before=readFileSync(filename,'utf8');
+    await assert.rejects(observeOpenCode(root,address.port,credential));
+    assert.equal(readFileSync(filename,'utf8'),before);
+
+    activeData={[c]:{type:'running'}};faults.clear();faults.set(c,'http');
+    await assert.rejects(observeOpenCode(root,address.port,credential),/observation unavailable/);
+    snapshot=registry.snapshot();
+    assert.equal(snapshot.status,'unavailable');assert.deepEqual(snapshot.sessions,[]);
+    assert.deepEqual(snapshot.sources[0].coverage,{selected:1,unavailable:1});
   }finally{
     await new Promise<void>(resolve=>server.close(()=>resolve()));
     rmSync(root,{recursive:true,force:true});

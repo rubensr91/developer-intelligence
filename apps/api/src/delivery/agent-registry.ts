@@ -57,7 +57,7 @@ const session = z.strictObject({sessionId:id('SESSION'),agentId:id('AGENT'),bind
 const coverage = z.strictObject({selected:z.number().int().min(1).max(64),unavailable:z.number().int().min(1).max(64),
   omittedSessionIds:z.array(id('SESSION')).max(64)});
 const envelope = z.strictObject({schemaVersion:z.literal(1),instanceId:id('INSTANCE'),adapter:label,version:label,sequence,observedAt:utc,
-  kind:z.enum(['snapshot','delta']),sessions:z.array(session).max(64),coverage:coverage.optional()});
+  kind:z.enum(['snapshot','delta']),sessions:z.array(session).max(64),coverage:coverage.optional(),discovery:z.literal('active').optional()});
 type Registration = z.infer<typeof registration>;
 type Session = z.infer<typeof session>;
 type Envelope = z.infer<typeof envelope>;
@@ -115,9 +115,10 @@ function apply(reg:Registration,previous:SourceState|undefined,input:unknown,now
     if(e.kind==='delta'&&(previous.last.coverage||e.sequence!==previous.last.sequence+1))return invalid();
   }else if(e.kind!=='snapshot')return invalid();
   if(reg.retention==='live'&&e.kind!=='snapshot')return invalid();
-  const sessions=new Map(reg.retention==='live'?undefined:previous?.sessions);
+  const modeChanged=Boolean(previous&&(previous.last.discovery??'explicit')!==(e.discovery??'explicit'));
+  const sessions=new Map(reg.retention==='live'||modeChanged?undefined:previous?.sessions);
   for(const s of e.sessions){
-    const old=(reg.retention==='live'?previous?.sessions:sessions)?.get(s.sessionId);
+    const old=(modeChanged?undefined:(reg.retention==='live'?previous?.sessions:sessions))?.get(s.sessionId);
     if(old){
       // A polling consumer can miss an earlier successful snapshot. A newer
       // retained observation is historical only; immutable identity, revision and

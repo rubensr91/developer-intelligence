@@ -70,6 +70,27 @@ test('live-retention sources replace current rows without accumulating historica
   }finally{rmSync(root,{recursive:true,force:true});}
 });
 
+test('discovery mode changes replace prior-mode rows instead of colliding immutable identities',()=>{
+  const root=mkdtempSync(join(tmpdir(),'di-agents-mode-'));
+  const modeSource={instanceId:'INSTANCE-MODE',adapter:'opencode',version:'2.6.7',mode:'external'};
+  const path=join(root,modeSource.instanceId+'.json');
+  const put=(value:unknown)=>{const temp=join(root,'tmp.json');writeFileSync(temp,JSON.stringify(value),{mode:0o600});renameSync(temp,path);};
+  const snap=(n:number,sessionValue:unknown,discovery?:'active')=>({schemaVersion:1,instanceId:modeSource.instanceId,adapter:modeSource.adapter,
+    version:modeSource.version,sequence:n,observedAt:at,kind:'snapshot',sessions:[sessionValue],...(discovery?{discovery}:{})});
+  const explicit={...session,sessionId:'SESSION-MODE-EXPLICIT',agentId:'AGENT-MODE-ONE',
+    binding:{projectId:'PROJECT-MODE',taskId:'TASK-MODE',runId:'RUN-MODE',attempt:1,roleId:'ROLE-MODE'}};
+  const auto={...session,sessionId:'SESSION-MODE-AUTO',agentId:'AGENT-MODE-TWO',binding:null};
+  try{
+    writeFileSync(join(root,'registry.json'),JSON.stringify({schemaVersion:1,sources:[modeSource]}),{mode:0o600});
+    const registry=new AgentRegistry(root,()=>new Date(at));
+    put(snap(1,explicit));assert.deepEqual(registry.snapshot().sessions.map(s=>s.sessionId),['SESSION-MODE-EXPLICIT']);
+    put(snap(2,auto,'active'));let result=registry.snapshot();
+    assert.equal(result.status,'ok');assert.deepEqual(result.sessions.map(s=>s.sessionId),['SESSION-MODE-AUTO']);
+    put(snap(3,explicit));result=registry.snapshot();
+    assert.equal(result.status,'ok');assert.deepEqual(result.sessions.map(s=>s.sessionId),['SESSION-MODE-EXPLICIT']);
+  }finally{rmSync(root,{recursive:true,force:true});}
+});
+
 test('rejects private fields, duplicates, unknown file mode, symlinks, and unconfigured instance',()=>{
   const f=fixture();try{
     f.put(snapshot(1,[{...session,prompt:'fixture private text'}]));assert.deepEqual(f.registry.snapshot().sessions,[]);

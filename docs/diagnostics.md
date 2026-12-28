@@ -116,9 +116,12 @@ es prueba independiente de la tarea real. No incluye texto de tarea, prompts,
 conversaciones, nombres, rutas, modelos, costes, claves ni IDs del proveedor.
 Los registros históricos/omitidos pueden ser `unknown`/`stale`; no indican
 actividad actual. `knownTotal` es el número de filas externas conocidas,
-no de agentes activos ni del total de sesiones del PC, y se devuelve `null`
-cuando ninguna fila está disponible (no se inventa cero). `omittedKnown`
-cuenta las filas conocidas fuera del límite; cobertura parcial no es total.
+no de agentes activos ni del total de sesiones del PC: es `0` cuando una fuente
+externa observada confirma vacío (por ejemplo descubrimiento activo sin
+sesiones activas), y `null` cuando ninguna fuente observada permite afirmar
+filas disponibles (ausente, stale/unknown o cobertura no disponible); no se
+inventa cero para una fuente no observada. `omittedKnown` cuenta las filas
+conocidas fuera del límite; cobertura parcial no es total.
 
 La respuesta comparte la misma reserva durable previa al POST, identidad,
 protecciones de replay, cooldown, lock y capacidad del diagnóstico existente.

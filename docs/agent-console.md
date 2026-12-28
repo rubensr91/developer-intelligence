@@ -181,9 +181,22 @@ conserva títulos, prompts, mensajes, comandos, rutas, `parentID`, `location`
 ni nombres de agente. La API real 2.6.7 devuelve `/api/session` paginado con
 hasta 200 elementos por página y metadatos de título; el descubrimiento
 automático no usa esa lista. Se admiten como máximo 64 sesiones activas
-distintas (incluidas las de shells en ejecución): un exceso, una respuesta
-malformada o una versión no coincidente falla cerrado y conserva la última
-observación publicada.
+distintas (incluidas las de shells en ejecución): un exceso falla cerrado,
+conserva la última observación publicada y la CLI sin `--watch` emite el motivo
+cerrado `active-session-limit` (en `--watch`, `status: unavailable` con ese
+motivo). Una versión no coincidente, autenticación/redirección rechazada o
+fallo global de `/api/info`, `/api/session/active` o `/api/shell` también falla
+cerrado y conserva la última observación publicada.
+
+Un fallo atribuible a una sola sesión activa (404, detalle malformado, entrada
+de actividad malformada para esa sesión, HTTP no-auth, respuesta excesiva o
+transporte/timeout de esa lectura) se aísla como cobertura parcial: se publican
+las demás sesiones y `coverage.selected/unavailable` cuenta la no disponible;
+si había fila previa se conserva omitida y marcada `stale`/`unknown`, sin
+inventar estado ni identidad nueva. Si todas las sesiones activas fallan, se
+publica la cobertura completa no disponible y la fuente queda `unknown`
+(no se presenta como cero activo ni como disponible). Los fallos globales de
+autenticación/redirección no se enmascaran como omisiones de sesión.
 
 Cada sesión descubierta tiene `binding: null` (no se infiere tarea ni
 project), `agentId` opaco determinista derivado de instancia/ID de sesión y no
@@ -194,10 +207,20 @@ en lugar de acumular historial hasta el límite de 64; si la fuente falla o
 queda stale/unknown, se conserva la última evidencia con ese estado, no se
 inventa cero ni parada. El modo explícito anterior sigue siendo compatible y
 mantiene su historial e interrupción opt-in; no mezclar las dos formas en un
-mismo manifiesto/selección. Comprobación local con el servicio OpenCode 2.6.7
-activo: se observaron dos sesiones activas con IDs opacos, `binding: null`,
-solo lectura y sin títulos, IDs crudos ni credencial en el snapshot; el servicio
-no se inició, detuvo ni reinició.
+mismo manifiesto/selección. El mismo `instanceId` puede migrar entre modo
+explícito y automático: el snapshot automático lleva `discovery:"active"` y
+cada modo usa su propio espacio opaco de `SESSION-`/`AGENT-`, de modo que un
+cambio de modo descarta las filas del modo anterior en vez de reutilizar una
+identidad con `agentId`/`binding` distintos. Comprobación local con el servicio
+OpenCode 2.6.7 activo: se observaron dos sesiones activas con IDs opacos,
+`binding: null`, solo lectura y sin títulos, IDs crudos ni credencial en el
+snapshot; el servicio no se inició, detuvo ni reinició. OpenCode 2.6.7 expone
+`metadata` de sesión suministrado por el host (JSON arbitrario, heredado por
+hijos/forks) además de `agent`, `projectID`, `parentID` o `location`, pero no
+un campo de tarea estándar; DI no usa ni infiere tarea desde esos campos,
+`title` ni mensajes. Un uso futuro de `metadata` exigiría un namespace cerrado
+y decisión explícita del operador sobre quién lo escribe y qué IDs opacos son
+publicables; nunca se publicaría contenido libre.
 
 Con `DI_AGENT_REGISTRY_DIR` apuntando a ese directorio tanto para la API de DI
 como para el observador, compilar y ejecutar desde la raíz:

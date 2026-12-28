@@ -3,44 +3,37 @@
   "taskId": "TASK-DI-246",
   "base": {
     "algorithm": "sha1",
-    "hash": "7a3911e45bcc2f1dc35bb2a887a3c5cf1725dd7a"
+    "hash": "62c44052cea12b289d41845580ea70daab7eeee7"
   },
   "allowedPrefixes": [
     ".github/di-change-scope.json",
-    ".github/scripts/di-opencode-service.mjs",
-    ".github/scripts/di-opencode-service.test.mjs",
-    ".github/scripts/di-up.mjs",
-    ".github/scripts/di-up.test.mjs",
-    "apps/api/src/delivery/agent-registry.ts",
     "apps/api/src/delivery/opencode-observer.ts",
+    "apps/api/src/opencode-observer-cli.ts",
+    "apps/api/src/delivery/agent-registry.ts",
     "apps/api/src/delivery/relay-agent-observation.ts",
     "apps/api/src/delivery-opencode-observer.test.ts",
     "apps/api/src/delivery-agent-registry.test.ts",
     "apps/api/src/delivery-relay-agent-observation.test.ts",
     "docs/agent-console.md",
-    "docs/diagnostics.md",
-    "docs/mcp.md",
-    "README.md"
+    "docs/diagnostics.md"
   ],
   "sensitivePrefixes": [
     ".github",
-    ".github/scripts/di-opencode-service.test.mjs",
-    ".github/scripts/di-up.test.mjs",
     "apps/api/src/delivery-opencode-observer.test.ts",
     "apps/api/src/delivery-agent-registry.test.ts",
     "apps/api/src/delivery-relay-agent-observation.test.ts"
   ],
   "trace": {
     "revision": 1,
-    "objective": "Observar automáticamente sesiones activas del servicio OpenCode compartido local (2.6.6/2.6.7) sin selección manual de IDs, manteniendo solo lectura, privacidad, límites, identidad verificada y concesión explícita.",
+    "objective": "Corregir hallazgos de revisión de PR #247: migración explícito↔auto, fallos parciales por sesión auto, coherencia de fuente observada vacía en relay y diagnóstico de límite.",
     "requirements": [
       {
-        "id": "REQ-OPENCODE-AUTO-DISCOVERY",
-        "statement": "El observador acepta una configuración privada explícita de descubrimiento activo sin IDs ni bindings manuales, publica solo metadatos acotados de sesiones activas (turnos o shells) con identidades opacas, binding nulo y sin contenido de conversaciones; conserva el modo explícito legado y falla cerrado ante versión/identidad/autenticación inválida, exceso del límite o respuesta malformada.",
+        "id": "REQ-REVIEW-247",
+        "statement": "La migración de modo con el mismo instanceId conserva identidades inmutables y descarta filas del modo anterior; fallos de una sesión auto se aíslan como cobertura parcial sin inventar estados, salvo fallos globales de autenticación/redirección; una fuente observada vacía se distingue de no disponible en relay; el límite de sesiones activas produce diagnóstico cerrado.",
         "criteria": [
           {
-            "id": "AC-OPENCODE-AUTO-DISCOVERY",
-            "expected": "Pruebas sintéticas de descubrimiento activo sin selección manual, múltiples sesiones y shells, metadatos sin IDs/títulos/contenido, límite, retención viva, versiones 2.6.6/2.6.7 y rechazo de cambios; concesión V3 solo para filas dinámicas sin binding de la fuente auto autorizada y revocación al cambiar configuración; lint, build, tests y secretos verdes.",
+            "id": "AC-REVIEW-247",
+            "expected": "Pruebas focalizadas cubren migración explícito↔auto con misma instancia sin colisión y sin filas antiguas, aislamiento parcial de fallo de sesión auto con cobertura y retención sin estados inventados, rechazo de fallo global de auth, estado observado vacío con knownTotal 0 frente a unavailable null, y diagnóstico de límite; lint, build, tests y secretos verdes.",
             "checks": [
               "scope",
               "test",
@@ -50,20 +43,15 @@
             ],
             "paths": [
               ".github/di-change-scope.json",
-              ".github/scripts/di-opencode-service.mjs",
-              ".github/scripts/di-opencode-service.test.mjs",
-              ".github/scripts/di-up.mjs",
-              ".github/scripts/di-up.test.mjs",
-              "apps/api/src/delivery/agent-registry.ts",
               "apps/api/src/delivery/opencode-observer.ts",
+              "apps/api/src/opencode-observer-cli.ts",
+              "apps/api/src/delivery/agent-registry.ts",
               "apps/api/src/delivery/relay-agent-observation.ts",
               "apps/api/src/delivery-opencode-observer.test.ts",
               "apps/api/src/delivery-agent-registry.test.ts",
               "apps/api/src/delivery-relay-agent-observation.test.ts",
               "docs/agent-console.md",
-              "docs/diagnostics.md",
-              "docs/mcp.md",
-              "README.md"
+              "docs/diagnostics.md"
             ]
           }
         ]

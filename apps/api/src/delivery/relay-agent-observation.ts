@@ -32,7 +32,8 @@ export const relayAgentObservationReportSchema=z.strictObject({
   const expectedStatus=!s.observed||r.knownTotal===null?'unavailable':s.incomplete||s.unknown||s.stale?'partial':'ok';
   if(r.status!==expectedStatus)return false;
   if(r.knownTotal===null?r.omittedKnown!==null||r.items.length!==0:
-    r.knownTotal<1||r.knownTotal>n*64||r.items.length!==Math.min(r.knownTotal,4)||r.omittedKnown!==r.knownTotal-r.items.length)return false;
+    r.knownTotal<0||r.knownTotal>n*64||r.items.length!==Math.min(r.knownTotal,4)||r.omittedKnown!==r.knownTotal-r.items.length)return false;
+  if(r.knownTotal===0&&s.observed===0)return false;
   return r.items.every(v=>{
     const sourceAge=Date.parse(r.observedAt)-Date.parse(v.sourceObservedAt),heartbeatAge=Date.parse(r.observedAt)-Date.parse(v.heartbeatAt);
     if(sourceAge<0||heartbeatAge<0||s[v.sourceStatus]===0)return false;
@@ -50,7 +51,8 @@ export function collectRelayAgentObservations(registry:Pick<AgentRegistry,'snaps
   const external=projection.sources.filter(v=>v.mode==='external');
   const sources={observed:external.filter(v=>v.status==='observed').length,stale:external.filter(v=>v.status==='stale').length,
     unknown:external.filter(v=>v.status==='unknown').length,incomplete:external.filter(v=>v.coverage!==null).length};
-  const knownTotal=snapshot.sessions.filter(v=>v.mode==='external').length||null;
+  const externalRows=snapshot.sessions.filter(v=>v.mode==='external');
+  const knownTotal=externalRows.length?externalRows.length:sources.observed>0?0:null;
   const items=projection.items.filter(v=>v.mode==='external').slice(0,4).map(v=>{
     const source=external.find(s=>s.instanceId===v.instanceId)!;
     return {observationRef:ref(v.instanceId,v.sessionId),state:v.state,sourceStatus:source.status,sourceObservedAt:source.observedAt,
