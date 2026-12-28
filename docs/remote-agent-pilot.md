@@ -159,3 +159,25 @@ exclusivo hacia el broker y cancelación del motor local (#84), elegir y
 aprobar un modelo/tarifa real, y ejecutar la prueba desde la misma conversación.
 El OpenCode compartido puede tener plugins y rutas de proveedor ajenas, por lo
 que no se usa un simple cambio de modelo como prueba de mediación completa.
+
+### Tercer corte: consumo protegido de una reserva real de DI
+
+`PrivateDeliveryStore.claimPilotInference` consume de manera durable **una
+reserva de implementación ya registrada como despachada** en el ledger #74.
+El operador local confirma el digest del broker, y la autoridad del catálogo
+privado debe coincidir con una aprobación de plan todavía vigente. Se liga
+la reclamación a la reserva, generación, tarea, intento, run, referencia de
+sesión, ambos digests de plan, aprobación y los recursos máximos exactos.
+El marcador inmutable bajo el lock de autoridad impide otro consumo aunque
+cambie el digest del broker o se reabra el proceso. No se liquida el ledger
+ni se considera que la API externa haya recibido la solicitud.
+
+`verifyPilotInferenceClaim` vuelve a comprobar el marcador y la aprobación,
+la fase del ledger y su versión exacta justo antes de I/O; una cancelación,
+revocación, expiración o evento nuevo bloquea la solicitud futura. El
+presupuesto de pared disponible es el remanente de la reserva real, no se
+reinicia al reclamarla. El broker exige esta revalidación a través de su
+supervisor local y no tiene un `fetch` de producción por defecto. Un claim
+no demuestra el aislamiento de OpenCode ni la evidencia de tarifa, que
+continúan siendo gates independientes. No se denomina a la fixture una
+prueba de ejecución real ni se habilita ninguna ruta remota de inferencia.

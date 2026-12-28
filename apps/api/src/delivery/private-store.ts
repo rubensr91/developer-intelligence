@@ -14,6 +14,7 @@ import { actorRosterDigest, parseCatalog, assertCatalogAdmission, assertTrustedA
 import { executionBinding, parseExecutionEvent, type ExecutionEventV1 } from './execution';
 import { assertCorrectionDecision, type CorrectionDecisionV1 } from './progress';
 import { applyLedgerTransition, parseLedgerOperation, startLedger, type ExecutionLedgerV1, type LedgerOperationV1 } from './ledger';
+import { preparePilotInference, type PilotInferencePlan } from './pilot-inference';
 
 const MAX_EXECUTION_ENTRIES = 512;
 const MAX_FILES = 4096;
@@ -211,6 +212,12 @@ export interface DeliveryStoreOptions { dataRoot: string; authorityRoot: string;
 export interface ImportedPlan { taskId: string; planDigest: string; status: DataWrite }
 export interface ReportedImport { id: string; status: DataWrite; source: 'reported' }
 export interface TrustedPlanContext { catalog: unknown; roster: unknown }
+export interface PilotLedgerClaim {
+  schemaVersion:1;taskId:string;runId:string;attempt:1;sessionRef:string;planDigest:string;deliveryPlanDigest:string;
+  approvalDigest:string;ledgerGeneration:number;reservationRef:string;maximum:ExecutionLedgerV1['retained'];
+  expiresAt:string;claimedAt:string;actorId:string;stateVersion:number;lastEventDigest:string|null;claimDigest:string;
+  ledgerDispatched:true;executionAuthorized:false;
+}
 
 // Dedicated operator-owned local roots. The authority directory and its
 // permissions/contents must never be granted to a candidate or motor. This is
@@ -446,6 +453,60 @@ export class PrivateDeliveryStore {
   readExecution(taskInput: string): ExecutionLedgerV1 {
     const task = checkedId(taskSchema, taskInput);
     return this.exclusive(() => this.executionJournal(task).ledger);
+  }
+  private pilotClaimContext(plan:PilotInferencePlan,actorId:string,at:string) {
+    const p=plan.policy,task=p.taskId,trusted=this.loadTrustedContext();
+    const current=this.currentApproval(task,p.deliveryPlanDigest,trusted,at);
+    assertTrustedActorAction(current,trusted.catalog,trusted.roster,actorId,'record-local-decision');
+    const ledger=this.executionJournal(task).ledger,s=ledger.execution;
+    const latest=this.journal(task).at(-1)?.approval;
+    const reservation=ledger.reservations.find(r=>r.ref===ledger.activeReservationRef);
+    const attempt=s.attempts.at(-1);
+    if(!latest||latest.approvalDigest!==p.approvalDigest||latest.actorId!==actorId||
+      s.planApproval?.digest!==p.approvalDigest||s.binding.planDigest!==p.deliveryPlanDigest||
+      s.phase!=='dispatched_manually'||ledger.overrun||s.activeRunId!==p.runId||
+      !attempt||attempt.number!==p.attempt||attempt.runId!==p.runId||!attempt.dispatchedAt||attempt.dispatchedAt>at||
+      !reservation||reservation.status!=='dispatched'||reservation.operation!=='implementation'||
+      reservation.runId!==p.runId||reservation.planDigest!==p.deliveryPlanDigest||reservation.generation!==ledger.generation||
+      reservation.ref!==attempt.reservationRef||!same(reservation.maximum,plan.maximum))throw conflict();
+    const expiresAt=reservation.expiresAt<p.expiresAt?reservation.expiresAt:p.expiresAt;
+    if(Date.parse(expiresAt)-Date.parse(at)<1000)throw conflict();
+    return {schemaVersion:1 as const,taskId:task,runId:p.runId,attempt:1 as const,sessionRef:p.sessionRef,
+      planDigest:plan.digest,deliveryPlanDigest:p.deliveryPlanDigest,approvalDigest:p.approvalDigest,
+      ledgerGeneration:ledger.generation,reservationRef:reservation.ref,maximum:structuredClone(reservation.maximum),
+      expiresAt,actorId,stateVersion:s.stateVersion,lastEventDigest:s.lastEventDigest,ledgerDispatched:true as const,executionAuthorized:false as const};
+  }
+  /** Local supervisor claim for a previously approved and dispatched pilot.
+   * The operator must explicitly confirm the exact broker digest. This never
+   * infers provider/engine verification, starts a request or settles resources.
+   * A lost/uncertain claim remains consumed and must be reconciled, not retried. */
+  claimPilotInference(policy:unknown,confirmation:string,actorId:string,at:string):PilotLedgerClaim {
+    const plan=preparePilotInference(policy,new Date(at));if(plan.digest!==confirmation)throw conflict();
+    return this.exclusive(()=>{
+      const context=this.pilotClaimContext(plan,actorId,at);
+      const name='pilot-claim.'+context.taskId+'.'+context.reservationRef+'.json';
+      if(readCanonical(this.authority,name)!==null)throw conflict();
+      const payload={...context,claimedAt:at};
+      const claim={...payload,claimDigest:deliveryDigest('evidence',{pilotLedgerClaim:payload})};
+      if(writeImmutable(this.authority,name,claim)!=='created')throw conflict();
+      return claim;
+    });
+  }
+  /** Recheck a retained claim immediately before any separately authorized
+   * provider I/O. Revocation, a new ledger event or expiry blocks reuse.
+   * No guarantee of remote termination is inferred from this read. */
+  verifyPilotInferenceClaim(policy:unknown,confirmation:string,claimDigest:string,actorId:string,at:string):PilotLedgerClaim {
+    const plan=preparePilotInference(policy,new Date(at));if(plan.digest!==confirmation)throw conflict();
+    return this.exclusive(()=>{
+      const context=this.pilotClaimContext(plan,actorId,at),name='pilot-claim.'+context.taskId+'.'+context.reservationRef+'.json';
+      const stored=readCanonical(this.authority,name);
+      if(!stored||typeof stored!=='object'||Array.isArray(stored))throw conflict();
+      const claimedAt=(stored as {claimedAt?:unknown}).claimedAt;
+      if(typeof claimedAt!=='string'||claimedAt>at||!Number.isFinite(Date.parse(claimedAt))||new Date(Date.parse(claimedAt)).toISOString()!==claimedAt)throw conflict();
+      const payload={...context,claimedAt};const expected={...payload,claimDigest:deliveryDigest('evidence',{pilotLedgerClaim:payload})};
+      if(expected.claimDigest!==claimDigest||!same(stored,expected))throw conflict();
+      return expected;
+    });
   }
   // Protected local journal entry point. The caller must establish that an
   // explicit operator/verifier/supervisor action actually occurred. Never
