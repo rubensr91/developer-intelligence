@@ -1,38 +1,43 @@
 {
   "schemaVersion": 1,
-  "taskId": "TASK-DI-246",
+  "taskId": "TASK-DI-250",
   "base": {
     "algorithm": "sha1",
-    "hash": "fa8dc9af594ad465344dbf926f4cf8f1066ad80b"
+    "hash": "acc26f86a2c0cf5c824ffc579f8c83187bbe1290"
   },
   "allowedPrefixes": [
     ".github/di-change-scope.json",
-    "apps/api/src/delivery/agent-registry.ts",
-    "apps/api/src/delivery/opencode-observer.ts",
-    "apps/api/src/delivery-opencode-observer.test.ts",
-    "apps/api/src/delivery-agent-registry.test.ts",
-    "apps/web/src/agent-console.component.ts",
-    "apps/web/src/agent-console.component.html",
-    "apps/web/e2e/agent-console.spec.ts",
-    "docs/agent-console.md"
+    ".github/scripts/di-release-local.mjs",
+    ".github/scripts/di-release-local.test.mjs",
+    ".github/scripts/di-release-state.mjs",
+    ".github/scripts/di-release-stage.mjs",
+    ".github/scripts/di-release-supervisor.mjs",
+    ".github/scripts/di-up.mjs",
+    ".github/scripts/di-release-supervisor.test.mjs",
+    ".github/scripts/di-release-stage.test.mjs",
+    ".github/scripts/di-up.test.mjs",
+    ".github/workflows/ci.yml",
+    "docs/reconcile.md",
+    "README.md"
   ],
   "sensitivePrefixes": [
     ".github",
-    "apps/api/src/delivery-opencode-observer.test.ts",
-    "apps/api/src/delivery-agent-registry.test.ts",
-    "apps/web/e2e/agent-console.spec.ts"
+    ".github/scripts/di-release-local.test.mjs",
+    ".github/scripts/di-release-supervisor.test.mjs",
+    ".github/scripts/di-release-stage.test.mjs",
+    ".github/scripts/di-up.test.mjs"
   ],
   "trace": {
     "revision": 1,
-    "objective": "Exponer en el dashboard de DI el rol real de las sesiones locales descubiertas por OpenCode a partir del campo agent ya observado, con ausencia explícita cuando la fuente no lo aporta, sin datos inventados ni llamadas extra y con pruebas de regresión.",
+    "objective": "Añadir un modo local-head explícito para que DI local pueda preparar y activar el HEAD commiteado del checkout local con aislamiento, controles de seguridad, procedencia clara y actualización automática acotada, sin alterar ni fingir la cadena de confianza de develop/CI.",
     "requirements": [
       {
-        "id": "REQ-DI-ROLE-OBSERVED",
-        "statement": "El observador OpenCode valida el campo agent del detalle de sesión como observedRole opcional y acotado; no infiere rol si falta o no es válido, no añade lecturas ni expone datos crudos, y la consola muestra el rol observado propio de cada sesión o su ausencia explícita.",
+        "id": "REQ-DI-LOCAL-HEAD",
+        "statement": "El operador puede optar explícitamente por releaseMode local-head en su configuración privada; DI prepara el HEAD local en un release privado aislado, verifica y activa con salud/rollback propios, detecta nuevos commits en ejecuciones sucesivas y muestra procedencia local-head, manteniendo intacta la release atestada por develop/CI.",
         "criteria": [
           {
-            "id": "AC-ROLE-BACKEND",
-            "expected": "Pruebas backend cubren observedRole válido en sesión activa y padre enlazado, ausencia o valor inválido sin invención ni fuga del crudo, snapshot y límites intactos, API /api/agents con el campo y schema rechazando valores inválidos; lint, build, tests y secretos verdes.",
+            "id": "AC-LOCAL-HEAD-SAFETY",
+            "expected": "Pruebas de scripts cubren opt-in privado, validación de repositorio/permisos/rutas, staging local con política de árbol/dependencias/build existente, journal y binding separados, sin runId de CI falso, actualización al nuevo HEAD, rechazo de saltos no descendientes, procedencia local-head y conservación del flujo atestado; lint y pruebas verdes y sin secretos.",
             "checks": [
               "scope",
               "test",
@@ -42,30 +47,30 @@
             ],
             "paths": [
               ".github/di-change-scope.json",
-              "apps/api/src/delivery/agent-registry.ts",
-              "apps/api/src/delivery/opencode-observer.ts",
-              "apps/api/src/delivery-opencode-observer.test.ts",
-              "apps/api/src/delivery-agent-registry.test.ts",
-              "docs/agent-console.md"
+              ".github/scripts/di-release-local.mjs",
+              ".github/scripts/di-release-local.test.mjs",
+              ".github/scripts/di-release-state.mjs",
+              ".github/scripts/di-release-stage.mjs",
+              ".github/scripts/di-release-supervisor.mjs",
+              ".github/scripts/di-up.mjs",
+              ".github/scripts/di-release-supervisor.test.mjs",
+              ".github/scripts/di-release-stage.test.mjs",
+              ".github/scripts/di-up.test.mjs",
+              ".github/workflows/ci.yml"
             ]
           },
           {
-            "id": "AC-ROLE-UI",
-            "expected": "E2E cubre rol observado visible en fila, detalle y relaciones, filtro de búsqueda por rol y ausencia explícita cuando no hay fuente; conserva binding explícito, axe, responsive y peticiones sin cambios; lint, build, tests, secretos y browser verdes.",
+            "id": "AC-LOCAL-HEAD-DOCS",
+            "expected": "Documentación describe activación, alcance local loopback, límites honestos (sin CI/atestación, HEAD solo commiteado, avance fast-forward, binario supervisor en memoria) y el flujo atestado sigue documentado sin cambios de confianza.",
             "checks": [
               "scope",
-              "test",
               "lint",
-              "build",
-              "secrets",
-              "browser"
+              "test"
             ],
             "paths": [
               ".github/di-change-scope.json",
-              "apps/web/src/agent-console.component.ts",
-              "apps/web/src/agent-console.component.html",
-              "apps/web/e2e/agent-console.spec.ts",
-              "docs/agent-console.md"
+              "docs/reconcile.md",
+              "README.md"
             ]
           }
         ]

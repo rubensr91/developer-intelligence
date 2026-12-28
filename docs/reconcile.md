@@ -135,3 +135,55 @@ no se eliminan y siguen vigentes los límites de espacio libre, tamaño, tiempo
 y número de archivos del stage.
 
 La salida `journal-rotated` informa de la transición, no de un deploy; hacen falta nuevos intentos correlacionados de API/web con SHA exacto y los tres checks de salud. La rotación conserva evidencia y deja los artefactos antiguos en disco, por tanto requiere planificación de capacidad y una política separada de limpieza explícita si se agota el espacio o el archivo de historial. No habilita acciones desde el buzón y no libera presupuestos de inferencia. El binario supervisor que ya estaba en memoria sigue siendo anterior: el operador debe parar sus propios procesos y relanzar desde el código validado. No arrancar el supervisor junto a API/web lanzados manualmente.
+
+## Modo local explícito `local-head` (separado del flujo atestado)
+
+El flujo atestado anterior (origin `develop`, CI push verde, atestación) no se
+modifica ni se simula. Para desarrollo local, el operador puede optar
+explícitamente por preparar el **HEAD commiteado** de su checkout en un
+journal y un directorio de releases propios, sin consultar GitHub ni mezclar
+registros de CI:
+
+```json
+{"releaseMode":"local-head"}
+```
+
+Ese campo vive únicamente en `$STATE/di-up/settings.json` (0600, propietario
+local, sin enlaces). El valor predeterminado sigue siendo la release atestada.
+El cambio de modo se lee al arrancar el controlador: detén solo DI con
+`bash .github/scripts/di-up.sh stop`, ajusta el archivo privado y arranca con
+`bash .github/scripts/di-up.sh`. En modo compartido de OpenCode, `stop` conserva
+ese servidor y sus sesiones; no se detienen procesos ajenos a DI. El estado
+local se guarda en `$STATE/di-releases-local` con un binding distinto y
+registros `source: local-head` sin `runId` de CI; nunca acepta un registro
+atestado como si fuera local ni al contrario. `di-up status` muestra
+`release.provenance: "local-head"` para esa procedencia.
+
+Controles de este modo:
+- La fuente es el HEAD de Git del checkout desde el que se ejecuta `di-up`; no
+  se despliegan cambios sin commitear ni archivos untracked. Se exige ruta
+  absoluta canónica, directorio del UID actual, no escribible por otros, raíz
+  real de un repositorio Git y separación de los directorios de estado,
+  diagnóstico, histórico y registro. El clon local usa solo protocolo `file`,
+  `--no-local`, sin hardlinks, hooks, fsmonitor, credenciales, submódulos ni
+  red GitHub; el stage conserva la política de árbol, lockfile congelado,
+  `pnpm install --ignore-scripts` con store/HOME aislados y los builds fijos
+  de API y web.
+- Solo se promociona un SHA descendiente del release activo
+  (`merge-base --is-ancestor`). Un reset/rewrite hacia atrás, un checkout
+  desconocido o un SHA fallido quedan bloqueados y no se reintentan; el
+  rollback automático solo usa el release anterior ya verificado. Es una
+  limitación deliberada para no degradar el servicio con un salto arbitrario.
+- El supervisor solo arranca si los puertos 3000/4200/49166 están libres,
+  posee y señaliza exclusivamente sus hijos, exige tres rondas de salud
+  API/web/proxy y usa el mismo entorno loopback restringido (autenticación
+  local, sin fuentes, proveedores IA, scheduler ni base de datos). El sondeo
+  local es cada 60 s; `di-up update` fuerza una comprobación inmediata.
+- No se garantiza que un fallo de build/instalación quede aislado por sandbox
+  del SO: instala y ejecuta código del checkout local con los permisos del
+  usuario, igual que el flujo atestado confía en el repositorio/CI aprobado.
+  No sustituye CI, atestación, revisión independiente ni un despliegue
+  público; no hay rollback de datos/esquema ni aislamiento multiusuario. El
+  proceso supervisor ya cargado no se auto-reemplaza al cambiar scripts del
+  checkout: para actualizar su propio código hace falta un `stop`/`start`
+  explícito, aunque los releases API/web sí se actualizan al nuevo HEAD.
