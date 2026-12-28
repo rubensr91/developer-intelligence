@@ -3,49 +3,36 @@
   "taskId": "TASK-DI-169",
   "base": {
     "algorithm": "sha1",
-    "hash": "753fab4b707cf323443e5c21b71f7bd0adcdb5dd"
+    "hash": "fdc5a9ad3abab3093027a81c190bc2599f7acfd8"
   },
   "allowedPrefixes": [
     ".github/di-change-scope.json",
-    ".github/scripts/di-agent-observation-grant.mjs",
-    ".github/scripts/di-diagnostic-relay.mjs",
-    ".github/scripts/di-diagnostic-relay.test.mjs",
-    ".github/scripts/di-diagnostic-rotation.mjs",
-    "apps/api/tsconfig.json",
-    "apps/api/src/delivery/directory-lock.js",
-    "apps/api/src/delivery/diagnostic-rotation-activation.ts",
-    "apps/api/src/delivery/diagnostic-rotation-markers.ts",
+    "apps/api/src/delivery/diagnostic-rotation-supervisor.ts",
+    "apps/api/src/delivery-diagnostic-rotation-supervisor.test.ts",
     "apps/api/src/delivery/diagnostic-rotation-transaction.ts",
-    "apps/api/src/delivery/relay-local-config.ts",
-    "apps/api/src/delivery-diagnostic-rotation-activation.test.ts",
     "apps/api/src/delivery-diagnostic-rotation-transaction.test.ts",
     "docs/diagnostic-rotation.md",
+    "docs/diagnostic-rotation-store.md",
     "docs/diagnostics.md"
   ],
   "sensitivePrefixes": [
     ".github",
-    ".github/scripts/di-agent-observation-grant.mjs",
-    ".github/scripts/di-diagnostic-relay.mjs",
-    ".github/scripts/di-diagnostic-relay.test.mjs",
-    ".github/scripts/di-diagnostic-rotation.mjs",
-    "apps/api/src/delivery/directory-lock.js",
-    "apps/api/src/delivery/diagnostic-rotation-activation.ts",
-    "apps/api/src/delivery/diagnostic-rotation-markers.ts",
-    "apps/api/src/delivery/relay-local-config.ts",
-    "apps/api/src/delivery-diagnostic-rotation-activation.test.ts",
+    "apps/api/src/delivery/diagnostic-rotation-supervisor.ts",
+    "apps/api/src/delivery-diagnostic-rotation-supervisor.test.ts",
+    "apps/api/src/delivery/diagnostic-rotation-transaction.ts",
     "apps/api/src/delivery-diagnostic-rotation-transaction.test.ts"
   ],
   "trace": {
     "revision": 1,
-    "objective": "Rediseño #169: locks OS exclusivos estables, handoff exacto antes de diario/transporte, reutilización de gate same-dir, gate cooperativo previo a reserva durable de diagnóstico/V3 hasta completar POST sin replay, planner B.1 y contrato B.4 alineados en layout de configs, pilotos fuera de garantía y límites explícitos.",
+    "objective": "Integración offline segura del supervisor #169: selección durable de época opt-in, handoff/pin/proveedor verificados, bloqueo fail-closed ante retiro, crash ambiguo y V3 sin migración, activación real explícitamente bloqueada y pruebas simuladas sin inferencia.",
     "requirements": [
       {
-        "id": "REQ-OS-EXCLUSION",
-        "statement": "Activación y reconciliación comparten un lock exclusivo del sistema operativo sobre inodos existentes que nunca se eliminan ni se liberan por nombre; el kernel lo libera al terminar el proceso, una transición viva nunca es adoptada y la falta de la primitiva bloquea antes de mutar.",
+        "id": "REQ-DURABLE-SUPERVISOR",
+        "statement": "El contrato offline del supervisor selecciona solo una época destino activada con registros durables inmutables y fsync; retiro sin selección u origen seleccionado bloquea, y prefijos de arranque/parada ambiguos o parciales bloquean el reinicio sin intentos nuevos, envío ni reintento. Usa locks de directorio no bloqueantes y preserva archivos ajenos.",
         "criteria": [
           {
-            "id": "AC-OS-EXCLUSION",
-            "expected": "Pruebas offline: serialización de dos transiciones, activación y reconciliación excluyentes con transición viva rechazada sin cambios, terminación abrupta que libera el lock y permite recuperación legítima, fail-closed sin mutación si la primitiva falta o no acredita exclusión, locks no eliminados y preservación de ajeno.",
+            "id": "AC-DURABLE-SUPERVISOR",
+            "expected": "Pruebas con supervisor simulado y procesos hijo fallidos demuestran: selección inmutable y conflicto de pin/directorio, bloqueo sin selección tras retiro, inicio/parada emparejados y reinicio limpio, crash/parcial/archivo ajeno bloquea sin mutación ni llamada de envío, contención de lock sin interferir con otro proceso, y registro de reinicio correcto sin resucitar origen.",
             "checks": [
               "scope",
               "test",
@@ -55,21 +42,19 @@
             ],
             "paths": [
               ".github/di-change-scope.json",
-              "apps/api/src/delivery/directory-lock.js",
-              "apps/api/src/delivery/diagnostic-rotation-activation.ts",
-              "apps/api/src/delivery-diagnostic-rotation-activation.test.ts",
-              "apps/api/tsconfig.json"
+              "apps/api/src/delivery/diagnostic-rotation-supervisor.ts",
+              "apps/api/src/delivery-diagnostic-rotation-supervisor.test.ts"
             ]
           }
         ]
       },
       {
-        "id": "REQ-HANDOFF-MARKERS",
-        "statement": "Trabajadores y remitentes validan handoff exacto bajo exclusión; el worker de diagnóstico/V3 adquiere el gate cooperativo de config antes de la reserva durable y lo mantiene hasta completar el POST, reutilizando gate del mismo directorio sin segundo flock. Contención devuelve busy sin reservar ni POST; reserva previa a POST y sin replay se preservan; pilotos quedan fuera de esta garantía.",
+        "id": "REQ-SUPERVISOR-GATES",
+        "statement": "El destino no está listo sin handoff completo, pins externos exactos correlacionados con el historial B.3 reconciliado, evidencia de proveedor aceptada por verificador inyectado y binding/config iguales. Los grants V3 solo valen para el directorio destino exacto y nunca se migran ni revocan implícitamente. La activación real sigue bloqueada por falta de garantías compartidas.",
         "criteria": [
           {
-            "id": "AC-HANDOFF-MARKERS",
-            "expected": "Pruebas offline: bloqueo antes de diario/transporte tras caída entre época y completado sin tocar bytes y reconciliación posterior posible, reutilización segura same-dir, contención entre configs del mismo padre sin reserva ni POST y reserva intacta, orden reserva antes de POST sin replay, rechazo de locks/marcadores legacy, y planner B.1 y contrato B.4 coinciden en layout de configs.",
+            "id": "AC-SUPERVISOR-GATES",
+            "expected": "Pruebas negativas por handoff ausente, journal alterado, pin ausente/divergente, evidencia no reconciliada o de otro plan, proveedor no verificado/expirado/desajustado, binding cambiado y grant V3 anterior bloquean sin escribir; un grant V3 explícito del destino y compuertas completas permiten solo el contrato simulado con banderas reales false y sin tocar el grant; B.3 expone correlación.",
             "checks": [
               "scope",
               "test",
@@ -78,28 +63,21 @@
               "secrets"
             ],
             "paths": [
-              ".github/di-change-scope.json",
-              ".github/scripts/di-agent-observation-grant.mjs",
-              ".github/scripts/di-diagnostic-relay.mjs",
-              ".github/scripts/di-diagnostic-relay.test.mjs",
-              ".github/scripts/di-diagnostic-rotation.mjs",
-              "apps/api/src/delivery/diagnostic-rotation-activation.ts",
-              "apps/api/src/delivery/diagnostic-rotation-markers.ts",
+              "apps/api/src/delivery/diagnostic-rotation-supervisor.ts",
+              "apps/api/src/delivery-diagnostic-rotation-supervisor.test.ts",
               "apps/api/src/delivery/diagnostic-rotation-transaction.ts",
-              "apps/api/src/delivery/relay-local-config.ts",
-              "apps/api/src/delivery-diagnostic-rotation-activation.test.ts",
               "apps/api/src/delivery-diagnostic-rotation-transaction.test.ts"
             ]
           }
         ]
       },
       {
-        "id": "REQ-OFFLINE-LIMITS",
-        "statement": "La documentación declara límites sin autorizar producción: estados v2 del borrador c3ff6e0 incompatibles conservados y bloqueados sin migración automática; armado/revocación piloto no cooperan y pilotos quedan fuera de la garantía de gate previo a reserva; layout de configs alineado B.1/B.4; activación real bloqueada y gates de proveedor/supervisor/época/Dot pendientes.",
+        "id": "REQ-LIMITS-DOCS",
+        "statement": "La documentación describe el protocolo offline, sus locks/marcadores, la correlación de evidencia, la postura V3 sin migración, la falta de garantía para actores externos o proveedor real y que di-up/activación productiva no se habilitan ni se toca #250; los tests son cero inferencia.",
         "criteria": [
           {
-            "id": "AC-OFFLINE-LIMITS",
-            "expected": "Documentos describen primitiva OS, fail-closed, handoff, reutilización y pre-reserva/post gate, pilotos fuera de garantía, incompatibilidad c3ff6e0 sin migración, layout de configs B.1/B.4 y todos los gates pendientes, manteniendo flags false y sin afirmar aprobación ni activación.",
+            "id": "AC-LIMITS-DOCS",
+            "expected": "docs describen selección durable, estados de crash, gates, límites y banderas false; los tests no usan red/modelos y el alcance no incluye archivos de piloto #250.",
             "checks": [
               "scope",
               "test",
@@ -108,8 +86,8 @@
               "secrets"
             ],
             "paths": [
-              ".github/di-change-scope.json",
               "docs/diagnostic-rotation.md",
+              "docs/diagnostic-rotation-store.md",
               "docs/diagnostics.md"
             ]
           }

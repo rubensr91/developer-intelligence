@@ -341,3 +341,97 @@ exacto; `Recovery` expone `priorJournalVersion`, `nextJournalVersion` y
 - **Auditoría y aceptación:** esto es evidencia técnica local offline, no
   auditoría independiente ni aceptación funcional de Dot; no autoriza
   ejecución, gasto, envío, ampliación de límites ni borrado de diarios/locks.
+
+## Integración offline del supervisor — selección durable de época y reinicio
+
+`apps/api/src/delivery/diagnostic-rotation-supervisor.ts` define el contrato
+**offline** que un supervisor futuro deberá cumplir antes de arrancar el
+worker de una época rotada. No modifica `di-up`, `di-release-supervisor.mjs`,
+el worker, la configuración de ejecución ni `#250`; no lanza ni detiene
+procesos, no crea directorios, no lee la clave de firma, no contacta con
+GitHub y no infiere nada (`inferenceUsed:false`, `externalNetworkUsed:false`).
+La activación real permanece **explícitamente bloqueada**
+(`assertRealDiagnosticSupervisorActivationBlocked` lanza error y todos los
+resultados devuelven `realActivationBlocked:true`,
+`executionAuthorized:false`, `providerVerified:false`,
+`automaticActivation:false`, `automaticReplay:false`,
+`globalWriterExclusion:false`). La única salida `offline-ready` describe una
+simulación local; no autoriza un arranque productivo.
+
+### Selección, inicio y parada durables
+
+El directorio privado 0700 elegido por el operador para el supervisor
+(`supervisorDir`) contiene únicamente artefactos inmutables creados con
+exclusión `O_EXCL`, comprobación de identidad, fsync de archivo y directorio:
+
+- `diagnostic-epoch-selection.json`: selección única de época `next` con la
+  identidad del directorio, `transitionId`, `planDigest`, `consentDigest`,
+  `activationDigest`, hash del config destino y pin externo exacto del almacén
+  de evidencia B.3. No guarda rutas ni IDs de reservas. Una segunda selección
+  o un directorio no vacío/ajeno se rechazan; no se renombra ni migra.
+- `start-NNNN.json`: intención durable escrita **antes** de lanzar el worker,
+  encadenada al stop anterior y al digest de selección. `record...Start`
+  revalida todas las compuertas bajo locks de directorio y se niega si existe
+  un intento sin parada confirmada.
+- `stop-NNNN.json`: confirmación de parada emitida sólo tras verificar la
+  parada real por el supervisor; enlaza el digest del start exacto. No exige
+  evidencia de proveedor fresca para poder detener, pero no inicia nada.
+
+Un estado sin selección y con retiro presente bloquea; nunca se deduce la
+época origen. Cualquier prefijo ambiguo (start sin stop, stop huérfano,
+archivo parcial, digest/encadenado incorrecto o archivo inesperado) bloquea el
+reinicio, no escribe intentos nuevos y no envía/reintenta: la etapa de envío
+no se alcanza y el diario destino permanece byte a byte. Sólo tras una parada
+confirmada explícita puede registrarse un nuevo intento, y siempre con la
+misma selección y compuertas revalidadas. Un estado limpio sin marcadores de
+rotación se informa como `unmanaged-legacy` sin selección; no toca la ruta
+legacy existente.
+
+### Compuertas y límites honestos
+
+Antes de seleccionar o iniciar se exige todo esto, releyendo configuración,
+diario y marcadores:
+
+- retiro durable e inmutable en **ambos** directorios fuente, modo 0500,
+  locks de transición retenidos, pendiente origen sin completar y diario
+  previo intacto; el retorno a la config origen es imposible por el esquema y
+  por el retiro;
+- handoff completo del destino: directorio con sólo diario/transición/época,
+  marcador pendiente+completado de la config destino y
+  `verifyDiagnosticRuntimeActivation` sobre el diario `schemaVersion:2`;
+- pins externos exactos (`planDigest`, `consentDigest`, `transitionId`,
+  `activationDigest`, pin B.3) y correlación con el último intent B.3
+  (`latestIntent`: plan, consentimiento, hashes de configs, bindings y diario
+  previo), todos expuestos sin relajar B.2/B.3; el estado B.3 debe estar
+  `reconciliation-declared` con garantía ancestral `activated-v2-exact`;
+- evidencia de proveedor: el módulo no implementa verificación remota; sólo
+  acepta un verificador síncrono inyectado por el supervisor y exige un proof
+  tipado que coincida en repo/App/instalación/PR/mailbox y sea fresco (≤120 s).
+  Sin verificador o con desajuste/expiración bloquea. Aun con un verificador
+  de prueba, `providerVerified` sigue en `false` porque no hay adaptador real;
+- binding/PR/mailbox del config destino no pueden cambiar; el almacén B.3 se
+  inspecciona con su pin externo exacto, sin escrituras ni reparación.
+
+### Grants V3 y no interferencia
+
+El pin de concesión V3 (`baseRef`, `headRef`, `grantId`, `grantDigest`,
+`stateDigest`) sólo es válido si su `stateDigest` corresponde exactamente al
+directorio destino seleccionado. Un pin de la época anterior, o de cualquier
+otro directorio, bloquea con `v3-grant-requires-explicit-new-preview`: no se
+migra, copia, revoca ni reescribe ningún grant, marcador de revocación o
+archivo del registro. Una concesión nueva debe obtenerse con el preview local
+explícito existente para el destino; el módulo no la crea. Los pilotos V4 de
+`#250` no se leen ni modifican y quedan fuera de esta garantía.
+
+Selección e inicio usan `flock` no bloqueante sobre los inodos de los
+directorios seleccionados (origen, destino, padres de configs, evidencia y
+supervisor). Si otro proceso mantiene el lock, la operación falla sin escribir
+nada; no se espera, no se señala ni se elimina ningún lock o archivo ajeno.
+Sigue sin haber exclusión global frente a procesos del mismo UID, copias de
+config, revisiones antiguas o NFS: `globalWriterExclusion:false` y
+`sharedExternalGuarantees:false`. Por eso la activación real y la conexión con
+`di-up` continúan pendientes y bloqueadas; esta fase no cierra #169, no autoriza
+producción ni sustituye la verificación real de retiro/identidad/capacidad con
+el transporte autenticado. Las pruebas usan fixtures privados temporales,
+procesos hijo para caídas/parciales y un supervisor simulado, sin red, modelos
+ni inferencia.

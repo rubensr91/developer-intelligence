@@ -272,3 +272,17 @@ worker, binding y reserva durable previa; no usa la reserva de las últimas
 20 plazas ni permite iniciar modelos. Una concesión de lectura V3 no da
 permiso V4. Falta la ejecución de desarrollo con presupuesto e aislamiento
 comprobados y la prueba real desde el móvil.
+
+### Selección offline del supervisor para época rotada (#169)
+
+El contrato `apps/api/src/delivery/diagnostic-rotation-supervisor.ts` modela
+la selección durable de época y el reinicio del supervisor sin modificar
+`di-up` ni arrancar workers: selección inmutable, intentos start/stop
+encadenados con fsync, bloqueo de origen retirado y de cualquier crash/estado
+parcial ambiguo, compuertas de handoff/pin B.3 correlacionado/proveedor
+inyectado y V3 sin migración implícita. Todos los resultados son offline y
+mantienen `realActivationBlocked:true`, `executionAuthorized:false` y
+`providerVerified:false`; no hay activación productiva, proveedor real,
+inferencia ni acceso a red. Sigue vigente el límite de capacidad del buzón y
+la rotación operativa continúa bloqueada hasta disponer de garantías
+compartidas y adaptador verificado.

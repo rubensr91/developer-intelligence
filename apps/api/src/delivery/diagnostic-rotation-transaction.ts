@@ -82,9 +82,14 @@ function samePrincipal(a:RelayBindingV1,b:RelayBindingV1){
 type State='empty'|'intent-recorded'|'retirement-declared'|'destination-declared'|'reconciliation-declared';
 interface Epoch{intent:Intent;digest:string;prior:Journal;nextJournalSha256:string|null;nextJournalVersion:1|2|null;state:State;}
 type AncestralGuarantee='none'|'legacy-v1-unspecified'|'activated-v2-exact';
+interface LatestIntentBinding{
+  planDigest:string;operatorConsentDigest:string;priorConfigSha256:string;nextConfigSha256:string;
+  priorBindingDigest:string;nextBindingDigest:string;priorJournalSha256:string;
+}
 interface Recovery{
   schemaVersion:1;state:State;head:string|null;epochs:number;retainedRequests:number;lastPriorPostAt:string|null;
   priorJournalVersion:1|2|null;nextJournalVersion:1|2|null;ancestralGuarantee:AncestralGuarantee;
+  latestIntent:LatestIntentBinding|null;
   requiredReview:'explicit-intent'|'verify-source-retirement'|'verify-destination-staging'|'reconcile-retained-evidence'|'independent-activation-gates';
   evidence:'caller-declared-unverified';providerVerified:false;retirementVerified:false;executionAuthorized:false;
   automaticReplay:false;automaticActivation:false;
@@ -158,9 +163,16 @@ function derive(records:readonly unknown[],pinnedHead:unknown){
   const nextJournalVersion=epoch?.nextJournalVersion??null;
   const ancestralGuarantee:AncestralGuarantee=nextJournalVersion===2?'activated-v2-exact':
     nextJournalVersion===1?'legacy-v1-unspecified':'none';
+  const latestIntent:LatestIntentBinding|null=epoch?{
+    planDigest:epoch.intent.plan.planDigest,operatorConsentDigest:epoch.intent.operatorConsentDigest,
+    priorConfigSha256:epoch.intent.plan.priorConfigSha256,nextConfigSha256:epoch.intent.plan.nextConfigSha256,
+    priorBindingDigest:epoch.intent.plan.priorBindingDigest,nextBindingDigest:epoch.intent.plan.nextBindingDigest,
+    priorJournalSha256:epoch.intent.plan.priorJournalSha256,
+  }:null;
   const recovery:Recovery={schemaVersion:1,state,head,epochs:epochs.length,retainedRequests:requestIds.size,
     lastPriorPostAt:epoch?.prior.lastPostAt??null,priorJournalVersion:epoch?.prior.schemaVersion??null,
-    nextJournalVersion,ancestralGuarantee,requiredReview:review[state],evidence:'caller-declared-unverified',
+    nextJournalVersion,ancestralGuarantee,...(latestIntent?{latestIntent:Object.freeze(latestIntent)}:{latestIntent:null}),
+    requiredReview:review[state],evidence:'caller-declared-unverified',
     providerVerified:false,retirementVerified:false,executionAuthorized:false,automaticReplay:false,automaticActivation:false};
   return {list,recovery,requestIds,epoch};
 }

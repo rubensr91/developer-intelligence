@@ -119,3 +119,17 @@ sin enviar dos veces. El almacén nuevo puede guardar evidencia de esos
 pasos cuando se implementen; **no habilita ejecutar ninguno**. Sigue
 vigente el límite operativo de mailbox; #169 no está completada por esta
 fase.
+
+## Correlación expuesta para supervisión offline
+
+`inspectDiagnosticRotationTransaction`/`inspectDiagnosticRotationStore`
+añaden `latestIntent` (o `null` sin intent) con sólo los campos necesarios para
+que el contrato offline del supervisor compruebe que el pin B.3 corresponde al
+mismo plan, consentimiento, configs, bindings y diario previo de la
+activación: `planDigest`, `operatorConsentDigest`, `priorConfigSha256`,
+`nextConfigSha256`, `priorBindingDigest`, `nextBindingDigest` y
+`priorJournalSha256`. Son metadatos de correlación de evidencia declarada, no
+autoridad: el almacén sigue siendo `offline-evidence-only`, el estado debe
+seguir `reconciliation-declared` y todas las banderas de ejecución,
+verificación de retiro/proveedor y replay/activación automática permanecen en
+`false`. No se añade ninguna API de reparación, migración o activación.
