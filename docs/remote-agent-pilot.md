@@ -114,3 +114,48 @@ comprobados (#83–86), además de comprobar resultado de desarrollo/tests. No
 se permite `resume:true` como atajo: el servicio compartido no garantiza un
 límite de inferencia ni un sandbox de SO solamente mediante el contrato de
 sesión. No cerrar #250 ni #241 por esta entrega parcial, CI o un recibo de cola.
+
+### Segundo corte: mediación de una sola llamada (sin activación)
+
+La llamada `session/generate` de OpenCode 2.6.7 tampoco es un límite de gasto:
+[su implementación exacta](https://github.com/anomalyco/opencode/blob/e78283a2217c8c7501c5b45a4687ab1781f8e8c2/packages/core/src/session/generate.ts)
+usa [reintentos del modelo](https://github.com/anomalyco/opencode/blob/e78283a2217c8c7501c5b45a4687ab1781f8e8c2/packages/core/src/model-retry.ts)
+y el límite de salida viene del catálogo. No se convierte la cola V4 en
+`resume:true` como atajo. El segundo corte `pilot-inference.ts` prepara una
+mediación de **una llamada máxima**, con tarea fija y sin reenviar contexto,
+archivos, herramientas, URL o argumentos del IDE:
+
+- Admisión conservadora por modelo, tarifa superior aprobada, límite de
+  contexto completo como techo de entrada (no una estimación engañosa),
+  salida <=256 tokens, coste microUSD entero redondeado hacia arriba y tiempo
+  limitado. No admite precio desconocido, caducado o dimensiones no acotadas;
+  requiere verificar independientemente tarifa, límites y desactivación de
+  razonamiento/herramientas. No usa datos de la cuenta en CI.
+- Exige reserva **ya despachada** del ledger local (#74) vinculada a los digests de plan de entrega y de broker,
+  autorización, sesión, intento, generación y recursos **antes** de hacer el único
+  envío. El callback de la futura integración debe demostrarlo con el
+  journal protegido; una afirmación recibida por relay no concede autoridad.
+  La función de transporte rechaza invocación directa sin esa reserva y
+  no reintenta aunque la respuesta o cancelación sea incierta. El máximo
+  se conserva ante incertidumbre; no se liquida automáticamente.
+- Wire construido para el [endpoint oficial Chat Completions de Go](https://opencode.ai/docs/console/gateways),
+  sin redirecciones, ID de conversación estable, request cerrado y respuesta
+  acotada. Un único secreto de inferencia de mínimo alcance tendría que
+  aprovisionarse expresamente en el broker local; nunca usar la clave GitHub
+  del relay ni buscar las credenciales de otro agente. La función no se
+  conecta a ningún proceso ni herramienta por defecto. Se mide el cargo
+  reportado y el precio de lista separadamente, sin inferir consumo de la
+  asignación Go ni tratar un cargo desconocido como cero. Los presupuestos
+  de Console no limitan el uso incluido en Go y se comprueban al iniciar
+  solicitudes; por eso no sustituyen la reserva de tokens por tarea.
+- Solo acepta una propuesta textual de la función pura `sum` que encaje
+  en una gramática cerrada. Se descartan código inesperado, herramientas,
+  falta de uso, respuesta truncada y sobreconsumo; no se evalúa código del
+  modelo ni se declara que hayan pasado tests independientes.
+
+La función es una base del adaptador, **no una ruta de ejecución habilitada**.
+Falta conectar el supervisor/ledger duradero, comprobar aislamiento de red
+exclusivo hacia el broker y cancelación del motor local (#84), elegir y
+aprobar un modelo/tarifa real, y ejecutar la prueba desde la misma conversación.
+El OpenCode compartido puede tener plugins y rutas de proveedor ajenas, por lo
+que no se usa un simple cambio de modelo como prueba de mediación completa.

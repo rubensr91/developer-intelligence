@@ -3,48 +3,29 @@
   "taskId": "TASK-DI-250",
   "base": {
     "algorithm": "sha1",
-    "hash": "2e45281010d451366f3a68e22ab0312479b74f9a"
+    "hash": "feb18324fc67a466b3da0adcf94a7f9378119b57"
   },
   "allowedPrefixes": [
     ".github/di-change-scope.json",
-    ".github/scripts/di-remote-agent-pilot.mjs",
-    ".github/scripts/di-remote-agent-pilot.test.mjs",
-    ".github/scripts/di-diagnostic-relay.mjs",
-    ".github/scripts/di-diagnostic-relay.test.mjs",
-    ".github/scripts/di-diagnostic-rotation.mjs",
-    ".github/workflows/ci.yml",
-    "apps/api/src/delivery/relay-agent-pilot.ts",
-    "apps/api/src/delivery/relay.ts",
-    "apps/api/src/delivery/relay-github.ts",
-    "apps/api/src/delivery/relay-conversation-history.ts",
-    "apps/api/src/delivery/diagnostic-rotation-transaction.ts",
-    "apps/api/src/delivery-relay-agent-pilot.test.ts",
-    "apps/api/src/delivery-relay-github.test.ts",
-    "apps/api/src/delivery-relay-conversation-history.test.ts",
-    "apps/api/src/delivery-diagnostic-rotation-transaction.test.ts",
-    "docs/remote-agent-pilot.md",
-    "docs/diagnostics.md"
+    "apps/api/src/delivery/pilot-inference.ts",
+    "apps/api/src/delivery-pilot-inference.test.ts",
+    "docs/remote-agent-pilot.md"
   ],
   "sensitivePrefixes": [
     ".github",
-    ".github/scripts/di-remote-agent-pilot.test.mjs",
-    ".github/scripts/di-diagnostic-relay.test.mjs",
-    "apps/api/src/delivery-relay-agent-pilot.test.ts",
-    "apps/api/src/delivery-relay-github.test.ts",
-    "apps/api/src/delivery-relay-conversation-history.test.ts",
-    "apps/api/src/delivery-diagnostic-rotation-transaction.test.ts"
+    "apps/api/src/delivery-pilot-inference.test.ts"
   ],
   "trace": {
     "revision": 1,
-    "objective": "One-shot opt-in remote creation and assignment of a fixed development pilot in a new OpenCode 2.6.7 session; no inference, arbitrary remote execution or existing sessions touched.",
+    "objective": "Prepare a provider-agnostic, single-use bounded inference adapter and arithmetic candidate validation for the local remote pilot. No live model or transport activation.",
     "requirements": [
       {
-        "id": "REQ-DI-250-REMOTE-PILOT",
-        "statement": "Authenticated private mailbox dispatches exactly one approved fixed session creation and queued task; strict scope, local grant and durable reservation before any external mutation, exact correlation, explicit no-go for inference and honest uncertainty.",
+        "id": "REQ-DI-250-MODEL-BUDGET",
+        "statement": "A fixed task has an exact model and price evidence, conservative resource admission, one durable reservation before any provider request, no retries, bounded response, honest unknown or overrun, and safe candidate verification. No unapproved execution or credential reading.",
         "criteria": [
           {
-            "id": "AC-DI-250-REMOTE-PILOT",
-            "expected": "Offline transport, local grant and lifecycle fixtures reject wrong scope, replay, stale request, owner and process mismatch; verify new session and fixed queued task without starting model; preserve diagnostics and prior versions. No live PC execution in CI.",
+            "id": "AC-DI-250-MODEL-BUDGET",
+            "expected": "Synthetic tests prove conservative ceiling and integer cost, denial of expired or unknown model tariff/capacity, reservation before a single request, no retry after failures, unsupported response rejection and arithmetic-only candidate validation. No real model or account access.",
             "checks": [
               "scope",
               "test",
@@ -54,23 +35,9 @@
             ],
             "paths": [
               ".github/di-change-scope.json",
-              ".github/scripts/di-remote-agent-pilot.mjs",
-              ".github/scripts/di-remote-agent-pilot.test.mjs",
-              ".github/scripts/di-diagnostic-relay.mjs",
-              ".github/scripts/di-diagnostic-relay.test.mjs",
-              ".github/scripts/di-diagnostic-rotation.mjs",
-              ".github/workflows/ci.yml",
-              "apps/api/src/delivery/relay-agent-pilot.ts",
-              "apps/api/src/delivery/relay.ts",
-              "apps/api/src/delivery/relay-github.ts",
-              "apps/api/src/delivery/relay-conversation-history.ts",
-              "apps/api/src/delivery/diagnostic-rotation-transaction.ts",
-              "apps/api/src/delivery-relay-agent-pilot.test.ts",
-              "apps/api/src/delivery-relay-github.test.ts",
-              "apps/api/src/delivery-relay-conversation-history.test.ts",
-              "apps/api/src/delivery-diagnostic-rotation-transaction.test.ts",
-              "docs/remote-agent-pilot.md",
-              "docs/diagnostics.md"
+              "apps/api/src/delivery/pilot-inference.ts",
+              "apps/api/src/delivery-pilot-inference.test.ts",
+              "docs/remote-agent-pilot.md"
             ]
           }
         ]
