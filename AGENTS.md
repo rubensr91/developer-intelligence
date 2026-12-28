@@ -13,3 +13,8 @@ Producto genérico, autohospedable y configurable. Nunca incorporar credenciales
 - Tras preparar el commit, ejecutar `pnpm --silent delivery self-check` con los SHA y una copia Git limpia separada, como indica [docs/dogfood.md](docs/dogfood.md). CI repetirá el control sobre la revisión realmente probada y publicará las observaciones.
 - Tras CI, correlacionar artifacts por el mismo manifiesto y runtime con `delivery trace-report`; la independencia solo existe si un verificador distinto corrobora de verdad con B1.
 - El resultado es evidencia técnica de alcance y de CI, no aprobación independiente ni medición de tokens/coste. Registrar consumo solo cuando exista una observación real con atribución explícita.
+
+## Gestión de issues
+- Antes de editar, comprueba que la issue no está reservada por otro agente. Asigna al propietario del repositorio y marca `status: in progress`; conserva etiquetas de prioridad, tipo y área. Si hay bloqueo real, usa `status: blocked` y documenta qué falta.
+- En la PR a develop, utiliza el identificador de la issue primaria como sufijo del título: `feat(agents): descripción (#123)`. Las menciones de dependencias no son vínculos de ejecución. Si aún no hay sufijo, declara una sola línea `Refs #123`.
+- El workflow de [ciclo de vida](docs/issue-workflow.md) actualiza el estado desde GitHub, no desde suposiciones sobre procesos. Un merge parcial deja la issue en validación; cierra solo cuando se cumplen los criterios de aceptación.
