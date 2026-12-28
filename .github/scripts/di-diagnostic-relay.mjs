@@ -8,10 +8,11 @@ import { parseDiagnosticReport, diagnosticStatusProjection, expectedServicesSche
 import { openRelayAgentObservationGrant, relayAgentObservationReportSchema } from '../../apps/api/src/delivery/relay-agent-observation.ts';
 import { parseRelayBinding, parseRelayEnvelope } from '../../apps/api/src/delivery/relay.ts';
 import { createGitHubRelayTransport, relayEnvelopeConfirmation, GitHubRelayTransientError, GitHubRelayMailboxMismatchError, GITHUB_RELAY_MAILBOX_LIMIT, relayAgentObservationRefsSchema } from '../../apps/api/src/delivery/relay-github.ts';
-import { localRelayConfig, privateRelayFile, withLocalRelaySendLock } from '../../apps/api/src/delivery/relay-local-config.ts';
+import { localRelayConfig, privateRelayFile, tryAcquireLocalRelaySendGate, withLocalRelaySendLock } from '../../apps/api/src/delivery/relay-local-config.ts';
 import { canonicalDeliveryJson, decodeDeliveryJson } from '../../apps/api/src/delivery/snapshots.ts';
 import { agentObservationGrantId, openAgentObservationState, lockDiagnosticState } from './di-agent-observation-grant.mjs';
 import { readArmedPilot, pilotTick } from './di-remote-agent-pilot.mjs';
+import { assertDiagnosticRuntimeHandoff, assertDiagnosticRuntimeNotRetired, hasDiagnosticRuntimeEpochMarker, hasDiagnosticRuntimeTransitionMarker, verifyDiagnosticRuntimeActivation } from '../../apps/api/src/delivery/diagnostic-rotation-activation.ts';
 
 const ROOT=resolve(dirname(fileURLToPath(import.meta.url)),'../..'), minRequestMs=60_000,minStatusMs=300_000;
 const hex=/^[a-f0-9]{64}$/, msg=/^MSG-[A-Z0-9_-]{1,59}$/;
@@ -21,10 +22,36 @@ const iso=s=>typeof s==='string'&&Number.isFinite(Date.parse(s))&&new Date(Date.
 const inside=(root,p)=>{const r=relative(root,p);return r===''||(!r.startsWith('../')&&r!=='..'&&!isAbsolute(r));};
 function directory(dir,root){if(process.getuid===undefined||!isAbsolute(dir)||resolve(dir)!==dir||realpathSync(dir)!==dir||inside(root,dir)||inside(dir,root))throw invalid();const s=lstatSync(dir);if(!s.isDirectory()||s.uid!==process.getuid()||(s.mode&0o077)!==0)throw invalid();}
 function exists(path){try{const s=lstatSync(path);if(!s.isFile()||s.uid!==process.getuid()||(s.mode&0o077)!==0||s.nlink!==1||s.size>16384)throw invalid();return true;}catch(e){if(e.code==='ENOENT')return false;throw e;}}
-function validJournal(j,bind){return j&&Object.keys(j).sort().join(',')==='bindingDigest,lastFingerprint,lastPostAt,posts,requests,schemaVersion'&&j.schemaVersion===1&&j.bindingDigest===bind&&Number.isInteger(j.posts)&&j.posts>=0&&j.posts<=GITHUB_RELAY_MAILBOX_LIMIT&&(j.lastPostAt===null||iso(j.lastPostAt))&&(j.lastFingerprint===null||(typeof j.lastFingerprint==='string'&&hex.test(j.lastFingerprint)))&&Array.isArray(j.requests)&&j.requests.length<=j.posts&&new Set(j.requests.map(r=>r.id)).size===j.requests.length&&j.requests.every(r=>r&&Object.keys(r).sort().join(',')==='digest,id'&&typeof r.id==='string'&&msg.test(r.id)&&typeof r.digest==='string'&&hex.test(r.digest));}
-export function openDiagnosticJournal(dir,root,binding,state){state?.assertCurrent();directory(dir,root);const path=join(dir,'di-relay-diagnostic-journal.json'),bind=digest(parseRelayBinding(binding));let current={schemaVersion:1,bindingDigest:bind,lastFingerprint:null,lastPostAt:null,posts:0,requests:[]};
- if(exists(path)){const fd=openSync(path,constants.O_RDONLY|constants.O_NOFOLLOW|constants.O_NONBLOCK);try{const s=fstatSync(fd);if(!s.isFile()||s.uid!==process.getuid()||(s.mode&0o077)!==0||s.nlink!==1||s.size<=0||s.size>16384)throw invalid();const b=Buffer.alloc(s.size);if(readSync(fd,b,0,b.length,null)!==s.size||fstatSync(fd).size!==s.size)throw invalid();current=decodeDeliveryJson(b);}finally{closeSync(fd);}}
- if(!validJournal(current,bind))throw invalid();return {read:()=>structuredClone(current),reserve(next){if(!validJournal(next,bind)||next.posts!==current.posts+1||next.lastPostAt===null||next.lastFingerprint===null||
+const reservationList=a=>Array.isArray(a)&&a.length<=100&&new Set(a.map(r=>r.id)).size===a.length&&a.every(r=>r&&Object.keys(r).sort().join(',')==='digest,id'&&typeof r.id==='string'&&msg.test(r.id)&&typeof r.digest==='string'&&hex.test(r.digest));
+const legacyJournalKeys='bindingDigest,lastFingerprint,lastPostAt,posts,requests,schemaVersion';
+const activatedJournalKeys='ancestors,bindingDigest,lastFingerprint,lastPostAt,mode,posts,requests,schemaVersion';
+function validJournal(j,bind){
+ const keys=j&&Object.keys(j).sort().join(',');
+ const versionOk=keys===legacyJournalKeys?j.schemaVersion===1:
+  keys===activatedJournalKeys?j.schemaVersion===2&&j.mode==='activated-diagnostic-journal'&&reservationList(j.ancestors)&&
+   !j.ancestors.some(a=>j.requests.some(r=>r.id===a.id)):false;
+ return !!j&&versionOk&&j.bindingDigest===bind&&Number.isInteger(j.posts)&&j.posts>=0&&j.posts<=GITHUB_RELAY_MAILBOX_LIMIT&&
+  (j.lastPostAt===null||iso(j.lastPostAt))&&(j.lastFingerprint===null||(typeof j.lastFingerprint==='string'&&hex.test(j.lastFingerprint)))&&
+  Array.isArray(j.requests)&&j.requests.length<=j.posts&&new Set(j.requests.map(r=>r.id)).size===j.requests.length&&
+  j.requests.every(r=>r&&Object.keys(r).sort().join(',')==='digest,id'&&typeof r.id==='string'&&msg.test(r.id)&&typeof r.digest==='string'&&hex.test(r.digest));
+}
+export function openDiagnosticJournal(dir,root,binding,state){state?.assertCurrent();directory(dir,root);assertDiagnosticRuntimeNotRetired(dir);const path=join(dir,'di-relay-diagnostic-journal.json'),bind=digest(parseRelayBinding(binding));let raw=null,current=null;
+ if(exists(path)){const fd=openSync(path,constants.O_RDONLY|constants.O_NOFOLLOW|constants.O_NONBLOCK);try{const s=fstatSync(fd);if(!s.isFile()||s.uid!==process.getuid()||(s.mode&0o077)!==0||s.nlink!==1||s.size<=0||s.size>16384)throw invalid();raw=Buffer.alloc(s.size);if(readSync(fd,raw,0,raw.length,null)!==s.size||fstatSync(fd).size!==s.size)throw invalid();current=decodeDeliveryJson(raw);}finally{closeSync(fd);}}
+ const hasMarker=hasDiagnosticRuntimeEpochMarker(dir);
+ const hasTransition=hasDiagnosticRuntimeTransitionMarker(dir);
+ if(hasTransition&&!hasMarker)throw invalid();
+ if(hasMarker){
+  if(!raw||!current||current.schemaVersion!==2||!Array.isArray(current.ancestors))throw invalid();
+  if(!validJournal(current,bind))throw invalid();
+  verifyDiagnosticRuntimeActivation(dir,bind,raw,current);
+ }else{
+  if(current===null)current={schemaVersion:1,bindingDigest:bind,lastFingerprint:null,lastPostAt:null,posts:0,requests:[]};
+  if(!validJournal(current,bind)||current.schemaVersion!==1)throw invalid();
+  if(current.posts===0&&current.lastPostAt!==null)throw invalid();
+ }
+ const ancestors=current.schemaVersion===2?structuredClone(current.ancestors):[];
+ return {read:()=>structuredClone(current),ancestorRequest(id){return structuredClone(ancestors.find(r=>r.id===id)??null);},reserve(next){if(!validJournal(next,bind)||next.posts!==current.posts+1||next.lastPostAt===null||next.lastFingerprint===null||
+   next.schemaVersion!==current.schemaVersion||(current.schemaVersion===2&&(next.mode!==current.mode||JSON.stringify(next.ancestors)!==JSON.stringify(current.ancestors)))||
    (current.lastPostAt!==null&&Date.parse(next.lastPostAt)<=Date.parse(current.lastPostAt))||
    next.requests.length<current.requests.length||next.requests.length>current.requests.length+1||
    !current.requests.every((r,i)=>r.id===next.requests[i]?.id&&r.digest===next.requests[i]?.digest)||Buffer.byteLength(JSON.stringify(next))>16384)throw invalid();state?.assertCurrent();directory(dir,root);exists(path);const tmp=join(dir,'.di-telemetry-'+randomUUID()+'.tmp');let fd;try{fd=openSync(tmp,constants.O_WRONLY|constants.O_CREAT|constants.O_EXCL|constants.O_NOFOLLOW,0o600);writeFileSync(fd,JSON.stringify(next));fsyncSync(fd);closeSync(fd);fd=undefined;state?.assertCurrent();exists(path);renameSync(tmp,path);const parent=openSync(dir,constants.O_RDONLY|constants.O_DIRECTORY);try{fsyncSync(parent);}finally{closeSync(parent);}state?.assertCurrent();current=structuredClone(next);}finally{if(fd!==undefined)closeSync(fd);rmSync(tmp,{force:true});}}};}
@@ -42,12 +69,12 @@ export function diagnosticCapacity(inbox,journalState){
  const remaining=Math.min(GITHUB_RELAY_MAILBOX_LIMIT-inbox.mailboxCount,GITHUB_RELAY_MAILBOX_LIMIT-journalState.posts);
  return {remaining,nearCapacity:remaining<=20,full:remaining===0};
 }
-export async function diagnosticTick({binding,expectedServices,journal,inbox,collect,collectAgentObservations,send,clock=()=>new Date(),signal}){
+export async function diagnosticTick({binding,expectedServices,journal,inbox,collect,collectAgentObservations,send,withSendGate,clock=()=>new Date(),signal}){
  if(signal?.aborted)return {state:'stopped',sent:false};const b=parseRelayBinding(binding),expected=expectedServicesSchema.parse(expectedServices),now=clock(),state=journal.read(),capacity=diagnosticCapacity(inbox,state);if(capacity.full)return {state:'limit-reached',sent:false};
  const prior=state.lastPostAt===null?Infinity:+now-Date.parse(state.lastPostAt);if(prior<minRequestMs)return {state:'cooldown',sent:false};
  // Actual provider adapter validates identity/visibility; this boundary rejects unexpected material again.
  const pending=[],ids=new Set();for(const row of inbox.messages){const body=JSON.stringify(row.envelope),m=parseRelayEnvelope(body);if(!matches(m,b)||m.sender!=='dot'||m.receiver!=='agent'||(m.schemaVersion!==2&&(m.schemaVersion!==3||!collectAgentObservations))||row.messageId!==m.messageId||relayEnvelopeConfirmation(body)!==row.digest||ids.has(m.messageId))throw invalid();ids.add(m.messageId);if(m.kind!=='diagnostic-request'&&m.kind!=='agent-observation-request'||Date.parse(m.createdAt)>+now||Date.parse(m.expiresAt)<=+now+15000)continue;
- const old=state.requests.find(r=>r.id===m.messageId);if(old&&old.digest!==row.digest)throw invalid();if(!old)pending.push({m,digest:row.digest});}
+ const old=state.requests.find(r=>r.id===m.messageId),ancestor=journal.ancestorRequest?.(m.messageId);if(old&&ancestor)throw invalid();if((old||ancestor)&&(old?.digest??ancestor.digest)!==row.digest)throw invalid();if(!old&&!ancestor)pending.push({m,digest:row.digest});}
  const request=pending[0];
  if(!request&&capacity.nearCapacity)return {state:'capacity-reserved',sent:false};
  if(!request&&(!expected.length||prior<minStatusMs))return {state:'waiting',sent:false};
@@ -64,8 +91,16 @@ export async function diagnosticTick({binding,expectedServices,journal,inbox,col
  const message=agentRequest?{...common,schemaVersion:3,kind:'agent-observation-result',replyTo:request.m.messageId,report}:
   {...common,schemaVersion:2,kind:request?'diagnostic-result':'diagnostic-status',...(request?{replyTo:request.m.messageId}:{}),report,expectedServices:expected};
  const body=JSON.stringify(message),confirmation=relayEnvelopeConfirmation(body);const next={...state,posts:state.posts+1,lastPostAt:at.toISOString(),lastFingerprint:fingerprint,requests:request?[...state.requests,{id:request.m.messageId,digest:request.digest}]:state.requests};
- // Durable reservation before POST; even failed/uncertain POST is not automatically repeated after restart.
- if(signal?.aborted)return {state:'stopped',sent:false};journal.reserve(next);if(signal?.aborted)return {state:'stopped',sent:false};await send(body,confirmation);return {state:'posted',sent:true,request:!!request};
+ // Cooperative send gate is held across durable reservation and POST when provided.
+ const reserveAndPost=async()=>{
+  if(signal?.aborted)return {state:'stopped',sent:false};
+  // Durable reservation before POST; even failed/uncertain POST is not automatically repeated after restart.
+  journal.reserve(next);
+  if(signal?.aborted)return {state:'stopped',sent:false};
+  await send(body,confirmation);return {state:'posted',sent:true,request:!!request};
+ };
+ if(withSendGate){const result=await withSendGate(reserveAndPost);if(!result)throw invalid();return result;}
+ return await reserveAndPost();
 }
 // A persistent grant is different from a manual three-flag start. The
 // operator's local preview binds the exact registry scope and mailbox, and
@@ -148,6 +183,7 @@ async function main(){
  if(!opts){console.log(JSON.stringify({mode:'preview',usage:'--config /absolute/private/relay.json --state-dir /absolute/private/di-diagnostics [--expect api,web] [--agent-observation-dir /absolute/private/registry --agent-observation-base-ref BASE --agent-observation-head-ref HEAD] --execute | --preview-agent-observation',capabilities:{persistentAgentObservation:1},externalNetworkUsed:false,executionAuthorized:false}));return;}
  const root=realpathSync(ROOT);directory(opts.dir,root);const cfg=localRelayConfig(opts.config);
  if(opts.preview){console.log(JSON.stringify(previewAgentObservation(opts,root,cfg)));return;}
+ assertDiagnosticRuntimeNotRetired(opts.dir);
  // Standalone manual start still requires three explicit flags. Managed
  // starts must present the preview pin and never generate one themselves.
  let collectAgents,managed,armedPilot;
@@ -160,6 +196,7 @@ async function main(){
  const control=new AbortController(),stop=()=>control.abort();process.on('SIGINT',stop);process.on('SIGTERM',stop);let key;
  const event=state=>console.log(JSON.stringify({state,executionAuthorized:false}));
  try{
+  assertDiagnosticRuntimeHandoff(opts.dir,opts.config);
   const journal=openDiagnosticJournal(opts.dir,root,cfg.github.binding,observationState);
   if(opts.agentGrant?.pin){
    managed=openPinnedAgentObservation(opts,root,cfg,observationState);
@@ -199,6 +236,13 @@ async function main(){
    if((next?.grant.requestId??null)!==(armedPilot?.grant.requestId??null)){armedPilot=next;transport=connect();if(next)event('agent-pilot-armed');}
    else armedPilot=next;
   }
+  let activeGate=null;
+  const withDiagnosticSendGate=async run=>{
+   const gate=tryAcquireLocalRelaySendGate(opts.config,releaseLock.directoryLock);
+   if(!gate)return {state:'send-gate-busy',sent:false};
+   activeGate=gate;
+   try{return await run();}finally{activeGate=null;gate.release();}
+  };
   while(!control.signal.aborted){
    verifyMailbox();refreshGrant();refreshPilot();
    const {inbox:observedInbox,delay,retries:nextRetries}=await pollDiagnosticInbox(transport,retries);
@@ -222,7 +266,7 @@ async function main(){
         if(latest.mailboxCount>=80||!latest.messages.some(r=>r.commentId===row.commentId&&r.messageId===row.messageId&&r.digest===row.digest))throw invalid();
        },send:(body,confirm)=>withLocalRelaySendLock(opts.config,()=>{
         if(control.signal.aborted)throw invalid();verifyMailbox();observationState.assertCurrent();return currentTransport.inbox().then(latest=>{if(latest.mailboxCount>=80)throw invalid();return currentTransport.send(body,confirm);});
-       })});
+       },releaseLock.directoryLock)});
       if(pilotHandled)event('agent-pilot-request-consumed');
      }catch(error){
       // Do not execute again after an uncertain mutation; the reservation and
@@ -234,14 +278,17 @@ async function main(){
     inbox={...inbox,messages:inbox.messages.filter(row=>row.envelope.schemaVersion!==4)};
     const r=pilotHandled?{state:'pilot-handled',sent:false}:await diagnosticTick({binding:cfg.github.binding,expectedServices:opts.expected,journal,inbox,signal:control.signal,
      collect:()=>collectDoctor(root,{stateDir:opts.dir}),collectAgentObservations:collectAgents,
-     send:(body,confirm)=>withLocalRelaySendLock(opts.config,()=>{
+     withSendGate:withDiagnosticSendGate,
+     send:(body,confirm)=>{
+      if(!activeGate)throw invalid();
+      activeGate.assertCurrent();
       if(control.signal.aborted)throw invalid();
       verifyMailbox();
       if(managed&&parseRelayEnvelope(body).schemaVersion===3){
        refreshGrant();if(!collectAgents)throw invalid(); // reserved, never replay after ambiguous stop
       }
       return transport.send(body,confirm);
-     })});
+     }});
     if(r.state==='limit-reached'){console.error('DI diagnostic relay mailbox capacity reached; rotate mailbox explicitly.');break;}
     if(r.sent)console.log(JSON.stringify({state:r.state,request:r.request,executionAuthorized:false}));
    }

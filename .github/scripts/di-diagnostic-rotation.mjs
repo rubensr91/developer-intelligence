@@ -6,6 +6,8 @@ import { localRelayConfig, privateRelayFile } from '../../apps/api/src/delivery/
 import { parseRelayEnvelope } from '../../apps/api/src/delivery/relay.ts';
 import { canonicalDeliveryJson, decodeDeliveryJson, deliveryDigest } from '../../apps/api/src/delivery/snapshots.ts';
 import { openDiagnosticJournal } from './di-diagnostic-relay.mjs';
+import { acquireDirectoryLocks } from '../../apps/api/src/delivery/directory-lock.js';
+import { rotationPendingPath, rotationCompletedPath } from '../../apps/api/src/delivery/diagnostic-rotation-markers.ts';
 
 const ROOT=resolve(dirname(fileURLToPath(import.meta.url)),'../..');
 const fields=['stateDir','priorConfig','priorJournalDir','nextConfig','nextJournalDir'];
@@ -27,6 +29,12 @@ function privateDir(dir,root){
  if(!st.isDirectory()||st.uid!==BigInt(process.getuid())||(st.mode&0o777n)!==0o700n)throw invalid();
  // Bind the chosen directory object, not just its pathname, to the preview.
  return {device:String(st.dev),inode:String(st.ino),uid:String(st.uid)};
+}
+function privateControlDir(path){
+ canonical(path);
+ if(process.getuid===undefined)throw invalid();
+ const st=lstatSync(path,{bigint:true});
+ if(!st.isDirectory()||st.uid!==BigInt(process.getuid())||(st.mode&0o7777n)!==0o700n)throw invalid();
 }
 function missing(path){
  try{lstatSync(path);return false;}catch(error){if(error.code==='ENOENT')return true;throw invalid();}
@@ -58,14 +66,21 @@ function matchIdentity(previous,next){
     a.binding.mailboxId===b.binding.mailboxId||a.binding.pullRequestNumber===b.binding.pullRequestNumber)throw invalid();
 }
 function stopped(o){
- // A legacy worker might still hold the diagnostics directory lock even
- // when the selected prior journal is separate. Never adopt a stale lock.
+ // Reject retained/legacy path locks and probe the stable directory gates
+ // used by current workers and senders without mutating any directory.
  for(const path of new Set([join(o.stateDir,lockName),join(o.priorJournalDir,lockName),o.priorConfig+'.send.lock',o.nextConfig+'.send.lock']))requireMissing(path);
+ for(const config of [o.priorConfig,o.nextConfig]){
+  requireMissing(rotationPendingPath(config));
+  requireMissing(rotationCompletedPath(config));
+ }
+ const gate=acquireDirectoryLocks([o.stateDir,o.priorJournalDir,o.nextJournalDir,dirname(o.priorConfig),dirname(o.nextConfig)]);
+ gate.releaseAll();
 }
 function firstEpoch(o){
  // This planner deliberately addresses the first renewal from v1 only.
- // A future activated epoch/retirement record is not silently discarded.
- for(const name of ['di-relay-diagnostic-epoch.json','di-relay-diagnostic-retired.json'])requireMissing(join(o.priorJournalDir,name));
+ // A future activated epoch/retirement/transition record is not silently discarded.
+ for(const dir of new Set([o.priorJournalDir,o.stateDir]))
+  for(const name of ['di-relay-diagnostic-epoch.json','di-relay-diagnostic-retired.json','di-relay-diagnostic-transition.json'])requireMissing(join(dir,name));
  if(readdirSync(o.nextJournalDir).length!==0)throw invalid();
 }
 function priorJournal(o,root,binding){
@@ -86,7 +101,9 @@ function inspect(input,root){
     o.priorConfig===o.nextConfig||
     !disjoint(o.nextJournalDir,o.stateDir)||!disjoint(o.nextJournalDir,o.priorJournalDir)||
     (o.priorJournalDir!==o.stateDir&&!disjoint(o.priorJournalDir,o.stateDir))||
-    !disjoint(o.nextJournalDir,o.priorConfig)||!disjoint(o.nextJournalDir,o.nextConfig))throw invalid();
+    !disjoint(o.nextJournalDir,o.priorConfig)||!disjoint(o.nextJournalDir,o.nextConfig)||
+    [o.priorConfig,o.nextConfig].some(config=>[o.stateDir,o.priorJournalDir].some(dir=>!disjoint(dir,config))))throw invalid();
+ privateControlDir(dirname(o.priorConfig));privateControlDir(dirname(o.nextConfig));
  const dirs={state:privateDir(o.stateDir,root),prior:privateDir(o.priorJournalDir,root),next:privateDir(o.nextJournalDir,root)};
  stopped(o);firstEpoch(o);
  const prior=readConfig(o.priorConfig,root),next=readConfig(o.nextConfig,root);

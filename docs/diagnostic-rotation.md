@@ -184,3 +184,160 @@ acciones. Ninguna de B.1/B.2/B.3 autoriza la renovación operativa de un
 mailbox, un envío, un proceso o una ejecución externa. Los locks de evidencia
 B.3 no son locks de workers. No se debe declarar #169 cerrada ni cambiar
 manualmente el diario/binding para superar el límite real de comunicación.
+
+## Fase B.4 offline — conmutación durable, exclusión OS y deduplicación ancestral
+
+`apps/api/src/delivery/diagnostic-rotation-activation.ts` implementa un corte
+**offline** de la conmutación que faltaba entre B.1–B.3 y el worker real. No
+expone CLI, no lee la clave de firma, no contacta con GitHub, no arranca ni
+detiene procesos y no modifica la configuración de ejecución ni `di-up`. Sus
+funciones operan sólo sobre directorios privados seleccionados y devuelven
+`providerVerified:false`, `executionAuthorized:false` y
+`externalNetworkUsed:false`; ejecutarlas no demuestra autoridad remota.
+
+### Exclusión por inodo estable (sin borrar locks por nombre)
+
+`apps/api/src/delivery/directory-lock.js` toma un lock exclusivo no bloqueante
+`flock(2)` sobre los **inodos de directorio existentes** de origen, destino y
+directorios padre de ambas configs, en orden estable. No crea ni elimina
+archivos de lock por nombre: el inode permanece estable y la liberación es
+sólo cerrar el descriptor; el kernel libera el lock si el proceso termina,
+incluso abruptamente. Antes de mutar, la primitiva ejecuta una autoverificación
+de exclusión real mediante `flock` de util-linux sobre dos descriptores del
+mismo directorio. Si el comando no existe, falla, no devuelve la exclusión
+esperada o el inodo cambia durante la adquisición, la operación se bloquea
+**antes de cualquier mutación**. El entorno soportado para activación,
+reconciliación y gates runtime es Linux/POSIX local con `flock` verificado;
+no se admite NFS/almacén distribuido ni protección frente a un proceso
+hostil del mismo UID.
+
+`activateDiagnosticRotation` y `reconcileDiagnosticRotationTransition`
+adquieren exactamente el mismo conjunto de locks de directorio y lo mantienen
+durante toda la verificación y mutación. Por ello una transición viva nunca
+es adoptada por reconciliación: ésta falla sin modificar nada mientras el
+proceso de activación mantiene el lock; tras una terminación abrupta, el
+kernel libera el lock y reconciliación sólo puede completar los prefijos
+exactos reconocidos. Los locks de directorio y los marcadores inmutables no
+se eliminan en ninguna liberación, de modo que liberar no puede borrar el lock
+de otro escritor. Los locks de path legacy (`*.send.lock` o
+`di-relay-diagnostic-journal.lock`) se rechazan y preservan sin borrarlos.
+
+### Marcadores de handoff y runtime
+
+- La activación escribe primero marcadores inmutables de rotación pendiente
+  junto a **ambas** configs (`*.rotation-pending.json`) y un marcador durable
+  de transición en el destino (`di-relay-diagnostic-transition.json`). Retiene
+  de forma permanente el `*.send.lock` de la config origen y
+  `di-relay-diagnostic-journal.lock` en los directorios fuente con el token de
+  la transición, publica `di-relay-diagnostic-retired.json` por creación
+  exclusiva y fsync, deja los directorios fuente en `0500` y conserva el
+  diario previo y todas sus reservas byte a byte.
+- El destino recibe el diario materializado `schemaVersion:2`
+  (`mode:"activated-diagnostic-journal"`, `posts:0`, `requests:[]`, mismo
+  `lastPostAt`/`lastFingerprint` heredados y `ancestors` obligatorio con todos
+  los IDs/digests reservados), después el marcador de época
+  `di-relay-diagnostic-epoch.json` y, sólo tras su fsync, el marcador
+  `*.rotation-completed.json` que referencia el hash del pendiente. Ningún
+  lock destino de path se crea ni se libera.
+- `relay-local-cli`, MCP y el envío del worker (`withLocalRelaySendLock`)
+  usan el lock de directorio del padre de config, rechazan locks legacy y
+  exigen que un pendiente de rotación tenga su completado exacto. Un pendiente
+  de origen nunca se completa; un pendiente de destino sin completado bloquea
+  envíos hasta reconciliación.
+- `lockDiagnosticState` (worker y revocación) usa el lock del directorio del
+  diario y rechaza `di-relay-diagnostic-journal.lock` legacy, sin crear ni
+  desenlazar archivos. Antes de abrir el diario para escritura, leer la clave o
+  crear transporte, el worker ejecuta bajo ese lock
+  `assertDiagnosticRuntimeHandoff`: exige transición y época correlacionadas y
+  los marcadores pendiente+completado exactos del binding/config destino
+  (`configSha256`, `transitionId`, `planDigest`, consentimiento y hash del
+  pendiente); en estado legacy exige ausencia de marcadores de rotación. Una
+  caída entre época y completado no abre diario, no reserva ni inicia
+  transporte: el diario permanece byte a byte y reconciliación sigue siendo
+  posible. `openDiagnosticJournal` rechaza directorios retirados, un marcador
+  de transición sin época válida (no crea diario vacío), diarios
+  `schemaVersion:2` sin ambos marcadores válidos y diarios legacy dentro de
+  una época activada. `verifyDiagnosticRuntimeActivation` verifica época y
+  transición correlacionadas con identidad de directorio, binding, hashes del
+  diario/ancestros/retiro y cooldown heredado; tras nuevos envíos exige que el
+  cooldown no retroceda y conserva los ancestros. `diagnosticTick` mantiene el
+  cooldown heredado y bloquea cualquier ID ancestral, incluso con digest
+  divergente.
+- Si la config vive en el mismo directorio que el diario, el worker reutiliza
+  el gate de directorio que ya mantiene: `withLocalRelaySendLock` verifica
+  identidad actual del inodo, marcadores exactos y ausencia de locks legacy
+  (`.send.lock` y `di-relay-diagnostic-journal.lock`) y no intenta un segundo
+  `flock` que se auto-bloquearía; un remitente externo sin el gate retenido
+  sigue excluido. El planner B.1 y el contrato B.4 aplican el mismo layout:
+  configs canónicas con directorio padre privado `0700`, fuera del checkout,
+  del destino y de `--state-dir`/`--prior-journal-dir` (que pasan a `0500`);
+  si una config está dentro de esos directorios, B.1, activación y
+  reconciliación rechazan el layout antes de mutar, y B.1 también exige
+  ausencia de marcas de época/retiro/transición en ambos directorios fuente.
+  La migración es manual y offline: conservar artefactos, mover la config a un
+  directorio de control privado `0700` disjunto y actualizar la ruta explícita;
+  no hay migración automática.
+- En diagnóstico V2/V3 el worker adquiere el gate cooperativo del directorio
+  padre de config (`tryAcquireLocalRelaySendGate`) **antes** de
+  `journal.reserve()` y lo mantiene hasta completar el POST. Si otra config del
+  mismo padre retiene el gate, el tick devuelve `send-gate-busy` sin reservar
+  ni enviar y el diario queda byte a byte intacto; al liberarse, el reintento
+  reserva una sola vez y conserva el orden reserva durable antes de POST. Un
+  POST fallido o incierto deja la reserva y no se reenvía. El armado y envío
+  del piloto V4 (`di-remote-agent-pilot.mjs`, #250) no se modifica y queda
+  **fuera de esta garantía de gate previo a la reserva**: su gate se adquiere
+  sólo en la llamada de envío; no compartir directorio padre entre config de
+  piloto y config de diagnóstico ni ejecutarlo durante una transición.
+- `reconcileDiagnosticRotationTransition` sólo completa prefijos exactos tras
+  retiro durable (diario ausente, diario exacto presente, época publicada sin
+  completado); sincroniza diario/época/marcadores existentes y publica sólo lo
+  que falta antes de crear el completado. Un estado parcial, ajeno, sustituido,
+  con locks legacy o con marcadores alterados se rechaza sin mutación y sin
+  replay. Un estado limpio no se activa implícitamente.
+
+El protocolo B.2 distingue el diario legacy v1 (compatibilidad de evidencia
+declarada sin activación) del diario activado v2, para el que exige `ancestors`
+exacto; `Recovery` expone `priorJournalVersion`, `nextJournalVersion` y
+`ancestralGuarantee` (`none`, `legacy-v1-unspecified`, `activated-v2-exact`).
+
+### Límites y gates operativos pendientes (NO aprobación de producción)
+
+- **Proveedor, supervisor y activación real pendientes:** no se ha verificado
+  el nuevo proveedor/PR/identidad/capacidad, no hay integración con `di-up` ni
+  flujo operador de retiro/reinicio, no se ha activado ni retirado ningún
+  mailbox/worker real y falta el round-trip real con Dot. `providerVerified`,
+  `executionAuthorized`, `automaticReplay` y `automaticActivation` siguen en
+  `false`; este corte no cierra #169.
+- **Verificación externa de época pendiente:** si se pierden simultáneamente
+  en destino el marcador de transición, el de época, el diario y los
+  marcadores pendiente/completado de la config, el runtime local no puede
+  distinguir un directorio vacío nuevo de una época borrada y volvería a
+  crear un diario legacy v1. (Si quedan marcadores de config, el preflight
+  bloquea; si quedan época/transición sin diario, también.) El retiro en
+  origen no basta como prueba externa: se requiere conservar y cotejar
+  externamente el pin/época antes de cualquier activación operativa.
+- **Escritores fuera del gate:** el gate de directorio coordina worker,
+  `relay-local-cli`, MCP, activación y reconciliación que usan esas rutas y
+  esta revisión; copias de config en otras rutas, revisiones antiguas que
+  ignoren los marcadores/gate, procesos del mismo UID o almacenes
+  compartidos/NFS quedan fuera. `globalWriterExclusion:false`.
+- **Incompatibilidad con estados v2 del borrador `c3ff6e0` (nunca
+  desplegado):** aquel borrador escribía diario `schemaVersion:2` y época sin
+  marcador de transición ni marcadores pendiente/completado de config, y
+  usaba locks de path (`journal.lock`/`send.lock`). Esta revisión no adopta ni
+  migra automáticamente esos estados: el preflight de worker, reconciliación y
+  las comprobaciones de layout los bloquean sin borrar, renombrar ni reparar
+  artefactos. Si existen fixtures o evidencias de ese borrador, conservarlos
+  intactos y revisarlos manualmente en un procedimiento offline separado.
+- **Piloto no cooperante y activación bloqueada:** el armado/revocación del
+  piloto (`di-remote-agent-pilot.mjs`, grants y marcadores de estado) no
+  consulta los marcadores de rotación, la época ni el gate de configuración;
+  la revocación de agente detenido sólo comparte el gate del directorio de
+  estado, y su envío no tiene gate previo a la reserva durable. Por tanto no
+  se debe ejecutar armado/envío/revocación de piloto durante una transición ni
+  compartir padre de config con diagnóstico, y no se debe activar producción
+  hasta coordinar ambos ciclos y separar sus marcas; esta entrega no modifica
+  #250 ni sus archivos.
+- **Auditoría y aceptación:** esto es evidencia técnica local offline, no
+  auditoría independiente ni aceptación funcional de Dot; no autoriza
+  ejecución, gasto, envío, ampliación de límites ni borrado de diarios/locks.

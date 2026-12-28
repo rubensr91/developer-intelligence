@@ -163,3 +163,41 @@ test('V4 pilot reservations remain blocked across a mailbox epoch; no authority 
  const chain=complete(empty(),1,id);const q={...JSON.parse(request(2,id)),schemaVersion:4,grantId,kind:'agent-pilot-request',request:'di-agent-create-queue-pilot'};
  const result=checkDiagnosticRotationTransactionRequest(chain.records,chain.head,JSON.stringify(q));assert.equal(result.state,'blocked-ancestor-request');assert.equal(result.executionAuthorized,false);
 });
+
+test('v2 activated destination requires exact ancestors while legacy v1 B.2 compatibility remains explicit',()=>{
+ const f=fixture(),chain=empty(),i=add(chain,f.intent);
+ add(chain,f.retirement(i.recordDigest));
+ const destination=f.destination(i.recordDigest),base=JSON.parse(destination.nextJournalRaw);
+ const v2={...base,schemaVersion:2,mode:'activated-diagnostic-journal',ancestors:[{id:'MSG-OLD-1',digest:hash('MSG-OLD-1')}]};
+ const {ancestors:_omitted,...withoutAncestors}=v2;
+ void _omitted;
+ const good=JSON.stringify(v2);
+ for(const bad of [
+  {...v2,ancestors:[{id:'MSG-OLD-1',digest:hash('changed')}]},
+  {...v2,ancestors:[]},
+  withoutAncestors,
+  {...v2,mode:'legacy'},
+ ])assert.throws(()=>appendDiagnosticRotationRecord(chain.records,chain.head,{...destination,nextJournalRaw:JSON.stringify(bad)}));
+ // Legacy schemaVersion 1 destination without ancestors stays accepted as B.2 staging evidence only.
+ const legacy=empty(),li=add(legacy,f.intent);add(legacy,f.retirement(li.recordDigest));add(legacy,f.destination(li.recordDigest));
+ const legacyStaged=inspectDiagnosticRotationTransaction(legacy.records,legacy.head);
+ assert.equal(legacyStaged.state,'destination-declared');
+ assert.equal(legacyStaged.priorJournalVersion,1);assert.equal(legacyStaged.nextJournalVersion,1);
+ assert.equal(legacyStaged.ancestralGuarantee,'legacy-v1-unspecified');
+ add(legacy,f.reconcile(li.recordDigest));
+ const legacyDone=inspectDiagnosticRotationTransaction(legacy.records,legacy.head);
+ assert.equal(legacyDone.state,'reconciliation-declared');
+ assert.equal(legacyDone.priorJournalVersion,1);assert.equal(legacyDone.nextJournalVersion,1);
+ assert.equal(legacyDone.ancestralGuarantee,'legacy-v1-unspecified');
+ add(chain,{...destination,nextJournalRaw:good});
+ const staged=inspectDiagnosticRotationTransaction(chain.records,chain.head);
+ assert.equal(staged.state,'destination-declared');
+ assert.equal(staged.priorJournalVersion,1);assert.equal(staged.nextJournalVersion,2);
+ assert.equal(staged.ancestralGuarantee,'activated-v2-exact');
+ add(chain,{...f.reconcile(i.recordDigest),nextJournalSha256:hash(good)});
+ const recovery=inspectDiagnosticRotationTransaction(chain.records,chain.head);
+ assert.equal(recovery.state,'reconciliation-declared');assert.equal(recovery.retainedRequests,1);
+ assert.equal(recovery.priorJournalVersion,1);assert.equal(recovery.nextJournalVersion,2);
+ assert.equal(recovery.ancestralGuarantee,'activated-v2-exact');
+ assert.equal(recovery.executionAuthorized,false);
+});

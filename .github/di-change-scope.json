@@ -1,35 +1,51 @@
 {
   "schemaVersion": 1,
-  "taskId": "TASK-DI-241",
+  "taskId": "TASK-DI-169",
   "base": {
     "algorithm": "sha1",
-    "hash": "c4a3441e81cef5e8892bed56f315e08598f013dc"
+    "hash": "753fab4b707cf323443e5c21b71f7bd0adcdb5dd"
   },
   "allowedPrefixes": [
     ".github/di-change-scope.json",
-    ".github/scripts/di-opencode-service.mjs",
-    ".github/scripts/di-opencode-service.test.mjs",
-    "apps/api/src/delivery-opencode-observer.test.ts",
-    "docs/agent-console.md",
+    ".github/scripts/di-agent-observation-grant.mjs",
+    ".github/scripts/di-diagnostic-relay.mjs",
+    ".github/scripts/di-diagnostic-relay.test.mjs",
+    ".github/scripts/di-diagnostic-rotation.mjs",
+    "apps/api/tsconfig.json",
+    "apps/api/src/delivery/directory-lock.js",
+    "apps/api/src/delivery/diagnostic-rotation-activation.ts",
+    "apps/api/src/delivery/diagnostic-rotation-markers.ts",
+    "apps/api/src/delivery/diagnostic-rotation-transaction.ts",
+    "apps/api/src/delivery/relay-local-config.ts",
+    "apps/api/src/delivery-diagnostic-rotation-activation.test.ts",
+    "apps/api/src/delivery-diagnostic-rotation-transaction.test.ts",
+    "docs/diagnostic-rotation.md",
     "docs/diagnostics.md"
   ],
   "sensitivePrefixes": [
     ".github",
-    ".github/scripts/di-opencode-service.mjs",
-    ".github/scripts/di-opencode-service.test.mjs",
-    "apps/api/src/delivery-opencode-observer.test.ts"
+    ".github/scripts/di-agent-observation-grant.mjs",
+    ".github/scripts/di-diagnostic-relay.mjs",
+    ".github/scripts/di-diagnostic-relay.test.mjs",
+    ".github/scripts/di-diagnostic-rotation.mjs",
+    "apps/api/src/delivery/directory-lock.js",
+    "apps/api/src/delivery/diagnostic-rotation-activation.ts",
+    "apps/api/src/delivery/diagnostic-rotation-markers.ts",
+    "apps/api/src/delivery/relay-local-config.ts",
+    "apps/api/src/delivery-diagnostic-rotation-activation.test.ts",
+    "apps/api/src/delivery-diagnostic-rotation-transaction.test.ts"
   ],
   "trace": {
     "revision": 1,
-    "objective": "Preserve verified shared OpenCode observation with real TCP_DEFER_ACCEPT compatibility and #246 parent/child discovery while adding focused no-credential-leak tests and accurate local diagnostics.",
+    "objective": "Rediseño #169: locks OS exclusivos estables, handoff exacto antes de diario/transporte, reutilización de gate same-dir, gate cooperativo previo a reserva durable de diagnóstico/V3 hasta completar POST sin replay, planner B.1 y contrato B.4 alineados en layout de configs, pilotos fuera de garantía y límites explícitos.",
     "requirements": [
       {
-        "id": "REQ-SHARED-DEFER-ACCEPT",
-        "statement": "Shared OpenCode transport keeps the verified listener/SYN_RECV path for real TCP_DEFER_ACCEPT without sending Authorization to an unverified replacement, delayed inode-0 accept queue, or accepted socket owned by another PID; normal requests remain plain HTTP with no leading bytes, and direct agent failures distinguish identity verification from timeout without changing generic service errors.",
+        "id": "REQ-OS-EXCLUSION",
+        "statement": "Activación y reconciliación comparten un lock exclusivo del sistema operativo sobre inodos existentes que nunca se eliminan ni se liberan por nombre; el kernel lo libera al terminar el proceso, una transición viva nunca es adoptada y la falta de la primitiva bloquea antes de mutar.",
         "criteria": [
           {
-            "id": "AC-SHARED-DEFER-ACCEPT",
-            "expected": "Focused tests cover a real TCP_DEFER_ACCEPT server, delayed accept timeout without Authorization, accepted socket owned by another PID without Authorization, deterministic identity change during wait without Authorization distinguished by explicit identity error, substitution before connect without Authorization, and a strict HTTP parser receiving only a valid request line.",
+            "id": "AC-OS-EXCLUSION",
+            "expected": "Pruebas offline: serialización de dos transiciones, activación y reconciliación excluyentes con transición viva rechazada sin cambios, terminación abrupta que libera el lock y permite recuperación legítima, fail-closed sin mutación si la primitiva falta o no acredita exclusión, locks no eliminados y preservación de ajeno.",
             "checks": [
               "scope",
               "test",
@@ -39,19 +55,21 @@
             ],
             "paths": [
               ".github/di-change-scope.json",
-              ".github/scripts/di-opencode-service.mjs",
-              ".github/scripts/di-opencode-service.test.mjs"
+              "apps/api/src/delivery/directory-lock.js",
+              "apps/api/src/delivery/diagnostic-rotation-activation.ts",
+              "apps/api/src/delivery-diagnostic-rotation-activation.test.ts",
+              "apps/api/tsconfig.json"
             ]
           }
         ]
       },
       {
-        "id": "REQ-EXPLICIT-PARENT-SCOPE",
-        "statement": "Explicit OpenCode selection never auto-discovers or exposes unselected child sessions while existing #246 automatic parent/child discovery remains unchanged.",
+        "id": "REQ-HANDOFF-MARKERS",
+        "statement": "Trabajadores y remitentes validan handoff exacto bajo exclusión; el worker de diagnóstico/V3 adquiere el gate cooperativo de config antes de la reserva durable y lo mantiene hasta completar el POST, reutilizando gate del mismo directorio sin segundo flock. Contención devuelve busy sin reservar ni POST; reserva previa a POST y sin replay se preservan; pilotos quedan fuera de esta garantía.",
         "criteria": [
           {
-            "id": "AC-EXPLICIT-PARENT-SCOPE",
-            "expected": "Observer test proves an explicitly selected parent is observed without requesting or publishing its unselected child session or private prompt, with the repository snapshot containing only the selected parent.",
+            "id": "AC-HANDOFF-MARKERS",
+            "expected": "Pruebas offline: bloqueo antes de diario/transporte tras caída entre época y completado sin tocar bytes y reconciliación posterior posible, reutilización segura same-dir, contención entre configs del mismo padre sin reserva ni POST y reserva intacta, orden reserva antes de POST sin replay, rechazo de locks/marcadores legacy, y planner B.1 y contrato B.4 coinciden en layout de configs.",
             "checks": [
               "scope",
               "test",
@@ -61,18 +79,27 @@
             ],
             "paths": [
               ".github/di-change-scope.json",
-              "apps/api/src/delivery-opencode-observer.test.ts"
+              ".github/scripts/di-agent-observation-grant.mjs",
+              ".github/scripts/di-diagnostic-relay.mjs",
+              ".github/scripts/di-diagnostic-relay.test.mjs",
+              ".github/scripts/di-diagnostic-rotation.mjs",
+              "apps/api/src/delivery/diagnostic-rotation-activation.ts",
+              "apps/api/src/delivery/diagnostic-rotation-markers.ts",
+              "apps/api/src/delivery/diagnostic-rotation-transaction.ts",
+              "apps/api/src/delivery/relay-local-config.ts",
+              "apps/api/src/delivery-diagnostic-rotation-activation.test.ts",
+              "apps/api/src/delivery-diagnostic-rotation-transaction.test.ts"
             ]
           }
         ]
       },
       {
-        "id": "REQ-LOCAL-DIAGNOSTICS",
-        "statement": "Documentation states the Linux /proc dependency, bounded fail-closed verification and same-UID boundary, and explains Centro de control visibility against /api/agents and di-up status while preserving #246 parent/child behavior, including an inactive child appearing as the linked immediate parent of an active granddaughter.",
+        "id": "REQ-OFFLINE-LIMITS",
+        "statement": "La documentación declara límites sin autorizar producción: estados v2 del borrador c3ff6e0 incompatibles conservados y bloqueados sin migración automática; armado/revocación piloto no cooperan y pilotos quedan fuera de la garantía de gate previo a reserva; layout de configs alineado B.1/B.4; activación real bloqueada y gates de proveedor/supervisor/época/Dot pendientes.",
         "criteria": [
           {
-            "id": "AC-LOCAL-DIAGNOSTICS",
-            "expected": "Docs record the verified listener/SYN_RECV boundary, no-credential fail-closed behavior, shared descriptor checks, and accurate explicit/automatic parent-child visibility including inactive linked immediate parents without regressing documented #246 behavior.",
+            "id": "AC-OFFLINE-LIMITS",
+            "expected": "Documentos describen primitiva OS, fail-closed, handoff, reutilización y pre-reserva/post gate, pilotos fuera de garantía, incompatibilidad c3ff6e0 sin migración, layout de configs B.1/B.4 y todos los gates pendientes, manteniendo flags false y sin afirmar aprobación ni activación.",
             "checks": [
               "scope",
               "test",
@@ -82,7 +109,7 @@
             ],
             "paths": [
               ".github/di-change-scope.json",
-              "docs/agent-console.md",
+              "docs/diagnostic-rotation.md",
               "docs/diagnostics.md"
             ]
           }

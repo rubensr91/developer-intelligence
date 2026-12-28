@@ -1,16 +1,21 @@
 import { test } from 'node:test';
+import { createHash } from 'node:crypto';
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync, realpathSync, chmodSync, mkdirSync, writeFileSync, readFileSync, readdirSync, symlinkSync, linkSync, lstatSync, chownSync, renameSync } from 'node:fs';
+import { mkdtempSync, rmSync, realpathSync, chmodSync, mkdirSync, writeFileSync, readFileSync, readdirSync, symlinkSync, linkSync, lstatSync, chownSync, renameSync, existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { openAgentObservationState, lockDiagnosticState, revokeStoppedAgentObservation } from './di-agent-observation-grant.mjs';
-import { localRelayConfig } from '../../apps/api/src/delivery/relay-local-config.ts';
+import { localRelayConfig, tryAcquireLocalRelaySendGate, withLocalRelaySendLock } from '../../apps/api/src/delivery/relay-local-config.ts';
 import { spawnSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { diagnosticTick,diagnosticCapacity,openDiagnosticJournal,previewAgentObservation,openPinnedAgentObservation,revokeManagedMailboxMismatch,pollDiagnosticInbox } from './di-diagnostic-relay.mjs';
 import { relayEnvelopeConfirmation, GitHubRelayMailboxMismatchError, GitHubRelayTransientError } from '../../apps/api/src/delivery/relay-github.ts';
+import { parseRelayBinding } from '../../apps/api/src/delivery/relay.ts';
 import { planDiagnosticRotation, verifyDiagnosticRotationPlan, checkDiagnosticRotationRequest } from './di-diagnostic-rotation.mjs';
 import { appendDiagnosticRotationRecord } from '../../apps/api/src/delivery/diagnostic-rotation-transaction.ts';
+import { activateDiagnosticRotation, previewDiagnosticRotationActivation } from '../../apps/api/src/delivery/diagnostic-rotation-activation.ts';
+import { acquireDirectoryLocks } from '../../apps/api/src/delivery/directory-lock.js';
+import { rotationCompletedPath, rotationCompletedRaw, rotationPendingPath, rotationPendingRaw } from '../../apps/api/src/delivery/diagnostic-rotation-markers.ts';
 const b={schemaVersion:1,mailboxId:'MAILBOX-TEST',sessionId:'SESSION-TEST',taskId:'TASK-TEST',runId:'RUN-TEST',attempt:1,repositoryId:'101',pullRequestNumber:2,dotPrincipalId:'11',agentPrincipalId:'22'};
 let time=new Date('2026-01-01T10:00:00.000Z');const now=()=>time;
 function report(health='not-listening'){return {schemaVersion:1,mode:'di-local-diagnostics',observedAt:now().toISOString(),node:'24.24.0',nodeCompatible:true,checkout:{sha:null,trackedChanges:'unknown'},dependencies:{managerExpected:'10.28.0',managerInstalled:null,lock:'missing',files:{pdfjs:'missing',angular:'missing',angularCli:'missing',nest:'missing',tsx:'missing'}},configurationPresence:{privateConfigSelected:false,authModeConfigured:false,databaseConfigured:false},loopback:{api:health,web:health,proxy:health},logs:{api:{status:'not-recorded'},web:{status:'not-recorded'}},executionAuthorized:false,externalNetworkUsed:false,rawLogsIncluded:false};}
@@ -171,6 +176,10 @@ test('active or unknown prior worker lock, occupied or overlapping destination, 
    writeFileSync(lock,'',{mode:0o600});
    assert.throws(()=>planDiagnosticRotation(f.input,f.root));rmSync(lock);
   }
+  const held=acquireDirectoryLocks([f.prior]);
+  try{assert.throws(()=>planDiagnosticRotation(f.input,f.root));}finally{held.releaseAll();}
+  writeFileSync(f.priorConfig+'.rotation-pending.json','{}',{mode:0o600});
+  assert.throws(()=>planDiagnosticRotation(f.input,f.root));rmSync(f.priorConfig+'.rotation-pending.json');
   writeFileSync(join(f.next,'existing'),'',{mode:0o600});
   assert.throws(()=>planDiagnosticRotation(f.input,f.root));rmSync(join(f.next,'existing'));
   for(const d of [f.prior,f.state,f.root]){
@@ -424,15 +433,135 @@ test('production poll preserves definitive mailbox mismatch for durable revocati
   assert.equal(openDiagnosticJournal(f.prior,f.root,b).read().posts,1);
  }finally{f.cleanup();}
 });
-test('owned lock release cannot unlink a foreign lock in replaced diagnostic directory',()=>{
+test('directory gate release never unlinks a foreign lock in a replaced diagnostic directory',()=>{
  const f=pinnedFixture();
  try{
   const state=openAgentObservationState(f.prior),release=lockDiagnosticState(f.prior,state);
+  assert.throws(()=>lockDiagnosticState(f.prior,state));
   renameSync(f.prior,f.prior+'-old');mkdirSync(f.prior,{mode:0o700});
   const lock='di-relay-diagnostic-journal.lock';
   writeFileSync(join(f.prior,lock),'foreign',{mode:0o600});
   assert.throws(release);assert.equal(readFileSync(join(f.prior,lock),'utf8'),'foreign');
-  assert.equal(lstatSync(join(f.prior+'-old',lock)).size,0);
+  assert.equal(readdirSync(join(f.prior+'-old')).includes(lock),false);
+ }finally{f.cleanup();}
+});
+
+test('worker directory gate reuse in same config/journal directory preserves exclusion, markers and legacy locks',async()=>{
+ const f=rotationFixture();try{
+  const configInside=join(f.prior,'config.json');
+  writeFileSync(configInside,JSON.stringify(f.oldConfig),{mode:0o600});
+  const state=openAgentObservationState(f.prior);
+  const release=lockDiagnosticState(f.prior,state);
+  assert.equal(typeof release.directoryLock?.assertHeld,'function');
+  let sent=0;
+  await withLocalRelaySendLock(configInside,async()=>{sent++;},release.directoryLock);
+  assert.equal(sent,1);
+  await assert.rejects(withLocalRelaySendLock(configInside,async()=>{}));
+  writeFileSync(configInside+'.send.lock','foreign-send',{mode:0o600});
+  await assert.rejects(withLocalRelaySendLock(configInside,async()=>{},release.directoryLock));
+  assert.equal(readFileSync(configInside+'.send.lock','utf8'),'foreign-send');
+  rmSync(configInside+'.send.lock');
+  const legacyJournal=join(f.prior,'di-relay-diagnostic-journal.lock');
+  writeFileSync(legacyJournal,'foreign-journal',{mode:0o600});
+  await assert.rejects(withLocalRelaySendLock(configInside,async()=>{},release.directoryLock));
+  assert.equal(readFileSync(legacyJournal,'utf8'),'foreign-journal');
+  rmSync(legacyJournal);
+  const pendingRaw=rotationPendingRaw({schemaVersion:1,mode:'offline-diagnostic-rotation-pending',
+   transitionId:'123e4567-e89b-42d3-a456-426614174000',planDigest:'a'.repeat(64),consentDigest:'b'.repeat(64),
+   role:'destination',configSha256:createHash('sha256').update(readFileSync(configInside)).digest('hex')});
+  writeFileSync(rotationPendingPath(configInside),pendingRaw,{mode:0o600});
+  await assert.rejects(withLocalRelaySendLock(configInside,async()=>{},release.directoryLock));
+  rmSync(rotationPendingPath(configInside));
+  release();
+  await withLocalRelaySendLock(configInside,async()=>{sent++;});
+  assert.equal(sent,2);
+  assert.equal(existsSync(join(f.prior,'di-relay-diagnostic-journal.lock')),false);
+ }finally{f.cleanup();}
+});
+
+test('diagnostic send gate is acquired before durable reservation; sibling-config contention leaves journal intact and retry posts once',async()=>{
+ const f=rotationFixture();try{
+  time=new Date('2026-01-01T10:01:01.000Z');
+  const clockTime=new Date(time);
+  const env=request('MSG-SEND-GATE'),box=inbox(env),journalPath=join(f.prior,'di-relay-diagnostic-journal.json');
+  const rawBefore=readFileSync(journalPath),stateBefore=f.journal.read();
+  let release=()=>{};
+  const held=withLocalRelaySendLock(f.nextConfig,()=>new Promise(resolve=>{release=resolve;}));
+  const sent=[];
+  let reservedBeforePost=false;
+  const tick=()=>diagnosticTick({binding:b,expectedServices:['api','web'],journal:f.journal,inbox:box,
+   clock:()=>clockTime,collect:async()=>report(),
+   withSendGate:async run=>{
+    const gate=tryAcquireLocalRelaySendGate(f.priorConfig);
+    if(!gate)return {state:'send-gate-busy',sent:false};
+    try{return await run();}finally{gate.release();}
+   },
+   send:async(body,confirm)=>{
+    reservedBeforePost=f.journal.read().posts===stateBefore.posts+1&&
+     JSON.parse(readFileSync(journalPath,'utf8')).requests.length===stateBefore.requests.length+1;
+    sent.push({body,confirm});
+   }});
+  const busy=await tick();
+  assert.deepEqual(busy,{state:'send-gate-busy',sent:false});
+  assert.deepEqual(f.journal.read(),stateBefore);
+  assert.deepEqual(readFileSync(journalPath),rawBefore);
+  assert.equal(sent.length,0);
+  release();await held;
+  const posted=await tick();
+  assert.equal(posted.state,'posted');assert.equal(posted.sent,true);assert.equal(sent.length,1);
+  assert.equal(reservedBeforePost,true);
+  assert.equal(f.journal.read().posts,stateBefore.posts+1);
+  assert.equal(f.journal.read().requests.length,stateBefore.requests.length+1);
+  const rawAfter=readFileSync(journalPath);
+  time=new Date('2026-01-01T10:07:00.000Z');
+  const clockLater=new Date(time);
+  const replay=await diagnosticTick({binding:b,expectedServices:['api','web'],journal:f.journal,inbox:box,
+   clock:()=>clockLater,collect:async()=>report(),
+   withSendGate:async run=>{
+    const gate=tryAcquireLocalRelaySendGate(f.priorConfig);
+    if(!gate)return {state:'send-gate-busy',sent:false};
+    try{return await run();}finally{gate.release();}
+   },
+   send:async()=>{sent.push({replay:true});}});
+  assert.equal(replay.sent,false);assert.equal(sent.length,1);
+  assert.deepEqual(readFileSync(journalPath),rawAfter);
+ }finally{f.cleanup();}
+});
+
+test('planner B.1 and B.4 contract reject the same config layouts before mutation',()=>{
+ const f=rotationFixture();try{
+  const priorInside=join(f.state,'prior.json'),nextInside=join(f.prior,'next.json');
+  writeFileSync(priorInside,readFileSync(f.priorConfig),{mode:0o600});
+  writeFileSync(nextInside,readFileSync(f.nextConfig),{mode:0o600});
+  assert.throws(()=>planDiagnosticRotation({...f.input,priorConfig:priorInside},f.root));
+  assert.throws(()=>planDiagnosticRotation({...f.input,nextConfig:nextInside},f.root));
+  const loose=join(f.parent,'loose');mkdirSync(loose,{mode:0o755});
+  const looseConfig=join(loose,'prior.json');
+  writeFileSync(looseConfig,readFileSync(f.priorConfig),{mode:0o600});
+  const looseInput={...f.input,priorConfig:looseConfig};
+  assert.throws(()=>planDiagnosticRotation(looseInput,f.root));
+  assert.throws(()=>previewDiagnosticRotationActivation(looseInput,f.root));
+  writeFileSync(join(f.state,'di-relay-diagnostic-transition.json'),'{}',{mode:0o600});
+  assert.throws(()=>planDiagnosticRotation(f.input,f.root));
+  rmSync(join(f.state,'di-relay-diagnostic-transition.json'));
+  assert.equal(planDiagnosticRotation(f.input,f.root).mode,'offline-first-rotation-plan');
+ }finally{f.cleanup();}
+});
+
+test('pending durable markers block worker creation and sends until exact completion',async()=>{
+ const f=rotationFixture();try{
+  writeFileSync(join(f.next,'di-relay-diagnostic-transition.json'),'{}',{mode:0o600});
+  assert.throws(()=>openDiagnosticJournal(f.next,f.root,f.nextBinding));
+  assert.equal(readdirSync(f.next).includes('di-relay-diagnostic-journal.json'),false);
+  const pendingRaw=rotationPendingRaw({schemaVersion:1,mode:'offline-diagnostic-rotation-pending',
+   transitionId:'123e4567-e89b-42d3-a456-426614174000',planDigest:'a'.repeat(64),consentDigest:'b'.repeat(64),
+   role:'destination',configSha256:'c'.repeat(64)});
+  const pending=rotationPendingPath(f.nextConfig),completed=rotationCompletedPath(f.nextConfig);
+  writeFileSync(pending,pendingRaw,{mode:0o600});
+  await assert.rejects(withLocalRelaySendLock(f.nextConfig,async()=>{}));
+  writeFileSync(completed,rotationCompletedRaw({schemaVersion:1,mode:'offline-diagnostic-rotation-completed',
+   pendingSha256:createHash('sha256').update(pendingRaw).digest('hex')}),{mode:0o600});
+  await withLocalRelaySendLock(f.nextConfig,async()=>{});
  }finally{f.cleanup();}
 });
 
@@ -444,4 +573,81 @@ test('V4 pilot reservation is retained by offline rotation and cannot authorize 
   const plan=planDiagnosticRotation(f.input,f.root);const moved={...old,mailboxId:f.nextBinding.mailboxId};
   assert.deepEqual(checkDiagnosticRotationRequest(f.input,f.root,plan.planDigest,JSON.stringify(moved)),{state:'blocked-previous-request',executionAuthorized:false,providerVerified:false});
  }finally{f.cleanup();}
+});
+
+
+test('B.4 offline activation retires old source and destination runtime keeps cooldown plus ancestor replay guard',async()=>{
+ const f=rotationFixture();try{
+  const plan=planDiagnosticRotation(f.input,f.root);
+  assert.equal(previewDiagnosticRotationActivation(f.input,f.root).planDigest,plan.planDigest);
+  const before=readFileSync(join(f.prior,'di-relay-diagnostic-journal.json'));
+  const result=activateDiagnosticRotation(f.input,f.root,{planDigest:plan.planDigest,consentDigest:'d'.repeat(64)});
+  assert.equal(result.status,'activated');assert.equal(result.providerVerified,false);
+  assert.deepEqual(readFileSync(join(f.prior,'di-relay-diagnostic-journal.json')),before);
+  assert.throws(()=>openDiagnosticJournal(f.prior,f.root,b));
+  assert.throws(()=>openAgentObservationState(f.prior));
+  let journal=openDiagnosticJournal(f.next,f.root,f.nextBinding);
+  const state=journal.read();
+  assert.equal(state.schemaVersion,2);assert.equal(state.mode,'activated-diagnostic-journal');
+  assert.equal(state.posts,0);assert.deepEqual(state.requests,[]);assert.equal(state.ancestors.length,1);
+  assert.equal(state.lastPostAt,new Date('2026-01-01T10:00:00.000Z').toISOString());
+  assert.equal(state.lastFingerprint,'a'.repeat(64));
+  const sent=[];const clockAt=ms=>{time=new Date(ms);return now;};
+  const tick=(inboxState,ms)=>diagnosticTick({binding:f.nextBinding,expectedServices:[],journal,inbox:inboxState,
+   clock:clockAt(ms),collect:async()=>report(),send:async body=>{sent.push(JSON.parse(body));}});
+  const last=Date.parse(state.lastPostAt);
+  assert.equal((await tick(inbox(undefined,1),last+30000)).state,'cooldown');
+  const moved={...request(),mailboxId:f.nextBinding.mailboxId};
+  await assert.rejects(tick(inbox(moved,2),last+300001));
+  assert.equal(sent.length,0);
+  const fresh={...request('MSG-FRESH-B4'),mailboxId:f.nextBinding.mailboxId};
+  assert.equal((await tick(inbox(fresh,2),last+300001)).state,'posted');
+  assert.equal(sent.length,1);assert.equal(sent[0].kind,'diagnostic-result');
+  journal=openDiagnosticJournal(f.next,f.root,f.nextBinding);
+  assert.equal(journal.read().posts,1);assert.deepEqual(journal.read().ancestors,state.ancestors);
+  assert.equal(journal.read().requests.length,1);
+ }finally{for(const dir of [f.prior,f.state]){try{chmodSync(dir,0o700);}catch{/* fixture cleanup best effort */}}f.cleanup();}
+});
+
+test('B.4 missing or altered epoch marker and legacy journal in active epoch are rejected',()=>{
+ const bindHash=f=>createHash('sha256').update(JSON.stringify(parseRelayBinding(f.nextBinding))).digest('hex');
+ const a=rotationFixture();try{
+  const journal={schemaVersion:2,mode:'activated-diagnostic-journal',bindingDigest:bindHash(a),
+   lastFingerprint:'a'.repeat(64),lastPostAt:'2026-01-01T10:00:00.000Z',posts:0,requests:[],ancestors:[]};
+  writeFileSync(join(a.next,'di-relay-diagnostic-journal.json'),JSON.stringify(journal),{mode:0o600});
+  assert.throws(()=>openDiagnosticJournal(a.next,a.root,a.nextBinding));
+ }finally{a.cleanup();}
+ const b=rotationFixture();try{
+  const journal={schemaVersion:1,bindingDigest:bindHash(b),
+   lastFingerprint:'a'.repeat(64),lastPostAt:'2026-01-01T10:00:00.000Z',posts:0,requests:[]};
+  writeFileSync(join(b.next,'di-relay-diagnostic-journal.json'),JSON.stringify(journal),{mode:0o600});
+  assert.throws(()=>openDiagnosticJournal(b.next,b.root,b.nextBinding));
+ }finally{b.cleanup();}
+ const activated=()=>{const f=rotationFixture();
+   activateDiagnosticRotation(f.input,f.root,{planDigest:planDiagnosticRotation(f.input,f.root).planDigest,consentDigest:'e'.repeat(64)});
+   return f;};
+ const cleanup=f=>{for(const dir of [f.prior,f.state]){try{chmodSync(dir,0o700);}catch{/* fixture cleanup best effort */}}f.cleanup();};
+ // Epoch present + journal deleted must never fall back to creating an empty journal.
+ const c=activated();try{
+  rmSync(join(c.next,'di-relay-diagnostic-journal.json'));
+  assert.throws(()=>openDiagnosticJournal(c.next,c.root,c.nextBinding));
+  assert.throws(()=>openDiagnosticJournal(c.next,c.root,b));
+  assert.equal(readdirSync(c.next).includes('di-relay-diagnostic-journal.json'),false);
+ }finally{cleanup(c);}
+ // Corrupt marker must be rejected even with a valid v2 journal; deleting it must not fall back to legacy.
+ const d=activated();try{
+  const epochPath=join(d.next,'di-relay-diagnostic-epoch.json'),good=readFileSync(epochPath);
+  writeFileSync(epochPath,good.subarray(0,Math.floor(good.length/2)),{mode:0o600});
+  assert.throws(()=>openDiagnosticJournal(d.next,d.root,d.nextBinding));
+  rmSync(epochPath);
+  assert.throws(()=>openDiagnosticJournal(d.next,d.root,d.nextBinding));
+  assert.equal(readdirSync(d.next).includes('di-relay-diagnostic-epoch.json'),false);
+ }finally{cleanup(d);}
+ // A legacy v1 journal is rejected whenever the activation marker exists.
+ const e=activated();try{
+  const legacy={schemaVersion:1,bindingDigest:bindHash(e),lastFingerprint:'a'.repeat(64),
+   lastPostAt:'2026-01-01T10:00:00.000Z',posts:0,requests:[]};
+  writeFileSync(join(e.next,'di-relay-diagnostic-journal.json'),JSON.stringify(legacy),{mode:0o600});
+  assert.throws(()=>openDiagnosticJournal(e.next,e.root,e.nextBinding));
+ }finally{cleanup(e);}
 });
