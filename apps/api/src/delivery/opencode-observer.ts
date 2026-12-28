@@ -1,19 +1,20 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { closeSync, mkdirSync, openSync, renameSync, rmSync, rmdirSync, writeFileSync } from 'node:fs';
+import { closeSync, constants, fsyncSync, mkdirSync, openSync, renameSync, rmSync, rmdirSync, writeFileSync } from 'node:fs';
 import { request as httpRequest, type IncomingMessage, type Agent } from 'node:http';
 import { join } from 'node:path';
 import { z } from 'zod';
 import {
-  agentBindingSchema, agentManifestSchema, agentModelSchema, applyAgentSnapshot,
-  checkAgentRegistryRoot, openAgentRegistryRoot, readAgentRegistryFile, type AgentRegistry
+  AGENT_SNAPSHOT_MAX_BYTES, agentBindingSchema, agentManifestSchema, agentModelSchema, applyAgentSnapshot, restoreAgentSnapshot,
+  checkAgentRegistryRoot, openAgentRegistryRoot, readAgentRegistryFile, type AgentRegistry, type AgentSession
 } from './agent-registry';
 import { OpenCodeInterruptJournal, type InterruptJournalCandidate, type InterruptOutcome } from './opencode-interrupt-journal';
 import { canonicalDeliveryJson } from './snapshots';
 
-const supportedVersion = '2.6.6';
+const supportedVersions = ['2.6.6', '2.6.7'] as const;
+const maxDiscoveredSessions = 64;
 const openCodeId = z.string().regex(/^ses_[A-Za-z0-9]{1,96}$/);
 const localId = (prefix: string) => z.string().regex(new RegExp(`^${prefix}-[A-Z0-9][A-Z0-9_-]{0,62}$`));
-const selectionSchema = z.strictObject({
+const explicitSelectionSchema = z.strictObject({
   instanceId: localId('INSTANCE'),
   sessions: z.array(z.strictObject({
     openCodeSessionId: openCodeId,
@@ -22,6 +23,12 @@ const selectionSchema = z.strictObject({
     allowInterrupt: z.boolean().optional()
   })).min(1).max(8)
 }).refine(({sessions}) => new Set(sessions.map(s => s.openCodeSessionId)).size === sessions.length);
+const autoSelectionSchema = z.strictObject({
+  schemaVersion: z.literal(2),
+  instanceId: localId('INSTANCE'),
+  discovery: z.literal('active')
+});
+const selectionSchema = z.union([explicitSelectionSchema, autoSelectionSchema]);
 const milliseconds = z.number().int().min(0).max(253402300799999);
 const sessionSchema = z.object({
   id: openCodeId,
@@ -44,19 +51,42 @@ const requestSchema = z.strictObject({
 });
 const absentMetric = {knownSubtotal:null, knownObservations:0, missingObservations:1};
 // These typed failures are only isolated at a selected session read. Auth,
-// redirects, unexpected HTTP status, transport and byte limits remain global.
+// redirects, unexpected HTTP status, transport and byte limits remain global
+// in explicit mode; auto discovery isolates per-session data failures.
 class MissingOpenCodeSession extends Error {
   constructor() {super('OpenCode session unavailable');}
 }
 class MalformedOpenCodeObservation extends Error {
   constructor() {super('Invalid OpenCode session observation');}
 }
+class OpenCodeRequestError extends Error {
+  constructor(readonly reason:'authentication'|'redirect'|'http'|'oversized'|'transport') {
+    super(reason==='oversized'?'OpenCode response too large':'OpenCode observation unavailable');
+    this.name='OpenCodeRequestError';
+  }
+}
+export class OpenCodeActiveSessionLimitExceeded extends Error {
+  readonly code='active-session-limit';
+  constructor() {super('OpenCode active session limit exceeded');this.name='OpenCodeActiveSessionLimitExceeded';}
+}
+export class OpenCodeSnapshotSizeLimitExceeded extends Error {
+  readonly code='snapshot-size-limit';
+  constructor(readonly reason:'minimal-payload-exceeds-limit'|'encoded-payload-exceeds-limit') {
+    super('OpenCode snapshot too large');this.name='OpenCodeSnapshotSizeLimitExceeded';
+  }
+}
+export const OPENCODE_SNAPSHOT_BUDGET_BYTES=Math.floor(AGENT_SNAPSHOT_MAX_BYTES*99/100);
 
 async function exchange(port: number, path: string, signal: AbortSignal, authorization: string,
                        method: 'GET'|'POST'|'DELETE' = 'GET', agent?:Agent): Promise<unknown> {
-  const response = await new Promise<IncomingMessage>((resolve, reject) => {
-    httpRequest({host:'127.0.0.1', port, path, method, agent:agent??false, signal, headers:{authorization}}, resolve).once('error', reject).end();
-  });
+  let response:IncomingMessage;
+  try {
+    response = await new Promise<IncomingMessage>((resolve, reject) => {
+      httpRequest({host:'127.0.0.1', port, path, method, agent:agent??false, signal, headers:{authorization}}, resolve).once('error', reject).end();
+    });
+  } catch {
+    throw new OpenCodeRequestError('transport');
+  }
   if (method === 'DELETE' && response.statusCode === 204) {
     response.resume();
     return null;
@@ -65,15 +95,23 @@ async function exchange(port: number, path: string, signal: AbortSignal, authori
     response.destroy();
     throw new MissingOpenCodeSession();
   }
+  if (response.statusCode === 401 || response.statusCode === 403) {
+    response.destroy();
+    throw new OpenCodeRequestError('authentication');
+  }
+  if (response.statusCode !== undefined && response.statusCode >= 300 && response.statusCode < 400) {
+    response.destroy();
+    throw new OpenCodeRequestError('redirect');
+  }
   if (response.statusCode !== 200 || !response.headers['content-type']?.startsWith('application/json')) {
     response.destroy();
-    throw new Error('OpenCode observation unavailable');
+    throw new OpenCodeRequestError('http');
   }
   const chunks: Buffer[] = [];
   let bytes = 0;
   for await (const chunk of response as AsyncIterable<Buffer>) {
     bytes += chunk.length;
-    if (bytes > 256 * 1024) throw new Error('OpenCode response too large');
+    if (bytes > 256 * 1024) throw new OpenCodeRequestError('oversized');
     chunks.push(chunk);
   }
   try {
@@ -87,13 +125,20 @@ function connect(port: number, credential: string, agent?:Agent) {
   if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error('Invalid loopback port');
   if (!credential || credential.length > 1024) throw new Error('Invalid OpenCode credentials');
   const authorization = `Basic ${Buffer.from(`opencode:${credential}`).toString('base64')}`;
-  const signal = AbortSignal.timeout(8_000);
-  return (path:string, method?:'GET'|'POST'|'DELETE') => exchange(port, path, signal, authorization, method, agent);
+  return (path:string, method?:'GET'|'POST'|'DELETE') => exchange(port, path, AbortSignal.timeout(8_000), authorization, method, agent);
 }
 
 function sessionKey(instanceId:string, openCodeSessionId:string) {
   const digest = createHash('sha256').update(`${instanceId}:${openCodeSessionId}`).digest('hex');
   return `SESSION-${digest.slice(0, 40).toUpperCase()}`;
+}
+function autoSessionKey(instanceId:string, openCodeSessionId:string) {
+  const digest = createHash('sha256').update(`di-opencode-auto-session-v1\0${instanceId}:${openCodeSessionId}`).digest('hex');
+  return `SESSION-${digest.slice(0, 40).toUpperCase()}`;
+}
+function autoAgentKey(instanceId:string, openCodeSessionId:string) {
+  const digest = createHash('sha256').update(`di-opencode-auto-agent-v1\0${instanceId}:${openCodeSessionId}`).digest('hex');
+  return `AGENT-${digest.slice(0, 40).toUpperCase()}`;
 }
 
 async function workloads(read: ReturnType<typeof connect>) {
@@ -160,8 +205,13 @@ function registeredSelection(directory:string) {
   const {sources} = agentManifestSchema.parse(readAgentRegistryFile(root, 'registry.json'));
   const matches = sources.filter(s => s.instanceId === selection.instanceId);
   const [source] = matches;
-  if (matches.length !== 1 || source.adapter !== 'opencode' || source.mode !== 'external' || source.version !== supportedVersion) {
+  if (matches.length !== 1 || source.adapter !== 'opencode' || source.mode !== 'external' ||
+      !(supportedVersions as readonly string[]).includes(source.version)) {
     throw new Error('Unsupported or unregistered OpenCode source');
+  }
+  const auto = !('sessions' in selection);
+  if ((auto && source.retention !== 'live') || (!auto && source.retention === 'live')) {
+    throw new Error('Unsupported OpenCode retention mode');
   }
   return {root, selection, source};
 }
@@ -170,37 +220,119 @@ function registeredSelection(directory:string) {
 // digest binds even omitted options and selection edits to the exact config.
 export function readOpenCodeObservationSelection(directory:string) {
   const {selection,source}=registeredSelection(directory);
-  return {instanceId:source.instanceId,
-    digest:createHash('sha256').update('di-opencode-observer-selection-v1\0').update(canonicalDeliveryJson(selection)).digest('hex'),
+  const digest=createHash('sha256').update('di-opencode-observer-selection-v1\0').update(canonicalDeliveryJson(selection)).digest('hex');
+  if(!('sessions' in selection))return {instanceId:source.instanceId,digest,discovery:'active' as const,rows:null};
+  return {instanceId:source.instanceId,digest,discovery:'explicit' as const,
     rows:selection.sessions.map(s=>({sessionId:sessionKey(source.instanceId,s.openCodeSessionId),
       agentId:s.agentId,binding:s.binding}))};
 }
 
-const serverInfo = z.object({version:z.literal(supportedVersion)});
+const serverInfo = z.object({version:z.string().refine(v=>(supportedVersions as readonly string[]).includes(v))});
+type SnapshotDraft = {
+  schemaVersion:1; instanceId:string; adapter:string; version:string; sequence:number; observedAt:string;
+  kind:'snapshot'; sessions:AgentSession[]; discovery?:'active'; history?:AgentSession[];
+  coverage?:{selected:number;unavailable:number;omittedSessionIds:string[]};
+};
+type FitEntry = {
+  row:AgentSession;
+  candidates:Array<{event:AgentSession['events'][number];cost:number}>;
+};
+function fitSnapshotSize(next:SnapshotDraft):{snapshot:SnapshotDraft;encoded:Buffer} {
+  const hasHistory=Array.isArray(next.history)&&next.history.length>0;
+  const rest:Record<string,unknown>={...next};
+  delete rest.sessions;delete rest.history;
+  const current:FitEntry[]=next.sessions.map(row=>{
+    const events=[...row.events];
+    const last=events[events.length-1]!;
+    return {
+      row:{...row,events:[last]},
+      candidates:events.slice(0,-1).reverse().map(event=>({event,cost:Buffer.byteLength(JSON.stringify(event))+1}))
+    };
+  });
+  const hidden:AgentSession[]=hasHistory?next.history!.map(row=>({...row,events:[...row.events]})):[];
+  const encode=(currentRows:AgentSession[],hiddenRows:AgentSession[])=>Buffer.from(JSON.stringify({
+    ...rest,sessions:currentRows,...(hasHistory?{history:hiddenRows}:{})
+  }));
+  let encoded=encode(current.map(entry=>entry.row),hidden);
+  if(encoded.length>OPENCODE_SNAPSHOT_BUDGET_BYTES)throw new OpenCodeSnapshotSizeLimitExceeded('minimal-payload-exceeds-limit');
+  let remaining=OPENCODE_SNAPSHOT_BUDGET_BYTES-encoded.length;
+  let progress=true;
+  while(remaining>0&&progress){
+    progress=false;
+    for(const entry of current){
+      const candidate=entry.candidates[0];
+      if(candidate&&candidate.cost<=remaining){
+        entry.row.events.unshift(candidate.event);
+        entry.candidates.shift();
+        remaining-=candidate.cost;
+        progress=true;
+      }
+    }
+  }
+  const snapshot:SnapshotDraft={
+    schemaVersion:next.schemaVersion,instanceId:next.instanceId,adapter:next.adapter,version:next.version,
+    sequence:next.sequence,observedAt:next.observedAt,kind:next.kind,
+    sessions:current.map(entry=>entry.row),
+    ...(next.discovery?{discovery:next.discovery}:{}),
+    ...(hasHistory?{history:hidden}:{}),
+    ...(next.coverage?{coverage:next.coverage}:{})
+  };
+  encoded=encode(snapshot.sessions,snapshot.history??[]);
+  if(encoded.length>OPENCODE_SNAPSHOT_BUDGET_BYTES)throw new OpenCodeSnapshotSizeLimitExceeded('encoded-payload-exceeds-limit');
+  return {snapshot,encoded};
+}
 
 export async function observeOpenCode(directory: string, port: number, credential: string, agent?:Agent): Promise<number> {
   const {root, selection, source} = registeredSelection(directory);
+  const explicit = 'sessions' in selection ? selection.sessions : null;
   const name = `${source.instanceId}.json`;
   const lock = join(directory, `${source.instanceId}.lock`);
   mkdirSync(lock, {mode:0o700});
   try {
     const saved = optionalSnapshot(root, name);
-    const previous = saved === undefined ? undefined : applyAgentSnapshot(source, undefined, saved, new Date());
+    const previous = saved === undefined ? undefined : restoreAgentSnapshot(saved, new Date());
+    if (previous && (previous.last.instanceId !== source.instanceId || previous.last.adapter !== source.adapter ||
+        previous.last.version !== source.version)) throw new Error('OpenCode snapshot source mismatch');
     const read = connect(port, credential, agent);
-    serverInfo.parse(await read('/api/info'));
+    const info = serverInfo.parse(await read('/api/info'));
+    if (info.version !== source.version) throw new Error('OpenCode version mismatch');
     const current = await workloads(read);
-    // A selected session may disappear entirely, but a malformed global active
-    // entry for it is still a workload failure. Do not mask it with omission.
-    for (const selected of selection.sessions) {
-      const active = current.active[selected.openCodeSessionId];
-      if (active !== undefined) runningSchema.parse(active);
+    let targets;
+    if (explicit === null) {
+      const ids = new Set<string>();
+      const invalidActive = new Set<string>();
+      for (const key of Object.keys(current.active)) {
+        if (!openCodeId.safeParse(key).success) throw new MalformedOpenCodeObservation();
+        ids.add(key);
+        if (!runningSchema.safeParse(current.active[key]).success) invalidActive.add(key);
+      }
+      for (const shell of current.shells) ids.add(shell.metadata.sessionID);
+      if (ids.size > maxDiscoveredSessions) throw new OpenCodeActiveSessionLimitExceeded();
+      targets = [...ids].sort().map(id => ({openCodeSessionId:id,
+        sessionId:autoSessionKey(source.instanceId,id),agentId:autoAgentKey(source.instanceId,id),
+        binding:null,unavailable:invalidActive.has(id)}));
+    } else {
+      // A selected session may disappear entirely, but a malformed global active
+      // entry for it is still a workload failure. Do not mask it with omission.
+      for (const selected of explicit) {
+        const active = current.active[selected.openCodeSessionId];
+        if (active !== undefined) runningSchema.parse(active);
+      }
+      targets = explicit.map(selected => ({openCodeSessionId:selected.openCodeSessionId,
+        sessionId:sessionKey(source.instanceId,selected.openCodeSessionId),
+        agentId:selected.agentId,binding:selected.binding,unavailable:false}));
     }
-    const settled = await Promise.allSettled(selection.sessions.map(async selected => {
+    const settled = await Promise.allSettled(targets.map(async selected => {
+      if (selected.unavailable) return null;
       try {
         const data = await readSession(read, selected.openCodeSessionId);
         return {selected, data, work:runningWork(data,current)};
       } catch (error) {
         if (error instanceof MissingOpenCodeSession || error instanceof MalformedOpenCodeObservation) return null;
+        if (explicit === null) {
+          if (error instanceof OpenCodeRequestError && (error.reason==='authentication'||error.reason==='redirect')) throw error;
+          return null;
+        }
         throw error;
       }
     }));
@@ -210,20 +342,21 @@ export async function observeOpenCode(directory: string, port: number, credentia
     const observations = settled.flatMap((result, i) => {
       if (result.status === 'rejected') throw result.reason;
       if (result.value) return [result.value];
-      unavailable.add(sessionKey(source.instanceId, selection.sessions[i].openCodeSessionId));
+      unavailable.add(targets[i].sessionId);
       return [];
     });
 
     const now = new Date();
     const at = now.toISOString();
-    const sessions = observations.map(({selected, data, work}) => {
-      const sessionId = sessionKey(source.instanceId, selected.openCodeSessionId);
-      const old = previous?.sessions.get(sessionId);
-      const state = work.running ? 'active' : 'idle';
+    const sessions:AgentSession[] = observations.map(({selected, data, work}):AgentSession => {
+      const sessionId = selected.sessionId;
+      const old = previous?.sessions.get(sessionId) ?? previous?.history.get(sessionId);
+      const state:'active'|'idle' = work.running ? 'active' : 'idle';
       const revision = (old?.revision ?? 0) + 1;
       const choice = choicesSchema.safeParse(data.model);
       const model = choice.success ? agentModelSchema.safeParse(`${choice.data.providerID}/${choice.data.id}`).data ?? null : null;
-      const event = {revision, at, state, referenceId:null, kind:!old ? 'registered' : old.state === state ? 'heartbeat' : 'state-changed'};
+      const kind:'registered'|'heartbeat'|'state-changed' = !old ? 'registered' : old.state === state ? 'heartbeat' : 'state-changed';
+      const event = {revision, at, state, referenceId:null, kind};
       return {
         sessionId, agentId:selected.agentId, binding:selected.binding, model,
         ...evidence(data, work, now.getTime()),
@@ -237,33 +370,48 @@ export async function observeOpenCode(directory: string, port: number, credentia
     // row: a later observer/API restart must still have its last revision and
     // history. A never-observed failed session has no row to retain.
     const retained = [...unavailable].flatMap(id => {
-      const prior = previous?.sessions.get(id);
+      const prior = previous?.sessions.get(id) ?? previous?.history.get(id);
       return prior ? [prior] : [];
     });
-    const next = {
+    const explicitHistory = previous
+      ? (previous.last.discovery === 'active' ? previous.history : previous.sessions)
+      : new Map();
+    const nextDraft:SnapshotDraft = {
       schemaVersion:1, instanceId:source.instanceId, adapter:source.adapter, version:source.version,
       sequence:(previous?.last.sequence ?? 0) + 1, observedAt:at, kind:'snapshot',
       sessions:[...sessions,...retained],
-      ...(unavailable.size ? {coverage:{selected:selection.sessions.length,unavailable:unavailable.size,
+      ...(explicit===null ? {
+        discovery:'active',
+        ...(explicitHistory.size ? {
+          history:[...explicitHistory.values()].sort((left, right) => left.sessionId.localeCompare(right.sessionId))
+        } : {})
+      } : {}),
+      ...(unavailable.size ? {coverage:{selected:targets.length,unavailable:unavailable.size,
         omittedSessionIds:retained.map(s=>s.sessionId)}} : {})
     };
+    const {snapshot:next,encoded}=fitSnapshotSize(nextDraft);
     applyAgentSnapshot(source, previous, next, now);
     checkAgentRegistryRoot(root);
     const temporary = join(directory, `.${randomUUID()}.tmp`);
     const fd = openSync(temporary, 'wx', 0o600);
     try {
       try {
-        writeFileSync(fd, JSON.stringify(next));
+        writeFileSync(fd, encoded);
+        fsyncSync(fd);
       } finally {
         closeSync(fd);
       }
       renameSync(temporary, join(directory, name));
+      const directoryFd=openSync(directory,constants.O_RDONLY|constants.O_DIRECTORY|constants.O_NOFOLLOW);
+      try { fsyncSync(directoryFd); } finally { closeSync(directoryFd); }
+      checkAgentRegistryRoot(root);
     } finally {
       rmSync(temporary, {force:true});
     }
     // Publish explicit unavailable coverage (and any old evidence) first, then
-    // tell the CLI the poll observed no sessions.
-    if (!sessions.length) throw new Error('OpenCode observation unavailable');
+    // tell the CLI the poll observed no sessions. An auto poll with no active
+    // sessions is a successful empty observation, not an unavailable source.
+    if (!sessions.length && targets.length) throw new Error('OpenCode observation unavailable');
     return sessions.length;
   } finally {
     rmdirSync(lock);
@@ -288,6 +436,7 @@ export class OpenCodeInterrupt {
   private targets(rows:ObservedSession[]) {
     if (!this.directory || !this.journal) return [];
     const {source, selection} = registeredSelection(this.directory);
+    if (!('sessions' in selection)) return [];
     const journal=this.journal;
     return selection.sessions.flatMap(selected => {
       if (!selected.allowInterrupt) return [];

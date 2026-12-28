@@ -96,8 +96,10 @@ autorización, no-run y mocks siguen operativos.
 
 ## Piloto #114: observar sesiones reales de OpenCode
 
-El observador integrado con el registro admite OpenCode **2.6.6**. Apunta
-al puerto de una instancia dedicada que el operador haya iniciado con
+El observador integrado con el registro admite la versión exacta **2.6.6** o
+**2.6.7** declarada en el manifiesto y comprobada en `/api/info`; no acepta
+otras versiones ni un cambio silencioso. Apunta al puerto de una instancia
+dedicada que el operador haya iniciado con
 `opencode serve --hostname 127.0.0.1 --port <puerto>` en un proyecto de
 prueba, usando la interfaz HTTP documentada
 ([OpenAPI](https://opencode.ai/docs/build/api)). Pasar la misma credencial
@@ -110,8 +112,13 @@ en el mismo registro. Solo acepta el descriptor privado `0600` del
 servicio OpenCode (`opencode/service.json` en XDG_STATE_HOME, o bajo
 `~/.local/state`), un puerto IPv4 loopback autenticado y el proceso del
 mismo usuario con ejecutable, PID, inicio e identidad de escucha
-verificados. Las conexiones autenticadas comprueban la propiedad del
-socket aceptado antes de enviar credenciales. Si la identidad cambia,
+verificados. El directorio padre del descriptor debe ser privado y sin
+escritura de grupo/otros (`0700`); si el estado de OpenCode quedó con otro
+modo, corregir el permiso local sin detener el servicio. Las conexiones
+autenticadas comprueban la propiedad del socket aceptado antes de enviar
+credenciales, incluyendo el estado `SYN_RECV` que produce `TCP_DEFER_ACCEPT`
+del servidor real mientras solo se ha verificado el listener propietario.
+Si la identidad cambia,
 el observador queda indisponible y DI solo reemplaza su propio lector.
 No inicia ni detiene el servicio compartido, no necesita iniciar el
 dedicado en modo shared y no expone secretos, prompts ni control remoto.
@@ -126,7 +133,7 @@ En un directorio dedicado privado (`0700`, fuera del checkout), registrar
 la fuente en `registry.json` (`0600`):
 
 ```json
-{"schemaVersion":1,"sources":[{"instanceId":"INSTANCE-OPENCODE","adapter":"opencode","version":"2.6.6","mode":"external"}]}
+{"schemaVersion":1,"sources":[{"instanceId":"INSTANCE-OPENCODE","adapter":"opencode","version":"2.6.7","mode":"external"}]}
 ```
 
 En el mismo directorio, crear `opencode-observer.json` (`0600`). Seleccionar
@@ -148,6 +155,100 @@ conoce la tarea. Los valores siguientes son ficticios:
   }]
 }
 ```
+
+### Descubrimiento automático de sesiones activas (#246)
+
+Para mostrar todas las sesiones activas del **servicio OpenCode compartido
+del PC** sin seleccionar IDs manualmente, usar el fuente con retención viva y
+la selección de descubrimiento activo (valores ficticios, `0600`):
+
+```json
+{"schemaVersion":1,"sources":[{"instanceId":"INSTANCE-OPENCODE","adapter":"opencode","version":"2.6.7","mode":"external","retention":"live"}]}
+```
+
+```json
+{"schemaVersion":2,"instanceId":"INSTANCE-OPENCODE","discovery":"active"}
+```
+
+Con `"observerSource": "shared"` en `di-up/settings.json`, DI verifica la
+identidad y autenticación del servicio compartido activo, como antes; este
+modo no lo inicia, reinicia ni detiene. Una instancia dedicada tiene sus
+propios datos y base, por lo que no ve las sesiones del servicio compartido:
+no usar dedicado para este objetivo. El observador consulta únicamente
+`/api/session/active` y los shells en ejecución de `/api/shell`, y lee el
+detalle de cada sesión activa; no descarga la lista histórica paginada ni
+conserva títulos, prompts, mensajes, comandos, rutas, `parentID`, `location`
+ni nombres de agente. La API real 2.6.7 devuelve `/api/session` paginado con
+hasta 200 elementos por página y metadatos de título; el descubrimiento
+automático no usa esa lista. Se admiten como máximo 64 sesiones activas
+distintas (incluidas las de shells en ejecución): un exceso falla cerrado,
+conserva la última observación publicada y la CLI sin `--watch` emite el motivo
+cerrado `active-session-limit` (en `--watch`, `status: unavailable` con ese
+motivo). Una versión no coincidente, autenticación/redirección rechazada o
+fallo global de `/api/info`, `/api/session/active` o `/api/shell` también falla
+cerrado y conserva la última observación publicada.
+
+Un fallo atribuible a una sola sesión activa (404, detalle malformado, entrada
+de actividad malformada para esa sesión, HTTP no-auth, respuesta excesiva o
+transporte/timeout de esa lectura) se aísla como cobertura parcial: se publican
+las demás sesiones y `coverage.selected/unavailable` cuenta la no disponible;
+si había fila previa se conserva omitida y marcada `stale`/`unknown`, sin
+inventar estado ni identidad nueva. Si todas las sesiones activas fallan, se
+publica la cobertura completa no disponible y la fuente queda `unknown`
+(no se presenta como cero activo ni como disponible). Los fallos globales de
+autenticación/redirección no se enmascaran como omisiones de sesión.
+
+Cada sesión descubierta tiene `binding: null` (no se infiere tarea ni
+project), `agentId` opaco determinista derivado de instancia/ID de sesión y no
+se habilitan capacidades de pregunta, interrupción ni control (`allowInterrupt`
+no existe en este modo). El descubrimiento publica solo la observación
+vigente: `retention: "live"` sustituye las filas presentes en cada snapshot
+en lugar de acumular historial hasta el límite de 64; si la fuente falla o
+queda stale/unknown, se conserva la última evidencia con ese estado, no se
+inventa cero ni parada. El modo explícito anterior sigue siendo compatible y
+mantiene su historial e interrupción opt-in; no mezclar las dos formas en un
+mismo manifiesto/selección. El mismo `instanceId` puede migrar entre modo
+explícito y automático: el snapshot automático lleva `discovery:"active"` y
+cada modo usa su propio espacio opaco de `SESSION-`/`AGENT-`. Mientras está
+activo el modo automático, las filas explícitas se conservan ocultas en
+`history` (no se exponen en API/MCP/relay) para que al volver a explícito se
+mantengan identidad, `binding`, eventos y revisión monótona, y el journal de
+interrupción siga pudiendo reservar; un `binding`/`agentId` distinto para la
+misma sesión explícita se rechaza. El registro exige `discovery:"active"` solo
+en fuentes `opencode` externas con `retention:"live"`, y exige esa retención
+para todo snapshot activo; un snapshot incompatible se rechaza conservando las
+filas en caché sin borrarlas silenciosamente. El snapshot serializado máximo del
+lector es 256 KiB; el presupuesto efectivo del observador es el 99% (259.522 B)
+como margen de seguridad, con 64 sesiones, eventos e historial explícito
+incluidos. Para sostener 64
+sesiones con datos máximos, executionRef, revisiones largas y hasta el historial
+explícito permitido, el observador conserva exactamente el historial oculto
+explícito y, solo en las sesiones actuales, conserva un sufijo contiguo de
+eventos por fila (al menos el último, con la revisión vigente) recortando
+primero los más antiguos de forma determinista; no cambia identidad, binding,
+`revision`, `heartbeatAt`, estado ni el último evento, y mantiene la
+monotonicidad. La profundidad retenida puede variar según el presupuesto de
+bytes; la UI evalúa la ventana cruda `agent.events` (no la lista filtrada de
+actividad) y avisa cuando el primer evento retenido tiene revisión >1 de que el
+historial anterior se omitió por límite, incluso si solo quedan heartbeats, sin
+presentar el sufijo como historial completo. Si incluso el payload mínimo (identidades, metadatos, historial
+explícito exacto y un evento por sesión actual) supera ese presupuesto efectivo, falla cerrado con
+el error tipado `snapshot-size-limit` (`code`, `reason:
+minimal-payload-exceeds-limit`; la CLI directa emite ese motivo cerrado y sale
+con código 1 sin `--watch`), no reemplaza el archivo, conserva la última
+observación válida y puede recuperarse cuando el volumen baja; nunca escribe un
+archivo que el lector vaya a rechazar. `di-up` no reenvía stdout/stderr del
+observer supervisado: su estado refleja el último snapshot válido/stale, no el
+motivo tipado de la CLI. Comprobación local con el servicio
+OpenCode 2.6.7 activo: se observaron dos sesiones activas con IDs opacos,
+`binding: null`, solo lectura y sin títulos, IDs crudos ni credencial en el
+snapshot; el servicio no se inició, detuvo ni reinició. OpenCode 2.6.7 expone
+`metadata` de sesión suministrado por el host (JSON arbitrario, heredado por
+hijos/forks) además de `agent`, `projectID`, `parentID` o `location`, pero no
+un campo de tarea estándar; DI no usa ni infiere tarea desde esos campos,
+`title` ni mensajes. Un uso futuro de `metadata` exigiría un namespace cerrado
+y decisión explícita del operador sobre quién lo escribe y qué IDs opacos son
+publicables; nunca se publicaría contenido libre.
 
 Con `DI_AGENT_REGISTRY_DIR` apuntando a ese directorio tanto para la API de DI
 como para el observador, compilar y ejecutar desde la raíz:

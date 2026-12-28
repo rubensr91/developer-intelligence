@@ -161,6 +161,9 @@
           <app-agent-cache-efficiency [row]="agent" [feed]="feed()" />
 
           <h3>Actividad reciente</h3>
+          @if (eventsTruncated(agent.events)) {
+            <p class="meta">Historial anterior omitido por el límite de tamaño; se muestra el sufijo más reciente y su profundidad puede variar.</p>
+          }
           @if (activityEvents(agent); as events) {
             @if (events.length) {
               <ol class="timeline">

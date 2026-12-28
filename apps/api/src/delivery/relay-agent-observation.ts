@@ -32,7 +32,8 @@ export const relayAgentObservationReportSchema=z.strictObject({
   const expectedStatus=!s.observed||r.knownTotal===null?'unavailable':s.incomplete||s.unknown||s.stale?'partial':'ok';
   if(r.status!==expectedStatus)return false;
   if(r.knownTotal===null?r.omittedKnown!==null||r.items.length!==0:
-    r.knownTotal<1||r.knownTotal>n*64||r.items.length!==Math.min(r.knownTotal,4)||r.omittedKnown!==r.knownTotal-r.items.length)return false;
+    r.knownTotal<0||r.knownTotal>n*64||r.items.length!==Math.min(r.knownTotal,4)||r.omittedKnown!==r.knownTotal-r.items.length)return false;
+  if(r.knownTotal===0&&s.observed===0)return false;
   return r.items.every(v=>{
     const sourceAge=Date.parse(r.observedAt)-Date.parse(v.sourceObservedAt),heartbeatAge=Date.parse(r.observedAt)-Date.parse(v.heartbeatAt);
     if(sourceAge<0||heartbeatAge<0||s[v.sourceStatus]===0)return false;
@@ -44,16 +45,17 @@ export type RelayAgentObservationReport=z.infer<typeof relayAgentObservationRepo
 const ref=(source:string,session:string)=>'OBS-'+createHash('sha256').update('di-relay-agent-observation-v1\0'+source+'\0'+session).digest('hex').slice(0,32);
 export function collectRelayAgentObservations(registry:Pick<AgentRegistry,'snapshot'>):RelayAgentObservationReport{
   const snapshot=registry.snapshot();
-  // Read once, retain the same checkedAt and existing #242 sort/freshness
-  // projection, then strip local IDs, model, provider metadata, and fixtures.
-  const projection=agentRegistryView({snapshot:()=>snapshot},20);
-  const external=projection.sources.filter(v=>v.mode==='external');
+  const external=snapshot.sources.filter(v=>v.mode==='external');
   const sources={observed:external.filter(v=>v.status==='observed').length,stale:external.filter(v=>v.status==='stale').length,
-    unknown:external.filter(v=>v.status==='unknown').length,incomplete:external.filter(v=>v.coverage!==null).length};
-  const knownTotal=snapshot.sessions.filter(v=>v.mode==='external').length||null;
-  const items=projection.items.filter(v=>v.mode==='external').slice(0,4).map(v=>{
+    unknown:external.filter(v=>v.status==='unknown').length,incomplete:external.filter(v=>v.coverage!==undefined).length};
+  const observedIds=new Set(external.filter(v=>v.status==='observed').map(v=>v.instanceId));
+  const observedSnapshot={...snapshot,sources:snapshot.sources.filter(v=>observedIds.has(v.instanceId)),
+    sessions:snapshot.sessions.filter(v=>v.mode==='external'&&observedIds.has(v.instanceId))};
+  const projection=agentRegistryView({snapshot:()=>observedSnapshot},20);
+  const knownTotal=observedIds.size===0?null:observedSnapshot.sessions.length;
+  const items=projection.items.slice(0,4).map(v=>{
     const source=external.find(s=>s.instanceId===v.instanceId)!;
-    return {observationRef:ref(v.instanceId,v.sessionId),state:v.state,sourceStatus:source.status,sourceObservedAt:source.observedAt,
+    return {observationRef:ref(v.instanceId,v.sessionId),state:v.state,sourceStatus:source.status,sourceObservedAt:source.observedAt!,
       binding:v.binding?{taskId:v.binding.taskId,attempt:v.binding.attempt}:null,heartbeatAt:v.heartbeatAt,lastActivityAt:v.lastActivityAt};
   });
   const status=!sources.observed||knownTotal===null?'unavailable':sources.stale||sources.unknown||sources.incomplete?'partial':'ok';
@@ -85,7 +87,12 @@ export function openRelayAgentObservationGrant(directory:string,clock=()=>new Da
   // identities already validated at explicit start. Missing rows cannot
   // silently become newly approved rows; refresh requires a new local grant.
   const allowed=new Set(initial.sessions.filter(v=>v.mode==='external'&&v.adapter!=='opencode').map(identity));
-  if(opencode)for(const v of opencode.rows)allowed.add(identity({...v,instanceId:opencode.instanceId}));
+  if(opencode?.discovery==='explicit')for(const v of opencode.rows)allowed.add(identity({...v,instanceId:opencode.instanceId}));
+  const autoRow=(v:{instanceId:string;adapter:string;mode:string;sessionId:string;agentId:string;binding:unknown})=>
+    opencode?.discovery==='active'&&v.mode==='external'&&v.instanceId===opencode.instanceId&&v.adapter==='opencode'&&
+    v.binding===null&&/^SESSION-[A-F0-9]{40}$/.test(v.sessionId)&&/^AGENT-[A-F0-9]{40}$/.test(v.agentId);
+  const permitted=(v:{instanceId:string;adapter:string;mode:string;sessionId:string;agentId:string;binding:unknown})=>
+    v.mode!=='external'||allowed.has(identity(v))||autoRow(v);
   const checkSelection=()=>canonicalDeliveryJson(agentManifestSchema.parse(readAgentRegistryFile(root,'registry.json')))===selected&&
     (!opencode||readOpenCodeObservationSelection(directory).digest===opencode.digest);
   // Stable digest in memory for a future supervisor to compare against an
@@ -103,7 +110,7 @@ export function openRelayAgentObservationGrant(directory:string,clock=()=>new Da
     // Reject the whole projection rather than leaking even counts/metadata of
     // unapproved identities or silently dropping them from an apparently
     // complete report. A source may become unavailable without revocation.
-    if(snapshot.sessions.some(v=>v.mode==='external'&&!allowed.has(identity(v)))){
+    if(snapshot.sessions.some(v=>!permitted(v))){
       revoked=true;return unavailable(clock());
     }
     const report=collectRelayAgentObservations({snapshot:()=>snapshot});

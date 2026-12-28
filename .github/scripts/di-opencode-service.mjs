@@ -4,6 +4,7 @@ import { createConnection } from 'node:net';
 import { dirname, isAbsolute } from 'node:path';
 
 const invalid=()=>new Error('Shared OpenCode service unavailable or unverified');
+const supportedVersions=new Set(['2.6.6','2.6.7']);
 const safeFile=info=>info.isFile()&&info.uid===process.getuid()&&(info.mode&0o7777)===0o600&&info.nlink===1&&info.size>0&&info.size<=4096;
 const endpoint=port=>'0100007F:'+port.toString(16).padStart(4,'0').toUpperCase();
 const rows=()=>readFileSync('/proc/net/tcp','utf8').trim().split('\n').slice(1).map(line=>line.trim().split(/\s+/));
@@ -61,8 +62,10 @@ export function sharedOpenCodeAgent(identity){
       try{
         if(!verified(identity)||socket.destroyed)return done(invalid());
         if(socket.localPort){
-          const peer=rows().filter(row=>row[1]===endpoint(identity.port)&&row[2]===endpoint(socket.localPort)&&row[3]==='01');
-          if(peer.length===1&&ownsSocket(identity.pid,peer[0][9]))return done();
+          const peer=rows().filter(row=>row[1]===endpoint(identity.port)&&row[2]===endpoint(socket.localPort));
+          const established=peer.filter(row=>row[3]==='01');
+          if(established.length===1&&ownsSocket(identity.pid,established[0][9]))return done();
+          if(peer.length===1&&peer[0][3]==='03'&&peer[0][7]===String(process.getuid())&&verified(identity))return done();
         }
       }catch{return done(invalid());}
       if(Date.now()>=deadline)return done(invalid());
@@ -116,7 +119,7 @@ export async function readSharedOpenCodeService(path,binary,{verifyProcess=share
     const match=typeof value.url==='string'&&/^http:\/\/127\.0\.0\.1:([1-9]\d{3,4})\/?$/.exec(value.url);
     const port=Number(match?.[1]);
     if(keys!=='id,password,pid,url,version'||typeof value.id!=='string'||!/^[A-Za-z0-9_-]{1,128}$/.test(value.id)||
-      value.version!=='2.6.6'||!Number.isSafeInteger(value.pid)||value.pid<=1||!match||port<1024||port>65535||
+      !supportedVersions.has(value.version)||!Number.isSafeInteger(value.pid)||value.pid<=1||!match||port<1024||port>65535||
       typeof value.password!=='string'||!value.password||value.password.length>1024||
       [...value.password].some(c=>c.charCodeAt(0)<32||c.charCodeAt(0)===127))throw invalid();
     const identity=verifyProcess(value.pid,port,binary);

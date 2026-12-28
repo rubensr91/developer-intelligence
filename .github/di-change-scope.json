@@ -1,40 +1,51 @@
 {
   "schemaVersion": 1,
-  "taskId": "TASK-DI-241",
+  "taskId": "TASK-DI-246",
   "base": {
     "algorithm": "sha1",
-    "hash": "6fb98dff85c95e8dec5029904a4eb6dfeace961d"
+    "hash": "7a3911e45bcc2f1dc35bb2a887a3c5cf1725dd7a"
   },
   "allowedPrefixes": [
     ".github/di-change-scope.json",
+    ".github/scripts/di-opencode-service.mjs",
+    ".github/scripts/di-opencode-service.test.mjs",
     ".github/scripts/di-up.mjs",
     ".github/scripts/di-up.test.mjs",
-    ".github/scripts/di-diagnostic-relay.mjs",
-    ".github/scripts/di-diagnostic-relay.test.mjs",
-    "apps/api/src/delivery/relay-agent-observation.ts",
     "README.md",
+    "apps/api/src/delivery-agent-registry.test.ts",
+    "apps/api/src/delivery-opencode-observer.test.ts",
+    "apps/api/src/delivery-relay-agent-observation.test.ts",
+    "apps/api/src/delivery/agent-registry.ts",
+    "apps/api/src/delivery/opencode-observer.ts",
+    "apps/api/src/delivery/relay-agent-observation.ts",
+    "apps/api/src/opencode-observer-cli.ts",
+    "apps/web/src/agent-console.component.html",
+    "apps/web/src/agent-console.component.ts",
+    "apps/web/e2e/agent-console.spec.ts",
+    "docs/agent-console.md",
     "docs/diagnostics.md",
-    ".github/scripts/di-agent-observation-grant.mjs",
-    "apps/api/src/delivery/relay-github.ts",
-    "apps/api/src/delivery-relay-github.test.ts"
+    "docs/mcp.md"
   ],
   "sensitivePrefixes": [
     ".github",
-    "apps/api/src/delivery-relay-github.test.ts",
+    ".github/scripts/di-opencode-service.test.mjs",
     ".github/scripts/di-up.test.mjs",
-    ".github/scripts/di-diagnostic-relay.test.mjs"
+    "apps/api/src/delivery-agent-registry.test.ts",
+    "apps/api/src/delivery-opencode-observer.test.ts",
+    "apps/api/src/delivery-relay-agent-observation.test.ts",
+    "apps/web/e2e/agent-console.spec.ts"
   ],
   "trace": {
     "revision": 1,
-    "objective": "Persist explicit operator-pinned read-only V3 observation across DI-owned worker restarts without expanding authorization.",
+    "objective": "Entrega completa PR #247: descubrimiento activo de OpenCode, correcciones de migración/parcial/relay/límite y protección de snapshots de 256 KiB.",
     "requirements": [
       {
-        "id": "REQ-PERSISTED-AGENT-READ",
-        "statement": "Default V2 remains unchanged; private explicit grant binds exact registry selection, mailbox identity and refs; mismatches and unsupported releases never implicitly enable V3.",
+        "id": "REQ-PR-247",
+        "statement": "El descubrimiento activo mantiene solo lectura, identidad/binding inmutables, revisión monótona y journal seguro; relay knownTotal null sin fuente observada; registro valida discovery/retention/adaptador; representación acotada sostiene 64 sesiones e historial máximo en 256 KiB, conserva la última observación válida y falla con razón tipada.",
         "criteria": [
           {
-            "id": "AC-PERSISTED-AGENT-READ",
-            "expected": "Synthetic tests verify offline preview, exact registry/mailbox/state pin, draft identity mismatch versus transient failure, bounded durable revocation, strict absent/default and explicit removal, owned diagnostic reconciliation without resetting journal or shared OpenCode. No real mobile or PC acceptance.",
+            "id": "AC-PR-247",
+            "expected": "Pruebas cubren descubrimiento y límite, migración explícito↔auto con revisión/binding/historial, fallos parciales, vacío/knownTotal, contrato discovery/retention, ciclos >32 con 64 sesiones y datos/historial máximos bajo 256 KiB, frescura, recuperación, modo explícito y razón tipada; lint, build, tests y secretos verdes.",
             "checks": [
               "scope",
               "test",
@@ -44,16 +55,51 @@
             ],
             "paths": [
               ".github/di-change-scope.json",
+              ".github/scripts/di-opencode-service.mjs",
+              ".github/scripts/di-opencode-service.test.mjs",
               ".github/scripts/di-up.mjs",
               ".github/scripts/di-up.test.mjs",
-              ".github/scripts/di-diagnostic-relay.mjs",
-              ".github/scripts/di-diagnostic-relay.test.mjs",
-              "apps/api/src/delivery/relay-agent-observation.ts",
               "README.md",
+              "apps/api/src/delivery-agent-registry.test.ts",
+              "apps/api/src/delivery-opencode-observer.test.ts",
+              "apps/api/src/delivery-relay-agent-observation.test.ts",
+              "apps/api/src/delivery/agent-registry.ts",
+              "apps/api/src/delivery/opencode-observer.ts",
+              "apps/api/src/delivery/relay-agent-observation.ts",
+              "apps/api/src/opencode-observer-cli.ts",
+              "apps/web/src/agent-console.component.html",
+              "apps/web/src/agent-console.component.ts",
+              "apps/web/e2e/agent-console.spec.ts",
+              "docs/agent-console.md",
               "docs/diagnostics.md",
-              ".github/scripts/di-agent-observation-grant.mjs",
-              "apps/api/src/delivery/relay-github.ts",
-              "apps/api/src/delivery-relay-github.test.ts"
+              "docs/mcp.md"
+            ]
+          }
+        ]
+      },
+      {
+        "id": "REQ-PR-247-B",
+        "statement": "La representación acotada conserva EXACTAMENTE el historial oculto explícito (identidad, binding y eventos íntegros, no un sufijo); solo las sesiones actuales pierden eventos antiguos, con presupuesto efectivo al 99% y suelo tipado; el aviso UI usa la ventana cruda y tiene cobertura E2E; el snapshot hace fsync de fichero y directorio.",
+        "criteria": [
+          {
+            "id": "AC-PR-247-B",
+            "expected": "Pruebas: historial exacto con deepEqual; ida y vuelta auto->explícito bajo presión (64 sesiones + 8 history) con identidad, binding, revisión y ventana 1..32; presupuesto 99% y suelo mínimo; same estricto; aviso sobre ventana cruda con E2E; fsync; lint, build, tests, secretos y browser verdes.",
+            "checks": [
+              "scope",
+              "test",
+              "lint",
+              "build",
+              "secrets",
+              "browser"
+            ],
+            "paths": [
+              "apps/api/src/delivery/opencode-observer.ts",
+              "apps/api/src/delivery/agent-registry.ts",
+              "apps/api/src/delivery-opencode-observer.test.ts",
+              "apps/web/src/agent-console.component.ts",
+              "apps/web/src/agent-console.component.html",
+              "apps/web/e2e/agent-console.spec.ts",
+              "docs/agent-console.md"
             ]
           }
         ]

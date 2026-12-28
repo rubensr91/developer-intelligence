@@ -47,7 +47,7 @@ enlaces. Arranque requiere `node`, `pnpm` y `/usr/bin/flock`.
    crea el directorio privado y prepara el manifiesto con repositorio público,
    `origin`, IDs reales de repositorio y workflow y rama `develop`, como
    indica la [configuración de releases](docs/reconcile.md#evidencia-github-verificable-151-primer-corte).
-2. **OpenCode:** instala la versión **2.6.6** y conserva su credencial local
+2. **OpenCode:** instala una versión soportada **2.6.6** o **2.6.7** y conserva su credencial local
    en `di-opencode-observer/password`. Para una instalación nueva, crea el
    directorio `0700` y genera la credencial con `(umask 077; set -C; openssl rand -hex 32 > "$STATE/di-opencode-observer/password")`,
    después de asignar `STATE="${XDG_STATE_HOME:-$HOME/.local/state}"`. El
@@ -73,16 +73,27 @@ enlaces. Arranque requiere `node`, `pnpm` y `/usr/bin/flock`.
    Para observar una sesión existente del servicio compartido de OpenCode,
    selecciona su ID exacto en el registro y añade `"observerSource": "shared"`
    a `di-up/settings.json`, archivo privado del operador. El valor predeterminado
-   es `"dedicated"`. Si el controlador activo se inició con una versión anterior
-   a esta opción, primero actualiza el checkout y detén únicamente DI con
-   `bash .github/scripts/di-up.sh stop` antes de cambiar la configuración;
-   comprueba que la parada se confirma y vuelve a arrancar con
+   es `"dedicated"`. Para descubrir **todas las sesiones activas** del servicio
+   compartido sin selección manual de IDs, usa en el manifiesto privado la
+   fuente con `"retention": "live"` y en `opencode-observer.json`
+   `{"schemaVersion":2,"instanceId":"INSTANCE-OPENCODE","discovery":"active"}`
+   (detalles y límites en [descubrimiento automático](docs/agent-console.md#descubrimiento-automático-de-sesiones-activas-246)).
+   El descubrimiento automático no usa la lista histórica paginada, descarta
+   títulos/mensajes/rutas, publica solo filas vigentes con `binding: null` y
+   permanece en solo lectura sin interrupción. Una instancia dedicada no ve las
+   sesiones del servicio compartido. El descriptor `opencode/service.json` debe
+   estar en un directorio local sin escritura de grupo/otros (`0700`); si el
+   estado de OpenCode tiene otro modo, corregirlo sin detener el servicio. Si el
+   controlador activo se inició con una
+   versión anterior a esta opción, primero actualiza el checkout y detén
+   únicamente DI con `bash .github/scripts/di-up.sh stop` antes de cambiar la
+   configuración; comprueba que la parada se confirma y vuelve a arrancar con
    `bash .github/scripts/di-up.sh`. Esto conserva OpenCode. No detengas un
    proceso ajeno si la parada no puede verificarse. En un controlador que ya
    soporta la opción, `bash .github/scripts/di-up.sh update` vuelve a leerla.
    DI verifica identidad, autenticación y versión del servicio
-   compartido y no lo inicia, reinicia ni detiene. Solo se observan sesiones
-   seleccionadas; esto no habilita acceso remoto ni control de agentes.
+   compartido y no lo inicia, reinicia ni detiene. Esto no habilita acceso
+   remoto ni control de agentes.
 3. **Relay:** reutiliza `di-relay/relay.json` y su PEM según la
    [configuración del buzón privado](docs/agent-relay.md#configuración-futura-solo-una-vez-por-el-operador).
    Para el histórico, añade `historyBaseRef` y `historyHeadRef` con las dos

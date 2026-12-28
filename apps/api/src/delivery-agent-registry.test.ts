@@ -46,6 +46,70 @@ test('gap requires snapshot; conflicting repeats, foreign sources, and immutable
     f.put(snapshot(5,[],'delta'));assert.equal(f.registry.snapshot().sessions[0].effectiveState,'stale');
   }finally{f.clean();}
 });
+test('live-retention sources replace current rows without accumulating historical identities past the cap',()=>{
+  const root=mkdtempSync(join(tmpdir(),'di-agents-live-'));
+  const live={instanceId:'INSTANCE-LIVE',adapter:'opencode',version:'2.6.7',mode:'external',retention:'live'};
+  const path=join(root,live.instanceId+'.json');
+  const put=(value:unknown)=>{const temp=join(root,'tmp.json');writeFileSync(temp,JSON.stringify(value),{mode:0o600});renameSync(temp,path);};
+  try{
+    writeFileSync(join(root,'registry.json'),JSON.stringify({schemaVersion:1,sources:[live]}),{mode:0o600});
+    const registry=new AgentRegistry(root,()=>new Date(at));
+    const row=(n:number)=>({...session,sessionId:`SESSION-${String(n).padStart(3,'0')}`,agentId:`AGENT-${String(n).padStart(3,'0')}`});
+    const snap=(n:number,kind:'snapshot'|'delta'='snapshot')=>({schemaVersion:1,instanceId:live.instanceId,adapter:live.adapter,version:live.version,
+      sequence:n,observedAt:at,kind,sessions:[row(n)],discovery:'active'});
+    for(let n=1;n<=70;n++){
+      put(snap(n));
+      const result=registry.snapshot();
+      assert.equal(result.status,'ok',`sequence ${n}`);
+      assert.deepEqual(result.sessions.map(s=>s.sessionId),[`SESSION-${String(n).padStart(3,'0')}`]);
+    }
+    put(snap(71,'delta'));
+    assert.equal(registry.snapshot().status,'unavailable');
+    put(snap(71));
+    assert.equal(registry.snapshot().status,'ok');
+  }finally{rmSync(root,{recursive:true,force:true});}
+});
+
+test('registry enforces discovery, retention and adapter contracts and preserves cached rows on incompatible snapshots',()=>{
+  const root=mkdtempSync(join(tmpdir(),'di-agents-mode-'));
+  const explicitSource={instanceId:'INSTANCE-MODE',adapter:'opencode',version:'2.6.7',mode:'external'};
+  const liveSource={instanceId:'INSTANCE-MODE-LIVE',adapter:'opencode',version:'2.6.7',mode:'external',retention:'live'};
+  const path=join(root,explicitSource.instanceId+'.json'),livePath=join(root,liveSource.instanceId+'.json');
+  const put=(target:string,value:unknown)=>{const temp=join(root,'tmp.json');writeFileSync(temp,JSON.stringify(value),{mode:0o600});renameSync(temp,target);};
+  const snap=(source:{instanceId:string;adapter:string;version:string},n:number,sessionValue:unknown,discovery?:'active')=>({
+    schemaVersion:1,instanceId:source.instanceId,adapter:source.adapter,version:source.version,
+    sequence:n,observedAt:at,kind:'snapshot',sessions:[sessionValue],...(discovery?{discovery}:{})});
+  const explicit={...session,sessionId:'SESSION-MODE-EXPLICIT',agentId:'AGENT-MODE-ONE',
+    binding:{projectId:'PROJECT-MODE',taskId:'TASK-MODE',runId:'RUN-MODE',attempt:1,roleId:'ROLE-MODE'}};
+  const auto={...session,sessionId:'SESSION-MODE-AUTO',agentId:'AGENT-MODE-TWO',binding:null};
+  try{
+    writeFileSync(join(root,'registry.json'),JSON.stringify({schemaVersion:1,sources:[explicitSource]}),{mode:0o600});
+    const registry=new AgentRegistry(root,()=>new Date(at));
+    put(path,snap(explicitSource,1,explicit));
+    assert.deepEqual(registry.snapshot().sessions.map(s=>s.sessionId),['SESSION-MODE-EXPLICIT']);
+    put(path,snap(explicitSource,2,auto,'active'));
+    let result=registry.snapshot();
+    assert.equal(result.status,'unavailable');assert.equal(result.sessions.length,1);
+    assert.equal(result.sessions[0].sessionId,'SESSION-MODE-EXPLICIT');assert.equal(result.sessions[0].effectiveState,'unknown');
+
+    writeFileSync(join(root,'registry.json'),JSON.stringify({schemaVersion:1,sources:[liveSource]}),{mode:0o600});
+    const liveRegistry=new AgentRegistry(root,()=>new Date(at));
+    put(livePath,snap(liveSource,1,auto));
+    assert.equal(liveRegistry.snapshot().status,'unavailable');assert.deepEqual(liveRegistry.snapshot().sessions,[]);
+    put(livePath,snap(liveSource,2,auto,'active'));
+    result=liveRegistry.snapshot();
+    assert.equal(result.status,'ok');assert.deepEqual(result.sessions.map(s=>s.sessionId),['SESSION-MODE-AUTO']);
+    put(livePath,snap(liveSource,3,auto));
+    result=liveRegistry.snapshot();
+    assert.equal(result.status,'unavailable');assert.equal(result.sessions.length,1);
+    assert.equal(result.sessions[0].sessionId,'SESSION-MODE-AUTO');assert.equal(result.sessions[0].effectiveState,'unknown');
+
+    writeFileSync(join(root,'registry.json'),JSON.stringify({schemaVersion:1,sources:[{...liveSource,adapter:'fixture'}]}),{mode:0o600});
+    result=new AgentRegistry(root,()=>new Date(at)).snapshot();
+    assert.equal(result.status,'unavailable');assert.deepEqual(result.sources,[]);
+  }finally{rmSync(root,{recursive:true,force:true});}
+});
+
 test('rejects private fields, duplicates, unknown file mode, symlinks, and unconfigured instance',()=>{
   const f=fixture();try{
     f.put(snapshot(1,[{...session,prompt:'fixture private text'}]));assert.deepEqual(f.registry.snapshot().sessions,[]);

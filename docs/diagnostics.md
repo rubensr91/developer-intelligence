@@ -95,6 +95,17 @@ permiso. El arranque supervisado puede comprobar una concesión explícita
 previamente fijada como se describe a continuación; no se habilita en ningún
 equipo por defecto.
 
+En el modo de descubrimiento automático revisado en #246 (`retention: "live"`),
+la concesión fija el manifiesto y el digest de la configuración
+`{"schemaVersion":2,"discovery":"active"}`, no una lista fija de IDs. Por ello
+acepta únicamente filas dinámicas de la única fuente `opencode` configurada,
+con `binding: null` y IDs opacos deterministas (`SESSION-`/`AGENT-` de 40 hex
+mayúsculas); cualquier vinculación añadida, identidad de otro formato o cambio
+de manifiesto/selección revoca la concesión igual que en el modo explícito.
+Esta ampliación solo es válida si el operador eligió explícitamente el
+descubrimiento automático; no se activa por defecto ni relaja el resto de
+comprobaciones de buzón, cooldown, capacidad o journal.
+
 La respuesta `agent-observation-result` tiene `replyTo` exacto, lectura nueva
 posterior a la solicitud, caducidad no posterior a la solicitud (TTL <=15 min),
 y máximo cuatro filas externas ya seleccionadas y validadas. Solo IDs opacos
@@ -104,10 +115,16 @@ configurado y attempt o `null`, y recuentos/cobertura acotados. Un binding no
 es prueba independiente de la tarea real. No incluye texto de tarea, prompts,
 conversaciones, nombres, rutas, modelos, costes, claves ni IDs del proveedor.
 Los registros históricos/omitidos pueden ser `unknown`/`stale`; no indican
-actividad actual. `knownTotal` es el número de filas externas conocidas,
-no de agentes activos ni del total de sesiones del PC, y se devuelve `null`
-cuando ninguna fila está disponible (no se inventa cero). `omittedKnown`
-cuenta las filas conocidas fuera del límite; cobertura parcial no es total.
+actividad actual. `knownTotal` es el número de filas externas conocidas de
+fuentes observadas, no de agentes activos ni del total de sesiones del PC: es
+`0` cuando una fuente externa observada confirma vacío (por ejemplo
+descubrimiento activo sin sesiones activas), y `null` cuando ninguna fuente
+está observada (ausente, stale/unknown o cobertura íntegramente no disponible),
+aunque existan filas históricas en caché; en ese caso no se devuelven items ni
+se inventa cero. Una fuente stale/unknown no aporta filas al recuento ni a
+items aunque conserve evidencia antigua; cobertura parcial se indica en
+`sources`. `omittedKnown` cuenta las filas conocidas fuera del límite;
+cobertura parcial no es total.
 
 La respuesta comparte la misma reserva durable previa al POST, identidad,
 protecciones de replay, cooldown, lock y capacidad del diagnóstico existente.

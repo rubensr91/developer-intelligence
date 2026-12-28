@@ -13,7 +13,8 @@ const utc = z.string().refine(v => /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z
 const sequence = z.number().int().min(1).max(Number.MAX_SAFE_INTEGER);
 const state = z.enum(['active','idle','waiting-for-human','paused','stop-requested','stopped','failed','unknown']);
 const capability = z.enum(['observe','questions','pause','resume','cancel']);
-const registration = z.strictObject({instanceId:id('INSTANCE'), adapter:label, version:label, mode:z.enum(['external','fixture'])});
+const registration = z.strictObject({instanceId:id('INSTANCE'), adapter:label, version:label, mode:z.enum(['external','fixture']), retention:z.literal('live').optional()})
+  .refine(r=>r.retention!=='live'||(r.mode==='external'&&r.adapter==='opencode'));
 const manifest = z.strictObject({schemaVersion:z.literal(1),sources:z.array(registration).max(16)});
 const binding = z.strictObject({projectId:id('PROJECT'),taskId:id('TASK'),runId:id('RUN'),attempt:sequence,roleId:id('ROLE')});
 const metric = z.strictObject({knownSubtotal:z.number().int().min(0).max(Number.MAX_SAFE_INTEGER).nullable(),missingObservations:z.number().int().min(0).max(1000000),knownObservations:z.number().int().min(0).max(1000000)})
@@ -56,14 +57,17 @@ const session = z.strictObject({sessionId:id('SESSION'),agentId:id('AGENT'),bind
 const coverage = z.strictObject({selected:z.number().int().min(1).max(64),unavailable:z.number().int().min(1).max(64),
   omittedSessionIds:z.array(id('SESSION')).max(64)});
 const envelope = z.strictObject({schemaVersion:z.literal(1),instanceId:id('INSTANCE'),adapter:label,version:label,sequence,observedAt:utc,
-  kind:z.enum(['snapshot','delta']),sessions:z.array(session).max(64),coverage:coverage.optional()});
+  kind:z.enum(['snapshot','delta']),sessions:z.array(session).max(64),coverage:coverage.optional(),
+  discovery:z.literal('active').optional(),history:z.array(session).max(64).optional()});
 type Registration = z.infer<typeof registration>;
 type Session = z.infer<typeof session>;
+export type AgentSession = Session;
 type Envelope = z.infer<typeof envelope>;
 const invalid = ():never=>{throw new Error('Invalid local agent registry observation');};
 const same=(a:unknown,b:unknown)=>canonicalDeliveryJson(a)===canonicalDeliveryJson(b);
 const ttl=120_000;
-const maxBytes=256*1024;
+export const AGENT_SNAPSHOT_MAX_BYTES=256*1024;
+const maxBytes=AGENT_SNAPSHOT_MAX_BYTES;
 type Root={path:string;dev:number;ino:number;uid:number};
 function privateRoot(path:string):Root {
   if(!process.getuid||!isAbsolute(path)||resolve(path)!==path||realpathSync(path)!==path) return invalid();
@@ -97,15 +101,37 @@ function checkSessionChange(old:Session,next:Session){
   // Any overlapping history must be immutable. A newer full snapshot can cover a retention gap.
   for(const previous of old.events){const current=next.events.find(e=>e.revision===previous.revision);if(current&&!same(previous,current))invalid();}
 }
-type SourceState={last:Envelope; sessions:Map<string,Session>;present:Set<string>};
+type SourceState={last:Envelope; sessions:Map<string,Session>;present:Set<string>;history:Map<string,Session>};
+function validCoverage(e:Envelope,omitted:Set<string>) {
+  return !e.coverage||(e.kind==='snapshot'&&omitted.size===e.coverage.omittedSessionIds.length&&
+    omitted.size<=e.coverage.unavailable&&e.coverage.unavailable<=e.coverage.selected&&
+    e.sessions.length-omitted.size+e.coverage.unavailable===e.coverage.selected&&
+    [...omitted].every(s=>e.sessions.some(row=>row.sessionId===s)));
+}
+
+export function restoreAgentSnapshot(input:unknown,now:Date):SourceState {
+  const e=envelope.parse(input);
+  if(e.kind!=='snapshot'||Date.parse(e.observedAt)>now.getTime())return invalid();
+  const historyRows=e.history??[];
+  if(new Set([...e.sessions,...historyRows].map(s=>s.sessionId)).size!==e.sessions.length+historyRows.length||
+      e.sessions.some(s=>s.heartbeatAt>e.observedAt)||historyRows.some(s=>s.heartbeatAt>e.observedAt))return invalid();
+  const omitted=new Set(e.coverage?.omittedSessionIds??[]);
+  if(!validCoverage(e,omitted))return invalid();
+  return {last:e,sessions:new Map(e.sessions.map(s=>[s.sessionId,s])),
+    present:new Set(e.sessions.filter(s=>!omitted.has(s.sessionId)).map(s=>s.sessionId)),
+    history:new Map(historyRows.map(s=>[s.sessionId,s]))};
+}
 function apply(reg:Registration,previous:SourceState|undefined,input:unknown,now:Date):SourceState {
   const e=envelope.parse(input);
-  if(e.instanceId!==reg.instanceId||e.adapter!==reg.adapter||e.version!==reg.version||Date.parse(e.observedAt)>now.getTime()||new Set(e.sessions.map(s=>s.sessionId)).size!==e.sessions.length||e.sessions.some(s=>s.heartbeatAt>e.observedAt))return invalid();
+  if(e.instanceId!==reg.instanceId||e.adapter!==reg.adapter||e.version!==reg.version||Date.parse(e.observedAt)>now.getTime())return invalid();
+  const historyRows=e.history??[];
+  const active=e.discovery==='active';
+  if(new Set([...e.sessions,...historyRows].map(s=>s.sessionId)).size!==e.sessions.length+historyRows.length||
+      e.sessions.some(s=>s.heartbeatAt>e.observedAt)||historyRows.some(s=>s.heartbeatAt>e.observedAt)||
+      active!==(reg.retention==='live')||(active&&(reg.adapter!=='opencode'||reg.mode!=='external'))||
+      (!active&&historyRows.length))return invalid();
   const omitted=new Set(e.coverage?.omittedSessionIds??[]);
-  if(e.coverage&&(e.kind!=='snapshot'||omitted.size!==e.coverage.omittedSessionIds.length||
-      omitted.size>e.coverage.unavailable||e.coverage.unavailable>e.coverage.selected||
-      e.sessions.length-omitted.size+e.coverage.unavailable!==e.coverage.selected||
-      [...omitted].some(s=>!e.sessions.some(row=>row.sessionId===s))))return invalid();
+  if(!validCoverage(e,omitted))return invalid();
   if(previous){
     if(e.sequence===previous.last.sequence){if(!same(e,previous.last))return invalid();return previous;}
     if(e.sequence<previous.last.sequence||e.observedAt<previous.last.observedAt)return invalid();
@@ -113,9 +139,22 @@ function apply(reg:Registration,previous:SourceState|undefined,input:unknown,now
     // erase missing/unavailable coverage; reconcile by full snapshot instead.
     if(e.kind==='delta'&&(previous.last.coverage||e.sequence!==previous.last.sequence+1))return invalid();
   }else if(e.kind!=='snapshot')return invalid();
-  const sessions=new Map(previous?.sessions);
+  if(reg.retention==='live'&&e.kind!=='snapshot')return invalid();
+  const previousMode=previous?.last.discovery??'explicit';
+  const currentMode=e.discovery??'explicit';
+  const modeChanged=Boolean(previous&&previousMode!==currentMode);
+  if(active&&previous){
+    const expected=previousMode==='active'?previous.history:previous.sessions;
+    const given=new Map(historyRows.map(s=>[s.sessionId,s]));
+    if(given.size!==expected.size||[...expected].some(([id,s])=>{
+      const current=given.get(id);
+      return !current||!same(s,current);
+    }))return invalid();
+  }
+  const sessions=new Map(active?undefined:modeChanged&&previous?previous.history:previous?.sessions);
+  const history=new Map<string,Session>(active?historyRows.map(s=>[s.sessionId,s]):undefined);
   for(const s of e.sessions){
-    const old=sessions.get(s.sessionId);
+    const old=previous?.sessions.get(s.sessionId)??previous?.history.get(s.sessionId);
     if(old){
       // A polling consumer can miss an earlier successful snapshot. A newer
       // retained observation is historical only; immutable identity, revision and
@@ -130,7 +169,7 @@ function apply(reg:Registration,previous:SourceState|undefined,input:unknown,now
   // Keep history/identity until a new explicit instance is registered.
   const present=e.kind==='snapshot'?new Set(e.sessions.filter(s=>!omitted.has(s.sessionId)).map(s=>s.sessionId)):
     new Set([...previous!.present,...e.sessions.map(s=>s.sessionId)]);
-  return {last:e,sessions,present};
+  return {last:e,sessions,present,history};
 }
 
 export {

@@ -2,7 +2,7 @@ import { resolve } from 'node:path';
 import { createRequire } from 'node:module';
 import type { Agent } from 'node:http';
 import { setTimeout as delay } from 'node:timers/promises';
-import { observeOpenCode } from './delivery/opencode-observer';
+import { observeOpenCode, OpenCodeActiveSessionLimitExceeded, OpenCodeSnapshotSizeLimitExceeded } from './delivery/opencode-observer';
 import { initializeOpenCodeInterruptJournal } from './delivery/opencode-interrupt-journal';
 
 async function main(args: string[]) {
@@ -42,9 +42,18 @@ async function main(args: string[]) {
       agent=sharedAgent?.();
       const sessions = await observeOpenCode(directory, Number(portValue), credential, agent);
       console.log(JSON.stringify({status:'observed', sessions}));
-    } catch {
-      if (!watch) throw new Error('Observation unavailable');
-      console.error(JSON.stringify({status:'unavailable'}));
+    } catch (error) {
+      const reason = error instanceof OpenCodeActiveSessionLimitExceeded ? 'active-session-limit' :
+        error instanceof OpenCodeSnapshotSizeLimitExceeded ? 'snapshot-size-limit' : undefined;
+      if (!watch) {
+        if (reason) {
+          console.error(JSON.stringify({status:'unavailable',reason}));
+          process.exitCode=1;
+          return;
+        }
+        throw new Error('Observation unavailable', { cause: error });
+      }
+      console.error(JSON.stringify({status:'unavailable',...(reason?{reason}:{})}));
     } finally {agent?.destroy();}
     if (watch) await delay(15_000, undefined, {signal:stop.signal}).catch(error => {
       if (!stop.signal.aborted) throw error;
