@@ -166,6 +166,14 @@ test('observed title is optional, sanitized, mutable on a new revision and absen
   assert.equal(sanitizeObservedTitle('  Sesión\u202e ficticia\u0085  de\tprueba  '), 'Sesión ficticia de prueba');
   assert.equal(sanitizeObservedTitle('\u061c\u200e\u200f\u200bCaso\u2066 bidi\u2069'), 'Caso bidi');
   assert.equal(sanitizeObservedTitle('cafe\u0301'), 'café');
+  const separated = sanitizeObservedTitle('e\u200B\u0301');
+  assert.equal(separated, 'é');
+  assert.equal(sanitizeObservedTitle(separated), separated);
+  for(const raw of ['e\u200B\u0301','  Sesión\u202e ficticia\u0085  de\tprueba  ','x'.repeat(OBSERVED_TITLE_MAX_LENGTH + 50),'<img src=x onerror=alert(1)>']){
+    const once = sanitizeObservedTitle(raw);
+    assert.ok(once);
+    assert.equal(sanitizeObservedTitle(once), once);
+  }
   assert.equal(sanitizeObservedTitle('<img src=x onerror=alert(1)>'), '<img src=x onerror=alert(1)>');
   assert.equal(sanitizeObservedTitle('\u0000\u202e \n'), undefined);
   assert.equal(sanitizeObservedTitle(42), undefined);
@@ -176,7 +184,7 @@ test('observed title is optional, sanitized, mutable on a new revision and absen
   const f = fixture();try{
     f.put(snapshot(1,[{...session,observedTitle:'Sesión de prueba ficticia'}]));
     assert.equal(f.registry.snapshot().sessions[0].observedTitle,'Sesión de prueba ficticia');
-    for(const invalid of [{observedTitle:'Sesión\u202e falsa'},{observedTitle:'x'.repeat(OBSERVED_TITLE_MAX_LENGTH + 1)},{observedTitle:''},{observedTitle:42}]){
+    for(const invalid of [{observedTitle:'Sesión\u202e falsa'},{observedTitle:'x'.repeat(OBSERVED_TITLE_MAX_LENGTH + 1)},{observedTitle:'e\u0301'},{observedTitle:''},{observedTitle:42}]){
       f.put(snapshot(2,[{...session,...invalid}]));assert.equal(f.registry.snapshot().status,'unavailable');
     }
     f.put(snapshot(1,[{...session,observedTitle:'Sesión de prueba ficticia'}]));
@@ -201,6 +209,22 @@ test('observed title is optional, sanitized, mutable on a new revision and absen
     assert.equal(result.status,'ok');assert.equal(result.sessions[0].observedTitle,undefined);
     assert.equal(result.sessions[0].binding,null);
   }finally{f.clean();}
+});
+
+test('observed title truncation with combining marks near and after the cut stays NFC and idempotent',()=>{
+  const cases = [
+    `A${'q\u0301'.repeat(100)}`,
+    `${'x'.repeat(158)}e\u0301${'z'.repeat(20)}`,
+  ];
+  for(const raw of cases){
+    assert.ok(Array.from(raw).length > OBSERVED_TITLE_MAX_LENGTH);
+    const output = sanitizeObservedTitle(raw);
+    assert.ok(output);
+    assert.equal(output.normalize('NFC'), output);
+    assert.ok(Array.from(output).length <= OBSERVED_TITLE_MAX_LENGTH);
+    assert.equal(sanitizeObservedTitle(output), output);
+  }
+  assert.equal(sanitizeObservedTitle(cases[1]!), `${'x'.repeat(158)}é…`);
 });
 
 test('rejects private fields, duplicates, unknown file mode, symlinks, and unconfigured instance',()=>{
@@ -269,6 +293,23 @@ test('HTTP agent registry is guarded and no-store, with no mutation route',async
     const health=await (await fetch(base+'/api/agents/health')).json();
     assert.equal(health.registry.status,'partial');assert.equal(health.registry.fixture.byState.active,1);
     assert.equal(health.registry.fixture.byState.stale,1);
+  }finally{await app.close();f.clean();}
+});
+
+test('single-user local without HTTPS origin keeps observed titles on authenticated loopback',async()=>{
+  const f=fixture();const exampleCredential=createHash('sha256').update('synthetic local title test').digest('hex');
+  const auth='Basic '+Buffer.from('operator:'+exampleCredential).toString('base64');
+  const t=new Date().toISOString();
+  f.put(snapshot(1,[{...session,observedTitle:'Título ficticio local autenticado',startedAt:t,heartbeatAt:t,lastActivityAt:t,
+    events:[{...session.events[0],at:t}]}],'snapshot',t));
+  const app=await NestFactory.create(AppModule.register({pool:null,env:{DI_AUTH_MODE:'single-user',DI_AUTH_PASSWORD:exampleCredential,
+    DI_AGENT_REGISTRY_DIR:f.root,RADAR_SOURCES:'none'}}),{logger:false,bodyParser:false});
+  try{
+    await app.listen(0,'127.0.0.1');const url=await app.getUrl()+'/api/agents';
+    assert.equal((await fetch(url)).status,401);
+    const response=await fetch(url,{headers:{Authorization:auth}});assert.equal(response.status,200);
+    const body=await response.json();
+    assert.equal(body.sessions[0].observedTitle,'Título ficticio local autenticado');
   }finally{await app.close();f.clean();}
 });
 

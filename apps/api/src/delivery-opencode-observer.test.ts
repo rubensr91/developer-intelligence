@@ -197,7 +197,7 @@ test('opt-in observed title is sanitized, mutable, cleared when absent and never
     const id=req.url?.split('/').at(-1)??'';
     if(![a,b,c].includes(id)){res.statusCode=404;return res.end();}
     const titles=phase===1?
-      {[a]:'  Buscador\u202e de sesión\tficticia  ',[b]:undefined,[c]:'<img src=x onerror=alert(1)>'}:
+      {[a]:'  Buscador\u202e de sesión\tficticia e\u200B\u0301  ',[b]:undefined,[c]:'<img src=x onerror=alert(1)>'}:
       {[a]:'Título ficticio actualizado',[b]:'Sesión hija ficticia',[c]:42};
     res.end(JSON.stringify({data:{id,...(id===b?{parentID:a}:{}),...(titles[id as keyof typeof titles]===undefined?{}:{title:titles[id as keyof typeof titles]}),
       agent:id===a?'parent-role':id===b?'child-role':'other-role',time:{created:started,updated:started}}}));
@@ -212,7 +212,7 @@ test('opt-in observed title is sanitized, mutable, cleared when absent and never
     let snapshot=registry.snapshot();
     assert.equal(snapshot.status,'ok');assert.equal(snapshot.sessions.length,3);
     const row=(id:string)=>snapshot.sessions.find(item=>item.sessionId===sid(id));
-    assert.equal(row(a)?.observedTitle,'Buscador de sesión ficticia');
+    assert.equal(row(a)?.observedTitle,'Buscador de sesión ficticia é');
     assert.equal(row(a)?.observedRole,'parent-role');
     assert.equal(row(b)?.observedTitle,undefined);
     assert.equal(row(b)?.parentSessionId,row(a)?.sessionId);
@@ -220,6 +220,8 @@ test('opt-in observed title is sanitized, mutable, cleared when absent and never
     assert(snapshot.sessions.every(item=>item.binding===null));
     const first=readFileSync(filename,'utf8');
     assert.equal(first.includes('\u202e'),false);
+    assert.equal(first.includes('\u200b'),false);
+    assert(first.includes('"observedTitle":"Buscador de sesión ficticia é"'));
     assert.equal(first.includes('ses_title'),false);
 
     phase=2;

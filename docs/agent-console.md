@@ -173,17 +173,29 @@ la selección de descubrimiento activo (valores ficticios, `0600`):
 Por defecto el observador no conserva títulos. El operador puede añadir
 `"includeTitle": true` a `opencode-observer.json` (selección explícita o
 descubrimiento activo) para publicar como `observedTitle` únicamente el campo
-`title` propio que ya devuelve la lectura autorizada `/api/session/{id}`. Antes
-de guardarlo se sanea: normalización NFC, eliminación de controles C0/C1,
-caracteres bidi/zero-width y espacios colapsados, recorte a 160 puntos de código
-con elipsis si excede y ausencia si queda vacío o el valor no es texto. Es
-mutable entre revisiones (una ausencia posterior lo borra y nunca se hereda del
-padre) y no se asocia a tarea, binding ni rol. No se consultan prompts,
-mensajes, comandos ni rutas adicionales. La UI lo rotula «Título de sesión» o
-«Título observado en OpenCode», con ausencia explícita «Título no observado»,
-y lo presenta como texto no confiable por interpolación, nunca como HTML. No se
-envía a MCP, relay, health, logs ni a `/api/agents` cuando hay un origen HTTPS
-remoto configurado; queda acotado a la interfaz local existente.
+`title` de esa sesión que ya devuelve la lectura autorizada
+`/api/session/{id}`; «propio» indica solo pertenencia a esa sesión, no autoría
+ni procedencia del dato. Antes de guardarlo se sanea de forma idempotente:
+eliminación de controles C0/C1 y bidi/zero-width, normalización NFC, espacios
+colapsados, recorte a 160 puntos de código con elipsis si excede y ausencia si
+queda vacío o el valor no es texto. Es mutable entre revisiones (una ausencia
+posterior lo borra y nunca se hereda del padre) y no se asocia a tarea, binding
+ni rol. No se consultan prompts, mensajes, comandos ni rutas adicionales. La UI
+lo rotula «Título de sesión» o «Título observado en OpenCode», con ausencia
+explícita «Título no observado», y lo presenta como texto no confiable por
+interpolación, nunca como HTML. No se envía a MCP, relay, health, logs ni a
+`/api/agents` cuando hay un origen HTTPS remoto configurado. El título procede
+de OpenCode y puede contener resúmenes o fragmentos de mensajes aunque DI no
+consulte los endpoints de mensajes ni prompts: se trata como texto no confiable
+saneado, se persiste solo en el snapshot privado local `0600` y no se sincroniza
+a Git. Aunque `/api/agents` remoto omita el campo en HTTP, el dato sigue
+persistido localmente en `0600` si el opt-in está activo. En
+`DI_AUTH_MODE=local` (sin contraseña) o `single-user` sin `DI_HTTPS_ORIGIN` el
+título se expone por loopback según el guard existente; un proxy mal configurado
+que publique ese backend podría exponerlo. `observedTitle` es opcional y no
+cambia `schemaVersion` del snapshot (sigue siendo 1): una API nueva acepta
+snapshots antiguos sin el campo, pero una API anterior con `strictObject` rechaza
+fail-closed el snapshot nuevo completo; actualizar observador y API juntos.
 
 Con `"observerSource": "shared"` en `di-up/settings.json`, DI verifica la
 identidad y autenticación del servicio compartido activo, como antes; este
@@ -306,8 +318,9 @@ un campo de tarea estándar; DI solo usa `agent` validado como `observedRole`
 propio de la fila (sin añadir lecturas, también para el padre enlazado con
 `model`/`usage` nulos) y no usa ni infiere tarea desde `metadata`,
 `projectID`, `location` ni mensajes; `title` solo se muestra saneado como
-título propio de la sesión cuando el operador lo activa, nunca como tarea,
-proyecto o rol. De `parentID` solo deriva la relación opaca
+título de esa sesión cuando el operador lo activa, nunca como tarea, proyecto o
+rol; puede contener fragmentos o resúmenes de mensajes y no se presenta como
+texto neutro ni atribuido al operador. De `parentID` solo deriva la relación opaca
 `parentSessionId` (inmutable una vez observada; se conserva si una lectura
 posterior lo omite y un valor distinto se rechaza como `parent-conflict`, con
 el aislamiento por sesión y fallo cerrado total descritos arriba); no se
@@ -361,15 +374,20 @@ observado» en ausencia. No se infiere ni se inventa un nombre de proyecto a
 partir de rutas, título, `projectID` de OpenCode, carpeta o relación padre; si
 solo hay `projectID` crudo del proveedor no se publica como nombre. El título
 observado (`observedTitle`) se rotula «Título de sesión» en la fila y «Título
-observado en OpenCode» en el detalle, con «Título no observado» cuando falta.
-Se actualiza en cada snapshot, puede cambiar sin alterar tarea, rol, binding ni
-proyecto, y una sesión hija nunca hereda el título del padre. Todo el texto se
-renderiza por interpolación como dato no confiable, sin HTML; el contrato
-estricto de snapshots, el cupo de 64 sesiones, el presupuesto de 256 KiB y el
-aislamiento remoto se conservan. Las pruebas usan fixtures ficticias y cubren
-sanitización, ausencia, mutabilidad, no herencia, etiquetas visibles, proyecto
-no inferido, texto con HTML inerte, navegador, axe y ausencia de títulos en
-MCP y relay.
+observado en OpenCode» en el detalle, con «Título no observado» cuando falta. El
+título puede contener fragmentos o resúmenes de mensajes y no es un texto neutro
+ni de autoría confirmada; «propio» solo significa que pertenece a esa sesión.
+La interfaz avisa de ello y de que se guarda en el snapshot local privado `0600`
+aunque la API remota omita el campo. Se actualiza en cada snapshot (la
+normalización NFC final hace el saneado idempotente), puede cambiar sin alterar
+tarea, rol, binding ni proyecto, y una sesión hija nunca hereda el título del
+padre. Todo el texto se renderiza por interpolación como dato no confiable, sin
+HTML; el contrato estricto de snapshots, el cupo de 64 sesiones, el presupuesto
+de 256 KiB y el aislamiento remoto se conservan. Las pruebas usan fixtures
+ficticias y cubren sanitización e idempotencia API/web, ausencia, mutabilidad,
+no herencia, single-user local frente a HTTPS remoto, etiquetas visibles,
+proyecto no inferido, texto con HTML inerte, navegador, axe y ausencia de
+títulos en MCP y relay.
 
 Con `DI_AGENT_REGISTRY_DIR` apuntando a ese directorio tanto para la API de DI
 como para el observador, compilar y ejecutar desde la raíz:
