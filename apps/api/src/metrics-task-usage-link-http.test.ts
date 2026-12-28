@@ -327,23 +327,18 @@ test('authenticated local opt-in previews, confirms, conflicts and revokes expli
     assert.equal(resurrect.status, 409);
     assert.equal((await resurrect.json() as ActionBody).reason, 'revoked');
 
-    writeFileSync(join(f.inventory, 'writer.lock'), 'stale\n', { mode: 0o600 });
+    writeFileSync(join(f.inventory, 'writer.lock'), 'live-or-stale\n', { mode: 0o600 });
     const locked = await (await fetch(linkUrl, { headers: readHeaders })).json() as { status: string };
     assert.equal(locked.status, 'unavailable');
-    const recoveredResponse = await post({
+    const onlineRecovery = await post({
       schemaVersion: 1, action: 'recover', confirmation: 'recover-task-usage-link-inventory',
     });
-    assert.equal(recoveredResponse.status, 200);
-    const recoveredBody = await recoveredResponse.json() as ActionBody;
-    assert.equal(recoveredBody.ok, true);
-    assert.equal(recoveredBody.action, 'recover');
-    assert.equal(recoveredBody.status, 'recovered');
-    assert.equal(recoveredBody.recoveryAction, 'removed-stale-lock');
-    const afterRecovery = await (await fetch(linkUrl, { headers: readHeaders })).json() as {
-      status: string; sequence: number;
-    };
-    assert.equal(afterRecovery.status, 'ok');
-    assert.equal(afterRecovery.sequence, 3);
+    assert.equal(onlineRecovery.status, 400);
+    assert.equal((await onlineRecovery.json() as ActionBody).reason, 'invalid-request');
+    assert.equal((await fetch(linkUrl, { headers: readHeaders })).status, 200);
+    const stillLocked = await (await fetch(linkUrl, { headers: readHeaders })).json() as { status: string };
+    assert.equal(stillLocked.status, 'unavailable');
+    rmSync(join(f.inventory, 'writer.lock'));
 
     const usage = await (await fetch(base + '/api/agents/task-usage', { headers: readHeaders })).json() as {
       status: string; snapshot: { tasks: Array<{ binding: string }> };

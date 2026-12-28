@@ -144,9 +144,12 @@ export type TaskUsageLinkConfirmOutcome =
 export type TaskUsageLinkRevokeOutcome =
   | { readonly status: 'revoked' | 'unchanged'; readonly associationDigest: string; readonly revision: string }
   | { readonly status: 'rejected'; readonly reason: 'revision-mismatch' | 'unknown' };
-export interface TaskUsageLinkRecoveryResult {
-  readonly status: 'recovered' | 'clean';
-  readonly action: 'removed-stale-lock' | 'completed-pending' | 'removed-duplicate-pending' | 'none';
+export type TaskUsageLinkRebuildAction =
+  'copied-clean' | 'ignored-duplicate-pending' | 'completed-pending' | 'completed-genesis-pending';
+export interface TaskUsageLinkRebuildResult {
+  readonly status: 'rebuilt';
+  readonly sourcePreserved: true;
+  readonly action: TaskUsageLinkRebuildAction;
   readonly revision: string | null;
   readonly sequence: number;
 }
@@ -216,10 +219,18 @@ function privateFile(stat: BigIntStats, max: number, allowLinked = false): boole
     (stat.mode & 0o7777n) === 0o600n && (stat.nlink === 1n || (allowLinked && stat.nlink === 2n)) &&
     stat.size > 0n && stat.size <= BigInt(max);
 }
-function parseCanonicalRecord(raw: Buffer): InventoryRecord {
+function canonicalDecoded(raw: Buffer): unknown {
   const decoded = decodeDeliveryJson(raw);
   if (!Buffer.from(canonicalDeliveryJson(decoded) + '\n', 'utf8').equals(raw)) invalid();
-  return recordSchema.parse(decoded);
+  return decoded;
+}
+function parseCanonicalRecord(raw: Buffer): InventoryRecord {
+  return recordSchema.parse(canonicalDecoded(raw));
+}
+function parseCanonicalGenesis(raw: Buffer, directory: z.infer<typeof directoryIdentity>): z.infer<typeof genesisSchema> {
+  const genesis = genesisSchema.parse(canonicalDecoded(raw));
+  if (!same(genesis.directory, directory)) invalid();
+  return genesis;
 }
 function validateInventoryRecords(records: readonly InventoryRecord[]): void {
   let previous: string | null = null;
@@ -363,7 +374,7 @@ class InventoryStore {
       }
     }
   }
-  readState(allowLock: boolean, ignorePending: readonly string[] = []): {
+  readState(allowLock: boolean): {
     genesis: z.infer<typeof genesisSchema> | null;
     records: InventoryRecord[];
     totalBytes: number;
@@ -376,9 +387,8 @@ class InventoryStore {
       const lock = lstatSync(join(this.directory, LOCK), { bigint: true });
       if (!privateFile(lock, 128)) invalid();
     }
-    if (ignorePending.some((name) => !isPending(name) || !names.includes(name))) invalid();
-    if (names.some((name) => isPending(name) && !ignorePending.includes(name))) invalid();
-    const contentNames = names.filter((name) => name !== LOCK && !ignorePending.includes(name));
+    if (names.some(isPending)) invalid();
+    const contentNames = names.filter((name) => name !== LOCK);
     const hasGenesis = contentNames.includes(GENESIS);
     const recordNames = contentNames.filter((name) => name !== GENESIS);
     if (!hasGenesis && recordNames.length) invalid();
@@ -389,7 +399,6 @@ class InventoryStore {
       expected.push(name);
     });
     if (lockPresent) expected.push(LOCK);
-    expected.push(...ignorePending);
     if (!same(names, expected.sort())) invalid();
 
     let genesis: z.infer<typeof genesisSchema> | null = null;
@@ -397,10 +406,7 @@ class InventoryStore {
     if (hasGenesis) {
       const raw = this.read(GENESIS, 4096);
       totalBytes += raw.length;
-      const value = decodeDeliveryJson(raw);
-      if (!Buffer.from(canonicalDeliveryJson(value) + '\n', 'utf8').equals(raw)) invalid();
-      genesis = genesisSchema.parse(value);
-      if (!same(genesis.directory, this.id)) invalid();
+      genesis = parseCanonicalGenesis(raw, this.id);
     }
     const records: InventoryRecord[] = [];
     for (const name of recordNames) {
@@ -411,6 +417,84 @@ class InventoryStore {
     }
     validateInventoryRecords(records);
     return { genesis, records, totalBytes };
+  }
+  offlinePlan(): { hasGenesis: boolean; recordRaws: Buffer[]; action: TaskUsageLinkRebuildAction } {
+    this.check();
+    const names = this.names();
+    const lockPresent = names.includes(LOCK);
+    if (lockPresent) {
+      const lock = lstatSync(join(this.directory, LOCK), { bigint: true });
+      if (!privateFile(lock, 128)) invalid();
+      this.read(LOCK, 128);
+    }
+    const pendingNames = names.filter(isPending);
+    if (pendingNames.length > 1) invalid();
+    const pendingName = pendingNames[0];
+    const contentNames = names.filter((name) => name !== LOCK && !isPending(name));
+    const hasGenesis = contentNames.includes(GENESIS);
+    const recordNames = contentNames.filter((name) => name !== GENESIS);
+    if (!hasGenesis && recordNames.length) invalid();
+    const expected: string[] = [];
+    if (hasGenesis) expected.push(GENESIS);
+    recordNames.forEach((name, index) => {
+      if (name !== fileName(index + 1)) invalid();
+      expected.push(name);
+    });
+    const allowed = new Set(expected);
+    if (lockPresent) allowed.add(LOCK);
+    if (pendingName !== undefined) allowed.add(pendingName);
+    if (names.length !== allowed.size || names.some((name) => !allowed.has(name))) invalid();
+
+    const stats = new Map<string, BigIntStats>();
+    for (const name of expected) {
+      const limit = name === GENESIS ? 4096 : MAX_RECORD_BYTES;
+      const stat = lstatSync(join(this.directory, name), { bigint: true });
+      if (!privateFile(stat, limit, true)) invalid();
+      stats.set(name, stat);
+    }
+    const pendingStat = pendingName === undefined ? null
+      : lstatSync(join(this.directory, pendingName), { bigint: true });
+    if (pendingStat !== null && !privateFile(pendingStat, MAX_RECORD_BYTES, true)) invalid();
+    const linkedPairs = new Set<string>();
+    for (const [name, stat] of stats) {
+      if (stat.nlink === 1n) continue;
+      if (stat.nlink !== 2n || pendingStat === null || pendingStat.nlink !== 2n ||
+        pendingStat.dev !== stat.dev || pendingStat.ino !== stat.ino || linkedPairs.size > 0) invalid();
+      linkedPairs.add(name);
+    }
+    if (pendingStat !== null && pendingStat.nlink === 2n && linkedPairs.size !== 1) invalid();
+
+    const genesisRaw = hasGenesis ? this.read(GENESIS, 4096, true) : null;
+    const recordRaws = recordNames.map((name) => this.read(name, MAX_RECORD_BYTES, true));
+    const existingRecords = recordRaws.map(parseCanonicalRecord);
+    validateInventoryRecords(existingRecords);
+    if (genesisRaw !== null) parseCanonicalGenesis(genesisRaw, this.id);
+    if (pendingName === undefined) {
+      return { hasGenesis, recordRaws, action: 'copied-clean' };
+    }
+    const pendingRaw = this.read(pendingName, MAX_RECORD_BYTES, true);
+    const decoded = canonicalDecoded(pendingRaw);
+    const pendingGenesis = genesisSchema.safeParse(decoded);
+    if (pendingGenesis.success) {
+      if (pendingRaw.length > 4096 || !same(pendingGenesis.data.directory, this.id)) invalid();
+      if (genesisRaw !== null) {
+        if (!genesisRaw.equals(pendingRaw)) invalid();
+        return { hasGenesis: true, recordRaws, action: 'ignored-duplicate-pending' };
+      }
+      if (recordRaws.length > 0) invalid();
+      return { hasGenesis: true, recordRaws: [], action: 'completed-genesis-pending' };
+    }
+    const pendingRecord = parseCanonicalRecord(pendingRaw);
+    if (genesisRaw === null) invalid();
+    const targetName = fileName(pendingRecord.sequence);
+    if (recordNames.includes(targetName)) {
+      const targetRaw = recordRaws[recordNames.indexOf(targetName)];
+      if (!targetRaw.equals(pendingRaw)) invalid();
+      return { hasGenesis: true, recordRaws, action: 'ignored-duplicate-pending' };
+    }
+    if (pendingRecord.sequence !== existingRecords.length + 1) invalid();
+    validateInventoryRecords([...existingRecords, pendingRecord]);
+    return { hasGenesis: true, recordRaws: [...recordRaws, pendingRaw], action: 'completed-pending' };
   }
   writer<T>(fn: (publish: (name: string, content: string, max: number) => void) => T): T {
     this.check();
@@ -442,42 +526,6 @@ class InventoryStore {
         }
       } finally { closeSync(fd); }
     }
-  }
-  unlinkEntry(name: string, max: number, allowLinked = false): void {
-    this.check();
-    const path = join(this.directory, name);
-    const before = lstatSync(path, { bigint: true });
-    if (!privateFile(before, max, allowLinked)) invalid();
-    unlinkSync(path);
-    this.sync();
-  }
-  linkPendingToTarget(pending: string, target: string): void {
-    this.check();
-    const pendingPath = join(this.directory, pending);
-    const targetPath = join(this.directory, target);
-    const before = lstatSync(pendingPath, { bigint: true });
-    if (!privateFile(before, MAX_RECORD_BYTES)) invalid();
-    let exists = true;
-    try { lstatSync(targetPath); } catch (error) {
-      if ((error as NodeJS.ErrnoException).code === 'ENOENT') exists = false;
-      else invalid();
-    }
-    if (exists) invalid();
-    linkSync(pendingPath, targetPath);
-    this.sync();
-    const linked = lstatSync(pendingPath, { bigint: true });
-    const published = lstatSync(targetPath, { bigint: true });
-    if (linked.nlink !== 2n || published.nlink !== 2n || !sameFile(linked, published)) invalid();
-    unlinkSync(pendingPath);
-    this.sync();
-  }
-  releaseLock(): void {
-    this.check();
-    const lockPath = join(this.directory, LOCK);
-    const before = lstatSync(lockPath, { bigint: true });
-    if (!privateFile(before, 128)) invalid();
-    unlinkSync(lockPath);
-    this.sync();
   }
 }
 
@@ -676,67 +724,45 @@ export function withTaskUsageLinkInventory<T>(
 }
 
 /**
- * Explicit local recovery after an interrupted publish. It verifies the chain
- * and pending content before touching anything; ambiguous states fail closed
- * and keep every existing file untouched. Records are never deleted.
+ * Offline-only reconstruction. It reads a private source directory without
+ * modifying it (lock, pending and historical files remain untouched as
+ * evidence) and writes a validated clean copy into a new empty private
+ * destination. It never deletes data, never removes locks and never attempts
+ * to prove whether another process is alive; the operator must stop writers
+ * explicitly before using it.
  */
-export function recoverTaskUsageLinkInventory(
-  directory: string, projectRoot: string, confirmation: unknown,
-): TaskUsageLinkRecoveryResult {
-  if (confirmation !== 'recover-task-usage-link-inventory') invalid();
-  return open(directory, projectRoot, (store) => {
-    const names = store.names();
-    const lockPresent = names.includes(LOCK);
-    const pending = names.filter(isPending);
-    if (pending.length > 1) invalid();
-    const pendingName = pending[0];
-    if (!lockPresent) {
-      if (pendingName !== undefined) invalid();
-      const clean = store.readState(false);
-      return {
-        status: 'clean', action: 'none', revision: clean.records.at(-1)?.digest ?? null,
-        sequence: clean.records.length,
-      };
-    }
-    let action: TaskUsageLinkRecoveryResult['action'];
-    if (pendingName !== undefined) {
-      const raw = store.read(pendingName, MAX_RECORD_BYTES, true);
-      const pendingRecord = parseCanonicalRecord(raw);
-      const targetName = fileName(pendingRecord.sequence);
-      if (names.includes(targetName)) {
-        const pendingStat = lstatSync(join(directory, pendingName), { bigint: true });
-        const targetStat = lstatSync(join(directory, targetName), { bigint: true });
-        if (pendingStat.nlink === 2n) {
-          if (targetStat.dev !== pendingStat.dev || targetStat.ino !== pendingStat.ino || targetStat.nlink !== 2n) invalid();
-          store.unlinkEntry(pendingName, MAX_RECORD_BYTES, true);
-        } else {
-          if (pendingStat.nlink !== 1n || targetStat.nlink !== 1n) invalid();
-          const targetBytes = store.read(targetName, MAX_RECORD_BYTES);
-          if (!targetBytes.equals(raw)) invalid();
-          store.unlinkEntry(pendingName, MAX_RECORD_BYTES);
+export function rebuildTaskUsageLinkInventory(
+  sourceDirectory: string, destinationDirectory: string, projectRoot: string, confirmation: unknown,
+): TaskUsageLinkRebuildResult {
+  if (confirmation !== 'rebuild-task-usage-link-offline') invalid();
+  privateDir(sourceDirectory, projectRoot);
+  privateDir(destinationDirectory, projectRoot);
+  if (inside(sourceDirectory, destinationDirectory) || inside(destinationDirectory, sourceDirectory)) invalid();
+  const plan = open(sourceDirectory, projectRoot, (store) => store.offlinePlan());
+  const written = open(destinationDirectory, projectRoot, (store) => {
+    if (store.names().length !== 0) invalid();
+    if (plan.hasGenesis || plan.recordRaws.length > 0) {
+      store.writer((publish) => {
+        // The destination is a new inventory identity; historical records keep
+        // their exact bytes and chain while genesis binds to the new directory.
+        if (plan.hasGenesis) {
+          const genesis = genesisSchema.parse({
+            schemaVersion: 1, mode: 'task-usage-link-inventory', storeId: randomUUID(), directory: store.id,
+          });
+          publish(GENESIS, canonicalDeliveryJson(genesis) + '\n', 4096);
         }
-        action = 'removed-duplicate-pending';
-      } else {
-        const pendingStat = lstatSync(join(directory, pendingName), { bigint: true });
-        if (pendingStat.nlink !== 1n) invalid();
-        const existing = store.readState(true, [pendingName]);
-        if (!existing.genesis || pendingRecord.sequence !== existing.records.length + 1) invalid();
-        validateInventoryRecords([...existing.records, pendingRecord]);
-        store.linkPendingToTarget(pendingName, targetName);
-        action = 'completed-pending';
-      }
-      store.readState(true);
-    } else {
-      store.readState(true);
-      action = 'removed-stale-lock';
+        plan.recordRaws.forEach((raw, index) => {
+          publish(fileName(index + 1), raw.toString('utf8'), MAX_RECORD_BYTES);
+        });
+      });
     }
-    store.releaseLock();
-    const final = store.readState(false);
-    return {
-      status: 'recovered', action, revision: final.records.at(-1)?.digest ?? null,
-      sequence: final.records.length,
-    };
+    const state = store.readState(false);
+    return { revision: state.records.at(-1)?.digest ?? null, sequence: state.records.length };
   });
+  return {
+    status: 'rebuilt', sourcePreserved: true, action: plan.action,
+    revision: written.revision, sequence: written.sequence,
+  };
 }
 
 /** Safe lookup for a measurement consumer: exact proof equality only, never inferred or partial matching. */

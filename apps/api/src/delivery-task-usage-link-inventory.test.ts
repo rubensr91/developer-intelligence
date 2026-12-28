@@ -1,22 +1,26 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
 import {
-  chmodSync, linkSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync,
+  chmodSync, linkSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync,
+  renameSync, rmSync, writeFileSync,
 } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { tmpdir } from 'node:os';
 import {
-  declaredTaskLinkStatus, readTaskUsageLinkInventory, recoverTaskUsageLinkInventory,
+  declaredTaskLinkStatus, readTaskUsageLinkInventory, rebuildTaskUsageLinkInventory,
   TASK_USAGE_LINK_INVENTORY_LIMITS, withTaskUsageLinkInventory,
   type TaskUsageLinkTransaction,
 } from './delivery/task-usage-link-inventory';
+import { canonicalDeliveryJson } from './delivery/snapshots';
 import { taskLinkAssociationDigest, type TaskLinkDeclaration } from './delivery/task-usage-link';
 
 const projectRoot = resolve(__dirname, '../../..');
 const time = (second: number) =>
   new Date(Date.parse('2026-01-01T10:00:00.000Z') + second * 1000).toISOString();
 const value = (fill: string) => fill.repeat(64);
-const RECOVER = 'recover-task-usage-link-inventory';
+const REBUILD = 'rebuild-task-usage-link-offline';
 const PENDING = '.pending-00000000-0000-4000-8000-000000000000.json';
 function declaration(overrides: Partial<TaskLinkDeclaration> = {}): TaskLinkDeclaration {
   return {
@@ -260,52 +264,68 @@ test('inventory fails closed on unsafe permissions, locks, corruption, unknown f
   } finally { f.cleanup(); }
 });
 
-test('recovery validates evidence before removing stale lock or completing/removing pending', () => {
+test('offline rebuild copies clean and crash evidence into a new identity and preserves source', () => {
   const f = fixture();
+  const snapshot = (dir: string) => Object.fromEntries(readdirSync(dir).sort()
+    .map((name) => [name, readFileSync(join(dir, name))]));
+  let destinations = 0;
+  const destination = () => {
+    const dir = join(f.parent, 'rebuilt-' + (destinations++));
+    mkdirSync(dir, { mode: 0o700 });
+    return dir;
+  };
   try {
     const lock = join(f.directory, 'writer.lock');
     const pending = join(f.directory, PENDING);
+    const genesis = join(f.directory, 'genesis.json');
     const record1 = join(f.directory, 'record-0001.json');
     const first = declaration();
     assert.equal(f.mutate(time(10), (tx) => tx.confirm(null, taskLinkAssociationDigest(first), first)).status, 'recorded');
     const revision1 = f.read().revision!;
-    assert.throws(() => recoverTaskUsageLinkInventory(f.directory, projectRoot, 'wrong'), /unavailable/);
-    const clean = recoverTaskUsageLinkInventory(f.directory, projectRoot, RECOVER);
-    assert.deepEqual(clean, { status: 'clean', action: 'none', revision: f.read().revision, sequence: 1 });
+    assert.throws(() => rebuildTaskUsageLinkInventory(f.directory, destination(), projectRoot, 'wrong'), /unavailable/);
 
-    // Stale lock after a failure without a published record.
+    // Clean copy gets its own genesis identity; source bytes stay identical.
+    const cleanDest = destination();
+    let before = snapshot(f.directory);
+    assert.deepEqual(rebuildTaskUsageLinkInventory(f.directory, cleanDest, projectRoot, REBUILD), {
+      status: 'rebuilt', sourcePreserved: true, action: 'copied-clean', revision: revision1, sequence: 1,
+    });
+    assert.deepEqual(snapshot(f.directory), before);
+    assert.equal(readFileSync(genesis).equals(readFileSync(join(cleanDest, 'genesis.json'))), false);
+    assert.deepEqual(readFileSync(record1), readFileSync(join(cleanDest, 'record-0001.json')));
+    const cleanView = readTaskUsageLinkInventory(cleanDest, projectRoot, time(20));
+    assert.equal(cleanView.status, 'ok');
+    if (cleanView.status === 'ok') assert.equal(cleanView.sequence, 1);
+
+    // Residual lock (including a live one in another process) is evidence,
+    // never deleted or modified by offline rebuild.
     writeFileSync(lock, 'stale\n', { mode: 0o600 });
+    before = snapshot(f.directory);
+    assert.deepEqual(rebuildTaskUsageLinkInventory(f.directory, destination(), projectRoot, REBUILD), {
+      status: 'rebuilt', sourcePreserved: true, action: 'copied-clean', revision: revision1, sequence: 1,
+    });
+    assert.deepEqual(snapshot(f.directory), before);
     assert.equal(f.read().status, 'unavailable');
-    const lockRecovered = recoverTaskUsageLinkInventory(f.directory, projectRoot, RECOVER);
-    assert.equal(lockRecovered.status, 'recovered');
-    assert.equal(lockRecovered.action, 'removed-stale-lock');
-    assert.equal(lockRecovered.sequence, 1);
-    assert.equal(readdirSync(f.directory).includes('writer.lock'), false);
-    assert.equal(f.read().status, 'ok');
+    rmSync(lock);
 
-    // Pending copy of an already published record (post-link duplicate).
-    const originalBytes = readFileSync(record1);
-    writeFileSync(pending, originalBytes, { mode: 0o600 });
-    writeFileSync(lock, 'stale\n', { mode: 0o600 });
-    assert.equal(f.read().status, 'unavailable');
-    const duplicate = recoverTaskUsageLinkInventory(f.directory, projectRoot, RECOVER);
-    assert.equal(duplicate.action, 'removed-duplicate-pending');
-    assert.equal(duplicate.sequence, 1);
-    assert.equal(readdirSync(f.directory).includes(PENDING), false);
-    assert.equal(readdirSync(f.directory).includes('writer.lock'), false);
-    assert.deepEqual(readFileSync(record1), originalBytes);
-
-    // Hard-linked pending + target, the exact post-link/pre-unlink crash shape.
+    // Post-link duplicate as separate copy and as hardlink.
+    writeFileSync(pending, readFileSync(record1), { mode: 0o600 });
+    before = snapshot(f.directory);
+    assert.equal(rebuildTaskUsageLinkInventory(f.directory, destination(), projectRoot, REBUILD).action,
+      'ignored-duplicate-pending');
+    assert.deepEqual(snapshot(f.directory), before);
+    rmSync(pending);
     linkSync(record1, pending);
-    writeFileSync(lock, 'stale\n', { mode: 0o600 });
-    assert.equal(f.read().status, 'unavailable');
-    const hardlink = recoverTaskUsageLinkInventory(f.directory, projectRoot, RECOVER);
-    assert.equal(hardlink.action, 'removed-duplicate-pending');
-    assert.equal(hardlink.sequence, 1);
-    assert.deepEqual(readFileSync(record1), originalBytes);
-    assert.equal(f.read().status, 'ok');
+    before = snapshot(f.directory);
+    assert.equal(lstatSync(record1).nlink, 2);
+    assert.equal(rebuildTaskUsageLinkInventory(f.directory, destination(), projectRoot, REBUILD).action,
+      'ignored-duplicate-pending');
+    assert.deepEqual(snapshot(f.directory), before);
+    assert.equal(lstatSync(record1).nlink, 2);
+    rmSync(pending);
 
-    // Valid next pending record whose target name was not yet published.
+    // Valid next record left as pending without a lock (ambiguous online,
+    // unambiguous offline evidence): destination completes the chain.
     const second = declaration({
       selectionDigest: value('9'), sourceKey: value('9'), sourceObservationDigest: value('9'),
       targetTaskDigest: value('9'), confirmedAt: time(10), expiresAt: time(60),
@@ -314,28 +334,114 @@ test('recovery validates evidence before removing stale lock or completing/remov
       tx.confirm(revision1, taskLinkAssociationDigest(second), second));
     assert.equal(secondResult.status, 'recorded');
     const revision2 = secondResult.status === 'recorded' ? secondResult.revision : '';
-    renameSync(join(f.directory, 'record-0002.json'), pending);
-    writeFileSync(lock, 'stale\n', { mode: 0o600 });
-    assert.equal(f.read().status, 'unavailable');
-    const completed = recoverTaskUsageLinkInventory(f.directory, projectRoot, RECOVER);
-    assert.equal(completed.action, 'completed-pending');
-    assert.equal(completed.sequence, 2);
-    assert.equal(completed.revision, revision2);
-    assert.equal(readdirSync(f.directory).includes(PENDING), false);
-    assert.equal(readdirSync(f.directory).includes('record-0002.json'), true);
-    assert.equal(f.read().status, 'ok');
+    const record2 = join(f.directory, 'record-0002.json');
+    const record2Bytes = readFileSync(record2);
+    renameSync(record2, pending);
+    before = snapshot(f.directory);
+    const completedDest = destination();
+    assert.deepEqual(rebuildTaskUsageLinkInventory(f.directory, completedDest, projectRoot, REBUILD), {
+      status: 'rebuilt', sourcePreserved: true, action: 'completed-pending', revision: revision2, sequence: 2,
+    });
+    assert.deepEqual(snapshot(f.directory), before);
+    assert.equal(readdirSync(f.directory).includes('record-0002.json'), false);
+    assert.deepEqual(readFileSync(join(completedDest, 'record-0002.json')), record2Bytes);
+    assert.equal(readTaskUsageLinkInventory(completedDest, projectRoot, time(20)).status, 'ok');
+    renameSync(pending, record2);
 
-    // Invalid pending is never deleted or modified; recovery fails closed.
+    // Crash while publishing genesis: pending genesis has no target yet.
+    const genesisSource = join(f.parent, 'genesis-source');
+    mkdirSync(genesisSource, { mode: 0o700 });
+    const stat = lstatSync(genesisSource, { bigint: true });
+    const genesisBytes = Buffer.from(canonicalDeliveryJson({
+      schemaVersion: 1, mode: 'task-usage-link-inventory', storeId: randomUUID(),
+      directory: { device: String(stat.dev), inode: String(stat.ino), uid: String(stat.uid) },
+    }) + '\n', 'utf8');
+    writeFileSync(join(genesisSource, PENDING), genesisBytes, { mode: 0o600 });
+    const genesisDest = destination();
+    assert.deepEqual(rebuildTaskUsageLinkInventory(genesisSource, genesisDest, projectRoot, REBUILD), {
+      status: 'rebuilt', sourcePreserved: true, action: 'completed-genesis-pending', revision: null, sequence: 0,
+    });
+    assert.deepEqual(readFileSync(join(genesisSource, PENDING)), genesisBytes);
+    assert.equal(readTaskUsageLinkInventory(genesisDest, projectRoot, time(20)).status, 'ok');
+    assert.equal(readdirSync(genesisDest).includes('genesis.json'), true);
+
+    // Post-link genesis hardlink duplicate is recognized and ignored.
+    linkSync(genesis, pending);
+    before = snapshot(f.directory);
+    const genesisDuplicateDest = destination();
+    assert.equal(rebuildTaskUsageLinkInventory(f.directory, genesisDuplicateDest, projectRoot, REBUILD).action,
+      'ignored-duplicate-pending');
+    assert.deepEqual(snapshot(f.directory), before);
+    assert.equal(lstatSync(genesis).nlink, 2);
+    rmSync(pending);
+
+    // Invalid evidence fails closed; source and destination remain untouched.
     writeFileSync(pending, 'not-a-record\n', { mode: 0o600 });
-    writeFileSync(lock, 'stale\n', { mode: 0o600 });
-    const before = readdirSync(f.directory).sort();
-    assert.throws(() => recoverTaskUsageLinkInventory(f.directory, projectRoot, RECOVER), /unavailable/);
-    assert.deepEqual(readdirSync(f.directory).sort(), before);
-    assert.equal(f.read().status, 'unavailable');
-    // Pending without a writer lock is also ambiguous and left untouched.
-    rmSync(lock);
-    assert.throws(() => recoverTaskUsageLinkInventory(f.directory, projectRoot, RECOVER), /unavailable/);
-    assert.equal(readdirSync(f.directory).includes(PENDING), true);
-    assert.equal(f.read().status, 'unavailable');
+    before = snapshot(f.directory);
+    const rejectedDest = destination();
+    assert.throws(() => rebuildTaskUsageLinkInventory(f.directory, rejectedDest, projectRoot, REBUILD), /unavailable/);
+    assert.deepEqual(snapshot(f.directory), before);
+    assert.deepEqual(readdirSync(rejectedDest), []);
+    rmSync(pending);
+
+    // Non-empty destination, overlapping paths and wrong confirmation reject.
+    const nonEmptyDest = destination();
+    writeFileSync(join(nonEmptyDest, 'keep.txt'), 'fixture', { mode: 0o600 });
+    assert.throws(() => rebuildTaskUsageLinkInventory(f.directory, nonEmptyDest, projectRoot, REBUILD), /unavailable/);
+    assert.deepEqual(readdirSync(nonEmptyDest), ['keep.txt']);
+    assert.throws(() => rebuildTaskUsageLinkInventory(f.directory, f.directory, projectRoot, REBUILD), /unavailable/);
+    assert.throws(() => rebuildTaskUsageLinkInventory(f.directory, join(f.directory, 'child'), projectRoot, REBUILD), /unavailable/);
   } finally { f.cleanup(); }
+});
+
+test('a live writer lock in another process is not stolen by mutation or offline rebuild', async () => {
+  const f = fixture();
+  const lock = join(f.directory, 'writer.lock');
+  const first = declaration();
+  assert.equal(f.mutate(time(10), (tx) => tx.confirm(null, taskLinkAssociationDigest(first), first)).status, 'recorded');
+  const script = "const fs=require('node:fs');const lock=process.argv[1];"
+    + "const fd=fs.openSync(lock,'wx',0o600);fs.writeSync(fd,'LIVE-WRITER\\n');fs.fsyncSync(fd);"
+    + "process.stdout.write('locked\\n');setInterval(()=>{},1000);";
+  const child = spawn(process.execPath, ['-e', script, lock], { stdio: ['ignore', 'pipe', 'pipe'] });
+  try {
+    await new Promise<void>((resolveReady, rejectReady) => {
+      const timer = setTimeout(() => rejectReady(new Error('live lock timeout')), 10_000);
+      let output = '';
+      child.stdout.on('data', (chunk: Buffer) => {
+        output += chunk.toString('utf8');
+        if (output.includes('locked')) { clearTimeout(timer); resolveReady(); }
+      });
+      child.once('exit', (code) => { clearTimeout(timer); rejectReady(new Error('live lock exited ' + code)); });
+    });
+    assert.equal(child.exitCode, null);
+    const lockStat = lstatSync(lock);
+    assert.equal(lockStat.mode & 0o777, 0o600);
+    const liveBytes = readFileSync(lock);
+    assert.equal(liveBytes.toString('utf8'), 'LIVE-WRITER\n');
+    const sourceBefore = Object.fromEntries(readdirSync(f.directory).sort()
+      .map((name) => [name, readFileSync(join(f.directory, name))]));
+    const second = declaration({
+      selectionDigest: value('9'), sourceKey: value('9'), sourceObservationDigest: value('9'),
+      targetTaskDigest: value('9'), confirmedAt: time(10), expiresAt: time(60),
+    });
+    assert.throws(() => f.mutate(time(11), (tx) =>
+      tx.confirm(f.read().revision, taskLinkAssociationDigest(second), second)), /unavailable/);
+
+    const destination = join(f.parent, 'live-rebuilt');
+    mkdirSync(destination, { mode: 0o700 });
+    const result = rebuildTaskUsageLinkInventory(f.directory, destination, projectRoot, REBUILD);
+    assert.equal(result.action, 'copied-clean');
+    assert.equal(child.exitCode, null);
+    assert.equal(readFileSync(lock).toString('utf8'), 'LIVE-WRITER\n');
+    assert.equal(lstatSync(lock).ino, lockStat.ino);
+    assert.deepEqual(Object.fromEntries(readdirSync(f.directory).sort()
+      .map((name) => [name, readFileSync(join(f.directory, name))])), sourceBefore);
+    assert.equal(readTaskUsageLinkInventory(destination, projectRoot, time(20)).status, 'ok');
+  } finally {
+    if (child.exitCode === null) {
+      child.kill();
+      await new Promise<void>((resolveExit) => child.once('exit', () => resolveExit()));
+    }
+    f.cleanup();
+  }
 });

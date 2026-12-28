@@ -8,6 +8,8 @@
   "allowedPrefixes": [
     ".github/di-change-scope.json",
     "apps/api/src/app.ts",
+    "apps/api/src/delivery-cli.test.ts",
+    "apps/api/src/delivery-cli.ts",
     "apps/api/src/delivery/private-store.ts",
     "apps/api/src/delivery/task-usage-link-inventory.ts",
     "apps/api/src/delivery/task-usage-link.ts",
@@ -23,6 +25,7 @@
   "sensitivePrefixes": [
     ".github",
     "apps/api/src/app.ts",
+    "apps/api/src/delivery-cli.test.ts",
     "apps/api/src/delivery-task-usage-link-inventory.test.ts",
     "apps/api/src/metrics-task-usage-link-http.test.ts",
     "apps/api/src/security.ts"
@@ -61,7 +64,7 @@
         "criteria": [
           {
             "id": "AC-DI-186-ACTION",
-            "expected": "Pruebas HTTP cubren auth/opt-in, preview, confirmación con CAS y sourceReadAt, fixture rechazado, conflicto, revocación, recuperación, códigos seguros, modo remoto, privacidad y endpoint unlinked; documentación refleja vigencia, TOCTOU, límites y pendientes.",
+            "expected": "Pruebas HTTP cubren auth/opt-in, preview, confirmación con CAS y sourceReadAt, fixture rechazado, conflicto, revocación, códigos seguros, modo remoto, privacidad y endpoint unlinked; CLI offline reconstruye copia sin tocar origen; documentación refleja vigencia, TOCTOU, límites y pendientes.",
             "checks": [
               "scope",
               "test",
@@ -72,6 +75,8 @@
             ],
             "paths": [
               ".github/di-change-scope.json",
+              "apps/api/src/delivery-cli.ts",
+              "apps/api/src/delivery-cli.test.ts",
               "apps/api/src/metrics/task-usage-link-sources.ts",
               "apps/api/src/metrics/task-usage-link-service.ts",
               "apps/api/src/metrics/task-usage-link-http.ts",

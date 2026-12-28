@@ -2,9 +2,8 @@ import { z } from 'zod';
 import { securityConfig } from '../security';
 import { canonicalDeliveryJson } from '../delivery/snapshots';
 import {
-  emptyTaskUsageLinkInventoryView, readTaskUsageLinkInventory, recoverTaskUsageLinkInventory,
+  emptyTaskUsageLinkInventoryView, readTaskUsageLinkInventory,
   TaskUsageLinkInventoryError, withTaskUsageLinkInventory, type TaskUsageLinkInventoryView,
-  type TaskUsageLinkRecoveryResult,
 } from '../delivery/task-usage-link-inventory';
 import {
   prepareTaskLinkEvidence, previewTaskUsageLink, taskLinkDeclarationSchema, taskLinkSelectionSchema,
@@ -28,10 +27,6 @@ export const taskUsageLinkActionSchema = z.discriminatedUnion('action', [
     schemaVersion: z.literal(1), action: z.literal('revoke'),
     confirmation: z.literal('revoke-task-usage-link'), expectedRevision: digest.nullable(), associationDigest: digest,
   }),
-  z.strictObject({
-    schemaVersion: z.literal(1), action: z.literal('recover'),
-    confirmation: z.literal('recover-task-usage-link-inventory'),
-  }),
 ]);
 export type TaskUsageLinkActionRequest = z.infer<typeof taskUsageLinkActionSchema>;
 export type TaskUsageLinkSnapshot = TaskUsageLinkInventoryView & { readonly checkedAt: string };
@@ -41,10 +36,7 @@ export type TaskUsageLinkActionResult =
     readonly associationDigest: string; readonly revision: string }
   | { readonly ok: true; readonly action: 'revoke'; readonly status: 'revoked' | 'unchanged';
     readonly associationDigest: string; readonly revision: string }
-  | { readonly ok: true; readonly action: 'recover'; readonly status: TaskUsageLinkRecoveryResult['status'];
-    readonly recoveryAction: TaskUsageLinkRecoveryResult['action'];
-    readonly revision: string | null; readonly sequence: number }
-  | { readonly ok: false; readonly action: 'preview' | 'confirm' | 'revoke' | 'recover' | 'invalid';
+  | { readonly ok: false; readonly action: 'preview' | 'confirm' | 'revoke' | 'invalid';
     readonly reason: string };
 
 export interface TaskUsageLinkService {
@@ -142,18 +134,6 @@ export function createTaskUsageLinkService(
           associationDigest: outcome.associationDigest, revision: outcome.revision };
       } catch (error) {
         return { ok: false, action: 'confirm', reason: inventoryFailure(error) };
-      }
-    }
-
-    if (request.action === 'recover') {
-      try {
-        const recovered = recoverTaskUsageLinkInventory(directory, root, request.confirmation);
-        return {
-          ok: true, action: 'recover', status: recovered.status,
-          recoveryAction: recovered.action, revision: recovered.revision, sequence: recovered.sequence,
-        };
-      } catch {
-        return { ok: false, action: 'recover', reason: 'inventory-recovery-rejected' };
       }
     }
 

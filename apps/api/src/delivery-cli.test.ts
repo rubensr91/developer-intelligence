@@ -135,6 +135,26 @@ test('cancellation and unknown keep reservations until explicit supervisor recon
   } finally { s.cleanup(); }
 });
 
+test('offline task-link rebuild copies into a new empty private directory without touching source', () => {
+  const parent = mkdtempSync(join(tmpdir(), 'di-task-link-cli-'));
+  const source = join(parent, 'source'), destination = join(parent, 'destination');
+  mkdirSync(source, { mode: 0o700 }); mkdirSync(destination, { mode: 0o700 });
+  try {
+    const args = ['task-link-rebuild', '--source', source, '--destination', destination,
+      '--confirm', 'rebuild-task-usage-link-offline'];
+    fails(args);
+    fails(['task-link-rebuild', '--source', source, '--destination', destination,
+      '--confirm', 'wrong', '--execute']);
+    const result = ok([...args, '--execute']);
+    assert.deepEqual(result, {
+      status: 'rebuilt', sourcePreserved: true, action: 'copied-clean', revision: null, sequence: 0,
+    });
+    assert.deepEqual(readdirSync(source), []);
+    writeFileSync(join(source, 'unknown.txt'), 'fixture', { mode: 0o600 });
+    fails([...args, '--execute']);
+    assert.equal(readdirSync(source).includes('unknown.txt'), true);
+  } finally { rmSync(parent, { recursive: true, force: true }); }
+});
 test('offline synthetic benchmark CLI has a predeclared 2 x 2 design, no authority or gains',()=>{
   const view=ok(['benchmark-fixture']);
   assert.deepEqual(view.summary.predeclaredOrder,view.declaration.order);

@@ -61,16 +61,8 @@ comprobación temprana no amplía el conjunto de directorios aceptados.
 - `revoke` con `confirmation: "revoke-task-usage-link"`, `expectedRevision` y
   `associationDigest`: añade una revocación explícita y conserva la declaración
   como histórico. Es idempotente y no requiere que las fuentes sigan disponibles.
-- `recover` con `confirmation: "recover-task-usage-link-inventory"`: acción
-  local explícita tras un fallo/crash de publicación. Nunca se ejecuta
-  automáticamente. Primero valida permisos, nombres, génesis y cadena de
-  registros; solo retira un `writer.lock` residual si el contenido ya es
-  consistente; si existe un `.pending-*.json` válido y su destino falta lo
-  publica conservando el registro; si es una copia/hardlink idéntico de un
-  registro ya publicado elimina únicamente el enlace temporal; si el pending es
-  inválido, ambiguo o hay más de uno falla cerrado (`409`) sin borrar ni
-  modificar ningún fichero. Un lock ausente con pending presente también se
-  rechaza como incierto. Tras la recuperación, `GET` vuelve a estar disponible.
+
+No existe recuperación online ni acción `recover`: un POST con `action:"recover"` se rechaza `400 invalid-request`. `GET` no intenta demostrar si un `writer.lock` pertenece a un proceso vivo o a un crash; nunca lo roba, elimina ni publica un pending ajeno.
 
 **Ventana de confirmación y vigencia del vínculo.** `confirmedAt`/`expiresAt`
 acotan la confirmación de evidencia (≤ 120 s, validada al escribir y al leer el
@@ -87,8 +79,10 @@ la identidad del directorio (dispositivo/inodo/UID), registros JSON canónicos
 0600 con cadena de digests SHA-256, secuencia contigua, límite de 512 registros,
 32 KiB por registro y 512 KiB totales, lock exclusivo y escritura sin reemplazo.
 Un fichero extraño, permiso débil, salto de secuencia o cadena rota falla cerrado
-(`unavailable`) sin reparar ni borrar. Un lock o pending residual falla cerrado
-hasta usar `recover`. `GET` devuelve solo digests, fechas, estados, contadores e
+(`unavailable`) sin reparar ni borrar. Un `writer.lock` o `.pending-*.json`
+residual deja `GET` en `unavailable` de forma ambigua (también puede ser un
+escritor activo); no autoriza a borrar archivos ni a recuperar en caliente.
+`GET` devuelve solo digests, fechas, estados, contadores e
 histórico (`declarations`, `conflicts`, `revocations`, `history`), nunca rutas,
 IDs originales, etiquetas, modelos ni importes. `declaredTaskLinkStatus` permite
 a un consumidor de mediciones comprobar igualdad exacta de `proof` y devuelve
@@ -104,8 +98,7 @@ solicitud inválida/selección inválida; `403` para fixture no publicable; `503
 para inventario o fuente no disponible (los estados `not-configured` y
 `remote-disabled` del servicio también se mapean a `503` si llegan al
 controlador); `507` cuando el inventario está lleno; `409` para CAS, conflictos,
-declaración inválida/obsoleta/expirada/revocada, evidencia no coincidente o
-recuperación rechazada.
+declaración inválida/obsoleta/expirada/revocada o evidencia no coincidente.
 
 **Agotamiento del inventario.** Al llegar a 512 registros o 512 KiB las
 escrituras fallan cerrado con `inventory-full` (`507`); los registros no se
@@ -117,14 +110,37 @@ directorio nuevo vacío 0700 propiedad del operador, cambiar explícitamente
 controlada por el operador. Los vínculos del archivo antiguo no se fusionan; no
 hay compactación implementada.
 
-**Recuperación operativa manual.** Ante `GET` unavailable por lock/pending
-residual: no borrar archivos a mano; verificar que no hay otro proceso usando el
-directorio, conservar una copia si se va a inspeccionar, y llamar autenticado a
-`POST /api/agents/task-usage/link` con
-`{"schemaVersion":1,"action":"recover","confirmation":"recover-task-usage-link-inventory"}`.
-Si responde `409 inventory-recovery-rejected`, no toca nada: preservar el
-directorio y analizarlo sin eliminar evidencia. Tras `200` (`status:"recovered"`
-o `"clean"`, `recoveryAction`) reconsultar `GET`.
+**Recuperación offline segura (sin recuperación online).** Ante `GET`
+`unavailable` no se debe asumir que el lock sea residual ni ejecutar recuperación
+concurrente: puede haber un escritor vivo, un crash durante génesis/registro o
+un pending duplicado. Procedimiento explícito sin tocar procesos ajenos:
+
+1. El operador detiene por sus propios medios la API/procesos DI que usen el
+   directorio (DI no detiene ni inspecciona procesos de otros) y conserva el
+   directorio original intacto como evidencia; opcionalmente hace una copia de
+   respaldo privada.
+2. Crea fuera del checkout un directorio destino nuevo, vacío, 0700, propiedad
+   del operador y disjunto del origen.
+3. Ejecuta desde la raíz del repo la CLI offline local:
+   `pnpm --silent delivery task-link-rebuild --source /abs/source --destination /abs/dest --confirm rebuild-task-usage-link-offline --execute`.
+   La herramienta solo lee el origen (no adquiere lock, no borra lock/pending,
+   no modifica ni crea archivos en el origen) y escribe una copia validada en el
+   destino con una identidad/génesis nuevos; los registros históricos conservan
+   sus bytes y cadena exactos.
+4. Evidencia admitida: estado limpio; copia/hardlink duplicado de un registro o
+   génesis ya publicado (`ignored-duplicate-pending`, sin duplicar); pending de
+   registro siguiente válido (`completed-pending`); pending válido de génesis
+   sin publicar tras crash inicial (`completed-genesis-pending`); pending sin
+   lock solo si su contenido es inequívoco y encaja con la cadena existente.
+   Pending inválido, ambiguo, múltiple, archivo extraño o destino no vacío
+   fallan cerrado sin modificar origen ni destino. La salida indica `status:
+   "rebuilt"`, `sourcePreserved: true`, `action`, `sequence` y `revision`.
+5. Tras verificar el destino, el operador cambia explícitamente
+   `DI_TASK_USAGE_LINK_DIR` al destino y reinicia la API de forma controlada. El
+   directorio origen se conserva como archivo histórico (lock/pending incluidos);
+   no hay limpieza, fusión ni borrado automáticos. Si el rebuild falla a mitad
+   de escritura del destino, el origen sigue intacto y el destino parcial se
+   descarta creando uno nuevo vacío; no se reutiliza.
 
 Límites y pendientes: la frontera de confianza es el UID/operador local y el
 inventario no protege frente a un proceso hostil del mismo UID ni detecta
