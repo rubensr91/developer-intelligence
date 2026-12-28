@@ -12,3 +12,66 @@ El módulo puro `task-usage-link.ts` prepara y comprueba una **declaración expl
 El éxito se llama `operator-declared-task-link-preview`, no «vínculo probado por el origen». `sourceProvenAssociation=false`, `sourceFreshness=not-observed`, `bindingApplied=false`, `attribution=none`, `executionAuthorized=false`. Los importes por run, actor y total cruzado siguen null. No se devuelven IDs originales, etiquetas, rutas, modelos o importes. Cualquier omisión, inconsistencia, ausencia, conflicto o evidencia/confirmación obsoleta conserva unlinked. Leer un fichero recientemente no verifica la actualidad de sus métricas.
 
 Los digests y la reproducción comprueban consistencia estructural, no autentican al operador, al adaptador ni al journal; un registro fixture se etiqueta explícitamente y tampoco puede habilitar asociación externa. Antes de activar la vinculación real, DI necesita una acción local opt-in autenticada, fuentes de journal/registro protegidas, un inventario persistente de declaraciones y conflictos/revocaciones, una política de privacidad y frescura, y una unión explícita al identificador de tarea del origen (idealmente mediante una ampliación versionada del escritor). Solo entonces puede mostrar asociación a nivel tarea declarada, sin repartir ni duplicar los streams native/Go, y sin equiparar el cargo estimado con efectivo o allowance. La API y UI de esta entrega no cambian.
+
+## Inventario privado y acción local autenticada (backend)
+
+El backend añade el almacén privado `task-usage-link-inventory` y la acción local
+`GET/POST /api/agents/task-usage/link`, sin modificar la UI ni la proyección
+`GET /api/agents/task-usage`, que sigue devolviendo `unlinked-task`. La acción
+está deshabilitada salvo configuración local explícita: modo `single-user` con
+contraseña aleatoria, sin `DI_HTTPS_ORIGIN`, mismo origen, cabecera
+`x-di-operator-action: 1` en mutaciones y variable `DI_TASK_USAGE_LINK_DIR`
+apuntando a un directorio existente, canónico, privado 0700, propiedad del
+operador y fuera del checkout. En modo remoto (origen HTTPS configurado) la
+lectura devuelve `remote-disabled` y no se muta nada.
+
+Las fuentes de evidencia se leen del disco mediante variables privadas
+existentes: `DI_TASK_METRICS_DIR` (eventos myopencode v1, solo lectura),
+`DI_AGENT_REGISTRY_DIR` (`registry.json` y snapshot de la instancia seleccionada)
+y `DI_DELIVERY_DATA_DIR` / `DI_DELIVERY_AUTHORITY_DIR` (journal de ejecución
+verificado de DI). El cliente no envía snapshots, bundles, eventos ni rutas: solo
+la selección opaca y, al confirmar o revocar, el documento ya revisado. Cambiar
+cualquier fuente, fecha de lectura, revisión del journal o del registro exige
+una nueva previsualización.
+
+`POST /api/agents/task-usage/link` acepta un JSON estricto ≤ 4096 bytes con
+`schemaVersion: 1` y `action`:
+
+- `preview` con `selection`: ejecuta `prepareTaskLinkEvidence` sobre las fuentes
+  protegidas y devuelve el mismo resultado seguro de la fase B
+  (`ready-for-declaration` o `unlinked`), sin escribir ni aplicar nada.
+- `confirm` con `confirmation: "confirm-task-usage-link"`, `expectedRevision`
+  (CAS del inventario; `null` si está vacío), `sourceReadAt` (el `reviewedAt` de
+  la previsualización, ≤ 120 s) y `selection` + `declaration` revisados: vuelve
+  a leer las fuentes, exige el mismo `proof`, rechaza fixtures, y persiste la
+  declaración explícita `task-only`. Una declaración idéntica activa es
+  idempotente; una revocada no resucita; solapamiento con una declaración activa
+  por `sourceKey`, observación de origen o tarea DI genera un registro de
+  conflicto y responde 409 sin sobrescribir la anterior. Un conflicto idéntico
+  no se duplica.
+- `revoke` con `confirmation: "revoke-task-usage-link"`, `expectedRevision` y
+  `associationDigest`: añade una revocación explícita y conserva la declaración
+  como histórico. Es idempotente y no requiere que las fuentes sigan disponibles.
+
+El inventario bajo `DI_TASK_USAGE_LINK_DIR` es append-only con génesis ligado a
+la identidad del directorio (dispositivo/inodo/UID), registros JSON canónicos
+0600 con cadena de digests SHA-256, secuencia contigua, límite de 512 registros
+y 512 KiB, lock exclusivo y escritura sin reemplazo. Un fichero extraño, permiso
+débil, lock residual, salto de secuencia o cadena rota falla cerrado
+(`unavailable`) sin reparar ni borrar. El listado `GET` devuelve solo digests,
+fechas, estados, contadores e histórico (`declarations`, `conflicts`,
+`revocations`, `history`), nunca rutas, IDs originales, etiquetas, modelos ni
+importes. `declaredTaskLinkStatus` permite a un consumidor de mediciones
+comprobar igualdad exacta de `proof` (declarada/revocada/ninguna) sin inferir ni
+repartir streams; `bindingApplied`, `sourceProvenAssociation` y
+`executionAuthorized` siguen en `false`, `attribution` en `none` y
+`runUsage`/`actorUsage`/`crossStreamTotal` en `null`.
+
+Límites y pendientes: la frontera de confianza es el UID/operador local y el
+inventario no protege frente a un proceso hostil del mismo UID ni detecta
+rollback completo del directorio sin una copia/pin externa. La identidad de
+tarea del origen sigue siendo un identificador pseudonimizado del importador y
+la vinculación es una **declaración de operador**, no una asociación probada por
+el origen; falta la ampliación versionada del escritor de myopencode para una
+identidad DI verificable y el flujo visual/API de presentación. Esta entrega no
+activa fuentes privadas reales, no lee el PC del operador y no cambia la UI.

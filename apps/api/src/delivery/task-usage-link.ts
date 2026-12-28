@@ -14,7 +14,7 @@ const MAX_AGE_MS = 120_000;
 const MAX_DECLARATION_BYTES = 64 * 1024;
 const MAX_EXECUTION_EVENTS = 256;
 
-const selectionSchema = z.strictObject({
+export const taskLinkSelectionSchema = z.strictObject({
   sourceInstanceId: opaque('SOURCE'),
   sourceObservationId: digest,
   registryInstanceId: opaque('INSTANCE'),
@@ -23,9 +23,9 @@ const selectionSchema = z.strictObject({
   sessionId: opaque('SESSION'),
   binding: agentBindingSchema,
 });
-export type TaskLinkSelection = z.infer<typeof selectionSchema>;
+export type TaskLinkSelection = z.infer<typeof taskLinkSelectionSchema>;
 
-const proofSchema = z.strictObject({
+export const taskLinkProofSchema = z.strictObject({
   selectionDigest: digest,
   sourceKey: digest,
   // Independent of the selected instance: copying a source task to a second store must not create another link.
@@ -34,13 +34,14 @@ const proofSchema = z.strictObject({
   sourceEvidenceDigest: digest,
   targetEvidenceDigest: digest,
 });
-export type TaskLinkProof = z.infer<typeof proofSchema>;
-const declarationSchema = proofSchema.extend({
+export type TaskLinkProof = z.infer<typeof taskLinkProofSchema>;
+export const taskLinkDeclarationSchema = taskLinkProofSchema.extend({
   scope: z.literal('task-only'), kind: z.literal('operator-declared'), confirmed: z.literal(true),
   confirmedAt: utc, expiresAt: utc,
 });
+export type TaskLinkDeclaration = z.infer<typeof taskLinkDeclarationSchema>;
 const declarationsSchema = z.strictObject({
-  schemaVersion: z.literal(1), declarations: z.array(declarationSchema).max(128),
+  schemaVersion: z.literal(1), declarations: z.array(taskLinkDeclarationSchema).max(128),
 });
 
 export interface TaskLinkContext {
@@ -52,12 +53,13 @@ export interface TaskLinkContext {
   readonly registrySnapshot: unknown;
   readonly now: string;
 }
-type Reason = 'selection-invalid' | 'source-unavailable' | 'source-stale' | 'source-ambiguous'
+export type TaskLinkReason = 'selection-invalid' | 'source-unavailable' | 'source-stale' | 'source-ambiguous'
   | 'source-omissions' | 'execution-invalid' | 'execution-mismatch' | 'registry-invalid'
   | 'registry-stale' | 'registry-mismatch' | 'declaration-missing' | 'declaration-invalid'
   | 'declaration-conflict' | 'declaration-stale' | 'declaration-mismatch';
+type Reason = TaskLinkReason;
 
-interface Boundary {
+export interface TaskLinkBoundary {
   readonly schemaVersion: 1;
   readonly readOnly: true;
   readonly executionAuthorized: false;
@@ -69,6 +71,7 @@ interface Boundary {
   readonly actorUsage: null;
   readonly crossStreamTotal: null;
 }
+type Boundary = TaskLinkBoundary;
 type BaseEvidence = Boundary & (
   | { readonly status: 'unlinked'; readonly reason: Reason }
   | { readonly status: 'ready-for-declaration'; readonly proof: TaskLinkProof;
@@ -90,6 +93,9 @@ function common(): Boundary {
 function unlinked(reason: Reason): Boundary & { status: 'unlinked'; reason: Reason } {
   return { ...common(), status: 'unlinked', reason };
 }
+export function taskLinkUnlinked(reason: TaskLinkReason): TaskLinkBoundary & { status: 'unlinked'; reason: TaskLinkReason } {
+  return unlinked(reason);
+}
 
 function validFresh(at: string, now: string): boolean {
   return utc.safeParse(at).success && utc.safeParse(now).success && at <= now
@@ -97,6 +103,9 @@ function validFresh(at: string, now: string): boolean {
 }
 function identityDigest(value: unknown): string {
   return deliveryDigest('evidence', { taskUsageLinkV1: value });
+}
+export function taskLinkAssociationDigest(declaration: unknown): string {
+  return identityDigest(taskLinkDeclarationSchema.parse(declaration));
 }
 function strictCopy(value: unknown): unknown {
   return decodeDeliveryJson(Buffer.from(canonicalDeliveryJson(value), 'utf8'));
@@ -108,7 +117,7 @@ function strictCopy(value: unknown): unknown {
  * promoted to run/actor usage. The caller must not treat a successful preview as source-proven identity.
  */
 export function prepareTaskLinkEvidence(selection: unknown, context: TaskLinkContext): BaseEvidence {
-  const parsed = selectionSchema.safeParse(selection);
+  const parsed = taskLinkSelectionSchema.safeParse(selection);
   if (!parsed.success) return unlinked('selection-invalid');
   const selected = parsed.data;
   if (!validFresh(context.sourceReadAt, context.now)) return unlinked('source-stale');

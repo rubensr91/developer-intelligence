@@ -18,6 +18,7 @@ import { projectAgentAttention } from './delivery/agent-attention';
 import { HISTORY_READER, RelayConversationHistoryModule, type RelayHistoryReader } from './delivery/relay-conversation-history-http';
 import { AgentConsoleHealth } from './delivery/agent-console-health';
 import { TaskUsageModule } from './metrics/task-usage-http';
+import { TaskUsageLinkModule } from './metrics/task-usage-link-http';
 import { CvStore } from './cv-store';
 const PUBLIC_CONFIG = Symbol('public-config');
 
@@ -123,14 +124,15 @@ export class AppModule {
     const authenticated=config.mode==='single-user'&&config.origin===null;
     const writable=questionFixture&&authenticated, controlWritable=controlFixture&&authenticated;
     const profileEnabled=authenticated&&!!env.DI_CV_PROFILE_DIR;
+    const taskLinkEnabled=authenticated&&!!env.DI_TASK_USAGE_LINK_DIR;
     const interruptTransport = new OpenCodeInterrupt(authenticated ? env.DI_AGENT_REGISTRY_DIR : undefined,
       Number(env.DI_OPENCODE_INTERRUPT_PORT),env.OPENCODE_SERVER_PASSWORD);
     return {
       module: AppModule,
-      imports: [RelayConversationHistoryModule.register(env),TaskUsageModule.register(env)],
+      imports: [RelayConversationHistoryModule.register(env),TaskUsageModule.register(env),TaskUsageLinkModule.register(env)],
       controllers: [IntelligenceController],
       providers: [
-        { provide: APP_GUARD, useValue: new ApiSecurityGuard(config,Date.now,{questions:writable,control:controlWritable,profile:profileEnabled,interrupt:interruptTransport.enabled}) },
+        { provide: APP_GUARD, useValue: new ApiSecurityGuard(config,Date.now,{questions:writable,control:controlWritable,profile:profileEnabled,interrupt:interruptTransport.enabled,taskLink:taskLinkEnabled}) },
         { provide: PUBLIC_CONFIG, useValue: deployment.public },
         { provide: CvStore, useFactory: () => new CvStore(env.DI_CV_PROFILE_DIR,profileEnabled) },
         { provide: AgentRegistry, useFactory: () => new AgentRegistry(env.DI_AGENT_REGISTRY_DIR) },

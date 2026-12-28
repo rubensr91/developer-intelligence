@@ -1,127 +1,85 @@
 {
   "schemaVersion": 1,
-  "taskId": "TASK-DI-250",
+  "taskId": "TASK-DI-186",
   "base": {
     "algorithm": "sha1",
-    "hash": "719a3abcaf2abcd0015a99d094c780f3b0de0a08"
+    "hash": "2e45281010d451366f3a68e22ab0312479b74f9a"
   },
   "allowedPrefixes": [
     ".github/di-change-scope.json",
-    ".github/scripts/di-release-local.mjs",
-    ".github/scripts/di-release-local.test.mjs",
-    ".github/scripts/di-release-state.mjs",
-    ".github/scripts/di-release-stage.mjs",
-    ".github/scripts/di-release-supervisor.mjs",
-    ".github/scripts/di-up.mjs",
-    ".github/scripts/di-release-supervisor.test.mjs",
-    ".github/scripts/di-release-stage.test.mjs",
-    ".github/scripts/di-up.test.mjs",
-    ".github/workflows/ci.yml",
-    "docs/reconcile.md",
-    "README.md",
-    "apps/api/src/delivery-agent-registry.test.ts",
-    "apps/api/src/delivery-opencode-observer.test.ts",
-    "apps/api/src/delivery/agent-registry.ts",
-    "apps/api/src/delivery/opencode-observer.ts",
-    "apps/web/e2e/agent-console.spec.ts",
-    "apps/web/src/agent-console.component.html",
-    "apps/web/src/agent-console.component.ts",
-    "docs/agent-console.md"
+    "apps/api/src/app.ts",
+    "apps/api/src/delivery/private-store.ts",
+    "apps/api/src/delivery/task-usage-link-inventory.ts",
+    "apps/api/src/delivery/task-usage-link.ts",
+    "apps/api/src/delivery-task-usage-link-inventory.test.ts",
+    "apps/api/src/metrics-task-usage-link-http.test.ts",
+    "apps/api/src/metrics/task-usage-link-http.ts",
+    "apps/api/src/metrics/task-usage-link-service.ts",
+    "apps/api/src/metrics/task-usage-link-sources.ts",
+    "apps/api/src/security.ts",
+    "docs/STATUS.md",
+    "docs/task-usage-link.md"
   ],
   "sensitivePrefixes": [
     ".github",
-    ".github/scripts/di-release-local.test.mjs",
-    ".github/scripts/di-release-supervisor.test.mjs",
-    ".github/scripts/di-release-stage.test.mjs",
-    ".github/scripts/di-up.test.mjs",
-    "apps/api/src/delivery-agent-registry.test.ts",
-    "apps/api/src/delivery-opencode-observer.test.ts",
-    "apps/web/e2e/agent-console.spec.ts"
+    "apps/api/src/app.ts",
+    "apps/api/src/delivery-task-usage-link-inventory.test.ts",
+    "apps/api/src/metrics-task-usage-link-http.test.ts",
+    "apps/api/src/security.ts"
   ],
   "trace": {
     "revision": 1,
-    "objective": "Integrar dos entregas apiladas: descubrimiento automático de sesiones activas de OpenCode (#246) y modo local-head de DI local (#250), con controles de privacidad, alcance y procedencia honestos y sin alterar la cadena de confianza de develop/CI.",
+    "objective": "Persistir y auditar declaraciones explícitas de vínculo por tarea mediante acción local autenticada, con inventario privado de conflictos y revocaciones, sin inferir atribución ni duplicar streams.",
     "requirements": [
       {
-        "id": "REQ-DI-246-ACTIVE-DISCOVERY",
-        "statement": "El observador y el registro de agentes descubren solo sesiones activas reales del servicio OpenCode compartido mediante endpoint permitido, sin exponer prompts, rutas ni IDs crudos del proveedor; el panel muestra cobertura y padres enlazados con límites explícitos y documentación actualizada.",
+        "id": "REQ-DI-186-INVENTORY",
+        "statement": "Almacén privado persistente append-only para declaraciones explícitas por tarea, con conflictos y revocaciones, digests cerrados, sin datos privados y sin binding ni atribución.",
         "criteria": [
           {
-            "id": "AC-DI-246-BACKEND",
-            "expected": "Pruebas API cubren registro, observador, descubrimiento activo, límites, privacidad del parentID y degradación aislada; lint, typecheck, build y escaneo de secretos en verde.",
+            "id": "AC-DI-186-INVENTORY",
+            "expected": "Pruebas de inventario cubren write/reopen, CAS, idempotencia, conflictos por sourceKey/observación/tarea, revocación sin resurrección, corrupción/permisos/límites, privacidad y utilidad de lectura para mediciones; lint, test, build, smoke y secretos en verde.",
             "checks": [
               "scope",
               "test",
               "lint",
               "build",
+              "smoke",
               "secrets"
             ],
             "paths": [
-              "apps/api/src/delivery-agent-registry.test.ts",
-              "apps/api/src/delivery-opencode-observer.test.ts",
-              "apps/api/src/delivery/agent-registry.ts",
-              "apps/api/src/delivery/opencode-observer.ts"
-            ]
-          },
-          {
-            "id": "AC-DI-246-WEB-DOCS",
-            "expected": "Panel y pruebas E2E reflejan el descubrimiento activo y sus estados; la documentación describe activación, límites de cobertura y privacidad sin atribuir capacidades no demostradas.",
-            "checks": [
-              "scope",
-              "lint",
-              "test",
-              "build",
-              "browser"
-            ],
-            "paths": [
-              "apps/web/e2e/agent-console.spec.ts",
-              "apps/web/src/agent-console.component.html",
-              "apps/web/src/agent-console.component.ts",
-              "docs/agent-console.md"
+              "apps/api/src/delivery/task-usage-link.ts",
+              "apps/api/src/delivery/task-usage-link-inventory.ts",
+              "apps/api/src/delivery/private-store.ts",
+              "apps/api/src/delivery-task-usage-link-inventory.test.ts"
             ]
           }
         ]
       },
       {
-        "id": "REQ-DI-LOCAL-HEAD",
-        "statement": "El operador puede optar explícitamente por releaseMode local-head en su configuración privada; DI prepara el HEAD local en un release privado aislado, verifica y activa con salud/rollback propios, detecta nuevos commits en ejecuciones sucesivas y muestra procedencia local-head, manteniendo intacta la release atestada por develop/CI.",
+        "id": "REQ-DI-186-ACTION",
+        "statement": "Acción local opt-in autenticada (single-user Basic, same-origin, sin HTTPS origin) para previsualizar, confirmar y revocar vínculos leyendo fuentes privadas protegidas; API/UI de consumo siguen sin binding y sin importes por run/actor.",
         "criteria": [
           {
-            "id": "AC-LOCAL-HEAD-SAFETY",
-            "expected": "Pruebas de scripts cubren opt-in privado, validación de repositorio/permisos/rutas, staging local con política de árbol/dependencias/build existente, journal y binding separados, sin runId de CI falso, actualización al nuevo HEAD, rechazo de saltos no descendientes, procedencia local-head y conservación del flujo atestado; lint y pruebas verdes y sin secretos.",
+            "id": "AC-DI-186-ACTION",
+            "expected": "Pruebas HTTP reales cubren autenticación/opt-in, preview, confirmación con CAS y sourceReadAt, fixture rechazado, conflicto persistido, revocación, modo remoto deshabilitado, privacidad y no mutación del endpoint unlinked; documentación refleja límites y pendientes.",
             "checks": [
               "scope",
               "test",
               "lint",
               "build",
+              "smoke",
               "secrets"
             ],
             "paths": [
               ".github/di-change-scope.json",
-              ".github/scripts/di-release-local.mjs",
-              ".github/scripts/di-release-local.test.mjs",
-              ".github/scripts/di-release-state.mjs",
-              ".github/scripts/di-release-stage.mjs",
-              ".github/scripts/di-release-supervisor.mjs",
-              ".github/scripts/di-up.mjs",
-              ".github/scripts/di-release-supervisor.test.mjs",
-              ".github/scripts/di-release-stage.test.mjs",
-              ".github/scripts/di-up.test.mjs",
-              ".github/workflows/ci.yml"
-            ]
-          },
-          {
-            "id": "AC-LOCAL-HEAD-DOCS",
-            "expected": "Documentación describe activación, alcance local loopback, límites honestos (sin CI/atestación, HEAD solo commiteado, avance fast-forward, binario supervisor en memoria) y el flujo atestado sigue documentado sin cambios de confianza.",
-            "checks": [
-              "scope",
-              "lint",
-              "test"
-            ],
-            "paths": [
-              ".github/di-change-scope.json",
-              "docs/reconcile.md",
-              "README.md"
+              "apps/api/src/metrics/task-usage-link-sources.ts",
+              "apps/api/src/metrics/task-usage-link-service.ts",
+              "apps/api/src/metrics/task-usage-link-http.ts",
+              "apps/api/src/security.ts",
+              "apps/api/src/app.ts",
+              "apps/api/src/metrics-task-usage-link-http.test.ts",
+              "docs/task-usage-link.md",
+              "docs/STATUS.md"
             ]
           }
         ]
