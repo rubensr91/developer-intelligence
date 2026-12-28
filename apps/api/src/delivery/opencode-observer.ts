@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { closeSync, mkdirSync, openSync, renameSync, rmSync, rmdirSync, writeFileSync } from 'node:fs';
+import { closeSync, constants, fsyncSync, mkdirSync, openSync, renameSync, rmSync, rmdirSync, writeFileSync } from 'node:fs';
 import { request as httpRequest, type IncomingMessage, type Agent } from 'node:http';
 import { join } from 'node:path';
 import { z } from 'zod';
@@ -75,6 +75,7 @@ export class OpenCodeSnapshotSizeLimitExceeded extends Error {
     super('OpenCode snapshot too large');this.name='OpenCodeSnapshotSizeLimitExceeded';
   }
 }
+export const OPENCODE_SNAPSHOT_BUDGET_BYTES=Math.floor(AGENT_SNAPSHOT_MAX_BYTES*99/100);
 
 async function exchange(port: number, path: string, signal: AbortSignal, authorization: string,
                        method: 'GET'|'POST'|'DELETE' = 'GET', agent?:Agent): Promise<unknown> {
@@ -253,8 +254,8 @@ function fitSnapshotSize(next:SnapshotDraft):{snapshot:SnapshotDraft;encoded:Buf
     ...rest,sessions:currentRows,...(hasHistory?{history:hiddenRows}:{})
   }));
   let encoded=encode(current.map(entry=>entry.row),hidden);
-  if(encoded.length>AGENT_SNAPSHOT_MAX_BYTES)throw new OpenCodeSnapshotSizeLimitExceeded('minimal-payload-exceeds-limit');
-  let remaining=AGENT_SNAPSHOT_MAX_BYTES-encoded.length;
+  if(encoded.length>OPENCODE_SNAPSHOT_BUDGET_BYTES)throw new OpenCodeSnapshotSizeLimitExceeded('minimal-payload-exceeds-limit');
+  let remaining=OPENCODE_SNAPSHOT_BUDGET_BYTES-encoded.length;
   let progress=true;
   while(remaining>0&&progress){
     progress=false;
@@ -277,7 +278,7 @@ function fitSnapshotSize(next:SnapshotDraft):{snapshot:SnapshotDraft;encoded:Buf
     ...(next.coverage?{coverage:next.coverage}:{})
   };
   encoded=encode(snapshot.sessions,snapshot.history??[]);
-  if(encoded.length>AGENT_SNAPSHOT_MAX_BYTES)throw new OpenCodeSnapshotSizeLimitExceeded('encoded-payload-exceeds-limit');
+  if(encoded.length>OPENCODE_SNAPSHOT_BUDGET_BYTES)throw new OpenCodeSnapshotSizeLimitExceeded('encoded-payload-exceeds-limit');
   return {snapshot,encoded};
 }
 
@@ -396,10 +397,14 @@ export async function observeOpenCode(directory: string, port: number, credentia
     try {
       try {
         writeFileSync(fd, encoded);
+        fsyncSync(fd);
       } finally {
         closeSync(fd);
       }
       renameSync(temporary, join(directory, name));
+      const directoryFd=openSync(directory,constants.O_RDONLY|constants.O_DIRECTORY|constants.O_NOFOLLOW);
+      try { fsyncSync(directoryFd); } finally { closeSync(directoryFd); }
+      checkAgentRegistryRoot(root);
     } finally {
       rmSync(temporary, {force:true});
     }

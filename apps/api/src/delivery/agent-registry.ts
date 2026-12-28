@@ -108,13 +108,7 @@ function validCoverage(e:Envelope,omitted:Set<string>) {
     e.sessions.length-omitted.size+e.coverage.unavailable===e.coverage.selected&&
     [...omitted].every(s=>e.sessions.some(row=>row.sessionId===s)));
 }
-function historyCompatible(previous:Session,next:Session) {
-  const {events:oldEvents,...oldRest}=previous;
-  const {events:newEvents,...newRest}=next;
-  if(!same(oldRest,newRest)||newEvents.length<1||newEvents.length>oldEvents.length)return false;
-  const offset=oldEvents.length-newEvents.length;
-  return newEvents.every((event,index)=>same(event,oldEvents[offset+index]));
-}
+
 export function restoreAgentSnapshot(input:unknown,now:Date):SourceState {
   const e=envelope.parse(input);
   if(e.kind!=='snapshot'||Date.parse(e.observedAt)>now.getTime())return invalid();
@@ -154,7 +148,7 @@ function apply(reg:Registration,previous:SourceState|undefined,input:unknown,now
     const given=new Map(historyRows.map(s=>[s.sessionId,s]));
     if(given.size!==expected.size||[...expected].some(([id,s])=>{
       const current=given.get(id);
-      return !current||!historyCompatible(s,current);
+      return !current||!same(s,current);
     }))return invalid();
   }
   const sessions=new Map(active?undefined:modeChanged&&previous?previous.history:previous?.sessions);

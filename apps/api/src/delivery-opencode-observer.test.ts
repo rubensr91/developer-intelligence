@@ -11,7 +11,7 @@ import { test } from 'node:test';
 import { NestFactory } from '@nestjs/core';
 import { AppModule } from './app';
 import { AGENT_SNAPSHOT_MAX_BYTES, AgentRegistry } from './delivery/agent-registry';
-import { OpenCodeInterrupt, OpenCodeSnapshotSizeLimitExceeded, observeOpenCode } from './delivery/opencode-observer';
+import { OpenCodeInterrupt, OpenCodeSnapshotSizeLimitExceeded, OPENCODE_SNAPSHOT_BUDGET_BYTES, observeOpenCode } from './delivery/opencode-observer';
 import { initializeOpenCodeInterruptJournal, OpenCodeInterruptJournal } from './delivery/opencode-interrupt-journal';
 
 const source = {instanceId:'INSTANCE-OPENCODE', adapter:'opencode', version:'2.6.6', mode:'external'};
@@ -285,7 +285,7 @@ test('sustained 64-session auto discovery with maximum data and hidden history s
   const seed=JSON.stringify({schemaVersion:1,instanceId:sourceAuto.instanceId,adapter:sourceAuto.adapter,
     version:sourceAuto.version,sequence:1,observedAt:baseTime,kind:'snapshot',discovery:'active',history,
     sessions:ids.map(currentRow)});
-  assert.ok(Buffer.byteLength(seed)<=AGENT_SNAPSHOT_MAX_BYTES);
+  assert.ok(Buffer.byteLength(seed)<=OPENCODE_SNAPSHOT_BUDGET_BYTES);
   const server=createServer((req,res)=>{
     if(req.headers.authorization!==`Basic ${Buffer.from(`opencode:${credential}`).toString('base64')}`){res.statusCode=401;return res.end();}
     res.setHeader('content-type','application/json');
@@ -310,7 +310,7 @@ test('sustained 64-session auto discovery with maximum data and hidden history s
     for(let revision=1004;revision<=1038;revision++){
       assert.equal(await observeOpenCode(root,address.port,credential),64);
       const encoded=readFileSync(filename);
-      assert.ok(encoded.length<=AGENT_SNAPSHOT_MAX_BYTES,`cycle ${revision}`);
+      assert.ok(encoded.length<=OPENCODE_SNAPSHOT_BUDGET_BYTES,`cycle ${revision}`);
       const recorded=JSON.parse(encoded.toString('utf8'));
       assert.equal(recorded.sequence,revision-1002);assert.equal(recorded.discovery,'active');
       assert.equal(recorded.sessions.length,64);assert.equal(recorded.history.length,8);
@@ -346,7 +346,7 @@ test('sustained 64-session auto discovery with maximum data and hidden history s
       sessions:history.map((row,i)=>({openCodeSessionId:ids[i],agentId:row.agentId,binding:row.binding}))}),{mode:0o600});
     assert.equal(await observeOpenCode(root,address.port,credential),8);
     const explicitRaw=readFileSync(filename);
-    assert.ok(explicitRaw.length<=AGENT_SNAPSHOT_MAX_BYTES);
+    assert.ok(explicitRaw.length<=OPENCODE_SNAPSHOT_BUDGET_BYTES);
     const explicit=JSON.parse(explicitRaw.toString('utf8'));
     assert.equal(explicit.history,undefined);assert.equal(explicit.discovery,undefined);
     assert.equal(explicit.sessions.length,8);
@@ -362,6 +362,24 @@ test('sustained 64-session auto discovery with maximum data and hidden history s
     await new Promise<void>(resolve=>server.close(()=>resolve()));
     rmSync(root,{recursive:true,force:true});
   }
+});
+
+test('minimum payload with 64 max sessions and 8 max explicit history rows fits the 99 percent budget', () => {
+  const at='2026-12-28T00:00:00.000Z';
+  const executionRef='REF-'+'R'.repeat(40);
+  const event=(revision:number)=>({revision,at,state:'active',kind:'state-changed',referenceId:null});
+  const row=(sessionId:string,agentId:string,binding:unknown,events:unknown[])=>({
+    sessionId,agentId,binding,model:maxModel,executionStartedAt:at,executionRef,
+    startedAt:at,heartbeatAt:at,lastActivityAt:at,state:'active',revision:9999,
+    declaredCapabilities:['observe'],probedCapabilities:['observe'],usage:maxUsage,events
+  });
+  const history=Array.from({length:8},(_,i)=>row(maxUniqueId('SESSION',`f${i}`),maxUniqueId('AGENT',`h${i}`),maxBinding,
+    Array.from({length:32},(_,j)=>event(9968+j))));
+  const sessions=Array.from({length:64},(_,i)=>row(maxUniqueId('SESSION',`s${i}`),maxUniqueId('AGENT',`a${i}`),null,[event(9999)]));
+  const payload=JSON.stringify({schemaVersion:1,instanceId:'INSTANCE-FLOOR',adapter:'opencode',version:'2.6.7',
+    sequence:1,observedAt:at,kind:'snapshot',discovery:'active',history,sessions});
+  assert.ok(Buffer.byteLength(payload)<=OPENCODE_SNAPSHOT_BUDGET_BYTES);
+  assert.ok(Buffer.byteLength(payload)<AGENT_SNAPSHOT_MAX_BYTES);
 });
 
 test('explicit mode keeps maximum data bounded and fresh beyond 32 cycles', async () => {
@@ -392,7 +410,7 @@ test('explicit mode keeps maximum data bounded and fresh beyond 32 cycles', asyn
     for(let revision=1;revision<=35;revision++){
       assert.equal(await observeOpenCode(root,address.port,credential),8);
       const encoded=readFileSync(filename);
-      assert.ok(encoded.length<=AGENT_SNAPSHOT_MAX_BYTES);
+      assert.ok(encoded.length<=OPENCODE_SNAPSHOT_BUDGET_BYTES);
       const recorded=JSON.parse(encoded.toString('utf8'));
       assert.equal(recorded.sessions.length,8);assert.equal(recorded.history,undefined);
       for(const row of recorded.sessions){
@@ -479,7 +497,7 @@ test('snapshot minimal payload over limit fails with typed reason, preserves las
     assert.equal(registry.snapshot().status,'ok');assert.equal(registry.snapshot().sessions.length,1);
     activeIds=[ids[0]];
     assert.equal(await observeOpenCode(root,address.port,credential),1);
-    assert(Buffer.byteLength(readFileSync(filename))<=AGENT_SNAPSHOT_MAX_BYTES);
+    assert(Buffer.byteLength(readFileSync(filename))<=OPENCODE_SNAPSHOT_BUDGET_BYTES);
     const recovered=new AgentRegistry(root).snapshot();
     assert.equal(recovered.status,'ok');assert.equal(recovered.sessions.length,1);
     assert.equal(recovered.sessions[0].effectiveState,'active');

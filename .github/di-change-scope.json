@@ -76,6 +76,33 @@
             ]
           }
         ]
+      },
+      {
+        "id": "REQ-PR-247-B",
+        "statement": "La representación acotada conserva EXACTAMENTE el historial oculto explícito (identidad, binding y eventos íntegros, no un sufijo); solo las sesiones actuales pierden eventos antiguos, con presupuesto efectivo al 99% y suelo tipado; el aviso UI usa la ventana cruda y tiene cobertura E2E; el snapshot hace fsync de fichero y directorio.",
+        "criteria": [
+          {
+            "id": "AC-PR-247-B",
+            "expected": "Pruebas: historial exacto con deepEqual; ida y vuelta auto->explícito bajo presión (64 sesiones + 8 history) con identidad, binding, revisión y ventana 1..32; presupuesto 99% y suelo mínimo; same estricto; aviso sobre ventana cruda con E2E; fsync; lint, build, tests, secretos y browser verdes.",
+            "checks": [
+              "scope",
+              "test",
+              "lint",
+              "build",
+              "secrets",
+              "browser"
+            ],
+            "paths": [
+              "apps/api/src/delivery/opencode-observer.ts",
+              "apps/api/src/delivery/agent-registry.ts",
+              "apps/api/src/delivery-opencode-observer.test.ts",
+              "apps/web/src/agent-console.component.ts",
+              "apps/web/src/agent-console.component.html",
+              "apps/web/e2e/agent-console.spec.ts",
+              "docs/agent-console.md"
+            ]
+          }
+        ]
       }
     ]
   }

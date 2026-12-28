@@ -217,8 +217,10 @@ interrupción siga pudiendo reservar; un `binding`/`agentId` distinto para la
 misma sesión explícita se rechaza. El registro exige `discovery:"active"` solo
 en fuentes `opencode` externas con `retention:"live"`, y exige esa retención
 para todo snapshot activo; un snapshot incompatible se rechaza conservando las
-filas en caché sin borrarlas silenciosamente. El snapshot serializado máximo es
-256 KiB (64 sesiones, eventos e historial explícito incluidos). Para sostener 64
+filas en caché sin borrarlas silenciosamente. El snapshot serializado máximo del
+lector es 256 KiB; el presupuesto efectivo del observador es el 99% (259.522 B)
+como margen de seguridad, con 64 sesiones, eventos e historial explícito
+incluidos. Para sostener 64
 sesiones con datos máximos, executionRef, revisiones largas y hasta el historial
 explícito permitido, el observador conserva exactamente el historial oculto
 explícito y, solo en las sesiones actuales, conserva un sufijo contiguo de
@@ -230,7 +232,7 @@ bytes; la UI evalúa la ventana cruda `agent.events` (no la lista filtrada de
 actividad) y avisa cuando el primer evento retenido tiene revisión >1 de que el
 historial anterior se omitió por límite, incluso si solo quedan heartbeats, sin
 presentar el sufijo como historial completo. Si incluso el payload mínimo (identidades, metadatos, historial
-explícito exacto y un evento por sesión actual) supera 256 KiB, falla cerrado con
+explícito exacto y un evento por sesión actual) supera ese presupuesto efectivo, falla cerrado con
 el error tipado `snapshot-size-limit` (`code`, `reason:
 minimal-payload-exceeds-limit`; la CLI directa emite ese motivo cerrado y sale
 con código 1 sin `--watch`), no reemplaza el archivo, conserva la última
