@@ -180,10 +180,24 @@ test('v2 activated destination requires exact ancestors while legacy v1 B.2 comp
  ])assert.throws(()=>appendDiagnosticRotationRecord(chain.records,chain.head,{...destination,nextJournalRaw:JSON.stringify(bad)}));
  // Legacy schemaVersion 1 destination without ancestors stays accepted as B.2 staging evidence only.
  const legacy=empty(),li=add(legacy,f.intent);add(legacy,f.retirement(li.recordDigest));add(legacy,f.destination(li.recordDigest));
- assert.equal(inspectDiagnosticRotationTransaction(legacy.records,legacy.head).state,'destination-declared');
+ const legacyStaged=inspectDiagnosticRotationTransaction(legacy.records,legacy.head);
+ assert.equal(legacyStaged.state,'destination-declared');
+ assert.equal(legacyStaged.priorJournalVersion,1);assert.equal(legacyStaged.nextJournalVersion,1);
+ assert.equal(legacyStaged.ancestralGuarantee,'legacy-v1-unspecified');
+ add(legacy,f.reconcile(li.recordDigest));
+ const legacyDone=inspectDiagnosticRotationTransaction(legacy.records,legacy.head);
+ assert.equal(legacyDone.state,'reconciliation-declared');
+ assert.equal(legacyDone.priorJournalVersion,1);assert.equal(legacyDone.nextJournalVersion,1);
+ assert.equal(legacyDone.ancestralGuarantee,'legacy-v1-unspecified');
  add(chain,{...destination,nextJournalRaw:good});
+ const staged=inspectDiagnosticRotationTransaction(chain.records,chain.head);
+ assert.equal(staged.state,'destination-declared');
+ assert.equal(staged.priorJournalVersion,1);assert.equal(staged.nextJournalVersion,2);
+ assert.equal(staged.ancestralGuarantee,'activated-v2-exact');
  add(chain,{...f.reconcile(i.recordDigest),nextJournalSha256:hash(good)});
  const recovery=inspectDiagnosticRotationTransaction(chain.records,chain.head);
  assert.equal(recovery.state,'reconciliation-declared');assert.equal(recovery.retainedRequests,1);
+ assert.equal(recovery.priorJournalVersion,1);assert.equal(recovery.nextJournalVersion,2);
+ assert.equal(recovery.ancestralGuarantee,'activated-v2-exact');
  assert.equal(recovery.executionAuthorized,false);
 });

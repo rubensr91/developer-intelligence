@@ -198,11 +198,16 @@ funciones operan sólo sobre directorios privados seleccionados y devuelven
 La activación explícita (`activateDiagnosticRotation`, con `planDigest` B.1 y
 un `consentDigest` externo) realiza, en este orden y con fallo cerrado:
 
-1. Adquiere locks exclusivos por creación `O_EXCL` y orden estable para los
-   `send.lock` de las configs origen y destino, y después para los locks de
-   directorio fuente (`--state-dir` y `--prior-journal-dir`, únicos) y destino,
-   con valor de transición. Si un lock existe o no coincide, no adopta, borra
-   ni espera; libera sólo sus locks propios si aún no mutó nada.
+1. Antes de adquirir ningún lock exige que **ambas** configs (`--prior-config`
+   y `--next-config`) estén fuera de los directorios que pasarán a `0500`
+   (`--state-dir` y `--prior-journal-dir`), además de fuera del destino y del
+   checkout; así su `send.lock` siempre vive en un directorio privado
+   escribible para poder liberarlo. Adquiere locks exclusivos por creación
+   `O_EXCL` y orden estable para los `send.lock` de las configs origen y
+   destino, y después para los locks de directorio fuente (`--state-dir` y
+   `--prior-journal-dir`, únicos) y destino, con valor de transición. Si un
+   lock existe o no coincide, no adopta, borra ni espera; libera sólo sus
+   locks propios si aún no mutó nada.
 2. Relee bajo lock configs, diario fuente, tokens de `send.lock` y objetos de
    directorio, y exige que el plan B.1 recalculado conserve el mismo
    `planDigest`. Comprueba de nuevo diario fuente byte a byte y destino vacío.
@@ -254,7 +259,11 @@ cooldown heredado y no responde ningún ID ancestral: un digest divergente
 bloquea el worker y el mismo digest no se vuelve a responder. El protocolo
 B.2 distingue explícitamente el diario legacy v1 (compatibilidad de evidencia
 declarada sin activación) del diario activado v2, para el que exige la lista
-`ancestors` exacta; omitirla o alterarla se rechaza.
+`ancestors` exacta; omitirla o alterarla se rechaza. `Recovery` expone
+`priorJournalVersion`, `nextJournalVersion` y `ancestralGuarantee`
+(`none`, `legacy-v1-unspecified` o `activated-v2-exact`) para que el
+consumidor no confunda una evidencia v1 sin ancestros con la garantía exacta
+v2, también en `reconciliation-declared`.
 
 **Límite de exclusión de escritores:** los `send.lock` coordinan sólo
 escritores que usan la misma ruta de config (worker, `relay-local-cli` y MCP

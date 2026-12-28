@@ -80,9 +80,11 @@ function samePrincipal(a:RelayBindingV1,b:RelayBindingV1){
 }
 
 type State='empty'|'intent-recorded'|'retirement-declared'|'destination-declared'|'reconciliation-declared';
-interface Epoch{intent:Intent;digest:string;prior:Journal;nextJournalSha256:string|null;state:State;}
+interface Epoch{intent:Intent;digest:string;prior:Journal;nextJournalSha256:string|null;nextJournalVersion:1|2|null;state:State;}
+type AncestralGuarantee='none'|'legacy-v1-unspecified'|'activated-v2-exact';
 interface Recovery{
   schemaVersion:1;state:State;head:string|null;epochs:number;retainedRequests:number;lastPriorPostAt:string|null;
+  priorJournalVersion:1|2|null;nextJournalVersion:1|2|null;ancestralGuarantee:AncestralGuarantee;
   requiredReview:'explicit-intent'|'verify-source-retirement'|'verify-destination-staging'|'reconcile-retained-evidence'|'independent-activation-gates';
   evidence:'caller-declared-unverified';providerVerified:false;retirementVerified:false;executionAuthorized:false;
   automaticReplay:false;automaticActivation:false;
@@ -118,7 +120,7 @@ function derive(records:readonly unknown[],pinnedHead:unknown){
       if(mailboxes.has(b.mailboxId)||prs.has(b.pullRequestNumber)||configs.has(p.nextConfigSha256)||j.requests.some(r=>requestIds.has(r.id)))return invalid();
       for(const r of j.requests){requestIds.add(r.id);ancestors.push({id:r.id,digest:r.digest});}
       mailboxes.add(b.mailboxId);prs.add(b.pullRequestNumber);plans.add(p.planDigest);configs.add(p.nextConfigSha256);evidenceIds.add(event.operatorConsentDigest);
-      epochs.push({intent:event,digest:actual,prior:j,nextJournalSha256:null,state:'intent-recorded'});
+      epochs.push({intent:event,digest:actual,prior:j,nextJournalSha256:null,nextJournalVersion:null,state:'intent-recorded'});
       continue;
     }
     if(!priorEpoch||event.intentDigest!==priorEpoch.digest||
@@ -136,6 +138,7 @@ function derive(records:readonly unknown[],pinnedHead:unknown){
         next.lastFingerprint!==priorEpoch.prior.lastFingerprint||
         (next.schemaVersion===2&&!same(next.ancestors,ancestors)))return invalid();
       priorEpoch.nextJournalSha256=bytesDigest(event.nextJournalRaw);
+      priorEpoch.nextJournalVersion=next.schemaVersion;
       priorEpoch.state='destination-declared';
     }else{
       if(priorEpoch.state!=='destination-declared'||event.nextConfigSha256!==priorEpoch.intent.plan.nextConfigSha256||
@@ -152,8 +155,12 @@ function derive(records:readonly unknown[],pinnedHead:unknown){
     empty:'explicit-intent','intent-recorded':'verify-source-retirement','retirement-declared':'verify-destination-staging',
     'destination-declared':'reconcile-retained-evidence','reconciliation-declared':'independent-activation-gates',
   };
+  const nextJournalVersion=epoch?.nextJournalVersion??null;
+  const ancestralGuarantee:AncestralGuarantee=nextJournalVersion===2?'activated-v2-exact':
+    nextJournalVersion===1?'legacy-v1-unspecified':'none';
   const recovery:Recovery={schemaVersion:1,state,head,epochs:epochs.length,retainedRequests:requestIds.size,
-    lastPriorPostAt:epoch?.prior.lastPostAt??null,requiredReview:review[state],evidence:'caller-declared-unverified',
+    lastPriorPostAt:epoch?.prior.lastPostAt??null,priorJournalVersion:epoch?.prior.schemaVersion??null,
+    nextJournalVersion,ancestralGuarantee,requiredReview:review[state],evidence:'caller-declared-unverified',
     providerVerified:false,retirementVerified:false,executionAuthorized:false,automaticReplay:false,automaticActivation:false};
   return {list,recovery,requestIds,epoch};
 }

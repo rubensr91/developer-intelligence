@@ -29,12 +29,12 @@ const oldId='MSG-OLD-RESERVED';
 const lastPostAt='2026-01-01T10:00:00.000Z';
 const consentDigest='c'.repeat(64);
 
-function fixture(t:TestContext){
+function fixture(t:TestContext,layout:{priorConfigDir?:string;nextConfigDir?:string}={}){
   const parent=realpathSync(mkdtempSync(join(tmpdir(),'di-rotation-activation-')));
   const root=join(parent,'checkout'),state=join(parent,'logs'),prior=join(parent,'epoch-a');
   const next=join(parent,'epoch-b'),control=join(parent,'control');
   for(const dir of [root,state,prior,next,control])mkdirSync(dir,{mode:0o700});
-  const priorConfig=join(control,'prior.json'),nextConfig=join(control,'next.json');
+  const priorConfig=join(layout.priorConfigDir??control,'prior.json'),nextConfig=join(layout.nextConfigDir??control,'next.json');
   const privateKeyPath=join(control,'not-opened.pem');
   const github={schemaVersion:1 as const,repository:'fixture/private',appId:'51',appSlug:'fixture-app',
     installationId:'61',binding:oldBinding};
@@ -274,6 +274,39 @@ test('crash between durable marks is reconciled explicitly without replay and pa
   }
 });
 
+
+test('both configurations inside directories that will be retired are rejected before locks without root privileges',t=>{
+ for(const field of ['priorConfigDir','nextConfigDir'] as const){
+  for(const target of ['state','prior'] as const){
+   const parent=realpathSync(mkdtempSync(join(tmpdir(),'di-rotation-config-layout-')));
+   t.after(()=>{for(const name of ['checkout','logs','epoch-a','epoch-b','control'])
+     {try{chmodSync(join(parent,name),0o700);}catch{/* fixture cleanup best effort */}}
+     rmSync(parent,{recursive:true,force:true});});
+   const root=join(parent,'checkout'),state=join(parent,'logs'),prior=join(parent,'epoch-a');
+   const next=join(parent,'epoch-b'),control=join(parent,'control');
+   for(const dir of [root,state,prior,next,control])mkdirSync(dir,{mode:0o700});
+   const priorConfig=join(field==='priorConfigDir'?(target==='state'?state:prior):control,'prior.json');
+   const nextConfig=join(field==='nextConfigDir'?(target==='state'?state:prior):control,'next.json');
+   const github={schemaVersion:1 as const,repository:'fixture/private',appId:'51',appSlug:'fixture-app',
+     installationId:'61',binding:oldBinding};
+   const config=(path:string,data:unknown)=>writeFileSync(path,JSON.stringify(data),{mode:0o600});
+   config(priorConfig,{github,privateKeyPath:join(control,'not-opened.pem')});
+   config(nextConfig,{github:{...github,binding:nextBinding},privateKeyPath:join(control,'not-opened.pem')});
+   const bindHash=(b:unknown)=>sha(JSON.stringify(parseRelayBinding(b)));
+   const journal={schemaVersion:1,bindingDigest:bindHash(oldBinding),lastFingerprint:'a'.repeat(64),
+     lastPostAt,posts:1,requests:[{id:oldId,digest:'b'.repeat(64)}]};
+   writeFileSync(join(prior,JOURNAL),JSON.stringify(journal),{mode:0o600});
+   const input={stateDir:state,priorConfig,priorJournalDir:prior,nextConfig,nextJournalDir:next};
+   const before={state:snap(state),prior:snap(prior),next:snap(next),control:snap(control)};
+   assert.throws(()=>previewDiagnosticRotationActivation(input,root));
+   assert.throws(()=>activateDiagnosticRotation(input,root,{planDigest:'a'.repeat(64),consentDigest}));
+   assert.throws(()=>reconcileDiagnosticRotationTransition(input,root,{planDigest:'a'.repeat(64),consentDigest}));
+   assert.deepEqual(snap(state),before.state);assert.deepEqual(snap(prior),before.prior);
+   assert.deepEqual(snap(next),before.next);assert.deepEqual(snap(control),before.control);
+   assert.equal(lstatSync(state).mode&0o777,0o700);assert.equal(lstatSync(prior).mode&0o777,0o700);
+  }
+ }
+});
 
 test('source and destination send locks exclude concurrent local or MCP senders and release safely',async t=>{
  const f=fixture(t),sourceBefore=snap(f.prior),destBefore=snap(f.next);

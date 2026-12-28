@@ -391,7 +391,9 @@ function prepare(input: unknown, rootInput: string, phase: 'pre' | 'locked', loc
   if (!lstatSync(root).isDirectory() || o.priorConfig === o.nextConfig ||
     !disjoint(o.nextJournalDir, o.stateDir) || !disjoint(o.nextJournalDir, o.priorJournalDir) ||
     (o.priorJournalDir !== o.stateDir && !disjoint(o.priorJournalDir, o.stateDir)) ||
-    !disjoint(o.nextJournalDir, o.priorConfig) || !disjoint(o.nextJournalDir, o.nextConfig)) return invalid();
+    !disjoint(o.nextJournalDir, o.priorConfig) || !disjoint(o.nextJournalDir, o.nextConfig) ||
+    [o.priorConfig, o.nextConfig].some(config =>
+      [o.stateDir, o.priorJournalDir].some(dir => !disjoint(dir, config)))) return invalid();
   const dirs = {
     state: privateDirectory(o.stateDir, root, [0o700]),
     prior: privateDirectory(o.priorJournalDir, root, [0o700]),
@@ -668,7 +670,9 @@ export function reconcileDiagnosticRotationTransition(input: unknown, root: stri
   if (!lstatSync(canonicalRoot).isDirectory() || o.priorConfig === o.nextConfig ||
     !disjoint(o.nextJournalDir, o.stateDir) || !disjoint(o.nextJournalDir, o.priorJournalDir) ||
     (o.priorJournalDir !== o.stateDir && !disjoint(o.priorJournalDir, o.stateDir)) ||
-    !disjoint(o.nextJournalDir, o.priorConfig) || !disjoint(o.nextJournalDir, o.nextConfig)) return invalid();
+    !disjoint(o.nextJournalDir, o.priorConfig) || !disjoint(o.nextJournalDir, o.nextConfig) ||
+    [o.priorConfig, o.nextConfig].some(config =>
+      [o.stateDir, o.priorJournalDir].some(dir => !disjoint(dir, config)))) return invalid();
   const sourceDirs = [...new Set([o.priorJournalDir, o.stateDir])].sort();
   const stateId = privateDirectory(o.stateDir, canonicalRoot, [0o700, 0o500]);
   const priorId = privateDirectory(o.priorJournalDir, canonicalRoot, [0o700, 0o500]);
