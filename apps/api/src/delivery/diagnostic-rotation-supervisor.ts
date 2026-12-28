@@ -30,6 +30,7 @@ const MAX_SELECTION = 8192;
 const MAX_LIFECYCLE = 4096;
 const MAX_ATTEMPTS = 64;
 const PROVIDER_TTL_MS = 120000;
+const MAX_EVIDENCE_BYTES = 4096;
 
 const hash = z.string().regex(/^[a-f0-9]{64}$/);
 const uuid = z.string().regex(/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/);
@@ -313,9 +314,12 @@ function result(
     globalWriterExclusion: false as const,
   });
 }
-function parseJsonBytes<T>(input: unknown, schema: z.ZodType<T>): T {
-  if (!Buffer.isBuffer(input)) return invalid();
-  return schema.parse(decodeDeliveryJson(input));
+function parseEvidenceText<T>(input: unknown, schema: z.ZodType<T>): T {
+  if (typeof input !== 'string' || input.length === 0 ||
+    input.length > MAX_EVIDENCE_BYTES || Buffer.byteLength(input, 'utf8') > MAX_EVIDENCE_BYTES) {
+    return invalid();
+  }
+  return schema.parse(decodeDeliveryJson(Buffer.from(input, 'utf8')));
 }
 function markerBytes(path: string, max = 4096): Buffer {
   return readPrivate(path, max);
@@ -439,7 +443,7 @@ function selectionMatches(selection: Selection, base: z.infer<typeof selectionBa
   return same(actual, base);
 }
 
-function verifyGates(paths: PathInput, root: string, pins: Pins, providerEvidence: unknown, now: Date) {
+function verifyGates(paths: PathInput, root: string, pins: Pins, providerEvidence: string | null | undefined, now: Date) {
   const flags: Partial<GateFlags> = {};
   const rotationInput = {
     stateDir: paths.stateDir, priorConfig: paths.priorConfig, priorJournalDir: paths.priorJournalDir,
@@ -608,7 +612,7 @@ function verifyGates(paths: PathInput, root: string, pins: Pins, providerEvidenc
     }
     let evidence;
     try {
-      evidence = parseJsonBytes(providerEvidence, providerEvidenceSchema);
+      evidence = parseEvidenceText(providerEvidence, providerEvidenceSchema);
     } catch { throw new SupervisorBlocked('provider-evidence-invalid', flags); }
     const nowMs = now.getTime(), observedMs = Date.parse(evidence.observedAt);
     if (evidence.repository !== configProvider.repository || evidence.appId !== configProvider.appId ||
@@ -661,7 +665,7 @@ export type DiagnosticSupervisorDecision = ReturnType<typeof result>;
  * signing keys, contacts the provider or grants real activation. */
 export function evaluateDiagnosticSupervisorEpoch(
   pathsInput: unknown, rootInput: string, pinsInput: unknown,
-  providerEvidence: unknown, now: Date = new Date(),
+  providerEvidence: string | null | undefined, now: Date = new Date(),
 ): DiagnosticSupervisorDecision {
   let flags: Partial<GateFlags> = {};
   try {
@@ -732,7 +736,8 @@ export function evaluateDiagnosticSupervisorEpoch(
  * evidence still fails closed and `workerLaunchPermitted` is always false. */
 export function evaluateDiagnosticSupervisorWorkerLaunch(
   pathsInput: unknown, rootInput: string, pinsInput: unknown,
-  providerEvidence: unknown, persistenceEvidence: unknown, now: Date = new Date(),
+  providerEvidence: string | null | undefined,
+  persistenceEvidence: string | null | undefined, now: Date = new Date(),
 ): DiagnosticSupervisorDecision {
   let flags: Partial<GateFlags> = {};
   let selectedEpoch: 'next' | null = null;
@@ -772,7 +777,7 @@ export function evaluateDiagnosticSupervisorWorkerLaunch(
     }
     let persistence;
     try {
-      persistence = parseJsonBytes(persistenceEvidence, persistenceEvidenceSchema);
+      persistence = parseEvidenceText(persistenceEvidence, persistenceEvidenceSchema);
     } catch { throw new SupervisorBlocked('pin-persistence-invalid', flags); }
     if (!same(persistence.pin, pins.lifecyclePin)) {
       throw new SupervisorBlocked('pin-persistence-mismatch', flags);
@@ -793,7 +798,7 @@ export function evaluateDiagnosticSupervisorWorkerLaunch(
  * the immutable selection record in the selected supervisor directory. */
 export function selectDiagnosticSupervisorEpoch(
   pathsInput: unknown, rootInput: string, pinsInput: unknown,
-  providerEvidence: unknown, now: Date = new Date(),
+  providerEvidence: string | null | undefined, now: Date = new Date(),
 ) {
   let gate: ReturnType<typeof acquireDirectoryLocks> | null = null;
   try {
@@ -841,7 +846,7 @@ export function selectDiagnosticSupervisorEpoch(
  * Revalidates every gate and refuses an unmatched or conflicting state. */
 export function recordDiagnosticSupervisorStart(
   pathsInput: unknown, rootInput: string, pinsInput: unknown,
-  providerEvidence: unknown, now: Date = new Date(),
+  providerEvidence: string | null | undefined, now: Date = new Date(),
 ) {
   let gate: ReturnType<typeof acquireDirectoryLocks> | null = null;
   try {

@@ -24,15 +24,15 @@
   ],
   "trace": {
     "revision": 1,
-    "objective": "Integración offline segura del supervisor #169: cadena start/stop con head externo y dependencia documentada de almacén durable antirrollback, evidencia de persistencia previa al lanzamiento, rollback conjunto como límite, evidencia de proveedor por bytes JSON sin callbacks, V3 bloqueado/unverified, gates B.3 y activación real bloqueada.",
+    "objective": "Integración offline segura del supervisor #169: cadena start/stop con head externo y almacén durable antirrollback documentado, persistencia previa al lanzamiento, rollback conjunto como límite, evidencia de proveedor/persistencia como texto JSON primitivo (typeof string, sin coerción ni objetos/callbacks) con límites, V3 bloqueado y activación real bloqueada.",
     "requirements": [
       {
         "id": "REQ-DURABLE-SUPERVISOR",
-        "statement": "El contrato offline exige head externo exacto de la cadena start/stop en almacenamiento independiente durable antirrollback; sin él, retiro, prefijo perdido, crash o mismatch bloquean sin envío/reintento. La persistencia confirmada del pin start es obligatoria antes de cualquier permiso de lanzar worker; el rollback conjunto se documenta como límite no detectable.",
+        "statement": "El contrato exige head externo exacto de la cadena start/stop en almacén independiente durable antirrollback; sin él, retiro, prefijo perdido, crash o mismatch bloquean sin envío/reintento. La persistencia del pin start obliga antes de lanzar worker y se aporta como texto JSON primitivo (typeof string, sin coerción ni objetos/callbacks) con límites; el rollback conjunto es límite no detectable.",
         "criteria": [
           {
             "id": "AC-DURABLE-SUPERVISOR",
-            "expected": "Pruebas con supervisor simulado, procesos hijo y fallos demuestran pin externo obligatorio, rechazo de prefijo/último start perdido/crash, rollback conjunto aceptado como límite no detectado (no rotulado detectado), decisión de lanzamiento bloqueada sin evidencia de persistencia previa/mismatch y aun con evidencia declarada no verificada; locks y archivos ajenos preservados.",
+            "expected": "Pruebas con supervisor simulado, procesos hijo y fallos demuestran pin externo obligatorio, rechazo de prefijo/último start perdido/crash, rollback conjunto como límite no detectado, lanzamiento bloqueado sin persistencia previa/mismatch, rechazo de Buffer/objetos/callbacks/Proxy/oversize/malformado sin invocar traps ni coerción, aun texto válido no verificado; locks y archivos ajenos preservados.",
             "checks": [
               "scope",
               "test",
@@ -50,11 +50,11 @@
       },
       {
         "id": "REQ-SUPERVISOR-GATES",
-        "statement": "El destino exige handoff, pins, B.3 reconciliado con identidad repo/App/instalación exacta y binding/config iguales. La evidencia de proveedor se acepta sólo como bytes JSON decodificados internamente, sin callbacks ni afirmar ausencia de efectos de objetos JS; queda declarada no verificada. V3 bloqueado/unverified sin afirmar pinsVerified. Activación real bloqueada.",
+        "statement": "El destino exige handoff, pins, B.3 con identidad exacta repo/App/instalación y binding/config iguales. La evidencia de proveedor sólo se acepta como texto JSON primitivo con typeof (sin coerción, objetos ni callbacks), con límites antes del parseo y sin afirmar no ejecución de otros inputs internos; declarada no verificada. V3 bloqueado sin pinsVerified. Activación real bloqueada.",
         "criteria": [
           {
             "id": "AC-SUPERVISOR-GATES",
-            "expected": "Pruebas negativas por handoff/journal/pin/evidencia, proveedor B.3 distinto, V3 bloqueado/omitido/fijado sin verificación, getter/Proxy en evidencia rechazado sin invocar traps, evidencia por bytes declarada no verificada, sin flag callerInputsExecuted, y compuertas completas solo simuladas con banderas reales false y sin tocar grants.",
+            "expected": "Pruebas negativas por handoff/journal/pin/evidencia, proveedor B.3 distinto, V3 bloqueado/omitido/fijado sin verificación, Buffer/objetos/funciones/getters/Proxy rechazados por typeof string sin invocar traps/callbacks ni coerción, JSON oversize/malformado rechazado, texto válido declarado no verificado, sin callerInputsExecuted, compuertas simuladas con banderas reales false sin tocar grants.",
             "checks": [
               "scope",
               "test",
@@ -73,11 +73,11 @@
       },
       {
         "id": "REQ-LIMITS-DOCS",
-        "statement": "La documentación describe la dependencia de almacén externo durable antirrollback/independiente, el límite de rollback conjunto, la persistencia confirmada previa al lanzamiento que el módulo no garantiza, evidencia aceptada como bytes JSON y efectos de getters/Proxy fuera de garantía, V3 bloqueado y que di-up/activación productiva no se habilitan ni se toca #250.",
+        "statement": "La documentación describe la dependencia de almacén durable antirrollback independiente, el límite de rollback conjunto, la persistencia previa al lanzamiento no garantizada, la evidencia como texto JSON primitivo con typeof y límites sin afirmar no ejecución de otros inputs internos, V3 bloqueado y que di-up/activación no se habilitan ni se toca #250.",
         "criteria": [
           {
             "id": "AC-LIMITS-DOCS",
-            "expected": "docs precisan dependencia externa antirrollback, límite de rollback conjunto no detectado, persistencia obligatoria no garantizada por el módulo, bytes JSON/JS effects no afirmados, V3 bloqueado, flags sólo de módulo y límites; tests sin red/modelos y alcance sin archivos de piloto #250.",
+            "expected": "docs precisan dependencia externa antirrollback, rollback conjunto no detectado, persistencia obligatoria no garantizada, frontera de evidencia por texto JSON primitivo con límites y sin garantías sobre demás inputs internos, V3 bloqueado, flags sólo de módulo y límites; tests sin red/modelos y alcance sin archivos piloto #250.",
             "checks": [
               "scope",
               "test",

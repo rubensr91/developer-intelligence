@@ -282,8 +282,11 @@ externo obligatorio (`lifecyclePin` secuencia/digest) que depende de un
 almacén independiente durable antirrollback (un rollback conjunto de registros
 y pin no es detectable y se documenta como límite), compuertas de handoff/pin
 B.3 con identidad de proveedor correlacionada, evidencia de proveedor y de
-persistencia aceptada sólo como bytes JSON estrictos sin callbacks (getters/
-Proxy rechazados), y V3 explícitamente bloqueado/no verificado sin migración.
+persistencia aceptada sólo como texto JSON primitivo comprobado con `typeof`
+(sin coerción; `Buffer`, objetos, callbacks, getters y Proxy rechazados sin
+acceso a propiedades) con límites de bytes y JSON, sin afirmar garantías de no
+ejecución sobre otros inputs internos, y V3 explícitamente bloqueado/no
+verificado sin migración.
 Antes de cualquier permiso de lanzamiento se exige evidencia de persistencia
 previa del pin start; aun declarada queda no verificada y el lanzamiento sigue
 bloqueado (`workerLaunchPermitted:false`, `externalAntiRollbackPinStore:false`).

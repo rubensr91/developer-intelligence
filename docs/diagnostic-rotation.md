@@ -352,11 +352,17 @@ procesos, no crea directorios, no lee la clave de firma, no contacta con
 GitHub. Los flags `moduleInferenceUsed:false` y
 `moduleExternalNetworkUsed:false` son **sólo del módulo**: no afirman ausencia
 global de efectos en el entorno del llamador ni garantizan nada sobre objetos
-JavaScript ajenos; no se afirma `callerInputsExecuted:false` porque parsear
-objetos JS arbitrarios puede ejecutar getters/Proxy. La evidencia de proveedor
-y la evidencia de persistencia se aceptan exclusivamente como **bytes JSON**
-(`Buffer`) decodificados internamente con el parser estricto; funciones,
-objetos, getters y Proxy se rechazan sin invocarlos. La activación real
+JavaScript ajenos; no se afirma `callerInputsExecuted:false` porque otros
+inputs internos (`paths`, `pins`, `now`, registros/eventos de B.2) siguen siendo
+valores JS del llamador y no se garantiza su no ejecución. La evidencia de
+proveedor y la evidencia de persistencia tienen una frontera de confianza
+explícita: se aceptan exclusivamente como **texto JSON primitivo**
+(`typeof === 'string'`, sin coerción), con límite de 4096 bytes comprobado antes
+de decodificar y el parser JSON acotado de `decodeDeliveryJson` (profundidad,
+nodos, entradas, enteros seguros y claves duplicadas) antes de validar el
+esquema. `Buffer`, objetos, funciones, números, getters y Proxy se rechazan
+comparando `typeof`, sin acceder a propiedades ni invocar callbacks, traps o
+coerción. La activación real
 permanece **explícitamente bloqueada**
 (`assertRealDiagnosticSupervisorActivationBlocked` lanza error y todos los
 resultados devuelven `realActivationBlocked:true`, `workerLaunchPermitted:false`,
@@ -401,8 +407,8 @@ exclusión `O_EXCL`, comprobación de identidad, fsync de archivo y directorio:
   este límite como no detectado, no como bloqueo. La persistencia del pin
   start en ese almacén externo debe confirmarse **antes de cualquier permiso
   de lanzar el worker**; `evaluateDiagnosticSupervisorWorkerLaunch` exige
-  bytes JSON de evidencia de persistencia del pin start exacto, bloquea si
-  faltan/están inválidos/no coinciden y, aun coincidiendo, los marca como
+  texto JSON primitivo de evidencia de persistencia del pin start exacto,
+  bloquea si faltan/están inválidos/no coinciden y, aun coincidiendo, los marca como
   declarados no verificados y falla cerrado
   (`external-pin-persistence-unverified`, `workerLaunchPermitted:false`):
   como el runtime sigue bloqueado, el módulo no garantiza esa persistencia
@@ -436,10 +442,14 @@ diario y marcadores:
   **identidad exacta repository/App/instalación**, hashes de configs, bindings
   y diario previo), todos expuestos sin relajar B.2/B.3; el estado B.3 debe
   estar `reconciliation-declared` con garantía ancestral `activated-v2-exact`;
-- evidencia de proveedor: el módulo **no ejecuta callbacks** ni verifica al
-  proveedor. Acepta únicamente **bytes JSON** (`Buffer`) con esquema estricto
-  (`mode: "declared-provider-mailbox-evidence"`) decodificados internamente;
-  objetos, funciones, getters o Proxy se rechazan sin invocarlos. Los datos
+- evidencia de proveedor: el módulo no invoca callbacks ni verifica al
+  proveedor. Acepta únicamente **texto JSON primitivo** (`typeof === 'string'`,
+  sin coerción) de hasta 4096 bytes con esquema estricto
+  (`mode: "declared-provider-mailbox-evidence"`) decodificado con el parser JSON
+  acotado; `Buffer`, objetos, funciones, números, getters o Proxy se rechazan
+  por `typeof` sin acceder a propiedades ni invocar traps/callbacks. Esta
+  garantía se limita a los argumentos de evidencia, no a otros inputs internos
+  del contrato. Los datos
   deben coincidir en repo/App/instalación/PR/mailbox y ser frescos (≤120 s);
   aun coincidiendo se marcan `providerEvidenceGate:
   "declared-unverified-data-matching"` y `providerVerified:false`. Datos
@@ -475,5 +485,6 @@ procesos hijo para caídas/parciales y un supervisor simulado; el módulo y sus
 tests no usan red ni modelos, sin afirmar ausencia global de efectos en el
 entorno del llamador. También se documenta y prueba el límite de rollback
 conjunto de registros+pin externo y la obligatoriedad de evidencia de
-persistencia previa al lanzamiento, incluyendo getters/Proxy rechazados sin
-ejecución al aceptar sólo bytes JSON.
+persistencia previa al lanzamiento, incluyendo `Buffer`/objetos/funciones/
+getters/Proxy y JSON sobredimensionado o malformado rechazados al aceptar sólo
+texto JSON primitivo con `typeof` y límites previos al parseo.

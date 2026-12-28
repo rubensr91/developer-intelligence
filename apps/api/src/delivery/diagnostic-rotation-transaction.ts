@@ -100,7 +100,8 @@ interface Recovery{
 }
 function derive(records:readonly unknown[],pinnedHead:unknown){
   if(!Array.isArray(records)||records.length>MAX_RECORDS)return invalid();
-  // Enforce bounded, non-executable JSON as a whole; no getters or aliases.
+  // Re-copy through bounded canonical JSON: rejects accessors/aliases without
+  // reading getters. Other caller-owned JS inputs are outside the text boundary.
   const list=z.array(recordSchema).max(MAX_RECORDS).parse(copy(records));
   const expected=hash.nullable().parse(pinnedHead);
   let head:string|null=null,previousTime:string|null=null;
