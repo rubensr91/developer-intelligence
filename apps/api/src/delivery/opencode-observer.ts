@@ -4,7 +4,7 @@ import { request as httpRequest, type IncomingMessage, type Agent } from 'node:h
 import { join } from 'node:path';
 import { z } from 'zod';
 import {
-  agentBindingSchema, agentManifestSchema, agentModelSchema, applyAgentSnapshot,
+  agentBindingSchema, agentManifestSchema, agentModelSchema, applyAgentSnapshot, restoreAgentSnapshot,
   checkAgentRegistryRoot, openAgentRegistryRoot, readAgentRegistryFile, type AgentRegistry
 } from './agent-registry';
 import { OpenCodeInterruptJournal, type InterruptJournalCandidate, type InterruptOutcome } from './opencode-interrupt-journal';
@@ -230,7 +230,9 @@ export async function observeOpenCode(directory: string, port: number, credentia
   mkdirSync(lock, {mode:0o700});
   try {
     const saved = optionalSnapshot(root, name);
-    const previous = saved === undefined ? undefined : applyAgentSnapshot(source, undefined, saved, new Date());
+    const previous = saved === undefined ? undefined : restoreAgentSnapshot(saved, new Date());
+    if (previous && (previous.last.instanceId !== source.instanceId || previous.last.adapter !== source.adapter ||
+        previous.last.version !== source.version)) throw new Error('OpenCode snapshot source mismatch');
     const read = connect(port, credential, agent);
     const info = serverInfo.parse(await read('/api/info'));
     if (info.version !== source.version) throw new Error('OpenCode version mismatch');
@@ -288,7 +290,7 @@ export async function observeOpenCode(directory: string, port: number, credentia
     const at = now.toISOString();
     const sessions = observations.map(({selected, data, work}) => {
       const sessionId = selected.sessionId;
-      const old = previous?.sessions.get(sessionId);
+      const old = previous?.sessions.get(sessionId) ?? previous?.history.get(sessionId);
       const state = work.running ? 'active' : 'idle';
       const revision = (old?.revision ?? 0) + 1;
       const choice = choicesSchema.safeParse(data.model);
@@ -307,14 +309,22 @@ export async function observeOpenCode(directory: string, port: number, credentia
     // row: a later observer/API restart must still have its last revision and
     // history. A never-observed failed session has no row to retain.
     const retained = [...unavailable].flatMap(id => {
-      const prior = previous?.sessions.get(id);
+      const prior = previous?.sessions.get(id) ?? previous?.history.get(id);
       return prior ? [prior] : [];
     });
+    const explicitHistory = previous
+      ? (previous.last.discovery === 'active' ? previous.history : previous.sessions)
+      : new Map();
     const next = {
       schemaVersion:1, instanceId:source.instanceId, adapter:source.adapter, version:source.version,
       sequence:(previous?.last.sequence ?? 0) + 1, observedAt:at, kind:'snapshot',
       sessions:[...sessions,...retained],
-      ...(explicit===null?{discovery:'active'}:{}),
+      ...(explicit===null ? {
+        discovery:'active',
+        ...(explicitHistory.size ? {
+          history:[...explicitHistory.values()].sort((left, right) => left.sessionId.localeCompare(right.sessionId))
+        } : {})
+      } : {}),
       ...(unavailable.size ? {coverage:{selected:targets.length,unavailable:unavailable.size,
         omittedSessionIds:retained.map(s=>s.sessionId)}} : {})
     };

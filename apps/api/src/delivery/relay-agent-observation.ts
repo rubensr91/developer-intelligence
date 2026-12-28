@@ -45,17 +45,17 @@ export type RelayAgentObservationReport=z.infer<typeof relayAgentObservationRepo
 const ref=(source:string,session:string)=>'OBS-'+createHash('sha256').update('di-relay-agent-observation-v1\0'+source+'\0'+session).digest('hex').slice(0,32);
 export function collectRelayAgentObservations(registry:Pick<AgentRegistry,'snapshot'>):RelayAgentObservationReport{
   const snapshot=registry.snapshot();
-  // Read once, retain the same checkedAt and existing #242 sort/freshness
-  // projection, then strip local IDs, model, provider metadata, and fixtures.
-  const projection=agentRegistryView({snapshot:()=>snapshot},20);
-  const external=projection.sources.filter(v=>v.mode==='external');
+  const external=snapshot.sources.filter(v=>v.mode==='external');
   const sources={observed:external.filter(v=>v.status==='observed').length,stale:external.filter(v=>v.status==='stale').length,
-    unknown:external.filter(v=>v.status==='unknown').length,incomplete:external.filter(v=>v.coverage!==null).length};
-  const externalRows=snapshot.sessions.filter(v=>v.mode==='external');
-  const knownTotal=externalRows.length?externalRows.length:sources.observed>0?0:null;
-  const items=projection.items.filter(v=>v.mode==='external').slice(0,4).map(v=>{
+    unknown:external.filter(v=>v.status==='unknown').length,incomplete:external.filter(v=>v.coverage!==undefined).length};
+  const observedIds=new Set(external.filter(v=>v.status==='observed').map(v=>v.instanceId));
+  const observedSnapshot={...snapshot,sources:snapshot.sources.filter(v=>observedIds.has(v.instanceId)),
+    sessions:snapshot.sessions.filter(v=>v.mode==='external'&&observedIds.has(v.instanceId))};
+  const projection=agentRegistryView({snapshot:()=>observedSnapshot},20);
+  const knownTotal=observedIds.size===0?null:observedSnapshot.sessions.length;
+  const items=projection.items.slice(0,4).map(v=>{
     const source=external.find(s=>s.instanceId===v.instanceId)!;
-    return {observationRef:ref(v.instanceId,v.sessionId),state:v.state,sourceStatus:source.status,sourceObservedAt:source.observedAt,
+    return {observationRef:ref(v.instanceId,v.sessionId),state:v.state,sourceStatus:source.status,sourceObservedAt:source.observedAt!,
       binding:v.binding?{taskId:v.binding.taskId,attempt:v.binding.attempt}:null,heartbeatAt:v.heartbeatAt,lastActivityAt:v.lastActivityAt};
   });
   const status=!sources.observed||knownTotal===null?'unavailable':sources.stale||sources.unknown||sources.incomplete?'partial':'ok';

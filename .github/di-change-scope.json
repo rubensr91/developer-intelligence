@@ -3,37 +3,36 @@
   "taskId": "TASK-DI-246",
   "base": {
     "algorithm": "sha1",
-    "hash": "62c44052cea12b289d41845580ea70daab7eeee7"
+    "hash": "7d9807fe2ea929b715498f8fb4896e6aabd82526"
   },
   "allowedPrefixes": [
     ".github/di-change-scope.json",
-    "apps/api/src/delivery/opencode-observer.ts",
-    "apps/api/src/opencode-observer-cli.ts",
     "apps/api/src/delivery/agent-registry.ts",
+    "apps/api/src/delivery/opencode-observer.ts",
     "apps/api/src/delivery/relay-agent-observation.ts",
-    "apps/api/src/delivery-opencode-observer.test.ts",
     "apps/api/src/delivery-agent-registry.test.ts",
+    "apps/api/src/delivery-opencode-observer.test.ts",
     "apps/api/src/delivery-relay-agent-observation.test.ts",
     "docs/agent-console.md",
     "docs/diagnostics.md"
   ],
   "sensitivePrefixes": [
     ".github",
-    "apps/api/src/delivery-opencode-observer.test.ts",
     "apps/api/src/delivery-agent-registry.test.ts",
+    "apps/api/src/delivery-opencode-observer.test.ts",
     "apps/api/src/delivery-relay-agent-observation.test.ts"
   ],
   "trace": {
     "revision": 1,
-    "objective": "Corregir hallazgos de revisión de PR #247: migración explícito↔auto, fallos parciales por sesión auto, coherencia de fuente observada vacía en relay y diagnóstico de límite.",
+    "objective": "Corregir regresiones de revisión sobre 7d9807f: preservar identidad/revisión explícita a través de auto, knownTotal null en fuentes no observadas y validar contrato discovery/retention.",
     "requirements": [
       {
-        "id": "REQ-REVIEW-247",
-        "statement": "La migración de modo con el mismo instanceId conserva identidades inmutables y descarta filas del modo anterior; fallos de una sesión auto se aíslan como cobertura parcial sin inventar estados, salvo fallos globales de autenticación/redirección; una fuente observada vacía se distingue de no disponible en relay; el límite de sesiones activas produce diagnóstico cerrado.",
+        "id": "REQ-REVIEW-FIXES",
+        "statement": "La migración explícito→auto→explícito conserva revisión monótona, binding y agentId inmutables, y el journal de interrupción puede reservar con monotonicidad; relay devuelve knownTotal null y sin filas cuando no hay fuente observada; el registro rechaza discovery active o live-retention incompatible y no borra filas en silencio.",
         "criteria": [
           {
-            "id": "AC-REVIEW-247",
-            "expected": "Pruebas focalizadas cubren migración explícito↔auto con misma instancia sin colisión y sin filas antiguas, aislamiento parcial de fallo de sesión auto con cobertura y retención sin estados inventados, rechazo de fallo global de auth, estado observado vacío con knownTotal 0 frente a unavailable null, y diagnóstico de límite; lint, build, tests y secretos verdes.",
+            "id": "AC-REVIEW-FIXES",
+            "expected": "Pruebas focalizadas verifican roundtrip explícito↔auto con revisión creciente, binding inmutable y reserva de journal monotónica; relay stale/unknown con filas antiguas devuelve null/items vacíos y mezcla observada+stale cuenta solo observada; registro rechaza discovery active en fuente no live/no opencode y snapshot live sin discovery conservando filas; lint, build, tests y secretos verdes.",
             "checks": [
               "scope",
               "test",
@@ -43,12 +42,11 @@
             ],
             "paths": [
               ".github/di-change-scope.json",
-              "apps/api/src/delivery/opencode-observer.ts",
-              "apps/api/src/opencode-observer-cli.ts",
               "apps/api/src/delivery/agent-registry.ts",
+              "apps/api/src/delivery/opencode-observer.ts",
               "apps/api/src/delivery/relay-agent-observation.ts",
-              "apps/api/src/delivery-opencode-observer.test.ts",
               "apps/api/src/delivery-agent-registry.test.ts",
+              "apps/api/src/delivery-opencode-observer.test.ts",
               "apps/api/src/delivery-relay-agent-observation.test.ts",
               "docs/agent-console.md",
               "docs/diagnostics.md"

@@ -115,13 +115,16 @@ configurado y attempt o `null`, y recuentos/cobertura acotados. Un binding no
 es prueba independiente de la tarea real. No incluye texto de tarea, prompts,
 conversaciones, nombres, rutas, modelos, costes, claves ni IDs del proveedor.
 Los registros históricos/omitidos pueden ser `unknown`/`stale`; no indican
-actividad actual. `knownTotal` es el número de filas externas conocidas,
-no de agentes activos ni del total de sesiones del PC: es `0` cuando una fuente
-externa observada confirma vacío (por ejemplo descubrimiento activo sin
-sesiones activas), y `null` cuando ninguna fuente observada permite afirmar
-filas disponibles (ausente, stale/unknown o cobertura no disponible); no se
-inventa cero para una fuente no observada. `omittedKnown` cuenta las filas
-conocidas fuera del límite; cobertura parcial no es total.
+actividad actual. `knownTotal` es el número de filas externas conocidas de
+fuentes observadas, no de agentes activos ni del total de sesiones del PC: es
+`0` cuando una fuente externa observada confirma vacío (por ejemplo
+descubrimiento activo sin sesiones activas), y `null` cuando ninguna fuente
+está observada (ausente, stale/unknown o cobertura íntegramente no disponible),
+aunque existan filas históricas en caché; en ese caso no se devuelven items ni
+se inventa cero. Una fuente stale/unknown no aporta filas al recuento ni a
+items aunque conserve evidencia antigua; cobertura parcial se indica en
+`sources`. `omittedKnown` cuenta las filas conocidas fuera del límite;
+cobertura parcial no es total.
 
 La respuesta comparte la misma reserva durable previa al POST, identidad,
 protecciones de replay, cooldown, lock y capacidad del diagnóstico existente.

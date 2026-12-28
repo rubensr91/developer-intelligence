@@ -209,9 +209,15 @@ inventa cero ni parada. El modo explícito anterior sigue siendo compatible y
 mantiene su historial e interrupción opt-in; no mezclar las dos formas en un
 mismo manifiesto/selección. El mismo `instanceId` puede migrar entre modo
 explícito y automático: el snapshot automático lleva `discovery:"active"` y
-cada modo usa su propio espacio opaco de `SESSION-`/`AGENT-`, de modo que un
-cambio de modo descarta las filas del modo anterior en vez de reutilizar una
-identidad con `agentId`/`binding` distintos. Comprobación local con el servicio
+cada modo usa su propio espacio opaco de `SESSION-`/`AGENT-`. Mientras está
+activo el modo automático, las filas explícitas se conservan ocultas en
+`history` (no se exponen en API/MCP/relay) para que al volver a explícito se
+mantengan identidad, `binding`, eventos y revisión monótona, y el journal de
+interrupción siga pudiendo reservar; un `binding`/`agentId` distinto para la
+misma sesión explícita se rechaza. El registro exige `discovery:"active"` solo
+en fuentes `opencode` externas con `retention:"live"`, y exige esa retención
+para todo snapshot activo; un snapshot incompatible se rechaza conservando las
+filas en caché sin borrarlas silenciosamente. Comprobación local con el servicio
 OpenCode 2.6.7 activo: se observaron dos sesiones activas con IDs opacos,
 `binding: null`, solo lectura y sin títulos, IDs crudos ni credencial en el
 snapshot; el servicio no se inició, detuvo ni reinició. OpenCode 2.6.7 expone

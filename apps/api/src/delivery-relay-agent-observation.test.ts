@@ -39,9 +39,11 @@ test('agent relay projection shares at most four external rows, sanitized IDs, e
     assert.equal(report.items[0].state,'active');assert.match(report.items[0].observationRef,/^OBS-[a-f0-9]{32}$/);
     const serialized=JSON.stringify(report);for(const field of ['INSTANCE-PRIVATE','SESSION-PRIVATE','AGENT-PRIVATE','RUN-PRIVATE','ROLE-PRIVATE','PROJECT-PRIVATE','private-model-example',root,'fixture','events','usage'])assert(!serialized.includes(field),field);
     const stale=collectRelayAgentObservations(new AgentRegistry(root,()=>new Date(+baseTime+121000)));
-    assert.equal(stale.status,'unavailable');assert(stale.items.every(v=>v.state==='stale'));
+    assert.equal(stale.status,'unavailable');assert.equal(stale.knownTotal,null);assert.equal(stale.omittedKnown,null);
+    assert.deepEqual(stale.items,[]);
     await chmod(join(root,external.instanceId+'.json'),0o644);
-    const historical=collectRelayAgentObservations(registry);assert.equal(historical.status,'unavailable');assert(historical.items.every(v=>v.state==='unknown'));
+    const historical=collectRelayAgentObservations(registry);assert.equal(historical.status,'unavailable');
+    assert.equal(historical.knownTotal,null);assert.deepEqual(historical.items,[]);
     const absent=collectRelayAgentObservations(new AgentRegistry(root,()=>baseTime));assert.equal(absent.status,'unavailable');assert.equal(absent.knownTotal,null);assert.equal(absent.omittedKnown,null);
   });
 });
@@ -117,6 +119,25 @@ test('observed empty source reports zero known rows instead of unavailable while
     assert.equal(missing.status,'unavailable');assert.equal(missing.knownTotal,null);
   });
 });
+test('relay reports only rows from observed external sources when a stale source retains historical rows',async()=>{
+  await dir(async root=>{
+    const time=new Date().toISOString();
+    const oldTime=new Date(Date.parse(time)-121000).toISOString();
+    const fresh={...external,instanceId:'INSTANCE-FRESH'};
+    const old={...external,instanceId:'INSTANCE-OLD'};
+    await manifest(root,[fresh,old]);
+    const rows=(n:number,at:string)=>Array.from({length:n},(_,i)=>({...session(i,at)}));
+    await writeFile(join(root,fresh.instanceId+'.json'),JSON.stringify({schemaVersion:1,instanceId:fresh.instanceId,
+      adapter:fresh.adapter,version:fresh.version,sequence:1,observedAt:time,kind:'snapshot',sessions:[rows(1,time)[0]]}),{mode:0o600});
+    await writeFile(join(root,old.instanceId+'.json'),JSON.stringify({schemaVersion:1,instanceId:old.instanceId,
+      adapter:old.adapter,version:old.version,sequence:1,observedAt:oldTime,kind:'snapshot',sessions:rows(2,oldTime)}),{mode:0o600});
+    const report=collectRelayAgentObservations(new AgentRegistry(root,()=>new Date(time)));
+    assert.equal(report.status,'partial');assert.equal(report.knownTotal,1);assert.equal(report.omittedKnown,0);
+    assert.equal(report.items.length,1);assert.equal(report.items[0].sourceStatus,'observed');
+    assert.deepEqual(report.sources,{observed:1,stale:1,unknown:0,incomplete:0});
+    assert(!JSON.stringify(report).includes('TASK-OLD'));
+  });
+});
 test('OpenCode auto discovery grants only dynamic opaque unbound rows from the single live source and revokes on config, manifest or identity violation',async()=>{
   await dir(async root=>{
     const time=new Date().toISOString();
@@ -128,7 +149,7 @@ test('OpenCode auto discovery grants only dynamic opaque unbound rows from the s
       events:[{revision:1,at:time,state:'active',kind:'registered',referenceId:null}]});
     const record=async(sessions:unknown[],sequence:number)=>writeFile(join(root,source.instanceId+'.json'),JSON.stringify({
       schemaVersion:1,instanceId:source.instanceId,adapter:source.adapter,version:source.version,
-      sequence,observedAt:time,kind:'snapshot',sessions
+      sequence,observedAt:time,kind:'snapshot',sessions,discovery:'active'
     }),{mode:0o600});
     await manifest(root,[source]);
     await writeFile(join(root,'opencode-observer.json'),JSON.stringify(selection),{mode:0o600});

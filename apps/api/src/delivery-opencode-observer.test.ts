@@ -244,13 +244,16 @@ test('auto discovery enforces exact supported version, live retention, determini
   }
 });
 
-test('explicit and auto modes migrate on the same instance without relabelling identities or retaining prior-mode rows', async () => {
+test('explicit and auto modes migrate on the same instance preserving identity revision and binding history', async () => {
   const root=mkdtempSync(join(tmpdir(),'di-opencode-migrate-'));
   const credential=randomUUID();
   const instanceId='INSTANCE-MIGRATE', id='ses_migrate';
   const explicitSource={instanceId,adapter:'opencode',version:'2.6.7',mode:'external'};
   const binding={projectId:'PROJECT-MIGRATE',taskId:'TASK-MIGRATE',runId:'RUN-MIGRATE',attempt:1,roleId:'ROLE-MIGRATE'};
-  const started=Date.now()-10_000;
+  const bindingChanged={...binding,taskId:'TASK-MIGRATE-2'};
+  const created=Date.now()-15_000;
+  let turnStart=Date.now()-10_000;
+  const filename=join(root,`${instanceId}.json`);
   const server=createServer((req,res)=>{
     if(req.headers.authorization!==`Basic ${Buffer.from(`opencode:${credential}`).toString('base64')}`){res.statusCode=401;return res.end();}
     res.setHeader('content-type','application/json');
@@ -258,23 +261,31 @@ test('explicit and auto modes migrate on the same instance without relabelling i
     if(req.url==='/api/session/active')return res.end(JSON.stringify({data:{[id]:{type:'running'}}}));
     if(req.url==='/api/shell')return res.end(JSON.stringify({data:[]}));
     if(req.url===`/api/session/${id}`)return res.end(JSON.stringify({data:{id,title:'private migration title',
-      time:{created:started,updated:started,busy:started}}}));
+      time:{created,updated:turnStart,busy:turnStart}}}));
     res.statusCode=404;return res.end();
   });
-  const writeMode=(auto:boolean)=>{
+  const writeMode=(auto:boolean,explicitBinding=binding)=>{
     writeFileSync(join(root,'registry.json'),JSON.stringify({schemaVersion:1,sources:[auto?{...explicitSource,retention:'live'}:explicitSource]}),{mode:0o600});
     writeFileSync(join(root,'opencode-observer.json'),JSON.stringify(auto?{schemaVersion:2,instanceId,discovery:'active'}:
-      {instanceId,sessions:[{openCodeSessionId:id,agentId:'AGENT-MIGRATE',binding}]}),{mode:0o600});
+      {instanceId,sessions:[{openCodeSessionId:id,agentId:'AGENT-MIGRATE',binding:explicitBinding}]}),{mode:0o600});
   };
   try{
     writeMode(false);
+    initializeOpenCodeInterruptJournal(root);
     await new Promise<void>(resolve=>server.listen(0,'127.0.0.1',resolve));
     const address=server.address();assert.ok(address&&typeof address!=='string');
+    assert.equal(await observeOpenCode(root,address.port,credential),1);
     assert.equal(await observeOpenCode(root,address.port,credential),1);
     let snapshot=new AgentRegistry(root).snapshot();
     assert.equal(snapshot.status,'ok');
     const explicitRow=snapshot.sessions[0];
     assert.equal(explicitRow.agentId,'AGENT-MIGRATE');assert.deepEqual(explicitRow.binding,binding);
+    assert.equal(explicitRow.revision,2);assert.ok(explicitRow.executionRef);assert.ok(explicitRow.executionStartedAt);
+    const journal=new OpenCodeInterruptJournal(root);
+    assert(journal.canReserve({instanceId,sessionId:explicitRow.sessionId,executionRef:explicitRow.executionRef,
+      executionStartedAt:explicitRow.executionStartedAt!,revision:explicitRow.revision,scope:'turn'}));
+    journal.reserve({instanceId,sessionId:explicitRow.sessionId,executionRef:explicitRow.executionRef,
+      executionStartedAt:explicitRow.executionStartedAt!,revision:explicitRow.revision,scope:'turn'});
 
     writeMode(true);
     assert.equal(await observeOpenCode(root,address.port,credential),1);
@@ -283,16 +294,33 @@ test('explicit and auto modes migrate on the same instance without relabelling i
     const autoRow=snapshot.sessions[0];
     assert.equal(autoRow.binding,null);assert.match(autoRow.agentId,/^AGENT-[A-F0-9]{40}$/);
     assert.match(autoRow.sessionId,/^SESSION-[A-F0-9]{40}$/);assert.notEqual(autoRow.sessionId,explicitRow.sessionId);
-    assert.equal(JSON.parse(readFileSync(join(root,`${instanceId}.json`),'utf8')).discovery,'active');
+    const autoSnapshot=JSON.parse(readFileSync(filename,'utf8'));
+    assert.equal(autoSnapshot.discovery,'active');
+    assert.deepEqual(autoSnapshot.history.map((row:{sessionId:string})=>row.sessionId),[explicitRow.sessionId]);
 
+    turnStart+=1000;
     writeMode(false);
     assert.equal(await observeOpenCode(root,address.port,credential),1);
     snapshot=new AgentRegistry(root).snapshot();
     assert.equal(snapshot.status,'ok');assert.equal(snapshot.sessions.length,1);
     const restored=snapshot.sessions[0];
     assert.equal(restored.sessionId,explicitRow.sessionId);assert.equal(restored.agentId,'AGENT-MIGRATE');
-    assert.deepEqual(restored.binding,binding);
-    assert.equal(JSON.parse(readFileSync(join(root,`${instanceId}.json`),'utf8')).discovery,undefined);
+    assert.deepEqual(restored.binding,binding);assert.equal(restored.revision,explicitRow.revision+1);
+    assert.equal(JSON.parse(readFileSync(filename,'utf8')).discovery,undefined);
+    assert(journal.canReserve({instanceId,sessionId:restored.sessionId,executionRef:restored.executionRef!,
+      executionStartedAt:restored.executionStartedAt!,revision:restored.revision,scope:'turn'}));
+
+    writeMode(true);
+    assert.equal(await observeOpenCode(root,address.port,credential),1);
+    const beforeRejected=readFileSync(filename,'utf8');
+    writeMode(false,bindingChanged);
+    await assert.rejects(observeOpenCode(root,address.port,credential));
+    assert.equal(readFileSync(filename,'utf8'),beforeRejected);
+    writeMode(false,binding);
+    assert.equal(await observeOpenCode(root,address.port,credential),1);
+    snapshot=new AgentRegistry(root).snapshot();
+    assert.equal(snapshot.status,'ok');assert.equal(snapshot.sessions[0].revision,explicitRow.revision+2);
+    assert.deepEqual(snapshot.sessions[0].binding,binding);
   }finally{
     await new Promise<void>(resolve=>server.close(()=>resolve()));
     rmSync(root,{recursive:true,force:true});
