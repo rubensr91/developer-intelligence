@@ -3,7 +3,7 @@
   "taskId": "TASK-DI-186",
   "base": {
     "algorithm": "sha1",
-    "hash": "feb18324fc67a466b3da0adcf94a7f9378119b57"
+    "hash": "2a417ae3d3b9f2597c16b5dd0db3ea05fd194129"
   },
   "allowedPrefixes": [
     ".github/di-change-scope.json",
@@ -17,6 +17,7 @@
     "apps/api/src/delivery-cli.test.ts",
     "apps/api/src/delivery-cli.ts",
     "apps/api/src/delivery/diagnostic-rotation-transaction.ts",
+    "apps/api/src/delivery/pilot-inference.ts",
     "apps/api/src/delivery/private-store.ts",
     "apps/api/src/delivery/relay-agent-pilot.ts",
     "apps/api/src/delivery/relay-conversation-history.ts",
@@ -25,6 +26,7 @@
     "apps/api/src/delivery/task-usage-link-inventory.ts",
     "apps/api/src/delivery/task-usage-link.ts",
     "apps/api/src/delivery-diagnostic-rotation-transaction.test.ts",
+    "apps/api/src/delivery-pilot-inference.test.ts",
     "apps/api/src/delivery-relay-agent-pilot.test.ts",
     "apps/api/src/delivery-relay-conversation-history.test.ts",
     "apps/api/src/delivery-relay-github.test.ts",
@@ -46,6 +48,7 @@
     "apps/api/src/app.ts",
     "apps/api/src/delivery-cli.test.ts",
     "apps/api/src/delivery-diagnostic-rotation-transaction.test.ts",
+    "apps/api/src/delivery-pilot-inference.test.ts",
     "apps/api/src/delivery-relay-agent-pilot.test.ts",
     "apps/api/src/delivery-relay-conversation-history.test.ts",
     "apps/api/src/delivery-relay-github.test.ts",
@@ -145,6 +148,29 @@
               "apps/api/src/delivery-diagnostic-rotation-transaction.test.ts",
               "docs/remote-agent-pilot.md",
               "docs/diagnostics.md"
+            ]
+          }
+        ]
+      },
+      {
+        "id": "REQ-DI-250-MODEL-BUDGET",
+        "statement": "A fixed task has an exact model and price evidence, conservative resource admission, one durable reservation before any provider request, no retries, bounded response, honest unknown or overrun, and safe candidate verification. No unapproved execution or credential reading.",
+        "criteria": [
+          {
+            "id": "AC-DI-250-MODEL-BUDGET",
+            "expected": "Synthetic tests prove conservative ceiling and integer cost, denial of expired or unknown model tariff/capacity, reservation before a single request, no retry after failures, unsupported response rejection and arithmetic-only candidate validation. No real model or account access.",
+            "checks": [
+              "scope",
+              "test",
+              "lint",
+              "build",
+              "secrets"
+            ],
+            "paths": [
+              ".github/di-change-scope.json",
+              "apps/api/src/delivery/pilot-inference.ts",
+              "apps/api/src/delivery-pilot-inference.test.ts",
+              "docs/remote-agent-pilot.md"
             ]
           }
         ]
