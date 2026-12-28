@@ -1,231 +1,40 @@
 {
   "schemaVersion": 1,
-  "taskId": "TASK-DI-186",
+  "taskId": "TASK-DI-254",
   "base": {
     "algorithm": "sha1",
-    "hash": "d9e189a0eafae809d227d8177b718dce95c054ba"
+    "hash": "d5ba1cf0420ce8df9f1cc0a470f3078c7463219f"
   },
   "allowedPrefixes": [
     ".github/di-change-scope.json",
-    ".github/scripts/di-diagnostic-relay.mjs",
-    ".github/scripts/di-diagnostic-relay.test.mjs",
-    ".github/scripts/di-diagnostic-rotation.mjs",
-    ".github/scripts/di-remote-agent-pilot.mjs",
-    ".github/scripts/di-remote-agent-pilot.test.mjs",
-    ".github/workflows/ci.yml",
-    "apps/api/src/app.ts",
-    "apps/api/src/delivery-cli.test.ts",
-    "apps/api/src/delivery-cli.ts",
     "apps/api/src/delivery/agent-registry.ts",
-    "apps/api/src/delivery/diagnostic-rotation-transaction.ts",
-    "apps/api/src/delivery/opencode-observer.ts",
-    "apps/api/src/delivery/pilot-inference.ts",
-    "apps/api/src/delivery/private-store.ts",
-    "apps/api/src/delivery/relay-agent-pilot.ts",
-    "apps/api/src/delivery/relay-conversation-history.ts",
-    "apps/api/src/delivery/relay-github.ts",
-    "apps/api/src/delivery/relay.ts",
-    "apps/api/src/delivery/task-usage-link-inventory.ts",
-    "apps/api/src/delivery/task-usage-link.ts",
     "apps/api/src/delivery-agent-registry.test.ts",
-    "apps/api/src/delivery-diagnostic-rotation-transaction.test.ts",
     "apps/api/src/delivery-opencode-observer.test.ts",
-    "apps/api/src/delivery-pilot-inference.test.ts",
-    "apps/api/src/delivery-pilot-ledger-claim.test.ts",
-    "apps/api/src/delivery-relay-agent-observation.test.ts",
-    "apps/api/src/delivery-relay-agent-pilot.test.ts",
-    "apps/api/src/delivery-relay-conversation-history.test.ts",
-    "apps/api/src/delivery-relay-github.test.ts",
-    "apps/api/src/delivery-task-usage-link-inventory.test.ts",
-    "apps/api/src/mcp-agent-registry.test.ts",
-    "apps/api/src/metrics-task-usage-link-http.test.ts",
-    "apps/api/src/metrics/task-usage-link-http.ts",
-    "apps/api/src/metrics/task-usage-link-service.ts",
-    "apps/api/src/metrics/task-usage-link-sources.ts",
-    "apps/api/src/security.ts",
-    "apps/web/e2e/agent-console.spec.ts",
-    "apps/web/src/agent-console.component.css",
-    "apps/web/src/agent-console.component.html",
+    "apps/web/src/agent-title.ts",
     "apps/web/src/agent-console.component.ts",
-    "docs/STATUS.md",
+    "apps/web/src/agent-console.component.html",
+    "apps/web/e2e/agent-console.spec.ts",
     "docs/agent-console.md",
-    "docs/diagnostics.md",
-    "docs/remote-agent-pilot.md",
     "docs/security.md",
-    "docs/task-usage-link.md"
+    "docs/STATUS.md"
   ],
   "sensitivePrefixes": [
     ".github",
-    ".github/scripts/di-diagnostic-relay.test.mjs",
-    ".github/scripts/di-remote-agent-pilot.test.mjs",
-    "apps/api/src/app.ts",
-    "apps/api/src/delivery-cli.test.ts",
     "apps/api/src/delivery-agent-registry.test.ts",
-    "apps/api/src/delivery-diagnostic-rotation-transaction.test.ts",
     "apps/api/src/delivery-opencode-observer.test.ts",
-    "apps/api/src/delivery-pilot-inference.test.ts",
-    "apps/api/src/delivery-pilot-ledger-claim.test.ts",
-    "apps/api/src/delivery-relay-agent-observation.test.ts",
-    "apps/api/src/delivery-relay-agent-pilot.test.ts",
-    "apps/api/src/delivery-relay-conversation-history.test.ts",
-    "apps/api/src/delivery-relay-github.test.ts",
-    "apps/api/src/delivery-task-usage-link-inventory.test.ts",
-    "apps/api/src/mcp-agent-registry.test.ts",
-    "apps/api/src/metrics-task-usage-link-http.test.ts",
-    "apps/api/src/security.ts",
     "apps/web/e2e/agent-console.spec.ts"
   ],
   "trace": {
     "revision": 1,
-    "objective": "Persistir y auditar declaraciones explícitas de vínculo por tarea mediante acción local autenticada, con inventario privado de conflictos y revocaciones, sin inferir atribución ni duplicar streams.",
+    "objective": "Corrección de #254 sobre develop actual: saneado idempotente del título observado de OpenCode (NFC tras filtrado y truncado), paridad API/web, pruebas de frontera, aviso de contenido/persistencia 0600, compatibilidad observador/API y verificación local/remota.",
     "requirements": [
       {
-        "id": "REQ-DI-186-INVENTORY",
-        "statement": "Almacén privado persistente append-only para declaraciones explícitas por tarea, con conflictos y revocaciones, digests cerrados, sin datos privados y sin binding ni atribución.",
+        "id": "REQ-DI-254-IDEMPOTENT",
+        "statement": "sanitizeObservedTitle y su gemelo UI son idempotentes y NFC aunque el título supere 160 puntos de código con controles, bidi o marcas combinantes; el truncado conserva longitud y paridad API/web sin regresión.",
         "criteria": [
           {
-            "id": "AC-DI-186-INVENTORY",
-            "expected": "Pruebas de inventario cubren write/reopen, CAS, idempotencia, conflictos, expiración sin bloquear, revocación, corrupción/permisos/límites, reconstrucción offline sin tocar origen, privacidad y lectura para mediciones; lint, test, build, smoke y secretos verdes.",
-            "checks": [
-              "scope",
-              "test",
-              "lint",
-              "build",
-              "smoke",
-              "secrets"
-            ],
-            "paths": [
-              "apps/api/src/delivery/task-usage-link.ts",
-              "apps/api/src/delivery/task-usage-link-inventory.ts",
-              "apps/api/src/delivery/private-store.ts",
-              "apps/api/src/delivery-task-usage-link-inventory.test.ts"
-            ]
-          }
-        ]
-      },
-      {
-        "id": "REQ-DI-186-ACTION",
-        "statement": "Acción local opt-in autenticada (single-user Basic, same-origin, sin HTTPS origin) para previsualizar, confirmar y revocar vínculos leyendo fuentes privadas protegidas; API/UI de consumo siguen sin binding y sin importes por run/actor.",
-        "criteria": [
-          {
-            "id": "AC-DI-186-ACTION",
-            "expected": "Pruebas HTTP cubren auth/opt-in, preview, confirmación con CAS y sourceReadAt, fixture rechazado, conflicto, revocación, códigos seguros, modo remoto, privacidad y endpoint unlinked; recover online rechazado; CLI offline reconstruye copia sin tocar origen; documentación refleja vigencia, TOCTOU, límites y pendientes.",
-            "checks": [
-              "scope",
-              "test",
-              "lint",
-              "build",
-              "smoke",
-              "secrets"
-            ],
-            "paths": [
-              ".github/di-change-scope.json",
-              "apps/api/src/delivery-cli.ts",
-              "apps/api/src/delivery-cli.test.ts",
-              "apps/api/src/metrics/task-usage-link-sources.ts",
-              "apps/api/src/metrics/task-usage-link-service.ts",
-              "apps/api/src/metrics/task-usage-link-http.ts",
-              "apps/api/src/security.ts",
-              "apps/api/src/app.ts",
-              "apps/api/src/metrics-task-usage-link-http.test.ts",
-              "docs/task-usage-link.md",
-              "docs/STATUS.md"
-            ]
-          }
-        ]
-      },
-      {
-        "id": "REQ-DI-250-REMOTE-PILOT",
-        "statement": "Authenticated private mailbox dispatches exactly one approved fixed session creation and queued task; strict scope, local grant and durable reservation before any external mutation, exact correlation, explicit no-go for inference and honest uncertainty.",
-        "criteria": [
-          {
-            "id": "AC-DI-250-REMOTE-PILOT",
-            "expected": "Offline transport, local grant and lifecycle fixtures reject wrong scope, replay, stale request, owner and process mismatch; verify new session and fixed queued task without starting model; preserve diagnostics and prior versions. No live PC execution in CI.",
-            "checks": [
-              "scope",
-              "test",
-              "lint",
-              "build",
-              "secrets"
-            ],
-            "paths": [
-              ".github/di-change-scope.json",
-              ".github/scripts/di-remote-agent-pilot.mjs",
-              ".github/scripts/di-remote-agent-pilot.test.mjs",
-              ".github/scripts/di-diagnostic-relay.mjs",
-              ".github/scripts/di-diagnostic-relay.test.mjs",
-              ".github/scripts/di-diagnostic-rotation.mjs",
-              ".github/workflows/ci.yml",
-              "apps/api/src/delivery/relay-agent-pilot.ts",
-              "apps/api/src/delivery/relay.ts",
-              "apps/api/src/delivery/relay-github.ts",
-              "apps/api/src/delivery/relay-conversation-history.ts",
-              "apps/api/src/delivery/diagnostic-rotation-transaction.ts",
-              "apps/api/src/delivery-relay-agent-pilot.test.ts",
-              "apps/api/src/delivery-relay-github.test.ts",
-              "apps/api/src/delivery-relay-conversation-history.test.ts",
-              "apps/api/src/delivery-diagnostic-rotation-transaction.test.ts",
-              "docs/remote-agent-pilot.md",
-              "docs/diagnostics.md"
-            ]
-          }
-        ]
-      },
-      {
-        "id": "REQ-DI-250-MODEL-BUDGET",
-        "statement": "A fixed task has an exact model and price evidence, conservative resource admission, one durable reservation before any provider request, no retries, bounded response, honest unknown or overrun, and safe candidate verification. No unapproved execution or credential reading.",
-        "criteria": [
-          {
-            "id": "AC-DI-250-MODEL-BUDGET",
-            "expected": "Synthetic tests prove conservative ceiling and integer cost, denial of expired or unknown model tariff/capacity, reservation before a single request, no retry after failures, unsupported response rejection and arithmetic-only candidate validation. No real model or account access.",
-            "checks": [
-              "scope",
-              "test",
-              "lint",
-              "build",
-              "secrets"
-            ],
-            "paths": [
-              ".github/di-change-scope.json",
-              "apps/api/src/delivery/pilot-inference.ts",
-              "apps/api/src/delivery-pilot-inference.test.ts",
-              "docs/remote-agent-pilot.md"
-            ]
-          }
-        ]
-      },
-      {
-        "id": "REQ-DI-250-LEDGER-CLAIM",
-        "statement": "Claim only an exact already dispatched reservation with current approved plan, authorized local actor, matching broker digest, task/run/session and maximum; durable no-overwrite marker before any future provider I/O; no settlement or execution authority.",
-        "criteria": [
-          {
-            "id": "AC-DI-250-LEDGER-CLAIM",
-            "expected": "Protected store fixtures prove wrong/expired/revoked approval, mismatched reservation, unauthorized roles, replay after reopening and reservation retained; no model, transport or credential access.",
-            "checks": [
-              "scope",
-              "test",
-              "lint",
-              "build",
-              "secrets"
-            ],
-            "paths": [
-              ".github/di-change-scope.json",
-              "apps/api/src/delivery/private-store.ts",
-              "apps/api/src/delivery-pilot-ledger-claim.test.ts",
-              "docs/remote-agent-pilot.md",
-              "apps/api/src/delivery/pilot-inference.ts",
-              "apps/api/src/delivery-pilot-inference.test.ts"
-            ]
-          }
-        ]
-      },
-      {
-        "id": "REQ-DI-254-OBSERVATION",
-        "statement": "El observador OpenCode opt-in conserva un título propio saneado y mutable por sesión, sin asociarlo a tarea ni heredarlo del padre, manteniendo snapshots estrictos, 64 sesiones y 256 KiB.",
-        "criteria": [
-          {
-            "id": "AC-DI-254-OBSERVATION",
-            "expected": "Pruebas sintéticas cubren opt-in/ausencia, sanitización de controles/bidi/longitud, actualización mutable, borrado por ausencia, no herencia padre-hijo, validación estricta, límites de tamaño y 64 sesiones; lint, test, build, smoke y secretos verdes.",
+            "id": "AC-DI-254-IDEMPOTENT",
+            "expected": "Tests API, observador y UI cubren e\\u200B\\u0301, truncado >160 con combinantes cerca y después del corte, NFC/longitud/idempotencia, paridad API/web y flujo observador→registro; lint, test, build, smoke y secretos verdes.",
             "checks": [
               "scope",
               "test",
@@ -236,20 +45,21 @@
             ],
             "paths": [
               "apps/api/src/delivery/agent-registry.ts",
-              "apps/api/src/delivery/opencode-observer.ts",
               "apps/api/src/delivery-agent-registry.test.ts",
-              "apps/api/src/delivery-opencode-observer.test.ts"
+              "apps/api/src/delivery-opencode-observer.test.ts",
+              "apps/web/src/agent-title.ts",
+              "apps/web/e2e/agent-console.spec.ts"
             ]
           }
         ]
       },
       {
         "id": "REQ-DI-254-INTERFACE",
-        "statement": "La interfaz local muestra Título observado en OpenCode y Proyecto con ausencias explícitas, sin inferencias ni HTML; API remota, MCP, relay, health y logs no exponen títulos.",
+        "statement": "UI y docs declaran que el título puede contener fragmentos o resúmenes de mensajes y se persiste local 0600 aunque la API remota lo omita; aclaran modo local/proxy y compatibilidad schemaVersion 1, sin exponerlo a MCP, relay, health ni logs.",
         "criteria": [
           {
             "id": "AC-DI-254-INTERFACE",
-            "expected": "Pruebas HTTP, MCP, relay, UI Playwright y axe acreditan etiquetas visibles, proyecto no inferido, texto no confiable como datos, actualización, ausencia y aislamiento remoto; documentación actualizada y checks verdes.",
+            "expected": "HTTP single-user local frente a HTTPS remoto, Playwright/axe, aviso de contenido y 0600, paridad API/web y docs verificadas; scope exacto, self-check sobre base actual y checks/browser verdes.",
             "checks": [
               "scope",
               "test",
@@ -261,12 +71,9 @@
             ],
             "paths": [
               ".github/di-change-scope.json",
-              "apps/api/src/app.ts",
-              "apps/api/src/mcp-agent-registry.test.ts",
-              "apps/api/src/delivery-relay-agent-observation.test.ts",
               "apps/web/src/agent-console.component.ts",
               "apps/web/src/agent-console.component.html",
-              "apps/web/src/agent-console.component.css",
+              "apps/web/src/agent-title.ts",
               "apps/web/e2e/agent-console.spec.ts",
               "docs/agent-console.md",
               "docs/security.md",
