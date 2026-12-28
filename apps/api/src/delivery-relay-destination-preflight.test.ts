@@ -220,3 +220,65 @@ test('broader or malformed credentials and transport failures never produce an o
     assertNoMessagePost(h.calls);
   }
 });
+
+test('destination preflight uses the real synthetic HTTP boundary for comments status, partial ranges and Link headers', async () => {
+  const original = globalThis.fetch;
+  const repo = { id: 101, private: true, visibility: 'private', full_name: repoSchemaName };
+  const bot = { id: 22, login: 'fixture-agent[bot]', type: 'Bot' };
+  const pr = {
+    number: 2, state: 'open', merged: false, draft: true,
+    base: { repo, ref: refs.baseRef }, head: { repo, ref: refs.headRef },
+  };
+  const json = (body: unknown, status = 200, headers: Record<string, string> = {}) =>
+    new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json', ...headers } });
+  let commentsResponse = () => json([]);
+  const calls: string[] = [];
+  try {
+    globalThis.fetch = async (input, init) => {
+      const url = new URL(String(input));
+      const method = init?.method ?? 'GET';
+      calls.push(`${method} ${url.pathname}${url.search}`);
+      if (method === 'GET' && url.pathname === '/app') return json({ id: 55, slug: 'fixture-agent' });
+      if (method === 'POST' && url.pathname === '/app/installations/77/access_tokens') {
+        return json({
+          token: ['synthetic', 'http', 'fixture'].join('-'),
+          expires_at: expires,
+          permissions: { pull_requests: 'read', metadata: 'read' },
+        }, 201);
+      }
+      if (method === 'GET' && url.pathname === '/installation/repositories') {
+        return json({ total_count: 1, repositories: [repo] });
+      }
+      if (method === 'GET' && url.pathname === '/users/fixture-agent%5Bbot%5D') return json(bot);
+      if (method === 'GET' && url.pathname === '/repos/fixture/private-destination') return json(repo);
+      if (method === 'GET' && url.pathname === '/repos/fixture/private-destination/pulls/2') return json(pr);
+      if (method === 'GET' && url.pathname === '/repos/fixture/private-destination/issues/2/comments') {
+        return commentsResponse();
+      }
+      throw new Error('unexpected synthetic HTTP fixture request');
+    };
+    const observed = await createRelayDestinationPreflight(cfg, refs, pem, { clock }).run();
+    assert.equal(observed.state, 'observed');
+    assert.equal(observed.capacity.completePagination, true);
+    assert(calls.includes('POST /app/installations/77/access_tokens'));
+    assert(!calls.some(c => c.startsWith('POST /repos/')));
+    const badResponses: Array<() => Response> = [
+      () => json([], 201),
+      () => json([], 206),
+      () => json([], 200, { 'content-range': 'items 0-0/1' }),
+      () => new Response(null, { status: 204 }),
+      () => new Response('[]', { status: 200, headers: { 'content-type': 'application/json', link: 'garbage' } }),
+      () => new Response('[]', { status: 200, headers: { 'content-type': 'application/json', link: '<https://api.github.com/x>; rel="next"' } }),
+      () => new Response('[]', { status: 200, headers: { 'content-type': 'application/json', link: '<https://api.github.com/x>; rel="prev"' } }),
+      () => new Response('[]', { status: 200, headers: { 'content-type': 'application/json', link: '<https://api.github.com/x>; rel="next,prev"' } }),
+    ];
+    for (const make of badResponses) {
+      calls.length = 0;
+      commentsResponse = make;
+      await assert.rejects(createRelayDestinationPreflight(cfg, refs, pem, { clock }).run(), /unverified|denied|invalid/i);
+      assert(calls.every(c => !c.startsWith('POST /repos/')));
+    }
+  } finally {
+    globalThis.fetch = original;
+  }
+});

@@ -110,6 +110,40 @@ test('wire rejects off-origin URLs and redirects, enforces bounded response with
   }finally{globalThis.fetch=original;}
 });
 
+test('HTTP boundary requires exact comments 200, rejects partial ranges and conservative malformed or ambiguous Link headers',async()=>{
+ const original=globalThis.fetch;
+ const commentsReq={path:'/repos/fixture/private-mailbox/issues/2/comments?per_page=100&page=1',auth:'synthetic-fixture',method:'GET' as const};
+ const appReq={path:'/app',auth:'synthetic-fixture',method:'GET' as const};
+ const reply=(body:unknown,init:ResponseInit={})=>Promise.resolve(new Response(JSON.stringify(body),init));
+ try{
+  globalThis.fetch=async(_input,init)=>reply({ok:true},{status:init?.method==='POST'?201:200});
+  const post=await fetchGitHubRelayJson({path:'/app/installations/77/access_tokens',auth:'synthetic-fixture',method:'POST',body:{}});
+  assert.deepEqual(post,{body:{ok:true},hasMore:false});
+  globalThis.fetch=async()=>reply([],{status:201});
+  await assert.rejects(fetchGitHubRelayJson(commentsReq),/invalid/);
+  globalThis.fetch=async()=>Promise.resolve(new Response(null,{status:204}));
+  await assert.rejects(fetchGitHubRelayJson(commentsReq));
+  globalThis.fetch=async()=>reply([],{status:206});
+  await assert.rejects(fetchGitHubRelayJson(commentsReq),/invalid/);
+  globalThis.fetch=async()=>reply([],{status:200,headers:{'content-range':'items 0-0/2'}});
+  await assert.rejects(fetchGitHubRelayJson(commentsReq),/invalid/);
+  globalThis.fetch=async()=>reply([],{status:200});
+  assert.deepEqual(await fetchGitHubRelayJson(commentsReq),{body:[],hasMore:false});
+  for(const link of ['','garbage','<https://api.github.com/x>; rel="next','<https://api.github.com/x>; rel="next",','<https://api.github.com/x>; rel="next"; rel="prev"','<https://api.github.com/x>; foo="next"','<http://api.github.com/x>; rel="next"','<https://evil.example/x>; rel="next"','<https://api.github.com/x>; rel="next", <https://api.github.com/y>; rel="next"','<https://api.github.com/x>; rel="next,prev"']){
+   globalThis.fetch=async()=>reply([],{status:200,headers:{link}});
+   await assert.rejects(fetchGitHubRelayJson(commentsReq),/invalid/);
+  }
+  for(const link of ['<https://api.github.com/x>; rel="next"','<https://api.github.com/x>; rel=next','<https://api.github.com/x>; rel="NEXT prev"','<https://api.github.com/x>; rel="prev"']){
+   globalThis.fetch=async()=>reply([],{status:200,headers:{link}});
+   const result=await fetchGitHubRelayJson(commentsReq);assert.equal(result.hasMore,true);
+  }
+  globalThis.fetch=async()=>reply({ok:true},{status:200,headers:{link:'<https://api.github.com/x>; rel="prev"'}});
+  assert.equal((await fetchGitHubRelayJson(appReq)).hasMore,false);
+  globalThis.fetch=async()=>reply({ok:true},{status:200,headers:{link:'<https://api.github.com/x>; rel="next"'}});
+  assert.equal((await fetchGitHubRelayJson(appReq)).hasMore,true);
+ }finally{globalThis.fetch=original;}
+});
+
 test('capacity includes every provider comment, including ignored ones, and full mailbox rejects send',async()=>{
  const h=harness();
  for(let i=2;i<=100;i++)h.comments.push({id:i,user:{id:11},created_at:now,updated_at:now,body:'legacy fixture'});

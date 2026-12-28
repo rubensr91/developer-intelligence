@@ -8,12 +8,16 @@
   "allowedPrefixes": [
     ".github/di-change-scope.json",
     "apps/api/src/delivery/relay-destination-preflight.ts",
+    "apps/api/src/delivery/relay-github.ts",
     "apps/api/src/delivery-relay-destination-preflight.test.ts",
+    "apps/api/src/delivery-relay-github.test.ts",
     "docs/relay-destination-preflight.md"
   ],
   "sensitivePrefixes": [
     ".github",
-    "apps/api/src/delivery-relay-destination-preflight.test.ts"
+    "apps/api/src/delivery/relay-github.ts",
+    "apps/api/src/delivery-relay-destination-preflight.test.ts",
+    "apps/api/src/delivery-relay-github.test.ts"
   ],
   "trace": {
     "revision": 1,
@@ -25,7 +29,7 @@
         "criteria": [
           {
             "id": "AC-PREFLIGHT-TRANSPORT",
-            "expected": "Fixtures cover a valid empty destination, wrong App/installation/repo/PR identity, refs, draft/privacy, incomplete pagination, capacity and broader or malformed credentials; only POST is token auth, no message POST occurs, and output states writeCapabilityVerified:false, automaticActivation:false, executionAuthorized:false, readOnly:true.",
+            "expected": "HTTP boundary and transport fixtures cover exact 200 comments status, partial-range and malformed or ambiguous Link rejection, valid empty destination, wrong App/installation/repo/PR identity, refs, draft/privacy, capacity and broader credentials; only POST is token auth with no message POST, output states writeCapabilityVerified:false.",
             "checks": [
               "scope",
               "test",
@@ -36,12 +40,14 @@
             "paths": [
               ".github/di-change-scope.json",
               "apps/api/src/delivery/relay-destination-preflight.ts",
-              "apps/api/src/delivery-relay-destination-preflight.test.ts"
+              "apps/api/src/delivery/relay-github.ts",
+              "apps/api/src/delivery-relay-destination-preflight.test.ts",
+              "apps/api/src/delivery-relay-github.test.ts"
             ]
           },
           {
             "id": "AC-PREFLIGHT-DOCS",
-            "expected": "Documentation records the offline fixture-only verification boundary, read-only credential scope, absence of write capability or automatic activation claims, and why real provider verification and operational activation remain pending.",
+            "expected": "Documentation distinguishes installation token from installation scope, explains exact post-read revalidation, requires no write credential for read-only preflight, and records fixture-only verification, no write-capability or automatic-activation claim, and pending real activation.",
             "checks": [
               "scope",
               "lint",
