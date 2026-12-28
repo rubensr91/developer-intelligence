@@ -13,7 +13,8 @@ const utc = z.string().refine(v => /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z
 const sequence = z.number().int().min(1).max(Number.MAX_SAFE_INTEGER);
 const state = z.enum(['active','idle','waiting-for-human','paused','stop-requested','stopped','failed','unknown']);
 const capability = z.enum(['observe','questions','pause','resume','cancel']);
-const registration = z.strictObject({instanceId:id('INSTANCE'), adapter:label, version:label, mode:z.enum(['external','fixture'])});
+const registration = z.strictObject({instanceId:id('INSTANCE'), adapter:label, version:label, mode:z.enum(['external','fixture']), retention:z.literal('live').optional()})
+  .refine(r=>r.retention!=='live'||r.mode==='external');
 const manifest = z.strictObject({schemaVersion:z.literal(1),sources:z.array(registration).max(16)});
 const binding = z.strictObject({projectId:id('PROJECT'),taskId:id('TASK'),runId:id('RUN'),attempt:sequence,roleId:id('ROLE')});
 const metric = z.strictObject({knownSubtotal:z.number().int().min(0).max(Number.MAX_SAFE_INTEGER).nullable(),missingObservations:z.number().int().min(0).max(1000000),knownObservations:z.number().int().min(0).max(1000000)})
@@ -113,9 +114,10 @@ function apply(reg:Registration,previous:SourceState|undefined,input:unknown,now
     // erase missing/unavailable coverage; reconcile by full snapshot instead.
     if(e.kind==='delta'&&(previous.last.coverage||e.sequence!==previous.last.sequence+1))return invalid();
   }else if(e.kind!=='snapshot')return invalid();
-  const sessions=new Map(previous?.sessions);
+  if(reg.retention==='live'&&e.kind!=='snapshot')return invalid();
+  const sessions=new Map(reg.retention==='live'?undefined:previous?.sessions);
   for(const s of e.sessions){
-    const old=sessions.get(s.sessionId);
+    const old=(reg.retention==='live'?previous?.sessions:sessions)?.get(s.sessionId);
     if(old){
       // A polling consumer can miss an earlier successful snapshot. A newer
       // retained observation is historical only; immutable identity, revision and

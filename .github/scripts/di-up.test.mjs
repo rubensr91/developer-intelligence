@@ -118,6 +118,11 @@ test('registry distinguishes fresh idle observations, missing selections and old
   assert.deepEqual(registryEvidence(api, snapshot, instance, now - 2000, now), {
     state: 'healthy', reason: 'registry-observed', observed: 1
   });
+  assert.deepEqual(registryEvidence(api, { ...snapshot, version: '2.6.7' }, instance, now - 2000, now), {
+    state: 'healthy', reason: 'registry-observed', observed: 1
+  });
+  assert.equal(registryEvidence(api, { ...snapshot, version: '2.6.8' }, instance, now - 2000, now).reason,
+    'registry-observation-unverified');
   assert.equal(registryEvidence(api, snapshot, instance, now, now).reason, 'registry-observation-unverified');
   assert.equal(registryEvidence(api, { ...snapshot, observedAt: iso(-121000) }, instance, 0, now).state, 'degraded');
   assert.equal(registryEvidence({ status: 'unavailable' },

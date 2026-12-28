@@ -95,6 +95,17 @@ permiso. El arranque supervisado puede comprobar una concesión explícita
 previamente fijada como se describe a continuación; no se habilita en ningún
 equipo por defecto.
 
+En el modo de descubrimiento automático revisado en #246 (`retention: "live"`),
+la concesión fija el manifiesto y el digest de la configuración
+`{"schemaVersion":2,"discovery":"active"}`, no una lista fija de IDs. Por ello
+acepta únicamente filas dinámicas de la única fuente `opencode` configurada,
+con `binding: null` y IDs opacos deterministas (`SESSION-`/`AGENT-` de 40 hex
+mayúsculas); cualquier vinculación añadida, identidad de otro formato o cambio
+de manifiesto/selección revoca la concesión igual que en el modo explícito.
+Esta ampliación solo es válida si el operador eligió explícitamente el
+descubrimiento automático; no se activa por defecto ni relaja el resto de
+comprobaciones de buzón, cooldown, capacidad o journal.
+
 La respuesta `agent-observation-result` tiene `replyTo` exacto, lectura nueva
 posterior a la solicitud, caducidad no posterior a la solicitud (TTL <=15 min),
 y máximo cuatro filas externas ya seleccionadas y validadas. Solo IDs opacos

@@ -27,12 +27,26 @@ test('only a private exact loopback descriptor with matching process and version
   assert(!JSON.stringify(result.public).includes(sample.password));
   for(const entry of [
     {...sample,url:'http://localhost:49100'}, {...sample,url:'http://127.0.0.1:49100/path'},
-    {...sample,url:'http://127.0.0.1:80'}, {...sample,version:'2.6.7'},
+    {...sample,url:'http://127.0.0.1:80'}, {...sample,version:'2.6.8'},
     {...sample,pid:1}, {...sample,password:''}, {...sample,extra:'private'}
   ]){
     await writeFile(file,JSON.stringify(entry));
     await assert.rejects(readSharedOpenCodeService(file,'/trusted/opencode',ok),/unavailable/);
   }
+});
+
+test('exact supported 2.6.7 descriptor and matching authenticated server version are accepted',async t=>{
+  const {file}=await fixture(t);
+  const next={...sample,version:'2.6.7'};
+  await writeFile(file,JSON.stringify(next),{mode:0o600});
+  const result=await readSharedOpenCodeService(file,'/trusted/opencode',{
+    verifyProcess:()=>witness,probe:async()=>({version:'2.6.7',pid:123})
+  });
+  assert.equal(result.public.version,'2.6.7');
+  assert.equal(result.credential,next.password);
+  await assert.rejects(readSharedOpenCodeService(file,'/trusted/opencode',{
+    verifyProcess:()=>witness,probe:async()=>({version:'2.6.6',pid:123})
+  }),/unavailable/);
 });
 
 test('unsafe file, process or server mismatch blocks without exposing credentials',async t=>{

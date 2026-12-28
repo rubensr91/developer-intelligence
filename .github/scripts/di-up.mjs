@@ -20,7 +20,7 @@ import { agentObservationGrantId, openAgentObservationState, revokeStoppedAgentO
 const script = fileURLToPath(import.meta.url);
 const root = realpathSync(resolve(dirname(script), '../..'));
 const port = 49166;
-const opencodeVersion = '2.6.6';
+const opencodeVersions = ['2.6.6', '2.6.7'];
 const serverCredentialKey = 'OPENCODE_SERVER_PASSWORD';
 const interval = 5000;
 const snapshotLimit = 256 * 1024;
@@ -284,7 +284,7 @@ export function registryEvidence(api, observation, instance, startedAt, now = Da
   if (api?.status === 'not-configured') return status('not-configured', 'api-registry-not-configured');
   const at = Date.parse(observation?.observedAt);
   if (!['ok', 'partial', 'unavailable'].includes(api?.status) || observation?.instanceId !== instance || observation.adapter !== 'opencode' ||
-      observation.version !== opencodeVersion || !Number.isFinite(at) || at < startedAt ||
+      !opencodeVersions.includes(observation.version) || !Number.isFinite(at) || at < startedAt ||
       at > now || now - at > 120000 || !Array.isArray(observation.sessions)) {
     return status('degraded', 'registry-observation-unverified');
   }
@@ -400,10 +400,10 @@ function startController(paths) {
       return status('degraded', 'server-auth-or-version-unverified');
     }
     const member = await localGet(port, '/api/info', authenticated);
-    if (member?.value?.version !== opencodeVersion || opencodePid() !== pid) {
+    if (!opencodeVersions.includes(member?.value?.version) || opencodePid() !== pid) {
       return status('degraded', 'server-auth-or-version-unverified');
     }
-    return status('healthy', 'authenticated-loopback', { version: opencodeVersion });
+    return status('healthy', 'authenticated-loopback', { version: member.value.version });
   }
 
   async function startOpenCode() {
@@ -414,7 +414,7 @@ function startController(paths) {
     }
     if (opencodePid()) return;
     const binary = executable('opencode');
-    if (!binary) blocked('install-opencode-2.6.6');
+    if (!binary) blocked('install-supported-opencode');
     const data = privateDirectory(paths.serverData, true);
     const isolated = {
       XDG_DATA_HOME: privateDirectory(join(data, 'data'), true),
@@ -432,7 +432,10 @@ function startController(paths) {
         }
       } catch (error) { if (error.code !== 'ENOENT') throw error; }
     }
-    if (toolVersion(binary, { ...env, ...isolated }) !== `opencode v${opencodeVersion}`) blocked('install-opencode-2.6.6');
+    const detectedVersion = toolVersion(binary, { ...env, ...isolated });
+    if (!opencodeVersions.some(version => detectedVersion === `opencode v${version}`)) {
+      blocked('install-supported-opencode');
+    }
     outcomes.delete('opencode');
     const owned = own('opencode', binary, ['serve', '--hostname', '127.0.0.1', '--port', String(port), '--log-level', 'none'],
       data, { ...isolated, [serverCredentialKey]: credential });
@@ -582,7 +585,8 @@ function startController(paths) {
       const binary=executable('opencode');
       if (!binary) return null;
       const stateHome=resolve(process.env.XDG_STATE_HOME || join(process.env.HOME,'.local/state'));
-      sharedProbeTarget={...await readSharedOpenCodeService(join(stateHome,'opencode','service.json'),binary),source:'shared'};
+      const target=await readSharedOpenCodeService(join(stateHome,'opencode','service.json'),binary);
+      sharedProbeTarget={...target,version:target.public.version,source:'shared'};
       return sharedProbeTarget;
     } catch { return null; }
   }
@@ -725,7 +729,7 @@ function startController(paths) {
     const [oc, checks, health, usage] = await Promise.all([
       config.observerSource === 'shared' ?
         (outcomes.get('observer')?.reason !== 'observer-stop-unconfirmed' && sharedProbeTarget && observerTarget===sharedProbeTarget && Date.now()-sharedCheckedAt<30000 ?
-          status('healthy','authenticated-shared-loopback',{version:opencodeVersion}) : status('degraded','observer-source-unavailable')) : openCodeHealth(),
+          status('healthy','authenticated-shared-loopback',{version:sharedProbeTarget.version}) : status('degraded','observer-source-unavailable')) : openCodeHealth(),
       ownedRelease ? Promise.all(['api', 'web', 'proxy'].map(loopbackProbe)) : [],
       ownedRelease ? localGet(3000, '/api/agents/health') : null,
       ownedRelease && config.taskMetricsDir ? localGet(3000, '/api/agents/task-usage') : null

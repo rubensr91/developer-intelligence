@@ -95,6 +95,50 @@ test('OpenCode explicit selection pins hashed session identities and true bindin
     const misbound=openRelayAgentObservationGrant(root)();assert.equal(misbound.knownTotal,null);assert.equal(misbound.status,'unavailable');
   });
 });
+test('OpenCode auto discovery grants only dynamic opaque unbound rows from the single live source and revokes on config, manifest or identity violation',async()=>{
+  await dir(async root=>{
+    const time=new Date().toISOString();
+    const source={instanceId:'INSTANCE-AUTO-RELAY',adapter:'opencode',version:'2.6.7',mode:'external',retention:'live'};
+    const selection={schemaVersion:2,instanceId:source.instanceId,discovery:'active'};
+    const row=(n:number)=>({...session(n,time),
+      sessionId:'SESSION-'+n.toString(16).toUpperCase().padStart(40,'0'),
+      agentId:'AGENT-'+n.toString(16).toUpperCase().padStart(40,'0'),binding:null,state:'active',
+      events:[{revision:1,at:time,state:'active',kind:'registered',referenceId:null}]});
+    const record=async(sessions:unknown[],sequence:number)=>writeFile(join(root,source.instanceId+'.json'),JSON.stringify({
+      schemaVersion:1,instanceId:source.instanceId,adapter:source.adapter,version:source.version,
+      sequence,observedAt:time,kind:'snapshot',sessions
+    }),{mode:0o600});
+    await manifest(root,[source]);
+    await writeFile(join(root,'opencode-observer.json'),JSON.stringify(selection),{mode:0o600});
+    await record([row(1)],1);
+    const read=openRelayAgentObservationGrant(root);
+    const first=read();
+    assert.equal(first.status,'ok');assert.equal(first.knownTotal,1);
+    assert(!JSON.stringify(first).includes('INSTANCE-AUTO-RELAY'));
+    assert(!JSON.stringify(first).includes(row(1).agentId));
+    const digest=read.grantDigest;
+
+    await record([row(2)],2);
+    const dynamic=read();
+    assert.equal(dynamic.status,'ok');assert.equal(dynamic.knownTotal,1);
+    assert.notEqual(dynamic.items[0].observationRef,first.items[0].observationRef);
+    assert.equal(read.grantDigest,digest);
+
+    await record([{...row(3),binding:session(0,time).binding}],3);
+    const bound=read();assert.equal(bound.status,'unavailable');assert.equal(bound.knownTotal,null);assert.equal(read.isRevoked(),true);
+
+    await record([row(4)],4);
+    const read2=openRelayAgentObservationGrant(root);assert.equal(read2().status,'ok');
+    await manifest(root,[source,fixture]);
+    const changed=read2();assert.equal(changed.status,'unavailable');assert.equal(changed.knownTotal,null);assert.equal(read2.isRevoked(),true);
+
+    await manifest(root,[source]);
+    await record([row(5)],5);
+    const read3=openRelayAgentObservationGrant(root);assert.equal(read3().status,'ok');
+    await record([{...row(6),agentId:'AGENT-NOTOPAQUE'}],6);
+    const opaque=read3();assert.equal(opaque.status,'unavailable');assert.equal(opaque.knownTotal,null);assert.equal(read3.isRevoked(),true);
+  });
+});
 test('V3 strict fixed request and closed result, exact correlation, legacy ACK forbidden and replay rejected',()=>{
   assert.equal(parseRelayEnvelope(JSON.stringify(request)).kind,'agent-observation-request');
   assert.equal(parseRelayEnvelope(JSON.stringify(reply)).kind,'agent-observation-result');

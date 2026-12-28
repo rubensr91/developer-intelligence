@@ -118,6 +118,119 @@ test('real loopback HTTP publishes only selected agent observations and preserve
   }
 });
 
+test('auto discovery observes all active turns and running shells with opaque IDs and live-only retention', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'di-opencode-auto-'));
+  const credential = randomUUID();
+  const sourceAuto = {instanceId:'INSTANCE-AUTO', adapter:'opencode', version:'2.6.7', mode:'external', retention:'live'};
+  const filename = join(root, `${sourceAuto.instanceId}.json`);
+  const a='ses_auto1', b='ses_auto2', c='ses_auto3';
+  const started=Date.now()-10_000;
+  let active:{[key:string]:{type:string}}={[a]:{type:'running'},[b]:{type:'running'}};
+  let shellRunning=true;
+  const requests:string[]=[];
+  const server=createServer((req,res)=>{
+    requests.push(`${req.method} ${req.url}`);
+    if(req.headers.authorization!==`Basic ${Buffer.from(`opencode:${credential}`).toString('base64')}`){res.statusCode=401;return res.end();}
+    res.setHeader('content-type','application/json');
+    if(req.url==='/api/info')return res.end(JSON.stringify({version:sourceAuto.version,pid:process.pid}));
+    if(req.url==='/api/session/active')return res.end(JSON.stringify({data:active}));
+    if(req.url==='/api/shell')return res.end(JSON.stringify({data:shellRunning?[
+      {id:'sh_shell1',status:'running',metadata:{sessionID:c},time:{started},command:'private shell command'}
+    ]:[]}));
+    const id=req.url?.split('/').at(-1)??'';
+    if(![a,b,c].includes(id)){res.statusCode=404;return res.end();}
+    res.end(JSON.stringify({data:{id,title:'private auto title',agent:'private-agent',time:{created:started-1000,updated:started,busy:id===a?started:undefined},
+      model:{providerID:'fixture',id:'model'},tokens:{input:12,output:3}}}));
+  });
+  try{
+    writeFileSync(join(root,'registry.json'),JSON.stringify({schemaVersion:1,sources:[sourceAuto]}),{mode:0o600});
+    writeFileSync(join(root,'opencode-observer.json'),JSON.stringify({schemaVersion:2,instanceId:sourceAuto.instanceId,discovery:'active'}),{mode:0o600});
+    await new Promise<void>(resolve=>server.listen(0,'127.0.0.1',resolve));
+    const address=server.address();assert.ok(address&&typeof address!=='string');
+    const registry=new AgentRegistry(root);
+    initializeOpenCodeInterruptJournal(root);
+    assert.equal(await observeOpenCode(root,address.port,credential),3);
+    let snapshot=registry.snapshot();
+    assert.equal(snapshot.status,'ok');
+    assert.equal(snapshot.sessions.length,3);
+    assert(snapshot.sessions.every(row=>row.binding===null&&row.readOnly===true));
+    assert(snapshot.sessions.every(row=>/^SESSION-[A-F0-9]{40}$/.test(row.sessionId)&&/^AGENT-[A-F0-9]{40}$/.test(row.agentId)));
+    assert(snapshot.sessions.every(row=>row.effectiveState==='active'));
+    assert.deepEqual(new Set(snapshot.sessions.map(row=>row.agentId)).size,3);
+    assert(snapshot.sessions.some(row=>row.executionRef&&row.executionStartedAt));
+    assert.deepEqual(new OpenCodeInterrupt(root,address.port,credential).available(snapshot.sessions),[]);
+    const published=readFileSync(filename,'utf8');
+    for(const hidden of [a,b,c,'private auto title','private-agent','private shell command','sh_shell1'])assert(!published.includes(hidden),hidden);
+    assert(!published.includes(credential));
+    assert.deepEqual(new Set(requests),new Set(['GET /api/info','GET /api/session/active','GET /api/shell',`GET /api/session/${a}`,`GET /api/session/${b}`,`GET /api/session/${c}`]));
+
+    active={[b]:{type:'running'}};shellRunning=false;
+    assert.equal(await observeOpenCode(root,address.port,credential),1);
+    snapshot=registry.snapshot();
+    assert.equal(snapshot.sessions.length,1);
+    assert.equal(snapshot.sessions[0].revision,2);
+
+    active={};
+    assert.equal(await observeOpenCode(root,address.port,credential),0);
+    snapshot=registry.snapshot();
+    assert.equal(snapshot.status,'ok');
+    assert.deepEqual(snapshot.sessions,[]);
+
+    active={[a]:{type:'invalid'}};
+    const before=readFileSync(filename,'utf8');
+    await assert.rejects(observeOpenCode(root,address.port,credential));
+    assert.equal(readFileSync(filename,'utf8'),before);
+  }finally{
+    await new Promise<void>(resolve=>server.close(()=>resolve()));
+    rmSync(root,{recursive:true,force:true});
+  }
+});
+
+test('auto discovery enforces exact supported version, live retention, deterministic rows and active-session limit', async () => {
+  const root=mkdtempSync(join(tmpdir(),'di-opencode-auto-limits-'));
+  const credential=randomUUID();
+  const sourceAuto={instanceId:'INSTANCE-AUTO-L',adapter:'opencode',version:'2.6.7',mode:'external',retention:'live'};
+  const started=Date.now()-10_000;
+  let activeIds:string[]=['ses_one'];
+  let version='2.6.7';
+  const server=createServer((req,res)=>{
+    if(req.headers.authorization!==`Basic ${Buffer.from(`opencode:${credential}`).toString('base64')}`){res.statusCode=401;return res.end();}
+    res.setHeader('content-type','application/json');
+    if(req.url==='/api/info')return res.end(JSON.stringify({version}));
+    if(req.url==='/api/session/active')return res.end(JSON.stringify({data:Object.fromEntries(activeIds.map(id=>[id,{type:'running'}]))}));
+    if(req.url==='/api/shell')return res.end(JSON.stringify({data:[]}));
+    const id=req.url?.split('/').at(-1)??'';
+    if(!activeIds.includes(id)){res.statusCode=404;return res.end();}
+    res.end(JSON.stringify({data:{id,title:'private',time:{created:started,updated:started}}}));
+  });
+  const write=(sessions?:unknown)=>writeFileSync(join(root,'opencode-observer.json'),JSON.stringify(sessions??{schemaVersion:2,instanceId:sourceAuto.instanceId,discovery:'active'}),{mode:0o600});
+  try{
+    writeFileSync(join(root,'registry.json'),JSON.stringify({schemaVersion:1,sources:[sourceAuto]}),{mode:0o600});
+    await new Promise<void>(resolve=>server.listen(0,'127.0.0.1',resolve));
+    const address=server.address();assert.ok(address&&typeof address!=='string');
+    write();
+    assert.equal(await observeOpenCode(root,address.port,credential),1);
+    const before=readFileSync(join(root,`${sourceAuto.instanceId}.json`),'utf8');
+    activeIds=Array.from({length:65},(_,i)=>`ses_${String(i).padStart(3,'0')}`);
+    await assert.rejects(observeOpenCode(root,address.port,credential),/limit/);
+    assert.equal(readFileSync(join(root,`${sourceAuto.instanceId}.json`),'utf8'),before);
+    activeIds=['ses_one'];version='2.6.6';
+    await assert.rejects(observeOpenCode(root,address.port,credential),/version/);
+    assert.equal(readFileSync(join(root,`${sourceAuto.instanceId}.json`),'utf8'),before);
+    writeFileSync(join(root,'registry.json'),JSON.stringify({schemaVersion:1,sources:[{...sourceAuto,retention:undefined}]}),{mode:0o600});
+    await assert.rejects(observeOpenCode(root,address.port,credential),/retention/);
+    writeFileSync(join(root,'registry.json'),JSON.stringify({schemaVersion:1,sources:[sourceAuto]}),{mode:0o600});
+    write({instanceId:sourceAuto.instanceId,sessions:[{openCodeSessionId:'ses_one',agentId:'AGENT-LEGACY',binding:null}]});
+    await assert.rejects(observeOpenCode(root,address.port,credential),/retention/);
+    write();
+    writeFileSync(join(root,'registry.json'),JSON.stringify({schemaVersion:1,sources:[{...sourceAuto,version:'2.6.8'}]}),{mode:0o600});
+    await assert.rejects(observeOpenCode(root,address.port,credential),/Unsupported/);
+  }finally{
+    await new Promise<void>(resolve=>server.close(()=>resolve()));
+    rmSync(root,{recursive:true,force:true});
+  }
+});
+
 test('shared CLI observes selected sessions through a verified read-only peer and rejects changed identity', async () => {
   const root=mkdtempSync(join(tmpdir(),'di-shared-cli-'));
   const key=randomUUID();

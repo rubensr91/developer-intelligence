@@ -85,7 +85,12 @@ export function openRelayAgentObservationGrant(directory:string,clock=()=>new Da
   // identities already validated at explicit start. Missing rows cannot
   // silently become newly approved rows; refresh requires a new local grant.
   const allowed=new Set(initial.sessions.filter(v=>v.mode==='external'&&v.adapter!=='opencode').map(identity));
-  if(opencode)for(const v of opencode.rows)allowed.add(identity({...v,instanceId:opencode.instanceId}));
+  if(opencode?.discovery==='explicit')for(const v of opencode.rows)allowed.add(identity({...v,instanceId:opencode.instanceId}));
+  const autoRow=(v:{instanceId:string;adapter:string;mode:string;sessionId:string;agentId:string;binding:unknown})=>
+    opencode?.discovery==='active'&&v.mode==='external'&&v.instanceId===opencode.instanceId&&v.adapter==='opencode'&&
+    v.binding===null&&/^SESSION-[A-F0-9]{40}$/.test(v.sessionId)&&/^AGENT-[A-F0-9]{40}$/.test(v.agentId);
+  const permitted=(v:{instanceId:string;adapter:string;mode:string;sessionId:string;agentId:string;binding:unknown})=>
+    v.mode!=='external'||allowed.has(identity(v))||autoRow(v);
   const checkSelection=()=>canonicalDeliveryJson(agentManifestSchema.parse(readAgentRegistryFile(root,'registry.json')))===selected&&
     (!opencode||readOpenCodeObservationSelection(directory).digest===opencode.digest);
   // Stable digest in memory for a future supervisor to compare against an
@@ -103,7 +108,7 @@ export function openRelayAgentObservationGrant(directory:string,clock=()=>new Da
     // Reject the whole projection rather than leaking even counts/metadata of
     // unapproved identities or silently dropping them from an apparently
     // complete report. A source may become unavailable without revocation.
-    if(snapshot.sessions.some(v=>v.mode==='external'&&!allowed.has(identity(v)))){
+    if(snapshot.sessions.some(v=>!permitted(v))){
       revoked=true;return unavailable(clock());
     }
     const report=collectRelayAgentObservations({snapshot:()=>snapshot});
