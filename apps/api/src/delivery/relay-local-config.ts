@@ -3,7 +3,7 @@ import { dirname, isAbsolute, join, resolve } from 'node:path';
 import { z } from 'zod';
 import { decodeDeliveryJson } from './snapshots';
 import { parseGitHubRelayConfig } from './relay-github';
-import { acquireDirectoryLocks } from './directory-lock.js';
+import { tryAcquireDirectoryLocks } from './directory-lock.js';
 import { assertConfigRotationSendAllowed } from './diagnostic-rotation-markers';
 
 const MAX_FILE=32768;
@@ -24,16 +24,24 @@ function privateParent(path:string){
   const st=statSync(dir);
   if(!st.isDirectory()||st.uid!==process.getuid?.()||(st.mode&0o077)!==0)return invalid();
 }
-export async function withLocalRelaySendLock<T>(configPath:string,send:()=>Promise<T>,held?:unknown):Promise<T>{
+export interface LocalRelaySendGate { assertCurrent():void; release():void; }
+export function tryAcquireLocalRelaySendGate(configPath:string,held?:unknown):LocalRelaySendGate|null{
   privateParent(configPath);
   const dir=dirname(configPath);
   const reuse=held&&typeof held==='object'&&typeof (held as {assertHeld?:unknown}).assertHeld==='function'
     ? held as {assertHeld:(path:string)=>boolean} : null;
   let reused=false;
   if(reuse)reused=reuse.assertHeld(dir);
-  const lock=reused?null:acquireDirectoryLocks([dir]);
-  try{
-    if(reuse&&reused)reuse.assertHeld(dir);
+  const lock=reused?null:tryAcquireDirectoryLocks([dir]);
+  if(!reused&&lock===null)return null;
+  let released=false;
+  const assertIdentity=()=>{
+    if(released)return invalid();
+    if(reused){if(!reuse||!reuse.assertHeld(dir))return invalid();}
+    else{if(!lock||!lock.assertHeld(dir))return invalid();}
+  };
+  const assertCurrent=()=>{
+    assertIdentity();
     const legacy=configPath+'.send.lock';
     try{lstatSync(legacy);return invalid();}
     catch(error){if((error as NodeJS.ErrnoException).code!=='ENOENT')throw error;}
@@ -43,9 +51,19 @@ export async function withLocalRelaySendLock<T>(configPath:string,send:()=>Promi
       catch(error){if((error as NodeJS.ErrnoException).code!=='ENOENT')throw error;}
     }
     assertConfigRotationSendAllowed(configPath);
-    if(reuse&&reused)reuse.assertHeld(dir);
-    return await send();
-  }finally{lock?.releaseAll();}
+    assertIdentity();
+  };
+  try{assertCurrent();}
+  catch(error){if(lock)try{lock.releaseAll();}catch{/* unknown residue remains fail-closed */}throw error;}
+  return {
+    assertCurrent,
+    release(){if(released)return;released=true;if(lock)lock.releaseAll();},
+  };
+}
+export async function withLocalRelaySendLock<T>(configPath:string,send:()=>Promise<T>,held?:unknown):Promise<T>{
+  const gate=tryAcquireLocalRelaySendGate(configPath,held);
+  if(!gate)return invalid();
+  try{return await send();}finally{gate.release();}
 }
 export function localRelayConfig(path:string){
   privateParent(path);

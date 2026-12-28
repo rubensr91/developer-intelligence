@@ -8,7 +8,7 @@ import { parseDiagnosticReport, diagnosticStatusProjection, expectedServicesSche
 import { openRelayAgentObservationGrant, relayAgentObservationReportSchema } from '../../apps/api/src/delivery/relay-agent-observation.ts';
 import { parseRelayBinding, parseRelayEnvelope } from '../../apps/api/src/delivery/relay.ts';
 import { createGitHubRelayTransport, relayEnvelopeConfirmation, GitHubRelayTransientError, GitHubRelayMailboxMismatchError, GITHUB_RELAY_MAILBOX_LIMIT, relayAgentObservationRefsSchema } from '../../apps/api/src/delivery/relay-github.ts';
-import { localRelayConfig, privateRelayFile, withLocalRelaySendLock } from '../../apps/api/src/delivery/relay-local-config.ts';
+import { localRelayConfig, privateRelayFile, tryAcquireLocalRelaySendGate, withLocalRelaySendLock } from '../../apps/api/src/delivery/relay-local-config.ts';
 import { canonicalDeliveryJson, decodeDeliveryJson } from '../../apps/api/src/delivery/snapshots.ts';
 import { agentObservationGrantId, openAgentObservationState, lockDiagnosticState } from './di-agent-observation-grant.mjs';
 import { readArmedPilot, pilotTick } from './di-remote-agent-pilot.mjs';
@@ -69,7 +69,7 @@ export function diagnosticCapacity(inbox,journalState){
  const remaining=Math.min(GITHUB_RELAY_MAILBOX_LIMIT-inbox.mailboxCount,GITHUB_RELAY_MAILBOX_LIMIT-journalState.posts);
  return {remaining,nearCapacity:remaining<=20,full:remaining===0};
 }
-export async function diagnosticTick({binding,expectedServices,journal,inbox,collect,collectAgentObservations,send,clock=()=>new Date(),signal}){
+export async function diagnosticTick({binding,expectedServices,journal,inbox,collect,collectAgentObservations,send,withSendGate,clock=()=>new Date(),signal}){
  if(signal?.aborted)return {state:'stopped',sent:false};const b=parseRelayBinding(binding),expected=expectedServicesSchema.parse(expectedServices),now=clock(),state=journal.read(),capacity=diagnosticCapacity(inbox,state);if(capacity.full)return {state:'limit-reached',sent:false};
  const prior=state.lastPostAt===null?Infinity:+now-Date.parse(state.lastPostAt);if(prior<minRequestMs)return {state:'cooldown',sent:false};
  // Actual provider adapter validates identity/visibility; this boundary rejects unexpected material again.
@@ -91,8 +91,16 @@ export async function diagnosticTick({binding,expectedServices,journal,inbox,col
  const message=agentRequest?{...common,schemaVersion:3,kind:'agent-observation-result',replyTo:request.m.messageId,report}:
   {...common,schemaVersion:2,kind:request?'diagnostic-result':'diagnostic-status',...(request?{replyTo:request.m.messageId}:{}),report,expectedServices:expected};
  const body=JSON.stringify(message),confirmation=relayEnvelopeConfirmation(body);const next={...state,posts:state.posts+1,lastPostAt:at.toISOString(),lastFingerprint:fingerprint,requests:request?[...state.requests,{id:request.m.messageId,digest:request.digest}]:state.requests};
- // Durable reservation before POST; even failed/uncertain POST is not automatically repeated after restart.
- if(signal?.aborted)return {state:'stopped',sent:false};journal.reserve(next);if(signal?.aborted)return {state:'stopped',sent:false};await send(body,confirmation);return {state:'posted',sent:true,request:!!request};
+ // Cooperative send gate is held across durable reservation and POST when provided.
+ const reserveAndPost=async()=>{
+  if(signal?.aborted)return {state:'stopped',sent:false};
+  // Durable reservation before POST; even failed/uncertain POST is not automatically repeated after restart.
+  journal.reserve(next);
+  if(signal?.aborted)return {state:'stopped',sent:false};
+  await send(body,confirmation);return {state:'posted',sent:true,request:!!request};
+ };
+ if(withSendGate){const result=await withSendGate(reserveAndPost);if(!result)throw invalid();return result;}
+ return await reserveAndPost();
 }
 // A persistent grant is different from a manual three-flag start. The
 // operator's local preview binds the exact registry scope and mailbox, and
@@ -228,6 +236,13 @@ async function main(){
    if((next?.grant.requestId??null)!==(armedPilot?.grant.requestId??null)){armedPilot=next;transport=connect();if(next)event('agent-pilot-armed');}
    else armedPilot=next;
   }
+  let activeGate=null;
+  const withDiagnosticSendGate=async run=>{
+   const gate=tryAcquireLocalRelaySendGate(opts.config,releaseLock.directoryLock);
+   if(!gate)return {state:'send-gate-busy',sent:false};
+   activeGate=gate;
+   try{return await run();}finally{activeGate=null;gate.release();}
+  };
   while(!control.signal.aborted){
    verifyMailbox();refreshGrant();refreshPilot();
    const {inbox:observedInbox,delay,retries:nextRetries}=await pollDiagnosticInbox(transport,retries);
@@ -263,14 +278,17 @@ async function main(){
     inbox={...inbox,messages:inbox.messages.filter(row=>row.envelope.schemaVersion!==4)};
     const r=pilotHandled?{state:'pilot-handled',sent:false}:await diagnosticTick({binding:cfg.github.binding,expectedServices:opts.expected,journal,inbox,signal:control.signal,
      collect:()=>collectDoctor(root,{stateDir:opts.dir}),collectAgentObservations:collectAgents,
-     send:(body,confirm)=>withLocalRelaySendLock(opts.config,()=>{
+     withSendGate:withDiagnosticSendGate,
+     send:(body,confirm)=>{
+      if(!activeGate)throw invalid();
+      activeGate.assertCurrent();
       if(control.signal.aborted)throw invalid();
       verifyMailbox();
       if(managed&&parseRelayEnvelope(body).schemaVersion===3){
        refreshGrant();if(!collectAgents)throw invalid(); // reserved, never replay after ambiguous stop
       }
       return transport.send(body,confirm);
-     },releaseLock.directoryLock)});
+     }});
     if(r.state==='limit-reached'){console.error('DI diagnostic relay mailbox capacity reached; rotate mailbox explicitly.');break;}
     if(r.sent)console.log(JSON.stringify({state:r.state,request:r.request,executionAuthorized:false}));
    }

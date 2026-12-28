@@ -268,12 +268,26 @@ de otro escritor. Los locks de path legacy (`*.send.lock` o
   identidad actual del inodo, marcadores exactos y ausencia de locks legacy
   (`.send.lock` y `di-relay-diagnostic-journal.lock`) y no intenta un segundo
   `flock` que se auto-bloquearía; un remitente externo sin el gate retenido
-  sigue excluido. Para una rotación real, las configs deben estar fuera de los
-  directorios que pasan a `0500` y del destino; si están dentro, B.1,
-  activación y reconciliación rechazan el layout antes de mutar. La migración
-  es manual y offline: conservar artefactos, mover la config a un directorio
-  de control privado `0700` disjunto y actualizar la ruta explícita; no hay
-  migración automática.
+  sigue excluido. El planner B.1 y el contrato B.4 aplican el mismo layout:
+  configs canónicas con directorio padre privado `0700`, fuera del checkout,
+  del destino y de `--state-dir`/`--prior-journal-dir` (que pasan a `0500`);
+  si una config está dentro de esos directorios, B.1, activación y
+  reconciliación rechazan el layout antes de mutar, y B.1 también exige
+  ausencia de marcas de época/retiro/transición en ambos directorios fuente.
+  La migración es manual y offline: conservar artefactos, mover la config a un
+  directorio de control privado `0700` disjunto y actualizar la ruta explícita;
+  no hay migración automática.
+- En diagnóstico V2/V3 el worker adquiere el gate cooperativo del directorio
+  padre de config (`tryAcquireLocalRelaySendGate`) **antes** de
+  `journal.reserve()` y lo mantiene hasta completar el POST. Si otra config del
+  mismo padre retiene el gate, el tick devuelve `send-gate-busy` sin reservar
+  ni enviar y el diario queda byte a byte intacto; al liberarse, el reintento
+  reserva una sola vez y conserva el orden reserva durable antes de POST. Un
+  POST fallido o incierto deja la reserva y no se reenvía. El armado y envío
+  del piloto V4 (`di-remote-agent-pilot.mjs`, #250) no se modifica y queda
+  **fuera de esta garantía de gate previo a la reserva**: su gate se adquiere
+  sólo en la llamada de envío; no compartir directorio padre entre config de
+  piloto y config de diagnóstico ni ejecutarlo durante una transición.
 - `reconcileDiagnosticRotationTransition` sólo completa prefijos exactos tras
   retiro durable (diario ausente, diario exacto presente, época publicada sin
   completado); sincroniza diario/época/marcadores existentes y publica sólo lo
@@ -319,9 +333,11 @@ exacto; `Recovery` expone `priorJournalVersion`, `nextJournalVersion` y
   piloto (`di-remote-agent-pilot.mjs`, grants y marcadores de estado) no
   consulta los marcadores de rotación, la época ni el gate de configuración;
   la revocación de agente detenido sólo comparte el gate del directorio de
-  estado. Por tanto no se debe ejecutar armado/revocación de piloto durante
-  una transición ni activar producción hasta coordinar ambos ciclos y separar
-  sus marcas; esta entrega no modifica #250 ni sus archivos.
+  estado, y su envío no tiene gate previo a la reserva durable. Por tanto no
+  se debe ejecutar armado/envío/revocación de piloto durante una transición ni
+  compartir padre de config con diagnóstico, y no se debe activar producción
+  hasta coordinar ambos ciclos y separar sus marcas; esta entrega no modifica
+  #250 ni sus archivos.
 - **Auditoría y aceptación:** esto es evidencia técnica local offline, no
   auditoría independiente ni aceptación funcional de Dot; no autoriza
   ejecución, gasto, envío, ampliación de límites ni borrado de diarios/locks.

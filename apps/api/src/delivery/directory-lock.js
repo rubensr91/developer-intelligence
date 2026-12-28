@@ -8,6 +8,11 @@ const CONFLICT = 75;
 const TIMEOUT_MS = 5000;
 
 const blocked = () => new Error('DI directory exclusion blocked');
+const busy = () => {
+  const error = new Error('DI directory exclusion busy');
+  error.code = 'DI_EXCLUSION_BUSY';
+  return error;
+};
 
 function sameIdentity(a, b) {
   return a.dev === b.dev && a.ino === b.ino && a.uid === b.uid;
@@ -54,7 +59,7 @@ function acquireDirectoryLock(path) {
   try {
     const opened = fstatSync(fd, { bigint: true });
     if (!sameIdentity(before, opened)) throw blocked();
-    if (!flock(fd)) throw blocked();
+    if (!flock(fd)) throw busy();
     const locked = fstatSync(fd, { bigint: true });
     const linked = lstatSync(path, { bigint: true });
     if (!sameIdentity(opened, locked) || !sameIdentity(opened, linked)) throw blocked();
@@ -139,9 +144,18 @@ function acquireDirectoryLocks(paths) {
   });
 }
 
+function tryAcquireDirectoryLocks(paths) {
+  try {
+    return acquireDirectoryLocks(paths);
+  } catch (error) {
+    if (error && error.code === 'DI_EXCLUSION_BUSY') return null;
+    throw error;
+  }
+}
+
 function probeDirectoryLock(path) {
   const lock = acquireDirectoryLock(path);
   lock.release();
 }
 
-module.exports = { acquireDirectoryLock, acquireDirectoryLocks, probeDirectoryLock };
+module.exports = { acquireDirectoryLock, acquireDirectoryLocks, tryAcquireDirectoryLocks, probeDirectoryLock };

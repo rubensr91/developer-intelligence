@@ -5,7 +5,7 @@ import { mkdtempSync, rmSync, realpathSync, chmodSync, mkdirSync, writeFileSync,
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { openAgentObservationState, lockDiagnosticState, revokeStoppedAgentObservation } from './di-agent-observation-grant.mjs';
-import { localRelayConfig, withLocalRelaySendLock } from '../../apps/api/src/delivery/relay-local-config.ts';
+import { localRelayConfig, tryAcquireLocalRelaySendGate, withLocalRelaySendLock } from '../../apps/api/src/delivery/relay-local-config.ts';
 import { spawnSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { diagnosticTick,diagnosticCapacity,openDiagnosticJournal,previewAgentObservation,openPinnedAgentObservation,revokeManagedMailboxMismatch,pollDiagnosticInbox } from './di-diagnostic-relay.mjs';
@@ -476,6 +476,75 @@ test('worker directory gate reuse in same config/journal directory preserves exc
   await withLocalRelaySendLock(configInside,async()=>{sent++;});
   assert.equal(sent,2);
   assert.equal(existsSync(join(f.prior,'di-relay-diagnostic-journal.lock')),false);
+ }finally{f.cleanup();}
+});
+
+test('diagnostic send gate is acquired before durable reservation; sibling-config contention leaves journal intact and retry posts once',async()=>{
+ const f=rotationFixture();try{
+  time=new Date('2026-01-01T10:01:01.000Z');
+  const clockTime=new Date(time);
+  const env=request('MSG-SEND-GATE'),box=inbox(env),journalPath=join(f.prior,'di-relay-diagnostic-journal.json');
+  const rawBefore=readFileSync(journalPath),stateBefore=f.journal.read();
+  let release=()=>{};
+  const held=withLocalRelaySendLock(f.nextConfig,()=>new Promise(resolve=>{release=resolve;}));
+  const sent=[];
+  let reservedBeforePost=false;
+  const tick=()=>diagnosticTick({binding:b,expectedServices:['api','web'],journal:f.journal,inbox:box,
+   clock:()=>clockTime,collect:async()=>report(),
+   withSendGate:async run=>{
+    const gate=tryAcquireLocalRelaySendGate(f.priorConfig);
+    if(!gate)return {state:'send-gate-busy',sent:false};
+    try{return await run();}finally{gate.release();}
+   },
+   send:async(body,confirm)=>{
+    reservedBeforePost=f.journal.read().posts===stateBefore.posts+1&&
+     JSON.parse(readFileSync(journalPath,'utf8')).requests.length===stateBefore.requests.length+1;
+    sent.push({body,confirm});
+   }});
+  const busy=await tick();
+  assert.deepEqual(busy,{state:'send-gate-busy',sent:false});
+  assert.deepEqual(f.journal.read(),stateBefore);
+  assert.deepEqual(readFileSync(journalPath),rawBefore);
+  assert.equal(sent.length,0);
+  release();await held;
+  const posted=await tick();
+  assert.equal(posted.state,'posted');assert.equal(posted.sent,true);assert.equal(sent.length,1);
+  assert.equal(reservedBeforePost,true);
+  assert.equal(f.journal.read().posts,stateBefore.posts+1);
+  assert.equal(f.journal.read().requests.length,stateBefore.requests.length+1);
+  const rawAfter=readFileSync(journalPath);
+  time=new Date('2026-01-01T10:07:00.000Z');
+  const clockLater=new Date(time);
+  const replay=await diagnosticTick({binding:b,expectedServices:['api','web'],journal:f.journal,inbox:box,
+   clock:()=>clockLater,collect:async()=>report(),
+   withSendGate:async run=>{
+    const gate=tryAcquireLocalRelaySendGate(f.priorConfig);
+    if(!gate)return {state:'send-gate-busy',sent:false};
+    try{return await run();}finally{gate.release();}
+   },
+   send:async()=>{sent.push({replay:true});}});
+  assert.equal(replay.sent,false);assert.equal(sent.length,1);
+  assert.deepEqual(readFileSync(journalPath),rawAfter);
+ }finally{f.cleanup();}
+});
+
+test('planner B.1 and B.4 contract reject the same config layouts before mutation',()=>{
+ const f=rotationFixture();try{
+  const priorInside=join(f.state,'prior.json'),nextInside=join(f.prior,'next.json');
+  writeFileSync(priorInside,readFileSync(f.priorConfig),{mode:0o600});
+  writeFileSync(nextInside,readFileSync(f.nextConfig),{mode:0o600});
+  assert.throws(()=>planDiagnosticRotation({...f.input,priorConfig:priorInside},f.root));
+  assert.throws(()=>planDiagnosticRotation({...f.input,nextConfig:nextInside},f.root));
+  const loose=join(f.parent,'loose');mkdirSync(loose,{mode:0o755});
+  const looseConfig=join(loose,'prior.json');
+  writeFileSync(looseConfig,readFileSync(f.priorConfig),{mode:0o600});
+  const looseInput={...f.input,priorConfig:looseConfig};
+  assert.throws(()=>planDiagnosticRotation(looseInput,f.root));
+  assert.throws(()=>previewDiagnosticRotationActivation(looseInput,f.root));
+  writeFileSync(join(f.state,'di-relay-diagnostic-transition.json'),'{}',{mode:0o600});
+  assert.throws(()=>planDiagnosticRotation(f.input,f.root));
+  rmSync(join(f.state,'di-relay-diagnostic-transition.json'));
+  assert.equal(planDiagnosticRotation(f.input,f.root).mode,'offline-first-rotation-plan');
  }finally{f.cleanup();}
 });
 
