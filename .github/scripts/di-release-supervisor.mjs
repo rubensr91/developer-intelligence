@@ -9,7 +9,10 @@ import { archivePreviousBootLock, openStageJournal, openSupervisorJournal, recon
 import { prepareLocalRelease, prepareRelease, stageFailureReport, verifyPreparedRelease } from './di-release-stage.mjs';
 import { LOCAL_HEAD_MODE, parseLocalReleaseConfig, verifyLocalHeadRepo } from './di-release-local.mjs';
 import { loopbackProbe, readDiagnosticRecord } from './di-doctor.mjs';
-import { rotationStartupGuard } from './di-rotation-startup-guard.mjs';
+import {
+  probeRotationStartupGuard, revalidateRotationStartupAfter, rotationStartupGuard,
+  withRotationStartupAfterAwait
+} from './di-rotation-startup-guard.mjs';
 
 const ROOT=realpathSync(fileURLToPath(new URL('../..',import.meta.url)));
 const SERVICES=['api','web'], PORTS=[3000,4200], POLL=15*60*1000, LOCAL_POLL=60*1000, HEALTH=10000, START=120000, STOP=12000;
@@ -30,14 +33,30 @@ const status=(state,sha=null,error=null,provenance=null,reason=null)=>{
 };
 export function parseSupervisorArgs(args){
   if(!args.length||(args.length===1&&args[0]==='--help'))return null;
-  const values=new Map(),val=['--config','--state-dir','--diagnostic-dir','--pnpm'],optional=['--history-dir','--agent-registry-dir','--task-metrics-dir','--local-head-repo','--relay-config'],flags=['--allow-network-install','--allow-start','--execute'],optionalFlags=['--allow-journal-rotation','--recover-after-boot'];
+  const values=new Map(),val=['--config','--state-dir','--diagnostic-dir','--pnpm'],optional=['--history-dir','--agent-registry-dir','--task-metrics-dir','--local-head-repo','--relay-config','--control-dir'],flags=['--allow-network-install','--allow-start','--execute'],optionalFlags=['--allow-journal-rotation','--recover-after-boot'];
   for(let i=0;i<args.length;i++){const k=args[i];cliNeed(!values.has(k));if(flags.includes(k)||optionalFlags.includes(k)){values.set(k,true);continue;}cliNeed(val.includes(k)||optional.includes(k));cliNeed(args[i+1]&&!args[i+1].startsWith('--'),'missing-opt-in-or-argument');values.set(k,args[++i]);}
   cliNeed(values.has('--config')!==values.has('--local-head-repo'),'missing-opt-in-or-argument');
   cliNeed([...val.filter(k=>k!=='--config'),...flags].every(k=>values.has(k)),'missing-opt-in-or-argument');
-  return {...(values.has('--local-head-repo')?{localHeadRepo:values.get('--local-head-repo')}:{configPath:values.get('--config')}),stateDir:values.get('--state-dir'),diagnosticDir:values.get('--diagnostic-dir'),pnpmPath:values.get('--pnpm'),...(values.has('--allow-journal-rotation')?{allowJournalRotation:true}:{}),...(values.has('--recover-after-boot')?{recoverAfterBoot:true}:{}),...(values.has('--history-dir')?{historyDir:values.get('--history-dir')}:{}),...(values.has('--agent-registry-dir')?{agentRegistryDir:values.get('--agent-registry-dir')}:{}),...(values.has('--task-metrics-dir')?{taskMetricsDir:values.get('--task-metrics-dir')}:{}),...(values.has('--relay-config')?{relayConfig:values.get('--relay-config')}:{})};
+  return {...(values.has('--local-head-repo')?{localHeadRepo:values.get('--local-head-repo')}:{configPath:values.get('--config')}),stateDir:values.get('--state-dir'),diagnosticDir:values.get('--diagnostic-dir'),pnpmPath:values.get('--pnpm'),...(values.has('--allow-journal-rotation')?{allowJournalRotation:true}:{}),...(values.has('--recover-after-boot')?{recoverAfterBoot:true}:{}),...(values.has('--history-dir')?{historyDir:values.get('--history-dir')}:{}),...(values.has('--agent-registry-dir')?{agentRegistryDir:values.get('--agent-registry-dir')}:{}),...(values.has('--task-metrics-dir')?{taskMetricsDir:values.get('--task-metrics-dir')}:{}),...(values.has('--relay-config')?{relayConfig:values.get('--relay-config')}:{}),...(values.has('--control-dir')?{controlDir:values.get('--control-dir')}:{})};
 }
 export function supervisorRotationGuard(opts){
-  return rotationStartupGuard({stateDir:opts.stateDir,diagnosticDir:opts.diagnosticDir,relayConfig:opts.relayConfig});
+  return rotationStartupGuard({stateDir:opts.stateDir,diagnosticDir:opts.diagnosticDir,controlDir:opts.controlDir,relayConfig:opts.relayConfig});
+}
+export async function guardedReleaseSpawn(opts,signal,portsFreeFn,spawnFn){
+  let launched;
+  try{
+    launched=await withRotationStartupAfterAwait(opts,portsFreeFn(),portsOk=>{
+      if(signal?.aborted||!portsOk)return null;
+      return spawnFn();
+    });
+  }catch{return {started:false,denied:null,children:null,decision:null};}
+  if(signal?.aborted||!launched.awaitedValue||!launched.ran||launched.result===null){
+    return {started:false,denied:launched.ran?null:launched.decision.reason,children:null,decision:launched.decision};
+  }
+  if(launched.decision.state!=='clear'){
+    return {started:false,denied:launched.decision.reason,children:launched.result,decision:launched.decision};
+  }
+  return {started:true,denied:null,children:launched.result,decision:launched.decision};
 }
 // The first pilot deliberately uses no user application data, providers or credentials.
 // This isn't an OS sandbox, and the chosen release's own code still runs as the operator.
@@ -126,13 +145,13 @@ async function supervise(opts,signal,requested){
   need(!within(stateDir,diagnosticDir)&&!within(diagnosticDir,stateDir));
   validateObservationDirs(opts,ROOT);
   const emit=(state,sha=null,error=null,reason=null)=>status(state,sha,error,provenance,reason);
-  if(supervisorRotationGuard(opts).state!=='clear'){emit('blocked',null,null,'rotation-startup-guard');return 1;}
+  if(probeRotationStartupGuard(opts).state!=='clear'){emit('blocked',null,null,'rotation-startup-guard');return 1;}
   const config=localMode?parseLocalReleaseConfig({schemaVersion:1,mode:LOCAL_HEAD_MODE,repo:opts.localHeadRepo}):readReleaseConfig(opts.configPath);
   if(localMode)verifyLocalHeadRepo(config.repo,[stateDir,diagnosticDir]);
   if(!await portsFree()){emit('foreign-or-unknown-port');return 1;}
   const bootTime=opts.recoverAfterBoot?linuxBootTime():null;
   return withSupervisorLock(stateDir,ROOT,async (lease,recovered)=>{
-    if(supervisorRotationGuard(opts).state!=='clear'){emit('blocked',null,null,'rotation-startup-guard');return 1;}
+    if(probeRotationStartupGuard(opts).state!=='clear'){emit('blocked',null,null,'rotation-startup-guard');return 1;}
     const journal=openSupervisorJournal(stateDir,ROOT,config);
     if(recovered&&journal.read().phase==='running')journal.resumeAfterBoot(lease);
     need(journal.read().phase==='stopped');
@@ -159,12 +178,24 @@ async function supervise(opts,signal,requested){
       return false;
     };
     async function launch(release){
-      const guard=supervisorRotationGuard(opts);
-      if(guard.state!=='clear'){rotationDenied=guard.reason;return false;}
       rotationDenied=null;
-      if(signal.aborted||!await portsFree())return false;
-      pair={release,dir:diagnosticDir,children:[]};
-      try{validateObservationDirs(opts,ROOT);for(const service of SERVICES)pair.children.push(ownDoctor(release,service,diagnosticDir,opts));return await waitReady(pair,signal);}
+      const spawned=await guardedReleaseSpawn(opts,signal,portsFree,()=>{
+        validateObservationDirs(opts,ROOT);
+        const children=[];
+        for(const service of SERVICES)children.push(ownDoctor(release,service,diagnosticDir,opts));
+        return children;
+      });
+      if(spawned.denied)rotationDenied=spawned.denied;
+      if(spawned.children!==null){
+        pair={release,dir:diagnosticDir,children:spawned.children};
+        if(!spawned.started){
+          const stopped=await stop();
+          if(!stopped)block('stop-unknown');
+          return false;
+        }
+      }
+      if(!spawned.started)return false;
+      try{return await waitReady(pair,signal);}
       catch{return false;}
     }
     async function stop(){
@@ -172,48 +203,62 @@ async function supervise(opts,signal,requested){
       const ok=await stopOwned(pair);if(ok)pair=null;return ok;
     }
     async function rollback(previousSha,failedSha){
-      if(supervisorRotationGuard(opts).state!=='clear')return blockRotation(failedSha);
+      if(probeRotationStartupGuard(opts).state!=='clear')return blockRotation(failedSha);
       const j=journal.read(),failed=[...new Set([...j.failed,failedSha])];
       if(!previousSha||j.failed.includes(previousSha)||signal.aborted){journal.set('blocked','candidate-failed',{failed});emit('blocked',failedSha);return false;}
       journal.set('rollback','rollback',{candidate:previousSha,active:null,previous:null,failed});
       try{
-        const previous=await verify(previousSha);
-        if(await launch(previous)){journal.set('running','verified',{active:previousSha,candidate:null,previous:null});emit('rolled-back',previousSha);return true;}
+        const verified=await revalidateRotationStartupAfter(opts,verify(previousSha));
+        if(verified.decision.state!=='clear')return blockRotation(failedSha);
+        if(await launch(verified.value)){journal.set('running','verified',{active:previousSha,candidate:null,previous:null});emit('rolled-back',previousSha);return true;}
       }catch{/* no authority to retry */}
-      const clean=await stop();
-      if(rotationDenied)return blockRotation(previousSha);
-      block(clean?'candidate-failed':'stop-unknown');return false;
+      const stopped=await revalidateRotationStartupAfter(opts,stop());
+      if(!stopped.value){block('stop-unknown');return false;}
+      if(rotationDenied||stopped.decision.state!=='clear')return blockRotation(previousSha);
+      block('candidate-failed');return false;
     }
     async function activate(release,previousSha){
       const prior=journal.read().previous;
       journal.set('starting','starting',{candidate:release.sha,previous:null,active:previousSha});
       if(await launch(release)){journal.set('running','verified',{active:release.sha,previous:previousSha===release.sha?prior:previousSha,candidate:null});emit('running',release.sha);return true;}
       journal.set('stopping','candidate-failed');
-      if(!await stop()){block('stop-unknown');return false;}
-      if(rotationDenied)return blockRotation(previousSha===release.sha?null:previousSha);
+      const stopped=await revalidateRotationStartupAfter(opts,stop());
+      if(!stopped.value){block('stop-unknown');return false;}
+      if(rotationDenied||stopped.decision.state!=='clear')return blockRotation(previousSha===release.sha?null:previousSha);
       if(signal.aborted){journal.set('stopped','operator-stop',{active:previousSha,previous:null,candidate:null});emit('stopped',previousSha);return false;}
       return rollback(previousSha===release.sha?null:previousSha,release.sha);
     }
     async function newRelease(){
       const curr=journal.read();
-      if(supervisorRotationGuard(opts).state!=='clear'){emit('blocked',curr.active,null,'rotation-startup-guard');return null;}
-      const evidence=await attest();
+      if(probeRotationStartupGuard(opts).state!=='clear'){emit('blocked',curr.active,null,'rotation-startup-guard');return null;}
+      const attested=await revalidateRotationStartupAfter(opts,attest());
+      if(attested.decision.state!=='clear'){emit('blocked',curr.active,null,'rotation-startup-guard');return null;}
+      const evidence=attested.value;
       if(signal.aborted)return null;
       let decision=selectCandidate(evidence.sha,stage(),curr,opts.allowJournalRotation===true);
       if(decision==='capacity'){emit('journal-capacity',curr.active);return null;}
       if(decision==='skip'){emit(evidence.sha===curr.active?'up-to-date':'candidate-blocked',curr.active);return null;}
       if(decision==='rotate'){
-        await rotateStageJournal(stateDir,ROOT,config,curr,evidence.sha,lease);
+        if(probeRotationStartupGuard(opts).state!=='clear'){emit('blocked',curr.active,null,'rotation-startup-guard');return null;}
+        const rotated=await revalidateRotationStartupAfter(opts,rotateStageJournal(stateDir,ROOT,config,curr,evidence.sha,lease));
+        if(rotated.decision.state!=='clear'){emit('blocked',curr.active,null,'rotation-startup-guard');return null;}
         emit('journal-rotated',curr.active);
         decision='prepare';
       }
       if(decision==='prepare'){
-        const prepared=localMode
-          ?await prepareLocalRelease({localRepo:config.repo,stateDir,pnpmPath,execute:true,allowNetworkInstall:true,previousSha:curr.active,signal})
-          :await prepareRelease({configPath:opts.configPath,stateDir,pnpmPath,execute:true,allowNetworkInstall:true,previousSha:curr.active,signal});
-        if(prepared.sha!==evidence.sha)return null;
+        if(probeRotationStartupGuard(opts).state!=='clear'){emit('blocked',curr.active,null,'rotation-startup-guard');return null;}
+        const prepared=await revalidateRotationStartupAfter(opts,localMode
+          ?prepareLocalRelease({localRepo:config.repo,stateDir,pnpmPath,execute:true,allowNetworkInstall:true,previousSha:curr.active,signal})
+          :prepareRelease({configPath:opts.configPath,stateDir,pnpmPath,execute:true,allowNetworkInstall:true,previousSha:curr.active,signal}));
+        if(prepared.decision.state!=='clear'){emit('blocked',curr.active,null,'rotation-startup-guard');return null;}
+        if(prepared.value.sha!==evidence.sha)return null;
       }
-      const release=await verify(evidence.sha),fresh=await attest();
+      const verified=await revalidateRotationStartupAfter(opts,verify(evidence.sha));
+      if(verified.decision.state!=='clear'){emit('blocked',curr.active,null,'rotation-startup-guard');return null;}
+      const release=verified.value;
+      const refreshed=await revalidateRotationStartupAfter(opts,attest());
+      if(refreshed.decision.state!=='clear'){emit('blocked',curr.active,null,'rotation-startup-guard');return null;}
+      const fresh=refreshed.value;
       if(fresh.sha!==release.sha||signal.aborted||selectCandidate(release.sha,stage(),curr)!=='ready')return null;
       return {release,proof:fresh};
     }
@@ -243,8 +288,11 @@ async function supervise(opts,signal,requested){
         const j=journal.read();
         if(!await healthy(pair)){
           if(++failures<3)continue;
+          const preStop=probeRotationStartupGuard(opts);
           journal.set('stopping','health-failed');
-          if(!await stop()){block('stop-unknown');return 1;}
+          const stopped=await revalidateRotationStartupAfter(opts,stop());
+          if(!stopped.value){block('stop-unknown');return 1;}
+          if(preStop.state!=='clear'||stopped.decision.state!=='clear'){blockRotation(j.active);return 1;}
           if(!await rollback(j.previous,j.active))return 1;
           failures=0;next=Date.now()+poll;continue;
         }
@@ -264,14 +312,31 @@ async function supervise(opts,signal,requested){
         }
         if(!release||signal.aborted)continue;
         // Recheck the old release and health before switching. Unknown means keep old alive.
-        if(supervisorRotationGuard(opts).state!=='clear'){emit('blocked',j.active,null,'rotation-startup-guard');continue;}
-        try{await verify(j.active);}catch(e){emit('update-unverified',j.active,e);continue;}
-        if(!await healthy(pair))continue;
-        try{await freshRelease(release.proof);}catch(e){emit('update-unverified',j.active,e);continue;}
+        let checked;
+        try{
+          checked=await revalidateRotationStartupAfter(opts,(async()=>{
+            try{await verify(j.active);}catch(e){emit('update-unverified',j.active,e);return false;}
+            if(!await healthy(pair))return false;
+            try{await freshRelease(release.proof);}catch(e){emit('update-unverified',j.active,e);return false;}
+            return true;
+          })());
+        }catch{continue;}
+        if(!checked.value)continue;
+        if(checked.decision.state!=='clear'){emit('blocked',j.active,null,'rotation-startup-guard');continue;}
         journal.set('stopping','switch',{candidate:release.release.sha});
-        if(!await stop()){block('stop-unknown');return 1;}
+        const stopped=await revalidateRotationStartupAfter(opts,stop());
+        if(!stopped.value){block('stop-unknown');return 1;}
         if(signal.aborted){journal.set('stopped','operator-stop',{candidate:null});return 0;}
-        try{await freshRelease(release.proof);}catch{if(!await rollback(j.active,release.release.sha))return 1;continue;}
+        if(stopped.decision.state!=='clear'){blockRotation(j.active);return 1;}
+        let refreshed;
+        try{
+          refreshed=await revalidateRotationStartupAfter(opts,freshRelease(release.proof));
+        }catch{
+          if(probeRotationStartupGuard(opts).state!=='clear'){blockRotation(j.active);return 1;}
+          if(!await rollback(j.active,release.release.sha))return 1;
+          continue;
+        }
+        if(refreshed.decision.state!=='clear'){blockRotation(j.active);return 1;}
         if(!await activate(release.release,j.active))return 1;
       }
       await stopForOperator();return journal.read().phase==='stopped'?0:1;
@@ -284,7 +349,7 @@ async function supervise(opts,signal,requested){
 if(process.argv[1]&&pathToFileURL(process.argv[1]).href===import.meta.url){
   try{
     const opts=parseSupervisorArgs(process.argv.slice(2));
-    if(!opts)console.log(JSON.stringify({mode:'preview',usage:'(--config PATH | --local-head-repo PATH) --state-dir PATH --diagnostic-dir PATH --pnpm PATH [--relay-config PATH] [--history-dir PATH] [--agent-registry-dir PATH] [--task-metrics-dir PATH] [--allow-journal-rotation] [--recover-after-boot] --allow-network-install --allow-start --execute',executionAuthorized:false}));
+    if(!opts)console.log(JSON.stringify({mode:'preview',usage:'(--config PATH | --local-head-repo PATH) --state-dir PATH --diagnostic-dir PATH --pnpm PATH [--relay-config PATH] [--control-dir PATH] [--history-dir PATH] [--agent-registry-dir PATH] [--task-metrics-dir PATH] [--allow-journal-rotation] [--recover-after-boot] --allow-network-install --allow-start --execute',executionAuthorized:false}));
     else{
       const stop=new AbortController(),cancel=()=>stop.abort();
       let pending=false;

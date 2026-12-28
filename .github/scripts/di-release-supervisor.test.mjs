@@ -4,8 +4,9 @@ import { mkdtempSync,mkdirSync,rmSync,readFileSync,writeFileSync,chmodSync,symli
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
-import { parseSupervisorArgs, ownedCommand, recordMatches,releasePollAction,selectCandidate,supervisorFailureReport,validateObservationDirs } from './di-release-supervisor.mjs';
+import { guardedReleaseSpawn, parseSupervisorArgs, ownedCommand, recordMatches,releasePollAction,selectCandidate,supervisorFailureReport,supervisorRotationGuard,validateObservationDirs } from './di-release-supervisor.mjs';
 import { openSupervisorJournal,withSupervisorLock } from './di-release-state.mjs';
+import { probeRotationStartupGuard, revalidateRotationStartupAfter } from './di-rotation-startup-guard.mjs';
 import './di-rotation-startup-guard.test.mjs';
 const a='a'.repeat(40),b='b'.repeat(40),c='c'.repeat(40);
 const config={schemaVersion:1,repository:'example/di',repositoryId:'1234',origin:'https://github.com/example/di.git',branch:'develop',workflowId:'5678'};
@@ -16,11 +17,62 @@ test('explicit flags and fixed local no-provider environment',()=>{
  assert.deepEqual(parseSupervisorArgs(values),{configPath:'/a',stateDir:'/b',diagnosticDir:'/c',pnpmPath:'/d'});
  assert.equal(parseSupervisorArgs([...values,'--allow-journal-rotation']).allowJournalRotation,true);assert.throws(()=>parseSupervisorArgs([...values,'--allow-journal-rotation','--allow-journal-rotation']));
  assert.equal(parseSupervisorArgs([...values,'--relay-config','/e']).relayConfig,'/e');
+ assert.equal(parseSupervisorArgs([...values,'--control-dir','/f']).controlDir,'/f');
  assert.throws(()=>parseSupervisorArgs([...values,'--relay-config','--allow-start']));
  const plan=ownedCommand({repo:'/a/repo',sha:a,stageVerified:true},'api','/diag');
  assert.deepEqual(plan.args,['/a/repo/.github/scripts/di-doctor.mjs','run','--service','api','--state-dir','/diag','--execute']);
  assert.equal(plan.env.AI_PROVIDER,'none');assert.equal(plan.env.DATABASE_URL,'');assert.equal(plan.env.OPENAI_API_KEY,undefined);assert.equal(plan.env.DI_CONFIG_PATH,undefined);assert.equal(plan.env.DI_TASK_METRICS_DIR,undefined);
  assert.throws(()=>ownedCommand({stageVerified:true},'arbitrary','/diag'));assert.throws(()=>ownedCommand({stageVerified:false},'api','/diag'));
+});
+
+function guardFixture(t){
+ const base=mkdtempSync(join(tmpdir(),'di-supervisor-guard-')),stateDir=join(base,'state'),diagnosticDir=join(base,'diagnostic'),
+  controlDir=join(base,'control'),relayDir=join(base,'relay'),relayConfig=join(relayDir,'relay.json');
+ for(const dir of [stateDir,diagnosticDir,controlDir,relayDir])mkdirSync(dir,{mode:0o700});
+ writeFileSync(relayConfig,'{}',{mode:0o600});
+ t.after(()=>rmSync(base,{recursive:true,force:true}));
+ return {base,stateDir,diagnosticDir,controlDir,relayConfig,opts:{stateDir,diagnosticDir,controlDir,relayConfig}};
+}
+
+test('supervisor guard covers controlDir when passed; direct CLI omission is explicit', t => {
+ const f=guardFixture(t);
+ writeFileSync(join(f.controlDir,'diagnostic-epoch-selection.json'),'{}',{mode:0o600});
+ const blocked=supervisorRotationGuard(f.opts);
+ assert.equal(blocked.state,'blocked');
+ assert.equal(blocked.reason,'rotation-selection-marker');
+ const omitted=supervisorRotationGuard({stateDir:f.stateDir,diagnosticDir:f.diagnosticDir,relayConfig:f.relayConfig});
+ assert.equal(omitted.state,'clear');
+});
+
+test('markers during ports/verify/stop await deny spawn and rollback without mock children launched', async t => {
+ const f=guardFixture(t),signal=new AbortController().signal;
+ let spawnCalls=0;
+ const denied=await guardedReleaseSpawn(f.opts,signal,()=>Promise.resolve().then(()=>{
+  writeFileSync(join(f.diagnosticDir,'di-relay-diagnostic-retired.json'),'{}',{mode:0o600});
+  return true;
+ }),()=>{spawnCalls++;return [{mock:'child'}];});
+ assert.equal(denied.started,false);
+ assert.equal(denied.denied,'rotation-retired');
+ assert.equal(denied.children,null);
+ assert.equal(spawnCalls,0);
+ const revalidated=await revalidateRotationStartupAfter(f.opts,Promise.resolve().then(()=>{
+  return {stoppedOwnMockChild:true};
+ }));
+ assert.equal(revalidated.value.stoppedOwnMockChild,true);
+ assert.equal(revalidated.decision.state,'blocked');
+ assert.equal(revalidated.decision.reason,'rotation-retired');
+ const rollbackDenied=await guardedReleaseSpawn(f.opts,signal,()=>Promise.resolve(true),()=>{spawnCalls++;return [{mock:'previous'}];});
+ assert.equal(rollbackDenied.started,false);
+ assert.equal(spawnCalls,0);
+
+ const g=guardFixture(t);
+ const spawned=await guardedReleaseSpawn(g.opts,signal,()=>Promise.resolve(true),()=>{
+  assert.equal(probeRotationStartupGuard(g.opts).reason,'rotation-state-busy');
+  return [{mock:'child'}];
+ });
+ assert.equal(spawned.started,true);
+ assert.deepEqual(spawned.children,[{mock:'child'}]);
+ assert.equal(probeRotationStartupGuard(g.opts).state,'clear');
 });
 
 test('a provider cooldown defers explicit and periodic polls until the retry bound', () => {

@@ -1,18 +1,25 @@
 import assert from 'node:assert/strict';
-import { execFile } from 'node:child_process';
+import { execFile, spawn } from 'node:child_process';
+import { writeFileSync } from 'node:fs';
 import { chmod, mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { setTimeout as sleep } from 'node:timers/promises';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { archivePreviousBootLock, rotationCandidate } from './di-release-state.mjs';
 import { portsFree } from './di-release-supervisor.mjs';
-import { diagnosticCapacityStatus, diagnosticWorkerPlan, diUpRotationGuard, ownsLoopbackListener, registryEvidence, relayEvidence, releaseStatusFromEvent, settings } from './di-up.mjs';
+import {
+  diagnosticCapacityStatus, diagnosticWorkerPlan, diUpPreflightRotation, diUpRotationGuard,
+  diUpStartPreflight, diUpWatcherRotationGuard, ownsLoopbackListener, registryEvidence,
+  relayEvidence, releaseStatusFromEvent, settings
+} from './di-up.mjs';
 import { dependencyEvidence } from './di-doctor.mjs';
 
 const bash = fileURLToPath(new URL('./di-up.sh', import.meta.url));
+const diUpScript = fileURLToPath(new URL('./di-up.mjs', import.meta.url));
 const run = promisify(execFile);
 const now = Date.parse('2026-01-01T12:00:00Z');
 const iso = offset => new Date(now + offset).toISOString();
@@ -213,7 +220,7 @@ test('startup preserves the running release and exposes only validated verificat
     { state: 'blocked', reason: 'rotation-startup-guard' });
 });
 
-test('rotation guard blocks di-up startup before mutations while stop remains available', async t => {
+test('rotation preflight blocks start/update before dirs/controller and before already-running', async t => {
   const dir = await stateDir(t);
   const paths = {
     control: join(dir, 'di-up'), diagnostics: join(dir, 'di-diagnostics'),
@@ -221,18 +228,72 @@ test('rotation guard blocks di-up startup before mutations while stop remains av
     relayConfig: join(dir, 'di-relay', 'relay.json')
   };
   const marker = join(paths.diagnostics, 'di-relay-diagnostic-retired.json');
-  await mkdir(paths.control, { mode: 0o700 });
   await mkdir(paths.diagnostics, { mode: 0o700 });
   await mkdir(paths.relay, { mode: 0o700 });
   await writeFile(marker, '{"retired":true}', { mode: 0o600 });
   assert.equal(diUpRotationGuard(paths, {}).state, 'blocked');
   assert.equal(diUpRotationGuard(paths, {}).reason, 'rotation-retired');
-  const started = await invoke(dir, 'start');
-  assert.deepEqual(started, { code: 1, value: { state: 'blocked', reason: 'rotation-startup-guard' } });
-  assert.equal(await readFile(marker, 'utf8'), '{"retired":true}');
+  assert.equal(diUpPreflightRotation(paths).reason, 'rotation-retired');
+  for (const command of ['start', 'update']) {
+    const result = await invoke(dir, command);
+    assert.deepEqual(result, { code: 1, value: { state: 'blocked', reason: 'rotation-startup-guard' } });
+    await assert.rejects(stat(paths.control), { code: 'ENOENT' });
+    assert.equal(await readFile(marker, 'utf8'), '{"retired":true}');
+  }
+  assert.deepEqual(diUpStartPreflight(paths, {}, true),
+    { state: 'blocked', reason: 'rotation-startup-guard' });
+  await rm(marker);
+  assert.deepEqual(diUpStartPreflight(paths, {}, true),
+    { state: 'degraded', reason: 'already-running' });
+});
+
+test('ordered di-up stop is never gated and keeps markers intact with its own controller', async t => {
+  const dir = await stateDir(t);
+  const control = join(dir, 'di-up'), diagnostics = join(dir, 'di-diagnostics');
+  const marker = join(diagnostics, 'di-relay-diagnostic-retired.json');
+  await mkdir(control, { mode: 0o700 });
+  await mkdir(diagnostics, { mode: 0o700 });
+  await writeFile(marker, '{"retired":true}', { mode: 0o600 });
+  const controller = spawn('/bin/bash', ['-c', 'umask 077; exec "$1" "$2" _controller', 'di-up-controller', process.execPath, diUpScript], {
+    env: { ...process.env, XDG_STATE_HOME: dir }, stdio: 'ignore'
+  });
+  t.after(() => { if (controller.exitCode === null) controller.kill('SIGKILL'); });
+  const socket = join(control, 'control.sock');
+  let ready = false;
+  for (let attempt = 0; attempt < 80; attempt++) {
+    try { await stat(socket); ready = true; break; } catch { await sleep(25); }
+  }
+  assert.equal(ready, true);
   const stopped = await invoke(dir, 'stop');
+  assert.equal(stopped.code, 0);
   assert.equal(stopped.value.state, 'healthy');
+  assert.equal(stopped.value.reason, 'di-stopped');
   assert.equal(await readFile(marker, 'utf8'), '{"retired":true}');
+});
+
+test('diagnostic watcher revalidates after preview work and never spawns on late marker', async t => {
+  const dir = await stateDir(t);
+  const paths = {
+    control: join(dir, 'di-up'), diagnostics: join(dir, 'di-diagnostics'),
+    relay: join(dir, 'di-relay'), release: join(dir, 'di-releases'), localRelease: join(dir, 'di-releases-local'),
+    relayConfig: join(dir, 'di-relay', 'relay.json')
+  };
+  await mkdir(paths.diagnostics, { mode: 0o700 });
+  await mkdir(paths.relay, { mode: 0o700 });
+  let initialWork = 0;
+  const blockedBefore = diUpWatcherRotationGuard(paths, {}, () => { initialWork++; return ['mock-child']; });
+  assert.equal(blockedBefore.allowed, true);
+  assert.equal(initialWork, 1);
+  const late = diUpWatcherRotationGuard(paths, {}, () => {
+    writeFileSync(join(paths.diagnostics, 'di-relay-diagnostic-retired.json'), '{}', { mode: 0o600 });
+    return ['mock-child'];
+  });
+  assert.equal(late.allowed, false);
+  assert.equal(late.decision.reason, 'rotation-retired');
+  let called = 0;
+  const blockedEarly = diUpWatcherRotationGuard(paths, {}, () => { called++; return ['mock-child']; });
+  assert.equal(blockedEarly.allowed, false);
+  assert.equal(called, 0);
 });
 
 test('persistent agent observation is explicit, strict and scoped to fixed managed paths', async t => {

@@ -6,7 +6,10 @@ import {
 } from 'node:fs';
 import { join, relative } from 'node:path';
 import { tmpdir } from 'node:os';
-import { rotationStartupGuard } from './di-rotation-startup-guard.mjs';
+import {
+  beginRotationStartupGuard, probeRotationStartupGuard, revalidateRotationStartupAfter,
+  rotationStartupGuard, withRotationStartupAfterAwait
+} from './di-rotation-startup-guard.mjs';
 
 const LEGACY_JOURNAL = {
   schemaVersion: 1, bindingDigest: 'a'.repeat(64), lastFingerprint: null,
@@ -122,7 +125,7 @@ test('mistaken, partial and legacy-retired starts block without mutating or leak
       JSON.stringify({ ...LEGACY_JOURNAL, schemaVersion: 2, mode: 'activated-diagnostic-journal', ancestors: [] }),
       { mode: 0o600 }), 'rotation-journal-state'],
     ['unknown journal schema', f => writeFileSync(join(f.diagnosticDir, 'di-relay-diagnostic-journal.json'),
-      JSON.stringify({ ...LEGACY_JOURNAL, schemaVersion: 3 }), { mode: 0o600 }), 'rotation-journal-state'],
+      JSON.stringify({ ...LEGACY_JOURNAL, schemaVersion: 3 }), { mode: 0o600 }), 'rotation-state-unverified'],
     ['malformed journal', f => writeFileSync(join(f.diagnosticDir, 'di-relay-diagnostic-journal.json'),
       '{not-json', { mode: 0o600 }), 'rotation-state-unverified']
   ];
@@ -164,6 +167,103 @@ test('old retired source blocked while independent clean legacy remains intact',
   assert.deepEqual(snapshot(legacy.base), legacyBefore);
 });
 
+test('legacy journal v1 strict schema matches worker and rejects incomplete variants byte-identically', t => {
+  const valid = {
+    schemaVersion: 1, bindingDigest: 'a'.repeat(64), lastFingerprint: 'b'.repeat(64),
+    lastPostAt: '2026-01-01T00:00:00.000Z', posts: 1,
+    requests: [{ id: 'MSG-VALID-1', digest: 'c'.repeat(64) }]
+  };
+  const f = fixture(t);
+  const journal = join(f.diagnosticDir, 'di-relay-diagnostic-journal.json');
+  const rawValid = JSON.stringify(valid);
+  writeFileSync(journal, rawValid, { mode: 0o600 });
+  const before = snapshot(f.base);
+  assert.equal(rotationStartupGuard(guardInput(f)).state, 'clear');
+  assert.equal(probeRotationStartupGuard(guardInput(f)).state, 'clear');
+  assert.deepEqual(snapshot(f.base), before);
+  assert.equal(readFileSync(journal, 'utf8'), rawValid);
+
+  const invalid = [
+    ['missing requests', JSON.stringify({ ...valid, requests: undefined })],
+    ['extra root key', JSON.stringify({ ...valid, extra: true })],
+    ['short binding digest', JSON.stringify({ ...valid, bindingDigest: 'a'.repeat(63) })],
+    ['bad fingerprint', JSON.stringify({ ...valid, lastFingerprint: 'G'.repeat(64) })],
+    ['non-ISO timestamp', JSON.stringify({ ...valid, lastPostAt: '2026-01-01' })],
+    ['posts zero with timestamp', JSON.stringify({ ...valid, posts: 0, requests: [] })],
+    ['requests longer than posts', JSON.stringify({ ...valid, requests: [
+      { id: 'MSG-A', digest: 'c'.repeat(64) }, { id: 'MSG-B', digest: 'd'.repeat(64) }
+    ] })],
+    ['duplicate reservation id', JSON.stringify({ ...valid, posts: 2, requests: [
+      { id: 'MSG-A', digest: 'c'.repeat(64) }, { id: 'MSG-A', digest: 'd'.repeat(64) }
+    ] })],
+    ['invalid message id', JSON.stringify({ ...valid, requests: [{ id: 'BAD', digest: 'c'.repeat(64) }] })],
+    ['extra reservation key', JSON.stringify({ ...valid, requests: [{ id: 'MSG-A', digest: 'c'.repeat(64), extra: 1 }] })],
+    ['non-integer posts', JSON.stringify({ ...valid, posts: 1.5 })],
+    ['posts above mailbox limit', JSON.stringify({ ...valid, posts: 101 })],
+    ['duplicate JSON key', rawValid.replace('{"schemaVersion":1,', '{"schemaVersion":1,"schemaVersion":1,')]
+  ];
+  for (const [label, raw] of invalid) {
+    writeFileSync(journal, raw, { mode: 0o600 });
+    const beforeInvalid = snapshot(f.base);
+    const pure = rotationStartupGuard(guardInput(f));
+    const locked = probeRotationStartupGuard(guardInput(f));
+    assert.equal(pure.state, 'blocked', label);
+    assert.equal(pure.reason, 'rotation-state-unverified', label);
+    assert.equal(locked.state, 'blocked', label);
+    assert.equal(locked.reason, 'rotation-state-unverified', label);
+    assert.deepEqual(snapshot(f.base), beforeInvalid, `${label} mutated bytes`);
+    assert.equal(readFileSync(journal, 'utf8'), raw, label);
+  }
+});
+
+test('cooperative directory locks exclude transition, block live overlap and release cleanly', t => {
+  const f = fixture(t);
+  const held = beginRotationStartupGuard(guardInput(f));
+  assert.equal(held.decision.state, 'clear');
+  assert.equal(held.locked, true);
+  const busy = probeRotationStartupGuard(guardInput(f));
+  assert.equal(busy.state, 'blocked');
+  assert.equal(busy.reason, 'rotation-state-busy');
+  held.release();
+  assert.equal(probeRotationStartupGuard(guardInput(f)).state, 'clear');
+  writeFileSync(join(f.controlDir, 'diagnostic-epoch-selection.json'), '{}', { mode: 0o600 });
+  const controlBlocked = rotationStartupGuard(guardInput(f));
+  assert.equal(controlBlocked.state, 'blocked');
+  assert.equal(controlBlocked.reason, 'rotation-selection-marker');
+});
+
+test('markers appearing during awaited checks block revalidation and guarded spawn', async t => {
+  const f = fixture(t);
+  const revalidated = await revalidateRotationStartupAfter(guardInput(f), Promise.resolve().then(() => {
+    writeFileSync(join(f.diagnosticDir, 'di-relay-diagnostic-retired.json'), '{}', { mode: 0o600 });
+    return true;
+  }));
+  assert.equal(revalidated.value, true);
+  assert.equal(revalidated.decision.state, 'blocked');
+  assert.equal(revalidated.decision.reason, 'rotation-retired');
+
+  const g = fixture(t);
+  let spawnCalls = 0;
+  const denied = await withRotationStartupAfterAwait(guardInput(g), Promise.resolve().then(() => {
+    writeFileSync(join(g.diagnosticDir, 'di-relay-diagnostic-retired.json'), '{}', { mode: 0o600 });
+    return true;
+  }), () => { spawnCalls++; return ['mock-child']; });
+  assert.equal(denied.ran, false);
+  assert.equal(spawnCalls, 0);
+  assert.equal(denied.decision.reason, 'rotation-retired');
+
+  const h = fixture(t);
+  const ran = await withRotationStartupAfterAwait(guardInput(h), Promise.resolve(true), () => ({
+    lockDuringAction: probeRotationStartupGuard(guardInput(h)),
+    children: ['mock-child']
+  }));
+  assert.equal(ran.ran, true);
+  assert.equal(ran.decision.state, 'clear');
+  assert.equal(ran.result.lockDuringAction.reason, 'rotation-state-busy');
+  assert.deepEqual(ran.result.children, ['mock-child']);
+  assert.equal(probeRotationStartupGuard(guardInput(h)).state, 'clear');
+});
+
 test('invalid inputs, symlinks and unreadable states fail closed', t => {
   const f = fixture(t);
   for (const input of [null, {}, [], { stateDir: 'relative' }]) {
@@ -195,14 +295,16 @@ test('compatible supervisor CLI blocks retired and pending fixtures twice withou
   for (const [label, mutate] of [
     ['retired-diagnostic', f => writeFileSync(join(f.diagnosticDir, 'di-relay-diagnostic-retired.json'), '{}', { mode: 0o600 })],
     ['pending-config', f => writeFileSync(join(f.relayDir, 'relay.json.rotation-pending.json'), '{}', { mode: 0o600 })],
-    ['selection-state', f => writeFileSync(join(f.stateDir, 'diagnostic-epoch-selection.json'), '{}', { mode: 0o600 })]
+    ['selection-state', f => writeFileSync(join(f.stateDir, 'diagnostic-epoch-selection.json'), '{}', { mode: 0o600 })],
+    ['selection-control', f => writeFileSync(join(f.controlDir, 'diagnostic-epoch-selection.json'), '{}', { mode: 0o600 })]
   ]) {
     const f = fixture(t);
     mutate(f);
     const before = snapshot(f.base);
     const args = [
       script, '--config', f.releaseConfig, '--state-dir', f.stateDir,
-      '--diagnostic-dir', f.diagnosticDir, '--relay-config', f.relayConfig,
+      '--diagnostic-dir', f.diagnosticDir, '--control-dir', f.controlDir,
+      '--relay-config', f.relayConfig,
       '--pnpm', '/bin/true', '--allow-network-install', '--allow-start', '--execute'
     ];
     for (let attempt = 0; attempt < 2; attempt++) {

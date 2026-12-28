@@ -27,15 +27,15 @@
   ],
   "trace": {
     "revision": 1,
-    "objective": "Guardia defensiva fail-closed de arranque en supervisor/di-up para #169 etapa 3: sin almacén externo clasificado no se habilita arranque rotado ni se simula autorización; selección/marcadores de época/handoff ambiguos o retiro bloquean legacy y destino sin fallback/reintento destructivo; legacy sin rotación permanece igual y la parada segura no depende de red ni pin.",
+    "objective": "Retrabajo defensivo #169 etapa 3: propagar control-dir, revalidar guardia tras awaits antes de parar o lanzar con exclusión cooperativa cuando no bloquea al hijo, validar diario v1 con esquema estricto, preflight start/update sin efectos laterales, stop nunca gateado y documentar límites no atómicos, locks antiguos y que 9b16f0c no lee el marcador de retiro.",
     "requirements": [
       {
-        "id": "REQ-STARTUP-GUARD",
-        "statement": "La guardia de solo lectura detecta selección de época, ciclo de vida, retiro, marcadores de época/transición, marcadores de config pendiente/completado/send lock, diario rotado/ambiguo y lock legacy en los directorios conocidos de supervisor/di-up; cualquier hallazgo o estado no verificable bloquea sin modificar archivos, sin red, sin credenciales y sin habilitar ruta positiva rotada.",
+        "id": "REQ-CONTROL-AND-V1",
+        "statement": "El supervisor acepta --control-dir opcional, di-up lo pasa y la guardia lo incluye en cobertura; el CLI directo documenta su omisión. El diario legacy v1 se valida con esquema estricto equivalente al worker, sin leer la config/clave ni secretos, y un v1 incompleto o inválido bloquea sin mutar bytes.",
         "criteria": [
           {
-            "id": "AC-STARTUP-GUARD",
-            "expected": "Pruebas offline en supervisor simulado con reinicio y prefijos de caída: cada prefijo ambiguo o de retiro bloquea; estado limpio legacy queda intacto byte a byte y permite el mismo comportamiento; resultado declara banderas de ejecución/red/proveedor en false y no expone rutas ni datos privados; sin escrituras, borrados, replay ni reintento.",
+            "id": "AC-CONTROL-AND-V1",
+            "expected": "Pruebas unitarias e integración offline: marker de retiro/transferencia en controlDir bloquea supervisor con --control-dir y di-up lo pasa al spawn; CLI directo sin flag documentado omite solo controlDir. Diario v1 válido pasa byte a byte; v1 incompleto, claves extra, digest/ID/ISO/posts/reservas inválidas o JSON laxo bloquean; v2 sigue bloqueando como rotado.",
             "checks": [
               "scope",
               "test",
@@ -45,6 +45,10 @@
             ],
             "paths": [
               ".github/di-change-scope.json",
+              ".github/scripts/di-release-supervisor.mjs",
+              ".github/scripts/di-release-supervisor.test.mjs",
+              ".github/scripts/di-up.mjs",
+              ".github/scripts/di-up.test.mjs",
               ".github/scripts/di-rotation-startup-guard.mjs",
               ".github/scripts/di-rotation-startup-guard.test.mjs"
             ]
@@ -52,12 +56,12 @@
         ]
       },
       {
-        "id": "REQ-SUPERVISOR-DIUP-WIRING",
-        "statement": "Supervisor y di-up consultan la guardia antes de lanzar release/supervisor/worker diagnóstico; un bloqueo devuelve estado blocked con motivo fijo de guardia y evita fallback o reintento destructivo; sin rotación el comportamiento previo se conserva y la parada segura (señales/stop) no depende de red, guardia ni pin.",
+        "id": "REQ-REVALIDATION-EXCLUSION",
+        "statement": "Supervisor y di-up revalidan la guardia tras cada await antes de parar, lanzar o mutar; el lanzamiento del supervisor usa exclusión cooperativa de directorios de transición durante comprobación y spawn sin bloquear hijos ni deadlock; donde el hijo necesita el mismo lock o hay await se reduce la ventana y se declara cobertura no atómica y coordinación obligatoria para transición real.",
         "criteria": [
           {
-            "id": "AC-SUPERVISOR-DIUP-WIRING",
-            "expected": "Supervisor acepta relay-config opcional y aplica la guardia antes de lock/estado/lanzamiento y en cada launch/rollback; di-up aplica la guardia en start antes de mutaciones y al arrancar el watcher diagnóstico; el evento bloqueado se conserva en releaseStatusFromEvent; pruebas de integración y unitarias sin procesos reales ni red confirman bloqueo y parada segura.",
+            "id": "AC-REVALIDATION-EXCLUSION",
+            "expected": "Pruebas deterministas con hijos propios mock: marker creado durante await de puertos/verificación/stop impide spawn o rollback; lock cooperativo ocupado bloquea guardia; spawn bajo lock demuestra exclusión y liberación; watcher diagnóstico revalida tras preview antes de spawn y no lanza con marker; rollback no lanza release previo; límites no atómicos documentados.",
             "checks": [
               "scope",
               "test",
@@ -68,21 +72,24 @@
             "paths": [
               ".github/di-change-scope.json",
               ".github/scripts/di-rotation-startup-guard.mjs",
+              ".github/scripts/di-rotation-startup-guard.test.mjs",
               ".github/scripts/di-release-supervisor.mjs",
               ".github/scripts/di-release-supervisor.test.mjs",
               ".github/scripts/di-up.mjs",
-              ".github/scripts/di-up.test.mjs"
+              ".github/scripts/di-up.test.mjs",
+              "docs/diagnostic-rotation.md",
+              "docs/diagnostics.md"
             ]
           }
         ]
       },
       {
-        "id": "REQ-LIMITS-DOCS",
-        "statement": "La documentación declara que la guardia es negativa y offline, no sustituye el almacén externo antirrollback ni autoriza arranque rotado, enumera marcadores y directorios observados, el comportamiento de parada segura y los límites de cobertura de rutas no visibles o cambios simultáneos.",
+        "id": "REQ-PREFLIGHT-STOP-DOCS",
+        "statement": "di-up ejecuta preflight de guardia para start/update antes de crear/mutar dirs, controlador, lock o devolver ya-running, sin efectos laterales si bloquea; stop y parada ordenada nunca se gatean. Documentación declara locks de revisión antigua, parada ordenada, cobertura no atómica y que 9b16f0c no lee el marcador de retiro.",
         "criteria": [
           {
-            "id": "AC-LIMITS-DOCS",
-            "expected": "docs/diagnostic-rotation.md y docs/diagnostics.md describen la guardia, sus motivos, ausencia de autorización/red/credenciales, preservación legacy, independencia de la parada y dependencia pendiente de etapas posteriores para ruta positiva; no afirman cierre de #169 ni activación operativa.",
+            "id": "AC-PREFLIGHT-STOP-DOCS",
+            "expected": "Pruebas: start/update con marker no crean dirs/control/lock/socket ni alteran marker; preflight bloquea antes de ya-running; stop con marker y con hijos propios mock completa y conserva archivos; docs precisan límites y no atribuyen lectura de retiro a 9b16f0c.",
             "checks": [
               "scope",
               "test",
@@ -92,6 +99,9 @@
             ],
             "paths": [
               ".github/di-change-scope.json",
+              ".github/scripts/di-up.mjs",
+              ".github/scripts/di-up.test.mjs",
+              ".github/scripts/di-rotation-startup-guard.test.mjs",
               "docs/diagnostic-rotation.md",
               "docs/diagnostics.md"
             ]
