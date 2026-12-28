@@ -12,7 +12,7 @@ import { localRelayConfig, privateRelayFile, withLocalRelaySendLock } from '../.
 import { canonicalDeliveryJson, decodeDeliveryJson } from '../../apps/api/src/delivery/snapshots.ts';
 import { agentObservationGrantId, openAgentObservationState, lockDiagnosticState } from './di-agent-observation-grant.mjs';
 import { readArmedPilot, pilotTick } from './di-remote-agent-pilot.mjs';
-import { assertDiagnosticRuntimeNotRetired, hasDiagnosticRuntimeEpochMarker, hasDiagnosticRuntimeTransitionMarker, verifyDiagnosticRuntimeActivation } from '../../apps/api/src/delivery/diagnostic-rotation-activation.ts';
+import { assertDiagnosticRuntimeHandoff, assertDiagnosticRuntimeNotRetired, hasDiagnosticRuntimeEpochMarker, hasDiagnosticRuntimeTransitionMarker, verifyDiagnosticRuntimeActivation } from '../../apps/api/src/delivery/diagnostic-rotation-activation.ts';
 
 const ROOT=resolve(dirname(fileURLToPath(import.meta.url)),'../..'), minRequestMs=60_000,minStatusMs=300_000;
 const hex=/^[a-f0-9]{64}$/, msg=/^MSG-[A-Z0-9_-]{1,59}$/;
@@ -188,6 +188,7 @@ async function main(){
  const control=new AbortController(),stop=()=>control.abort();process.on('SIGINT',stop);process.on('SIGTERM',stop);let key;
  const event=state=>console.log(JSON.stringify({state,executionAuthorized:false}));
  try{
+  assertDiagnosticRuntimeHandoff(opts.dir,opts.config);
   const journal=openDiagnosticJournal(opts.dir,root,cfg.github.binding,observationState);
   if(opts.agentGrant?.pin){
    managed=openPinnedAgentObservation(opts,root,cfg,observationState);
@@ -250,7 +251,7 @@ async function main(){
         if(latest.mailboxCount>=80||!latest.messages.some(r=>r.commentId===row.commentId&&r.messageId===row.messageId&&r.digest===row.digest))throw invalid();
        },send:(body,confirm)=>withLocalRelaySendLock(opts.config,()=>{
         if(control.signal.aborted)throw invalid();verifyMailbox();observationState.assertCurrent();return currentTransport.inbox().then(latest=>{if(latest.mailboxCount>=80)throw invalid();return currentTransport.send(body,confirm);});
-       })});
+       },releaseLock.directoryLock)});
       if(pilotHandled)event('agent-pilot-request-consumed');
      }catch(error){
       // Do not execute again after an uncertain mutation; the reservation and
@@ -269,7 +270,7 @@ async function main(){
        refreshGrant();if(!collectAgents)throw invalid(); // reserved, never replay after ambiguous stop
       }
       return transport.send(body,confirm);
-     })});
+     },releaseLock.directoryLock)});
     if(r.state==='limit-reached'){console.error('DI diagnostic relay mailbox capacity reached; rotate mailbox explicitly.');break;}
     if(r.sent)console.log(JSON.stringify({state:r.state,request:r.request,executionAuthorized:false}));
    }

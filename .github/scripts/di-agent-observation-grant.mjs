@@ -57,7 +57,7 @@ export function lockDiagnosticState(dir,state=openAgentObservationState(dir)){
     throw error;
   }
   let released=false;
-  return ()=>{
+  const release=()=>{
     if(released)return;
     released=true;
     let failure;
@@ -65,6 +65,8 @@ export function lockDiagnosticState(dir,state=openAgentObservationState(dir)){
     try{lock.releaseAll();}catch(error){failure=failure??error;}
     if(failure)throw failure;
   };
+  release.directoryLock=lock;
+  return release;
 }
 export function revokeStoppedAgentObservation(dir,grant){
   const state=openAgentObservationState(dir);

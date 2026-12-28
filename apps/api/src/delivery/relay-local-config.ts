@@ -1,5 +1,5 @@
 import { closeSync, constants, fstatSync, lstatSync, openSync, readSync, realpathSync, statSync } from 'node:fs';
-import { dirname, isAbsolute, resolve } from 'node:path';
+import { dirname, isAbsolute, join, resolve } from 'node:path';
 import { z } from 'zod';
 import { decodeDeliveryJson } from './snapshots';
 import { parseGitHubRelayConfig } from './relay-github';
@@ -24,16 +24,28 @@ function privateParent(path:string){
   const st=statSync(dir);
   if(!st.isDirectory()||st.uid!==process.getuid?.()||(st.mode&0o077)!==0)return invalid();
 }
-export async function withLocalRelaySendLock<T>(configPath:string,send:()=>Promise<T>):Promise<T>{
+export async function withLocalRelaySendLock<T>(configPath:string,send:()=>Promise<T>,held?:unknown):Promise<T>{
   privateParent(configPath);
-  const lock=acquireDirectoryLocks([dirname(configPath)]);
+  const dir=dirname(configPath);
+  const reuse=held&&typeof held==='object'&&typeof (held as {assertHeld?:unknown}).assertHeld==='function'
+    ? held as {assertHeld:(path:string)=>boolean} : null;
+  let reused=false;
+  if(reuse)reused=reuse.assertHeld(dir);
+  const lock=reused?null:acquireDirectoryLocks([dir]);
   try{
+    if(reuse&&reused)reuse.assertHeld(dir);
     const legacy=configPath+'.send.lock';
     try{lstatSync(legacy);return invalid();}
     catch(error){if((error as NodeJS.ErrnoException).code!=='ENOENT')throw error;}
+    if(reused){
+      const legacyJournal=join(dir,'di-relay-diagnostic-journal.lock');
+      try{lstatSync(legacyJournal);return invalid();}
+      catch(error){if((error as NodeJS.ErrnoException).code!=='ENOENT')throw error;}
+    }
     assertConfigRotationSendAllowed(configPath);
+    if(reuse&&reused)reuse.assertHeld(dir);
     return await send();
-  }finally{lock.releaseAll();}
+  }finally{lock?.releaseAll();}
 }
 export function localRelayConfig(path:string){
   privateParent(path);

@@ -10,8 +10,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import {
-  activateDiagnosticRotation, inspectDiagnosticRotationTransition, previewDiagnosticRotationActivation,
-  reconcileDiagnosticRotationTransition, verifyDiagnosticRuntimeActivation,
+  activateDiagnosticRotation, assertDiagnosticRuntimeHandoff, inspectDiagnosticRotationTransition,
+  previewDiagnosticRotationActivation, reconcileDiagnosticRotationTransition, verifyDiagnosticRuntimeActivation,
 } from './delivery/diagnostic-rotation-activation';
 import { acquireDirectoryLocks } from './delivery/directory-lock.js';
 import {
@@ -116,6 +116,8 @@ test('explicit offline activation retires source immutably and materializes cool
   assert.deepEqual(journal.ancestors,[{id:oldId,digest:'b'.repeat(64)}]);
   const verified=verifyDiagnosticRuntimeActivation(f.next,f.bindHash(nextBinding),raw,journal);
   assert.equal(verified.status,'offline-epoch-marker-verified');assert.equal(verified.ancestorsCount,1);
+  assert.equal(assertDiagnosticRuntimeHandoff(f.next,f.nextConfig).status,'offline-runtime-handoff-verified');
+  assert.throws(()=>assertDiagnosticRuntimeHandoff(f.next,f.priorConfig));
   // Old files in the source never appear in the destination; second activation is rejected.
   assert.equal(snap(f.prior)[JOURNAL],before[JOURNAL]);
   const nextSnap=snap(f.next);
@@ -309,6 +311,9 @@ test('crash between durable marks is reconciled explicitly without replay and pa
       const {raw,journal,binding}=verifyArgs(f);
       assert.equal(verifyDiagnosticRuntimeActivation(f.next,binding,raw,journal).status,'offline-epoch-marker-verified');
     }
+    const beforeHandoff=snap(f.next),beforeControl=snap(f.control);
+    assert.throws(()=>assertDiagnosticRuntimeHandoff(f.next,f.nextConfig));
+    assert.deepEqual(snap(f.next),beforeHandoff);assert.deepEqual(snap(f.control),beforeControl);
     const result=reconcileDiagnosticRotationTransition(f.input,f.root,{planDigest:f.plan.planDigest,consentDigest});
     assert.equal(result.status,'reconciled-activated');
     assert.equal(existsSync(join(f.next,LOCK)),false);
@@ -320,6 +325,7 @@ test('crash between durable marks is reconciled explicitly without replay and pa
     const raw=readFileSync(join(f.next,JOURNAL));
     const journal=decodeDeliveryJson(raw);
     assert.equal(verifyDiagnosticRuntimeActivation(f.next,f.bindHash(nextBinding),raw,journal).status,'offline-epoch-marker-verified');
+    assert.equal(assertDiagnosticRuntimeHandoff(f.next,f.nextConfig).status,'offline-runtime-handoff-verified');
     assert.equal(readFileSync(join(f.prior,JOURNAL)).compare(before),0);
     await withLocalRelaySendLock(f.nextConfig,async()=>{});
     await assert.rejects(withLocalRelaySendLock(f.priorConfig,async()=>{}));
@@ -497,6 +503,34 @@ test('concurrent reconcilers serialize via the shared kernel gate and preserve f
  writeFileSync(join(f.next,LOCK),'NEW-WORKER-LOCK',{mode:0o600});
  assert.throws(()=>reconcileDiagnosticRotationTransition(f.input,f.root,{planDigest:f.plan.planDigest,consentDigest}));
  assert.equal(readFileSync(join(f.next,LOCK),'utf8'),'NEW-WORKER-LOCK');
+});
+
+test('runtime handoff accepts legacy state and blocks draft c3ff6e0 v2 artifacts without migration or journal/transport touch',t=>{
+ const legacy=fixture(t);
+ assert.equal(assertDiagnosticRuntimeHandoff(legacy.next,legacy.nextConfig).status,'offline-runtime-handoff-legacy');
+ assert.equal(assertDiagnosticRuntimeHandoff(legacy.prior,legacy.priorConfig).status,'offline-runtime-handoff-legacy');
+ const stale=fixture(t);
+ writeFileSync(stale.nextConfig+'.send.lock','foreign-send',{mode:0o600});
+ assert.throws(()=>assertDiagnosticRuntimeHandoff(stale.next,stale.nextConfig));
+ assert.equal(readFileSync(stale.nextConfig+'.send.lock','utf8'),'foreign-send');
+ rmSync(stale.nextConfig+'.send.lock');
+ writeFileSync(join(stale.next,LOCK),'foreign-journal',{mode:0o600});
+ assert.throws(()=>assertDiagnosticRuntimeHandoff(stale.next,stale.nextConfig));
+ assert.equal(readFileSync(join(stale.next,LOCK),'utf8'),'foreign-journal');
+ const draft=fixture(t);
+ activateDiagnosticRotation(draft.input,draft.root,{planDigest:draft.plan.planDigest,consentDigest});
+ rmSync(join(draft.next,TRANSITION));
+ rmSync(rotationPendingPath(draft.priorConfig));
+ rmSync(rotationPendingPath(draft.nextConfig));
+ rmSync(rotationCompletedPath(draft.nextConfig));
+ const nextBefore=snap(draft.next),controlBefore=snap(draft.control);
+ const journalBefore=readFileSync(join(draft.next,JOURNAL));
+ assert.throws(()=>assertDiagnosticRuntimeHandoff(draft.next,draft.nextConfig));
+ assert.deepEqual(snap(draft.next),nextBefore);assert.deepEqual(snap(draft.control),controlBefore);
+ assert.equal(readFileSync(join(draft.next,JOURNAL)).compare(journalBefore),0);
+ assert.throws(()=>reconcileDiagnosticRotationTransition(draft.input,draft.root,{planDigest:draft.plan.planDigest,consentDigest}));
+ assert.deepEqual(snap(draft.next),nextBefore);assert.deepEqual(snap(draft.control),controlBefore);
+ assert.equal(readFileSync(join(draft.next,JOURNAL)).compare(journalBefore),0);
 });
 
 test('all retained ancestral reservations survive activation and crash recovery byte-for-byte',t=>{

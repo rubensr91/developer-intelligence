@@ -8,7 +8,7 @@ import { z } from 'zod';
 import { acquireDirectoryLocks } from './directory-lock.js';
 import {
   DIAGNOSTIC_TRANSITION_MARKER, rotationCompletedPath, rotationPendingPath, rotationPendingRaw,
-  rotationCompletedRaw, readRotationCompletedBytes, parseRotationPending,
+  rotationCompletedRaw, readRotationPendingBytes, readRotationCompletedBytes, parseRotationPending,
   parseRotationCompleted, assertConfigRotationAbsent,
 } from './diagnostic-rotation-markers';
 import { localRelayConfig, privateRelayFile } from './relay-local-config';
@@ -812,6 +812,73 @@ export function inspectDiagnosticRotationTransition(input: unknown, root: string
   } catch { return invalid(); }
 }
 
+function transitionMatchesEpoch(transition: TransitionMarker, epoch: EpochMarker, actual: string) {
+  return transition.activationDigest === actual &&
+    transition.transitionId === epoch.transitionId &&
+    transition.planDigest === epoch.planDigest &&
+    transition.consentDigest === epoch.consentDigest &&
+    canonicalDeliveryJson(transition.directory) === canonicalDeliveryJson(epoch.directory) &&
+    canonicalDeliveryJson(transition.priorDirectory) === canonicalDeliveryJson(epoch.priorDirectory) &&
+    canonicalDeliveryJson(transition.stateDirectory) === canonicalDeliveryJson(epoch.stateDirectory) &&
+    transition.bindingDigest === epoch.bindingDigest &&
+    transition.priorBindingDigest === epoch.priorBindingDigest &&
+    transition.journalSha256 === epoch.journalSha256 &&
+    transition.ancestorsSha256 === epoch.ancestorsSha256 &&
+    transition.ancestorsCount === epoch.ancestorsCount &&
+    transition.retirementSha256 === epoch.retirementSha256;
+}
+
+/** Worker startup preflight executed while the journal directory lock is
+ * already held. It rejects draft/partial states and requires the exact
+ * destination config pending+completed handoff before any journal write or
+ * transport creation. It only reads private markers; it never mutates. */
+export function assertDiagnosticRuntimeHandoff(dir: string, configPath: string) {
+  try {
+    assertMissing(sendLockPath(configPath));
+    assertMissing(join(dir, LOCK));
+    const hasEpoch = hasDiagnosticRuntimeEpochMarker(dir);
+    const hasTransition = hasDiagnosticRuntimeTransitionMarker(dir);
+    if (!hasEpoch && !hasTransition) {
+      assertConfigRotationAbsent(configPath);
+      return Object.freeze({
+        schemaVersion: 1 as const, status: 'offline-runtime-handoff-legacy' as const,
+        providerVerified: false as const, executionAuthorized: false as const, automaticReplay: false as const,
+      });
+    }
+    if (!hasEpoch || !hasTransition) return invalid();
+    const s = lstatSync(dir, { bigint: true });
+    if (!s.isDirectory() || s.isSymbolicLink() || s.uid !== BigInt(uid()) ||
+      (s.mode & 0o7777n) !== 0o700n || realpathSync(dir) !== dir || resolve(dir) !== dir) return invalid();
+    const identity = dirIdentity(s);
+    const configRaw = privateRelayFile(configPath);
+    const epochRead = readMarkedJson(join(dir, EPOCH), MAX_MARKER);
+    const epoch = epochSchema.parse(epochRead.value);
+    const { activationDigest: actual, ...base } = epoch;
+    if (activationDigest(base) !== actual ||
+      canonicalDeliveryJson(epoch.directory) !== canonicalDeliveryJson(identity)) return invalid();
+    const transitionRead = readMarkedJson(join(dir, TRANSITION), MAX_MARKER);
+    const transition = transitionSchema.parse(transitionRead.value);
+    if (!transitionMatchesEpoch(transition, epoch, actual)) return invalid();
+    const pendingRaw = readRotationPendingBytes(rotationPendingPath(configPath));
+    if (pendingRaw === null) return invalid();
+    const pending = parseRotationPending(pendingRaw);
+    const completedRaw = readRotationCompletedBytes(rotationCompletedPath(configPath));
+    if (completedRaw === null) return invalid();
+    const completed = parseRotationCompleted(completedRaw);
+    if (completed.pendingSha256 !== sha256(pendingRaw) ||
+      pending.role !== 'destination' ||
+      pending.transitionId !== epoch.transitionId ||
+      pending.planDigest !== epoch.planDigest ||
+      pending.consentDigest !== epoch.consentDigest ||
+      pending.configSha256 !== sha256(configRaw)) return invalid();
+    return Object.freeze({
+      schemaVersion: 1 as const, status: 'offline-runtime-handoff-verified' as const,
+      activationDigest: actual, transitionId: epoch.transitionId,
+      providerVerified: false as const, executionAuthorized: false as const, automaticReplay: false as const,
+    });
+  } catch { return invalid(); }
+}
+
 /** Runtime gate for a materialized destination journal. Old revisions reject
  * the extra `ancestors` journal member; this verifies the activation marker
  * and durable transition marker before a current worker accepts the inherited
@@ -843,19 +910,7 @@ export function verifyDiagnosticRuntimeActivation(
     } else if (Date.parse(parsed.lastPostAt) <= Date.parse(epoch.inheritedLastPostAt)) return invalid();
     const transitionRead = readMarkedJson(join(dir, TRANSITION), MAX_MARKER);
     const transition = transitionSchema.parse(transitionRead.value);
-    if (transition.activationDigest !== actual ||
-      transition.transitionId !== epoch.transitionId ||
-      transition.planDigest !== epoch.planDigest ||
-      transition.consentDigest !== epoch.consentDigest ||
-      canonicalDeliveryJson(transition.directory) !== canonicalDeliveryJson(epoch.directory) ||
-      canonicalDeliveryJson(transition.priorDirectory) !== canonicalDeliveryJson(epoch.priorDirectory) ||
-      canonicalDeliveryJson(transition.stateDirectory) !== canonicalDeliveryJson(epoch.stateDirectory) ||
-      transition.bindingDigest !== epoch.bindingDigest ||
-      transition.priorBindingDigest !== epoch.priorBindingDigest ||
-      transition.journalSha256 !== epoch.journalSha256 ||
-      transition.ancestorsSha256 !== epoch.ancestorsSha256 ||
-      transition.ancestorsCount !== epoch.ancestorsCount ||
-      transition.retirementSha256 !== epoch.retirementSha256) return invalid();
+    if (!transitionMatchesEpoch(transition, epoch, actual)) return invalid();
     return Object.freeze({
       schemaVersion: 1 as const, status: 'offline-epoch-marker-verified' as const,
       activationDigest: actual, ancestorsCount: parsed.ancestors.length,

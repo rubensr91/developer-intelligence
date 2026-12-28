@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import { createHash } from 'node:crypto';
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync, realpathSync, chmodSync, mkdirSync, writeFileSync, readFileSync, readdirSync, symlinkSync, linkSync, lstatSync, chownSync, renameSync } from 'node:fs';
+import { mkdtempSync, rmSync, realpathSync, chmodSync, mkdirSync, writeFileSync, readFileSync, readdirSync, symlinkSync, linkSync, lstatSync, chownSync, renameSync, existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { openAgentObservationState, lockDiagnosticState, revokeStoppedAgentObservation } from './di-agent-observation-grant.mjs';
@@ -443,6 +443,39 @@ test('directory gate release never unlinks a foreign lock in a replaced diagnost
   writeFileSync(join(f.prior,lock),'foreign',{mode:0o600});
   assert.throws(release);assert.equal(readFileSync(join(f.prior,lock),'utf8'),'foreign');
   assert.equal(readdirSync(join(f.prior+'-old')).includes(lock),false);
+ }finally{f.cleanup();}
+});
+
+test('worker directory gate reuse in same config/journal directory preserves exclusion, markers and legacy locks',async()=>{
+ const f=rotationFixture();try{
+  const configInside=join(f.prior,'config.json');
+  writeFileSync(configInside,JSON.stringify(f.oldConfig),{mode:0o600});
+  const state=openAgentObservationState(f.prior);
+  const release=lockDiagnosticState(f.prior,state);
+  assert.equal(typeof release.directoryLock?.assertHeld,'function');
+  let sent=0;
+  await withLocalRelaySendLock(configInside,async()=>{sent++;},release.directoryLock);
+  assert.equal(sent,1);
+  await assert.rejects(withLocalRelaySendLock(configInside,async()=>{}));
+  writeFileSync(configInside+'.send.lock','foreign-send',{mode:0o600});
+  await assert.rejects(withLocalRelaySendLock(configInside,async()=>{},release.directoryLock));
+  assert.equal(readFileSync(configInside+'.send.lock','utf8'),'foreign-send');
+  rmSync(configInside+'.send.lock');
+  const legacyJournal=join(f.prior,'di-relay-diagnostic-journal.lock');
+  writeFileSync(legacyJournal,'foreign-journal',{mode:0o600});
+  await assert.rejects(withLocalRelaySendLock(configInside,async()=>{},release.directoryLock));
+  assert.equal(readFileSync(legacyJournal,'utf8'),'foreign-journal');
+  rmSync(legacyJournal);
+  const pendingRaw=rotationPendingRaw({schemaVersion:1,mode:'offline-diagnostic-rotation-pending',
+   transitionId:'123e4567-e89b-42d3-a456-426614174000',planDigest:'a'.repeat(64),consentDigest:'b'.repeat(64),
+   role:'destination',configSha256:createHash('sha256').update(readFileSync(configInside)).digest('hex')});
+  writeFileSync(rotationPendingPath(configInside),pendingRaw,{mode:0o600});
+  await assert.rejects(withLocalRelaySendLock(configInside,async()=>{},release.directoryLock));
+  rmSync(rotationPendingPath(configInside));
+  release();
+  await withLocalRelaySendLock(configInside,async()=>{sent++;});
+  assert.equal(sent,2);
+  assert.equal(existsSync(join(f.prior,'di-relay-diagnostic-journal.lock')),false);
  }finally{f.cleanup();}
 });
 

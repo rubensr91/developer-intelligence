@@ -37,7 +37,7 @@
   ],
   "trace": {
     "revision": 1,
-    "objective": "Rediseñar la exclusión de #169: activación y reconciliación comparten un lock OS exclusivo sobre inodos estables no eliminados, robusto a terminación, sin adoptar transiciones vivas ni liberar locks por nombre, preservando reservas y con fail-closed.",
+    "objective": "Rediseñar la exclusión de #169: activación y reconciliación comparten lock OS exclusivo sobre inodos estables no eliminados, sin adoptar transiciones vivas ni liberar por nombre; worker valida handoff exacto antes de diario/transporte y reutiliza gate del mismo directorio; estados del borrador c3ff6e0 incompatibles quedan bloqueados sin migración.",
     "requirements": [
       {
         "id": "REQ-OS-EXCLUSION",
@@ -65,11 +65,11 @@
       },
       {
         "id": "REQ-HANDOFF-MARKERS",
-        "statement": "Trabajadores y remitentes cooperantes usan el gate de directorio y marcadores inmutables: pendiente bloquea envío/runtime hasta epoch durable y completado; locks retenidos de origen bloquean permanentemente; reconciliación solo completa prefijos exactos preservando diario y reservas.",
+        "statement": "Trabajadores y remitentes cooperantes validan handoff exacto y marcadores bajo exclusión antes de abrir diario para escritura o iniciar transporte; el worker reutiliza el gate ya retenido si config y diario comparten inodo verificando identidad, marcadores y locks legacy, o falla cerrado. Reconciliación solo completa prefijos exactos preservando reservas.",
         "criteria": [
           {
             "id": "AC-HANDOFF-MARKERS",
-            "expected": "Pruebas offline: exclusión de senderos y workers por gate, bloqueo por pendiente sin completar, liberación sin unlink en activación/reconciliación, recuperación exacta de caídas tras retiro/diario/epoch sin replay ni pérdida de reservas, y rechazo de locks o marcadores ajenos/parciales sin cambios.",
+            "expected": "Pruebas offline: exclusión de senderos y workers, bloqueo antes de diario/transporte tras caída entre época y completado sin tocar bytes y reconciliación posterior posible, reutilización segura en mismo directorio sin auto-conflicto, bloqueo por pendiente/locks legacy, recuperación exacta de caídas sin replay ni pérdida de reservas.",
             "checks": [
               "scope",
               "test",
@@ -95,11 +95,11 @@
       },
       {
         "id": "REQ-OFFLINE-LIMITS",
-        "statement": "La documentación declara el rediseño offline y límites sin autorizar producción: proveedor, supervisor, activación real, verificación externa de época ante pérdida simultánea de marcadores, escritores fuera del gate y aceptación Dot pendientes; conserva B.1-B.4 y no cierra #169.",
+        "statement": "La documentación declara el rediseño offline y límites sin autorizar producción: estados v2 del borrador c3ff6e0 incompatibles se conservan y bloquean sin migración automática; armado/revocación piloto no cooperan y la activación real sigue bloqueada; proveedor, supervisor, verificación externa de época, escritores fuera del gate y aceptación Dot pendientes.",
         "criteria": [
           {
             "id": "AC-OFFLINE-LIMITS",
-            "expected": "Los documentos describen la primitiva OS, el fail-closed, marcadores de handoff, locks retenidos y todos los gates operativos y límites pendientes, manteniendo providerVerified/executionAuthorized/automaticReplay en false y sin afirmar aprobación ni activación.",
+            "expected": "Los documentos describen primitiva OS, fail-closed, handoff y reutilización de gate, incompatibilidad sin migración de estados c3ff6e0, no cooperación de piloto y todos los gates operativos pendientes, manteniendo flags false y sin afirmar aprobación ni activación.",
             "checks": [
               "scope",
               "test",

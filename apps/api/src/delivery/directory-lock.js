@@ -63,6 +63,15 @@ function acquireDirectoryLock(path) {
     if (!sameIdentity(opened, current)) throw blocked();
     return Object.freeze({
       path,
+      matchesIdentity(stat) {
+        return sameIdentity(opened, stat);
+      },
+      assertCurrent() {
+        if (released) throw blocked();
+        const current = lstatSync(path, { bigint: true });
+        if (!sameIdentity(opened, current) || !current.isDirectory() ||
+          (current.mode & 0o077n) !== 0n) throw blocked();
+      },
       release() {
         if (released) return;
         released = true;
@@ -100,8 +109,24 @@ function acquireDirectoryLocks(paths) {
     }
     throw error;
   }
+  const owned = sorted.slice();
   let released = false;
   return Object.freeze({
+    assertHeld(path) {
+      let lock;
+      if (owned.includes(path)) lock = held.find(item => item.path === path);
+      else {
+        let current;
+        try { current = lstatSync(path, { bigint: true }); } catch { return false; }
+        if (!current.isDirectory() || process.getuid === undefined ||
+          current.uid !== BigInt(process.getuid()) || (current.mode & 0o077n) !== 0n) return false;
+        lock = held.find(item => item.matchesIdentity(current));
+      }
+      if (!lock) return false;
+      if (released) throw blocked();
+      lock.assertCurrent();
+      return true;
+    },
     releaseAll() {
       if (released) return;
       released = true;
