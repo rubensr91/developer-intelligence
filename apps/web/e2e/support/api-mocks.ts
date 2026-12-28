@@ -187,7 +187,7 @@ export async function installApiMocks(
     }
 
     if (url.pathname === '/api/agents/task-usage' && request.method()==='GET' && !url.search) {
-      await respond(route, options.taskUsage ?? {schemaVersion:1,checkedAt:CHECKED_AT,readAt:null,cached:false,status:'not-configured',snapshot:null,readOnly:true,executionAuthorized:false,ledgerEnforced:false,attribution:'source-task-only',crossStreamTotal:null,sourceFreshness:'not-observed'}, url, 1);
+      await respond(route, options.taskUsage ?? {schemaVersion:1,checkedAt:CHECKED_AT,readAt:null,cached:false,status:'not-configured',snapshot:null,readOnly:true,executionAuthorized:false,ledgerEnforced:false,attribution:'source-task-only',crossStreamTotal:null,sourceFreshness:'not-observed',linkDeclarations:{status:'not-configured',sourceInstanceVerified:false,matchScope:'observation-digest-only',bindingApplied:false,attribution:'none'}}, url, 1);
       return;
     }
     if (url.pathname === '/api/agents/relay-history') {

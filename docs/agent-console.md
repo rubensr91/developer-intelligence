@@ -810,6 +810,12 @@ almacenamiento inválido exige borrado explícito, no se sobreescribe al guardar
 
 La identidad exacta es adaptador/versión, digest de tarea de origen, stream y
 dimensión; no se enlaza ni se atribuye a agente, sesión, fixture o ejecución DI.
+El panel muestra además el estado de la declaración persistida (#186) para la
+tarea seleccionada: posible declaración por digest de observación, expirada,
+revocada, ambigua, ausente, sin configurar o ilegible. La coincidencia no
+verifica la instancia de origen, no cambia el binding `unlinked-task` ni
+atribuye consumo a un agente; las fuentes pueden haber cambiado desde la
+confirmación. [Detalle](task-usage-link.md).
 Se reutiliza `taskThreshold` para los umbrales de 70/90/100 %. Los subtotales son
 importados, de colección parcial y **frescura de ejecución no observada**. Una
 lectura en caché válida (<60 s desde `readAt` a `checkedAt`) se etiqueta como

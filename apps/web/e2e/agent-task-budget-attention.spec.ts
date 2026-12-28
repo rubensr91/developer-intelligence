@@ -9,10 +9,12 @@ const at=(ms=0)=>new Date(Date.parse(CHECKED_AT)+ms).toISOString();
 const m=(n:number|null,partial=false)=>({knownSubtotal:n,observedValue:partial?null:n,knownObservations:n===null?0:1,missingObservations:partial?(n===null?2:1):0});
 const stream=(id:string,n:number)=>({id,observations:2,tokens:{uncachedInput:m(n,true),outputIncludingReasoning:m(0,true),reasoningIncludedInOutput:m(0,true),cacheRead:m(0,true),cacheWrite:m(0,true),totalExcludingDoubleCount:m(n,true)},
   money:{currency:'USD',estimatedCost:m(0.7,true),listPrice:m(0.9,true),balanceCharge:m(null,true),allowanceConsumption:m(1,true)}});
-const tasks=[{taskId:id,binding:'unlinked-task',usageCoverage:'partial',streams:[stream('native',100),stream('go',60)]},
-  {taskId:other,binding:'unlinked-task',usageCoverage:'partial',streams:[stream('native',50)]}];
+const declaration={status:'absent',match:null,sourceInstanceVerified:false,bindingApplied:false,attribution:'none'};
+const tasks=[{taskId:id,binding:'unlinked-task',usageCoverage:'partial',streams:[stream('native',100),stream('go',60)],declaration},
+  {taskId:other,binding:'unlinked-task',usageCoverage:'partial',streams:[stream('native',50)],declaration}];
 function feed(status='ok',checkedAt=at(),readAt:string|null=at(),cached=false){return {schemaVersion:1,checkedAt,readAt,cached,status,readOnly:true,executionAuthorized:false,ledgerEnforced:false,
-  attribution:'source-task-only',crossStreamTotal:null,sourceFreshness:'not-observed',snapshot:status==='ok'?{adapter:{id:'opencode',version:1},coverage:'partial',omittedEvents:1,totalTasks:2,returnedTasks:2,omittedTasks:0,tasks}:null};}
+  attribution:'source-task-only',crossStreamTotal:null,sourceFreshness:'not-observed',linkDeclarations:{status:'ok',sourceInstanceVerified:false,matchScope:'observation-digest-only',bindingApplied:false,attribution:'none'},
+  snapshot:status==='ok'?{adapter:{id:'opencode',version:1},coverage:'partial',omittedEvents:1,totalTasks:2,returnedTasks:2,omittedTasks:0,tasks}:null};}
 const localSessionPref=JSON.stringify({schemaVersion:1,entries:[{mode:'external',instanceId:'INSTANCE-DEMO',sessionId:'SESSION-DEMO',adapter:'opencode',adapterVersion:'2.6.6',streamId:'native',dimension:'totalTokens',limit:5}]});
 
 test('task-budget attention shares actual configuration and exactly one existing read per refresh, no upload or session attribution',async({page},info)=>{
@@ -46,7 +48,8 @@ test('task-budget attention shares actual configuration and exactly one existing
   await expect(queue.locator('.sr-only')).toHaveText(id);
   await expect(queue.locator(`[title="${other}"]`)).toHaveCount(0);
   await expect(task).toHaveValue(id);
-  await expect(task.locator(`option[value="${id}"]`)).toHaveAttribute('aria-label',id);
+  await expect(task.locator(`option[value="${id}"]`)).toHaveAttribute('title',id);
+  await expect(task.locator(`option[value="${id}"]`)).toHaveText('a'.repeat(12)+'…'+'a'.repeat(8));
   await expect(queue.getByText('SESSION-DEMO',{exact:false})).toHaveCount(0);
   await streamField.selectOption('go');await dimension.selectOption('totalTokens');await limit.fill('100');await save.click();
   await expect(queue.getByText('Umbral de tarea indeterminado')).toBeVisible();

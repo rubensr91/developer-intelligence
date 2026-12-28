@@ -104,6 +104,11 @@ function validFresh(at: string, now: string): boolean {
 function identityDigest(value: unknown): string {
   return deliveryDigest('evidence', { taskUsageLinkV1: value });
 }
+export function taskLinkObservationDigest(
+  adapter: { readonly id: string; readonly version: number }, observation: string,
+): string {
+  return identityDigest({ adapter, observation });
+}
 export function taskLinkAssociationDigest(declaration: unknown): string {
   return identityDigest(taskLinkDeclarationSchema.parse(declaration));
 }
@@ -136,7 +141,7 @@ export function prepareTaskLinkEvidence(selection: unknown, context: TaskLinkCon
       return unlinked('source-unavailable');
     }
     const sealed = sealUsageSnapshot(row, 1, null, context.sourceReadAt);
-    sourceObservationDigest = identityDigest({ adapter: context.source.adapter, observation: selected.sourceObservationId });
+    sourceObservationDigest = taskLinkObservationDigest(context.source.adapter, selected.sourceObservationId);
     sourceEvidenceDigest = identityDigest({ sourceKey, payloadDigest: sealed.payloadDigest, asOf: sealed.asOf });
   } catch {
     // Includes duplicate source identity, malformed import, overflow or inconsistent metric observations.
