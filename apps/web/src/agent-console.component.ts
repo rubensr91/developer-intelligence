@@ -13,6 +13,7 @@ import { isLegacyOpenCodeSubtotal,sessionUsageState } from './session-budget';
 import { AgentTaskUsage } from './agent-task-usage.component';
 import { RelayHistory } from './relay-history.component';
 import { panelStyles } from './panel-ui';
+import { OBSERVED_TITLE_MAX_LENGTH, sanitizeObservedTitle } from './agent-title';
 
 export const agentStates = {active:'Activo',idle:'Inactivo', 'waiting-for-human':'Requiere atención',paused:'Pausado',
   'stop-requested':'Parada solicitada',stopped:'Terminado',failed:'Fallido',unknown:'Desconocido',stale:'Desconectado'} as const;
@@ -30,24 +31,7 @@ export type AgentFeed={schemaVersion:1;checkedAt:string;status:'ok'|'partial'|'u
 const obj=(v:unknown):v is Record<string,unknown>=>!!v&&typeof v==='object'&&!Array.isArray(v);
 const text=(v:unknown):v is string=>typeof v==='string'&&/^[A-Za-z0-9][A-Za-z0-9._:/-]{0,129}$/.test(v);
 const roleName=(v:unknown):v is string=>typeof v==='string'&&/^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$/.test(v);
-const observedTitleMax=160;
-function cleanObservedTitle(v:unknown):string|undefined{
-  if(typeof v!=='string')return undefined;
-  let cleaned='';
-  for(const character of v.normalize('NFC')){
-    const code=character.codePointAt(0)??0;
-    const forbidden=code<32||(code>=127&&code<=159)||(code>=0xd800&&code<=0xdfff)||
-      code===0x061c||(code>=0x200b&&code<=0x200f)||
-      (code>=0x202a&&code<=0x202e)||(code>=0x2066&&code<=0x2069);
-    if(forbidden){if(code===9||code===10||code===13)cleaned+=' ';continue;}
-    cleaned+=character;
-  }
-  cleaned=cleaned.replace(/\s+/g,' ').trim();
-  if(!cleaned)return undefined;
-  const characters=Array.from(cleaned);
-  return characters.length>observedTitleMax?characters.slice(0,observedTitleMax-1).join('').trimEnd()+'…':cleaned;
-}
-const titleName=(v:unknown):v is string=>typeof v==='string'&&v.length<=observedTitleMax*4&&cleanObservedTitle(v)===v;
+const titleName=(v:unknown):v is string=>typeof v==='string'&&v.length<=OBSERVED_TITLE_MAX_LENGTH*4&&sanitizeObservedTitle(v)===v;
 const date=(v:unknown):v is string=>typeof v==='string'&&Number.isFinite(Date.parse(v))&&new Date(v).toISOString()===v;
 const count=(v:unknown):v is number=>typeof v==='number'&&Number.isSafeInteger(v)&&v>=0;
 const state=(v:unknown):v is State=>typeof v==='string'&&Object.hasOwn(agentStates,v);
@@ -193,7 +177,7 @@ export class AgentConsole {
     this.detailTrigger=undefined;
   }
   roleLabel(row:AgentRow){return row.binding?.roleId??row.observedRole??'Rol no observado';}
-  titleLabel(row:AgentRow){return cleanObservedTitle(row.observedTitle)??'Título no observado';}
+  titleLabel(row:AgentRow){return sanitizeObservedTitle(row.observedTitle)??'Título no observado';}
   projectLabel(row:AgentRow){return row.binding?.projectId??'Proyecto no observado';}
   parentOf(row:AgentRow){return row.parentSessionId?this.relations().byKey.get(row.instanceId+':'+row.parentSessionId)??null:null;}
   childrenOf(row:AgentRow){return this.relations().children.get(key(row))??[];}
