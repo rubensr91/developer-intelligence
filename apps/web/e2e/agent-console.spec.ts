@@ -48,6 +48,29 @@ test('agent console handles filters, detail, coverage and read-only state',async
   expect(mock.unexpectedApiRequests).toEqual([]);expect(mock.externalRequests).toEqual([]);
 });
 
+test('agent timeline truncation notice follows the raw event window for full, filtered and heartbeat-only cases',async({page})=>{
+  const local={...source,adapter:'opencode',mode:'external' as const};
+  const full:AgentRow={...waiting,instanceId:local.instanceId,mode:'external',adapter:local.adapter,effectiveState:'active',
+    sessionId:'SESSION-FULL',agentId:'AGENT-FULL',revision:2,events:[
+      {revision:1,at:CHECKED_AT,state:'active',kind:'heartbeat',referenceId:null},
+      {revision:2,at:CHECKED_AT,state:'active',kind:'state-changed',referenceId:null}
+    ]};
+  const truncated:AgentRow={...waiting,instanceId:local.instanceId,mode:'external',adapter:local.adapter,effectiveState:'active',
+    sessionId:'SESSION-TRUNC',agentId:'AGENT-TRUNC',revision:6,events:[
+      {revision:5,at:CHECKED_AT,state:'active',kind:'heartbeat',referenceId:null},
+      {revision:6,at:CHECKED_AT,state:'active',kind:'heartbeat',referenceId:null}
+    ]};
+  await installApiMocks(page,{agents:{...feed([full,truncated]),sources:[local]}});
+  await page.goto('/#agentes');
+  const panel=page.getByRole('region',{name:'Centro de control de agentes'});
+  await panel.getByRole('button',{name:'Detalle de AGENT-FULL'}).click();
+  await expect(panel.getByText('Historial anterior omitido por el límite de tamaño',{exact:false})).toHaveCount(0);
+  await expect(panel.getByText('Cambio de estado · Activo')).toBeVisible();
+  await panel.getByRole('button',{name:'Detalle de AGENT-TRUNC'}).click();
+  await expect(panel.getByText('Historial anterior omitido por el límite de tamaño',{exact:false})).toBeVisible();
+  await expect(panel.getByText('No se observaron cambios recientes.')).toBeVisible();
+});
+
 test('OpenCode activity separates idle from a running execution without recent progress and confirms interruption',async({page})=>{
   const local={...source,adapter:'opencode',mode:'external' as const};
   const executionRef='REF-EXECUTION';

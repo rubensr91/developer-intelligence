@@ -20,6 +20,8 @@
     "apps/api/src/delivery/relay-agent-observation.ts",
     "apps/api/src/opencode-observer-cli.ts",
     "apps/web/src/agent-console.component.html",
+    "apps/web/src/agent-console.component.ts",
+    "apps/web/e2e/agent-console.spec.ts",
     "docs/agent-console.md",
     "docs/diagnostics.md",
     "docs/mcp.md"
@@ -30,7 +32,8 @@
     ".github/scripts/di-up.test.mjs",
     "apps/api/src/delivery-agent-registry.test.ts",
     "apps/api/src/delivery-opencode-observer.test.ts",
-    "apps/api/src/delivery-relay-agent-observation.test.ts"
+    "apps/api/src/delivery-relay-agent-observation.test.ts",
+    "apps/web/e2e/agent-console.spec.ts"
   ],
   "trace": {
     "revision": 1,
@@ -65,6 +68,8 @@
               "apps/api/src/delivery/relay-agent-observation.ts",
               "apps/api/src/opencode-observer-cli.ts",
               "apps/web/src/agent-console.component.html",
+              "apps/web/src/agent-console.component.ts",
+              "apps/web/e2e/agent-console.spec.ts",
               "docs/agent-console.md",
               "docs/diagnostics.md",
               "docs/mcp.md"

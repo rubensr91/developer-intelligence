@@ -60,6 +60,7 @@ function validFeed(v:unknown):v is AgentFeed{
   return f.sessions.every(s=>{const src=sources.get(s.instanceId);return src?.mode===s.mode&&src.adapter===s.adapter&&src.version===s.adapterVersion;});
 }
 const eventNames={registered:'Registro',heartbeat:'Heartbeat','state-changed':'Cambio de estado',milestone:'Hito',evidence:'Evidencia'};
+export function eventsTruncated(events:readonly Event[]) {return events.length>0&&events[0]!.revision>1;}
 const groups=[
   {title:'Requieren atención',states:['waiting-for-human','stop-requested']},
   {title:'En curso',states:['active'],alwaysVisible:true},
@@ -102,6 +103,7 @@ export class AgentConsole {
   readonly labels=agentStates;
   readonly stateOptions=Object.keys(agentStates) as State[];
   readonly rowKey=key;
+  readonly eventsTruncated=eventsTruncated;
   readonly filtered=computed(()=>{const q=this.query().trim().toLowerCase(), f=this.filter();return (this.feed()?.sessions??[]).filter(r=>
     (!f||r.effectiveState===f)&&(!q||[r.agentId,r.sessionId,r.binding?.taskId,r.binding?.projectId,r.binding?.roleId,r.model].some(v=>v?.toLowerCase().includes(q))));});
   readonly sessionGroups=computed(()=>groups.map(group=>({...group,rows:this.filtered().filter(row=>group.states.includes(row.effectiveState))}))

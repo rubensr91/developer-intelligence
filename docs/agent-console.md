@@ -226,9 +226,10 @@ eventos por fila (al menos el último, con la revisión vigente) recortando
 primero los más antiguos de forma determinista; no cambia identidad, binding,
 `revision`, `heartbeatAt`, estado ni el último evento, y mantiene la
 monotonicidad. La profundidad retenida puede variar según el presupuesto de
-bytes; la UI avisa cuando el primer evento retenido tiene revisión >1 de que el
-historial anterior se omitió por límite y no presenta el sufijo como historial
-completo. Si incluso el payload mínimo (identidades, metadatos, historial
+bytes; la UI evalúa la ventana cruda `agent.events` (no la lista filtrada de
+actividad) y avisa cuando el primer evento retenido tiene revisión >1 de que el
+historial anterior se omitió por límite, incluso si solo quedan heartbeats, sin
+presentar el sufijo como historial completo. Si incluso el payload mínimo (identidades, metadatos, historial
 explícito exacto y un evento por sesión actual) supera 256 KiB, falla cerrado con
 el error tipado `snapshot-size-limit` (`code`, `reason:
 minimal-payload-exceeds-limit`; la CLI directa emite ese motivo cerrado y sale
