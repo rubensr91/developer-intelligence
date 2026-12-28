@@ -133,7 +133,7 @@ export function checkDiagnosticRotationRequest(input,root,planDigest,body){
   const {plan,prior,nextBinding}=inspect(input,root);
   if(typeof planDigest!=='string'||plan.planDigest!==planDigest)throw invalid();
   const envelope=parseRelayEnvelope(body);
-  if(envelope.kind!=='diagnostic-request'&&envelope.kind!=='agent-observation-request'||
+  if(envelope.kind!=='diagnostic-request'&&envelope.kind!=='agent-observation-request'&&envelope.kind!=='agent-pilot-request'||
     !['mailboxId','sessionId','taskId','runId','attempt'].every(k=>envelope[k]===nextBinding[k]))throw invalid();
   return Object.freeze({state:prior.requests.some(r=>r.id===envelope.messageId)?'blocked-previous-request':'unverified-candidate',
     executionAuthorized:false,providerVerified:false});
