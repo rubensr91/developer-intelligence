@@ -1,50 +1,102 @@
 {
   "schemaVersion": 1,
-  "taskId": "TASK-DI-259",
+  "taskId": "TASK-DI-186",
   "base": {
     "algorithm": "sha1",
-    "hash": "387f7c513524cf1cbd18693f27838ff6efa8a099"
+    "hash": "fb73b9cca7c7a99835439303a00b153f0b0cd9ca"
   },
   "allowedPrefixes": [
     ".github/di-change-scope.json",
-    ".github/scripts/di-issue-workflow.mjs",
-    ".github/scripts/di-issue-workflow.test.mjs",
-    ".github/workflows/issue-lifecycle.yml",
-    ".github/workflows/ci.yml",
-    "AGENTS.md",
-    "docs/issue-workflow.md"
+    "apps/api/src/delivery/task-usage-link.ts",
+    "apps/api/src/metrics/task-usage-link-projection.ts",
+    "apps/api/src/metrics/task-usage-http.ts",
+    "apps/api/src/metrics-task-usage-http.test.ts",
+    "apps/api/src/metrics-task-usage-link-projection.test.ts",
+    "apps/api/src/metrics-task-usage-link-http.test.ts",
+    "apps/web/src/task-usage.ts",
+    "apps/web/src/agent-task-usage.component.ts",
+    "apps/web/e2e/agent-task-usage.spec.ts",
+    "apps/web/e2e/agent-task-budget-attention.spec.ts",
+    "apps/web/e2e/task-budget-attention.pure.spec.ts",
+    "apps/web/e2e/support/api-mocks.ts",
+    "docs/task-usage-link.md",
+    "docs/agent-console.md",
+    "docs/metrics-import.md",
+    "docs/STATUS.md"
   ],
   "sensitivePrefixes": [
     ".github",
-    "AGENTS.md",
-    ".github/scripts/di-issue-workflow.test.mjs"
+    "apps/api/src/delivery/task-usage-link.ts",
+    "apps/api/src/metrics/task-usage-http.ts",
+    "apps/api/src/metrics-task-usage-http.test.ts",
+    "apps/api/src/metrics-task-usage-link-projection.test.ts",
+    "apps/api/src/metrics-task-usage-link-http.test.ts",
+    "apps/web/e2e/agent-task-usage.spec.ts",
+    "apps/web/e2e/agent-task-budget-attention.spec.ts",
+    "apps/web/e2e/task-budget-attention.pure.spec.ts",
+    "apps/web/e2e/support/api-mocks.ts"
   ],
   "trace": {
     "revision": 1,
-    "objective": "Normalize DI issue owner and metadata; update status only from trusted issue/PR lifecycle evidence without automatic closure or executing PR code.",
+    "objective": "Conectar el inventario de declaraciones #186 con consumo por tarea y consola: proyección honesta por digest sin instancia ni cambio de binding/atribución; separar consumo e inventario en UI, distinguir intento conflictivo sin declaración persistida, actualizar contrato y docs, con pruebas y estados accesibles.",
     "requirements": [
       {
-        "id": "REQ-DI-259-LIFECYCLE",
-        "statement": "Versioned label taxonomy, owner assignment, exclusive state and priority, explicit issue-to-PR correlation and blocked/validation distinction.",
+        "id": "REQ-DI-186-PROJECTION",
+        "statement": "GET /api/agents/task-usage proyecta el inventario como possible-declaration/ambiguous/expired/revoked/absent/not-configured/unreadable usando solo digest de observación, con declarationPersisted y conflictAttempt, sin afirmar instancia ni cambiar binding unlinked-task o atribución source-task-only; GET link no lee sin single-user autenticado.",
         "criteria": [
           {
-            "id": "AC-DI-259-LIFECYCLE",
-            "expected": "Synthetic tests prove issue create/reopen/close, explicit labels, trusted PR draft/review/merge/unmerged, no false closure, no foreign PR or unrelated issue mutation, safe bounded GitHub API calls, preserve unrelated labels. CI tests, scope, lint, build and secrets pass.",
+            "id": "AC-DI-186-PROJECTION",
+            "expected": "Pruebas API cubren coincidencia por digest, aislamiento, expiración, revocación, histórico mixto ambiguo, conflicto por tarea destino entre dos observaciones, intento conflictivo sin declaración con declarationPersisted=false y conflictAttempt=true, binding unlinked-task y attribution source-task-only intactos, sin datos privados, GET link sin lectura no autenticada y docs; checks verdes.",
             "checks": [
               "scope",
               "test",
               "lint",
               "build",
+              "smoke",
               "secrets"
             ],
             "paths": [
               ".github/di-change-scope.json",
-              ".github/scripts/di-issue-workflow.mjs",
-              ".github/scripts/di-issue-workflow.test.mjs",
-              ".github/workflows/issue-lifecycle.yml",
-              ".github/workflows/ci.yml",
-              "AGENTS.md",
-              "docs/issue-workflow.md"
+              "apps/api/src/delivery/task-usage-link.ts",
+              "apps/api/src/metrics/task-usage-link-projection.ts",
+              "apps/api/src/metrics/task-usage-http.ts",
+              "apps/api/src/metrics-task-usage-link-projection.test.ts",
+              "apps/api/src/metrics-task-usage-link-http.test.ts",
+              "apps/api/src/metrics-task-usage-http.test.ts",
+              "docs/task-usage-link.md",
+              "docs/metrics-import.md"
+            ]
+          }
+        ]
+      },
+      {
+        "id": "REQ-DI-186-CONSOLE",
+        "statement": "La consola separa estado de consumo (feed) y estado real de inventario (linkDeclarations), muestra declaración por tarea como posible declaración por digest y distingue intento conflictivo sin declaración persistida de ambigüedad con declaración, además de no configurado, ilegible, remoto, expirado, revocado, ambiguo y ausente, sin falsas atribuciones.",
+        "criteria": [
+          {
+            "id": "AC-DI-186-CONSOLE",
+            "expected": "Playwright y axe cubren combinaciones independientes de feed y linkDeclarations, declaración posible, expirada, revocada, ambigua con y sin declaración persistida, ausente, sin configurar, ilegible y remoto; texto de límites sin datos privados, binding unlinked-task visible, teclado, viewports, cero mutaciones; web tsc, lint, build, smoke y docs verdes.",
+            "checks": [
+              "scope",
+              "test",
+              "lint",
+              "build",
+              "smoke",
+              "secrets",
+              "browser"
+            ],
+            "paths": [
+              ".github/di-change-scope.json",
+              "apps/web/src/task-usage.ts",
+              "apps/web/src/agent-task-usage.component.ts",
+              "apps/web/e2e/agent-task-usage.spec.ts",
+              "apps/web/e2e/agent-task-budget-attention.spec.ts",
+              "apps/web/e2e/task-budget-attention.pure.spec.ts",
+              "apps/web/e2e/support/api-mocks.ts",
+              "docs/task-usage-link.md",
+              "docs/agent-console.md",
+              "docs/metrics-import.md",
+              "docs/STATUS.md"
             ]
           }
         ]

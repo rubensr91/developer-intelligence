@@ -26,16 +26,20 @@ import { panelStyles } from './panel-ui';
     <header><div><h2 id="task-usage-heading">Consumo por tarea importada</h2>
       <p>Datos de tareas del adaptador, sin vincular a agentes o sesiones. Las fuentes pueden solaparse y nunca se suman.</p></div>
       <button type="button" class="secondary" [disabled]="loading()" (click)="refresh()">Actualizar consumo</button></header>
-    <p role="status">{{ connection() }}</p>
+    <p role="status" aria-label="Estado de la fuente de consumo">{{ connection() }}</p>
     @if (feed()?.snapshot; as snapshot) {
       <p class="meta">Adaptador: {{ snapshot.adapter.id }} · {{ snapshot.adapter.version }}. {{ snapshot.returnedTasks }} de {{ snapshot.totalTasks }} tareas; {{ snapshot.omittedEvents }} eventos omitidos.
         Última lectura: {{ feed()?.readAt }}. {{ feed()?.cached ? 'Lectura en caché.' : '' }} Frescura de ejecución no observada; no es consumo en directo.</p>
+    }
+    <p class="result" role="status" aria-label="Estado de declaración persistida">{{ declarationStatus() }}</p>
+    <p class="meta">La declaración persistida es una acción explícita del operador. La coincidencia usa solo el digest de observación (sin instancia de origen); no modifica el binding ni atribuye el consumo a un agente, y las fuentes pueden haber cambiado después de confirmar.</p>
+    @if (feed()?.snapshot; as snapshot) {
       @if (snapshot.tasks.length) {
         <div class="fields">
           <div><label for="import-task">Tarea de origen</label>
             <select id="import-task" #task [value]="taskId()" (change)="chooseTask(task.value)">
               <option value="">Seleccionar tarea</option>
-              @for (t of snapshot.tasks; track t.taskId) { <option [value]="t.taskId" [attr.title]="t.taskId" [attr.aria-label]="t.taskId">{{ compactTask(t.taskId) }}</option> }
+              @for (t of snapshot.tasks; track t.taskId) { <option [value]="t.taskId" [attr.title]="t.taskId">{{ compactTask(t.taskId) }}</option> }
             </select></div>
           <div><label for="import-stream">Stream de consumo</label>
             <select id="import-stream" #stream [disabled]="!selectedTask()" [value]="streamId()" (change)="chooseStream(stream.value)">
@@ -101,6 +105,29 @@ export class AgentTaskUsage {
   readonly metricFor=selectedMetric;
   readonly selectedTask=computed(()=>this.feed()?.snapshot?.tasks.find(t=>t.taskId===this.taskId())??null);
   readonly selectedStream=computed(()=>this.selectedTask()?.streams.find(s=>s.id===this.streamId())??null);
+  readonly declarationStatus=computed(()=>{
+    const feed=this.feed(),task=this.selectedTask();
+    if(!feed){
+      return this.failed()
+        ? 'No se pudo leer el consumo; estado de declaraciones desconocido; no se afirma vínculo.'
+        : 'Estado de declaraciones: consultando…';
+    }
+    if(feed.linkDeclarations.status==='not-configured')return 'Declaraciones persistentes: sin configurar (DI_TASK_USAGE_LINK_DIR); no se afirma vínculo alguno.';
+    if(feed.linkDeclarations.status==='unavailable')return 'Inventario de declaraciones ilegible o no disponible; estado desconocido; no se afirma vínculo.';
+    if(feed.linkDeclarations.status==='remote-disabled')return 'Declaraciones persistentes no disponibles en acceso remoto; no se afirma vínculo alguno.';
+    if(feed.status!=='ok')return 'Inventario de declaraciones disponible; sin snapshot de consumo no hay tareas para seleccionar; no se afirma vínculo.';
+    if(!task)return 'Inventario de declaraciones disponible; selecciona una tarea para ver la coincidencia por digest de observación (instancia de origen sin verificar).';
+    const status=task.declaration.status,match=task.declaration.match;
+    if(status==='absent')return 'Declaración persistida: ausente para esta observación; no se afirma vínculo ni instancia de origen.';
+    if(status==='not-configured')return 'Declaraciones persistentes: sin configurar (DI_TASK_USAGE_LINK_DIR); no se afirma vínculo alguno.';
+    if(status==='unreadable')return 'Declaraciones persistentes: inventario ilegible o no disponible; estado desconocido; no se afirma vínculo.';
+    const suffix=match==='observation-digest-only'?'; coincidencia solo por digest de observación, instancia de origen sin verificar y binding sin cambios.':'';
+    if(status==='possible-declaration')return 'Declaración persistida: posible declaración explícita de operador; coincidencia solo por digest de observación (no es prueba exacta de vínculo), instancia de origen sin verificar y binding sin cambios.';
+    if(status==='expired')return 'Declaración persistida: expirada'+suffix;
+    if(status==='revoked')return 'Declaración persistida: revocada'+suffix;
+    if(!task.declaration.declarationPersisted&&task.declaration.conflictAttempt)return 'Declaración persistida: ambigua por intento conflictivo sin declaración persistida; no se afirma vínculo ni instancia de origen.';
+    return 'Declaración persistida: ambigua por conflicto contra la declaración activa, varias coincidencias o histórico mixto; no se afirma vínculo ni instancia de origen.';
+  });
   readonly selection=computed<BudgetKey|null>(()=>{
     const s=this.feed()?.snapshot,t=this.selectedTask(),stream=this.selectedStream(),dimension=this.dimensionId();
     return s&&t&&stream&&dimension?{adapterId:s.adapter.id,adapterVersion:s.adapter.version,taskId:t.taskId,streamId:stream.id,dimension}:null;

@@ -140,6 +140,35 @@ Siempre señala `binding: unlinked-task` y `attribution: source-task-only`:
 no asigna a una sesión ni agente las métricas de una tarea ni combina
 streams. No es gasto total, cuota disponible ni enforcement.
 
+La respuesta incluye además `linkDeclarations` (estado real del inventario:
+`ok`, `not-configured`, `unavailable` o `remote-disabled`, con
+`matchScope: "observation-digest-only"`, `sourceInstanceVerified: false`,
+`bindingApplied: false` y `attribution: "none"`) y, por cada tarea,
+`declaration` con `status`, `match`, `declarationPersisted` y
+`conflictAttempt`. `status` es `absent`, `not-configured`, `unreadable`,
+`expired`, `revoked`, `possible-declaration` o `ambiguous`. El estado de
+consumo (`status` de la respuesta y `snapshot`) y el estado del inventario
+(`linkDeclarations.status`) son independientes: un consumo `not-configured` o
+`unavailable` puede coexistir con un inventario `ok`, y un consumo `ok` con un
+inventario `not-configured` o `unavailable`; la UI no debe presentar el estado
+del inventario como ausencia (`absent`) ni atribuirlo a la falta de
+`DI_TASK_METRICS_DIR` o `DI_TASK_USAGE_LINK_DIR` del otro.
+
+`possible-declaration` es una coincidencia por `sourceObservationDigest`
+(adaptador + `taskId` opaco, sin instancia de origen), nunca el `declared` de
+`declaredTaskLinkStatus` que exige igualdad exacta de todo el proof.
+`ambiguous` cubre conflicto contra una declaración activa (incluido
+`targetTaskDigest` entre observaciones distintas), múltiples activas,
+histórico mixto expirado+revocado sin activa y un intento conflictivo sin
+declaración persistida. En ese último caso `match` también es
+`observation-digest-only`, pero `declarationPersisted` es `false` y
+`conflictAttempt` es `true`; no se debe asumir que `match` implica una
+declaración persistida. `sourceInstanceVerified`, `bindingApplied` y
+`attribution: "none"` permanecen siempre en la proyección, sin cambiar el
+binding `unlinked-task` ni la atribución `source-task-only`. El detalle del
+inventario y de la acción local autenticada está en
+[vinculación de tareas](task-usage-link.md).
+
 Se realiza como máximo un intento de importación síncrona por minuto y
 proceso, incluyendo fallos, y se devuelve una instantánea reemplazable,
 no una suma acumulada. `readAt` indica el momento del último intento;
