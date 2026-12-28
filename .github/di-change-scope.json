@@ -3,49 +3,29 @@
   "taskId": "TASK-DI-169",
   "base": {
     "algorithm": "sha1",
-    "hash": "753fab4b707cf323443e5c21b71f7bd0adcdb5dd"
+    "hash": "8e285971e8cc97b809eb61e698d4ef2b777a672b"
   },
   "allowedPrefixes": [
     ".github/di-change-scope.json",
-    ".github/scripts/di-agent-observation-grant.mjs",
-    ".github/scripts/di-diagnostic-relay.mjs",
-    ".github/scripts/di-diagnostic-relay.test.mjs",
-    ".github/scripts/di-diagnostic-rotation.mjs",
-    "apps/api/tsconfig.json",
-    "apps/api/src/delivery/directory-lock.js",
-    "apps/api/src/delivery/diagnostic-rotation-activation.ts",
-    "apps/api/src/delivery/diagnostic-rotation-markers.ts",
-    "apps/api/src/delivery/diagnostic-rotation-transaction.ts",
-    "apps/api/src/delivery/relay-local-config.ts",
-    "apps/api/src/delivery-diagnostic-rotation-activation.test.ts",
-    "apps/api/src/delivery-diagnostic-rotation-transaction.test.ts",
-    "docs/diagnostic-rotation.md",
-    "docs/diagnostics.md"
+    "apps/api/src/delivery/relay-destination-preflight.ts",
+    "apps/api/src/delivery-relay-destination-preflight.test.ts",
+    "docs/relay-destination-preflight.md"
   ],
   "sensitivePrefixes": [
     ".github",
-    ".github/scripts/di-agent-observation-grant.mjs",
-    ".github/scripts/di-diagnostic-relay.mjs",
-    ".github/scripts/di-diagnostic-relay.test.mjs",
-    ".github/scripts/di-diagnostic-rotation.mjs",
-    "apps/api/src/delivery/directory-lock.js",
-    "apps/api/src/delivery/diagnostic-rotation-activation.ts",
-    "apps/api/src/delivery/diagnostic-rotation-markers.ts",
-    "apps/api/src/delivery/relay-local-config.ts",
-    "apps/api/src/delivery-diagnostic-rotation-activation.test.ts",
-    "apps/api/src/delivery-diagnostic-rotation-transaction.test.ts"
+    "apps/api/src/delivery-relay-destination-preflight.test.ts"
   ],
   "trace": {
     "revision": 1,
-    "objective": "Rediseño #169: locks OS exclusivos estables, handoff exacto antes de diario/transporte, reutilización de gate same-dir, gate cooperativo previo a reserva durable de diagnóstico/V3 hasta completar POST sin replay, planner B.1 y contrato B.4 alineados en layout de configs, pilotos fuera de garantía y límites explícitos.",
+    "objective": "Add an offline read-only destination provider preflight reusing the existing GitHub App relay adapter and history observer contract, with bounded transport fixtures and fail-closed capacity/identity checks.",
     "requirements": [
       {
-        "id": "REQ-OS-EXCLUSION",
-        "statement": "Activación y reconciliación comparten un lock exclusivo del sistema operativo sobre inodos existentes que nunca se eliminan ni se liberan por nombre; el kernel lo libera al terminar el proceso, una transición viva nunca es adoptada y la falta de la primitiva bloquea antes de mutar.",
+        "id": "REQ-DESTINATION-PREFLIGHT",
+        "statement": "Destination preflight reuses the existing GitHub App adapter and history observer with a pull_requests:read installation credential to verify App, installation, private repo, draft PR and exact base/head refs, requires an empty mailbox within complete 100-comment capacity, fails closed, never POSTs messages, and makes no write-capability or automatic-activation claim.",
         "criteria": [
           {
-            "id": "AC-OS-EXCLUSION",
-            "expected": "Pruebas offline: serialización de dos transiciones, activación y reconciliación excluyentes con transición viva rechazada sin cambios, terminación abrupta que libera el lock y permite recuperación legítima, fail-closed sin mutación si la primitiva falta o no acredita exclusión, locks no eliminados y preservación de ajeno.",
+            "id": "AC-PREFLIGHT-TRANSPORT",
+            "expected": "Fixtures cover a valid empty destination, wrong App/installation/repo/PR identity, refs, draft/privacy, incomplete pagination, capacity and broader or malformed credentials; only POST is token auth, no message POST occurs, and output states writeCapabilityVerified:false, automaticActivation:false, executionAuthorized:false, readOnly:true.",
             "checks": [
               "scope",
               "test",
@@ -55,62 +35,22 @@
             ],
             "paths": [
               ".github/di-change-scope.json",
-              "apps/api/src/delivery/directory-lock.js",
-              "apps/api/src/delivery/diagnostic-rotation-activation.ts",
-              "apps/api/src/delivery-diagnostic-rotation-activation.test.ts",
-              "apps/api/tsconfig.json"
+              "apps/api/src/delivery/relay-destination-preflight.ts",
+              "apps/api/src/delivery-relay-destination-preflight.test.ts"
             ]
-          }
-        ]
-      },
-      {
-        "id": "REQ-HANDOFF-MARKERS",
-        "statement": "Trabajadores y remitentes validan handoff exacto bajo exclusión; el worker de diagnóstico/V3 adquiere el gate cooperativo de config antes de la reserva durable y lo mantiene hasta completar el POST, reutilizando gate del mismo directorio sin segundo flock. Contención devuelve busy sin reservar ni POST; reserva previa a POST y sin replay se preservan; pilotos quedan fuera de esta garantía.",
-        "criteria": [
+          },
           {
-            "id": "AC-HANDOFF-MARKERS",
-            "expected": "Pruebas offline: bloqueo antes de diario/transporte tras caída entre época y completado sin tocar bytes y reconciliación posterior posible, reutilización segura same-dir, contención entre configs del mismo padre sin reserva ni POST y reserva intacta, orden reserva antes de POST sin replay, rechazo de locks/marcadores legacy, y planner B.1 y contrato B.4 coinciden en layout de configs.",
+            "id": "AC-PREFLIGHT-DOCS",
+            "expected": "Documentation records the offline fixture-only verification boundary, read-only credential scope, absence of write capability or automatic activation claims, and why real provider verification and operational activation remain pending.",
             "checks": [
               "scope",
-              "test",
               "lint",
               "build",
               "secrets"
             ],
             "paths": [
               ".github/di-change-scope.json",
-              ".github/scripts/di-agent-observation-grant.mjs",
-              ".github/scripts/di-diagnostic-relay.mjs",
-              ".github/scripts/di-diagnostic-relay.test.mjs",
-              ".github/scripts/di-diagnostic-rotation.mjs",
-              "apps/api/src/delivery/diagnostic-rotation-activation.ts",
-              "apps/api/src/delivery/diagnostic-rotation-markers.ts",
-              "apps/api/src/delivery/diagnostic-rotation-transaction.ts",
-              "apps/api/src/delivery/relay-local-config.ts",
-              "apps/api/src/delivery-diagnostic-rotation-activation.test.ts",
-              "apps/api/src/delivery-diagnostic-rotation-transaction.test.ts"
-            ]
-          }
-        ]
-      },
-      {
-        "id": "REQ-OFFLINE-LIMITS",
-        "statement": "La documentación declara límites sin autorizar producción: estados v2 del borrador c3ff6e0 incompatibles conservados y bloqueados sin migración automática; armado/revocación piloto no cooperan y pilotos quedan fuera de la garantía de gate previo a reserva; layout de configs alineado B.1/B.4; activación real bloqueada y gates de proveedor/supervisor/época/Dot pendientes.",
-        "criteria": [
-          {
-            "id": "AC-OFFLINE-LIMITS",
-            "expected": "Documentos describen primitiva OS, fail-closed, handoff, reutilización y pre-reserva/post gate, pilotos fuera de garantía, incompatibilidad c3ff6e0 sin migración, layout de configs B.1/B.4 y todos los gates pendientes, manteniendo flags false y sin afirmar aprobación ni activación.",
-            "checks": [
-              "scope",
-              "test",
-              "lint",
-              "build",
-              "secrets"
-            ],
-            "paths": [
-              ".github/di-change-scope.json",
-              "docs/diagnostic-rotation.md",
-              "docs/diagnostics.md"
+              "docs/relay-destination-preflight.md"
             ]
           }
         ]
