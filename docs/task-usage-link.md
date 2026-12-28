@@ -12,3 +12,141 @@ El módulo puro `task-usage-link.ts` prepara y comprueba una **declaración expl
 El éxito se llama `operator-declared-task-link-preview`, no «vínculo probado por el origen». `sourceProvenAssociation=false`, `sourceFreshness=not-observed`, `bindingApplied=false`, `attribution=none`, `executionAuthorized=false`. Los importes por run, actor y total cruzado siguen null. No se devuelven IDs originales, etiquetas, rutas, modelos o importes. Cualquier omisión, inconsistencia, ausencia, conflicto o evidencia/confirmación obsoleta conserva unlinked. Leer un fichero recientemente no verifica la actualidad de sus métricas.
 
 Los digests y la reproducción comprueban consistencia estructural, no autentican al operador, al adaptador ni al journal; un registro fixture se etiqueta explícitamente y tampoco puede habilitar asociación externa. Antes de activar la vinculación real, DI necesita una acción local opt-in autenticada, fuentes de journal/registro protegidas, un inventario persistente de declaraciones y conflictos/revocaciones, una política de privacidad y frescura, y una unión explícita al identificador de tarea del origen (idealmente mediante una ampliación versionada del escritor). Solo entonces puede mostrar asociación a nivel tarea declarada, sin repartir ni duplicar los streams native/Go, y sin equiparar el cargo estimado con efectivo o allowance. La API y UI de esta entrega no cambian.
+
+## Inventario privado y acción local autenticada (backend)
+
+El backend añade el almacén privado `task-usage-link-inventory` y la acción local
+`GET/POST /api/agents/task-usage/link`, sin modificar la UI ni la proyección
+`GET /api/agents/task-usage`, que sigue devolviendo `unlinked-task`. La acción
+está deshabilitada salvo configuración local explícita: modo `single-user` con
+contraseña aleatoria, sin `DI_HTTPS_ORIGIN`, mismo origen, cabecera
+`x-di-operator-action: 1` en mutaciones y variable `DI_TASK_USAGE_LINK_DIR`
+apuntando a un directorio existente, canónico, privado 0700, propiedad del
+operador y fuera del checkout. En modo remoto (origen HTTPS configurado) la
+lectura devuelve `remote-disabled` y no se muta nada.
+
+Las fuentes de evidencia se leen del disco mediante variables privadas
+existentes: `DI_TASK_METRICS_DIR` (eventos myopencode v1, solo lectura),
+`DI_AGENT_REGISTRY_DIR` (`registry.json` y snapshot de la instancia seleccionada)
+y `DI_DELIVERY_DATA_DIR` / `DI_DELIVERY_AUTHORITY_DIR` (journal de ejecución
+verificado de DI). El cliente no envía snapshots, bundles, eventos ni rutas: solo
+la selección opaca y, al confirmar o revocar, el documento ya revisado. Cambiar
+cualquier fuente, fecha de lectura, revisión del journal o del registro exige
+una nueva previsualización. `DI_TASK_METRICS_DIR` aplica la misma política de
+canonicalidad que la consulta `task-usage`: ruta absoluta, `resolve` normalizado,
+`realpath` canónico, fuera y no ancestro del proyecto; el adaptador vuelve a
+comprobar canonicalidad, propietario y modos 0700/0600, por lo que esta
+comprobación temprana no amplía el conjunto de directorios aceptados.
+
+`POST /api/agents/task-usage/link` acepta un JSON estricto ≤ 4096 bytes con
+`schemaVersion: 1` y `action`:
+
+- `preview` con `selection`: ejecuta `prepareTaskLinkEvidence` sobre las fuentes
+  protegidas y devuelve el mismo resultado seguro de la fase B
+  (`ready-for-declaration` o `unlinked`), sin escribir ni aplicar nada.
+- `confirm` con `confirmation: "confirm-task-usage-link"`, `expectedRevision`
+  (CAS del inventario; `null` si está vacío), `sourceReadAt` (el `reviewedAt` de
+  la previsualización, ≤ 120 s) y `selection` + `declaration` revisados: vuelve
+  a leer las fuentes, exige el mismo `proof`, rechaza fixtures, y persiste la
+  declaración explícita `task-only`. Una declaración idéntica activa es
+  idempotente; una revocada no resucita; solapamiento con una declaración activa
+  por `sourceKey`, observación de origen o tarea DI genera un registro de
+  conflicto y responde 409 sin sobrescribir la anterior. Un conflicto idéntico
+  no se duplica. Las fuentes se leen y verifican **antes** del lock del
+  inventario; el lock solo cubre CAS, conflictos y append para que una lectura
+  `GET` no quede bloqueada durante una importación lenta. Las fuentes no están
+  bloqueadas: un cambio concurrente después de verificar es un límite TOCTOU
+  documentado; la declaración fija el snapshot exacto verificado y nunca afirma
+  frescura ni procedencia del origen.
+- `revoke` con `confirmation: "revoke-task-usage-link"`, `expectedRevision` y
+  `associationDigest`: añade una revocación explícita y conserva la declaración
+  como histórico. Es idempotente y no requiere que las fuentes sigan disponibles.
+
+No existe recuperación online ni acción `recover`: un POST con `action:"recover"` se rechaza `400 invalid-request`. `GET` no intenta demostrar si un `writer.lock` pertenece a un proceso vivo o a un crash; nunca lo roba, elimina ni publica un pending ajeno.
+
+**Ventana de confirmación y vigencia del vínculo.** `confirmedAt`/`expiresAt`
+acotan la confirmación de evidencia (≤ 120 s, validada al escribir y al leer el
+registro). El estado de cada declaración en `GET` se evalúa con `checkedAt`:
+`active` mientras no esté revocada y `checkedAt < expiresAt`; pasada esa fecha
+es `expired`, que es histórico y **no** se presenta como vigente ni como
+`declaredTaskLinkStatus=declared`, y **no** bloquea una nueva declaración por
+conflicto. `revoked` prevalece y tampoco bloquea. Declaraciones activas,
+expiradas y revocadas siguen siendo solo declaraciones de operador: el inventario
+no asume validez ni frescura del origen (`sourceFreshness=not-observed`).
+
+El inventario bajo `DI_TASK_USAGE_LINK_DIR` es append-only con génesis ligado a
+la identidad del directorio (dispositivo/inodo/UID), registros JSON canónicos
+0600 con cadena de digests SHA-256, secuencia contigua, límite de 512 registros,
+32 KiB por registro y 512 KiB totales, lock exclusivo y escritura sin reemplazo.
+Un fichero extraño, permiso débil, salto de secuencia o cadena rota falla cerrado
+(`unavailable`) sin reparar ni borrar. Un `writer.lock` o `.pending-*.json`
+residual deja `GET` en `unavailable` de forma ambigua (también puede ser un
+escritor activo); no autoriza a borrar archivos ni a recuperar en caliente.
+`GET` devuelve solo digests, fechas, estados, contadores e
+histórico (`declarations`, `conflicts`, `revocations`, `history`), nunca rutas,
+IDs originales, etiquetas, modelos ni importes. `declaredTaskLinkStatus` permite
+a un consumidor de mediciones comprobar igualdad exacta de `proof` y devuelve
+`declared`, `expired`, `revoked` o `none` sin inferir ni repartir streams;
+`bindingApplied`, `sourceProvenAssociation` y `executionAuthorized` siguen en
+`false`, `attribution` en `none` y `runUsage`/`actorUsage`/`crossStreamTotal` en
+`null`.
+
+**Códigos HTTP seguros.** El guard responde `401/403` para autenticación,
+origen, cabecera de acción o ruta POST deshabilitada. En errores de acción el
+cuerpo es `{status:"rejected", reason:<enum>}` sin detalles privados: `400` para
+solicitud inválida/selección inválida; `403` para fixture no publicable; `503`
+para inventario o fuente no disponible (los estados `not-configured` y
+`remote-disabled` del servicio también se mapean a `503` si llegan al
+controlador); `507` cuando el inventario está lleno; `409` para CAS, conflictos,
+declaración inválida/obsoleta/expirada/revocada o evidencia no coincidente.
+
+**Agotamiento del inventario.** Al llegar a 512 registros o 512 KiB las
+escrituras fallan cerrado con `inventory-full` (`507`); los registros no se
+borran, compactan ni se reescriben automáticamente, y las revocaciones/conflictos
+también ocupan plaza. Procedimiento explícito: conservar intacto el directorio
+actual como archivo histórico (no borrar ni editar), crear fuera del checkout un
+directorio nuevo vacío 0700 propiedad del operador, cambiar explícitamente
+`DI_TASK_USAGE_LINK_DIR` a ese directorio y reiniciar la API de forma
+controlada por el operador. Los vínculos del archivo antiguo no se fusionan; no
+hay compactación implementada.
+
+**Recuperación offline segura (sin recuperación online).** Ante `GET`
+`unavailable` no se debe asumir que el lock sea residual ni ejecutar recuperación
+concurrente: puede haber un escritor vivo, un crash durante génesis/registro o
+un pending duplicado. Procedimiento explícito sin tocar procesos ajenos:
+
+1. El operador detiene por sus propios medios la API/procesos DI que usen el
+   directorio (DI no detiene ni inspecciona procesos de otros) y conserva el
+   directorio original intacto como evidencia; opcionalmente hace una copia de
+   respaldo privada.
+2. Crea fuera del checkout un directorio destino nuevo, vacío, 0700, propiedad
+   del operador y disjunto del origen.
+3. Ejecuta desde la raíz del repo la CLI offline local:
+   `pnpm --silent delivery task-link-rebuild --source /abs/source --destination /abs/dest --confirm rebuild-task-usage-link-offline --execute`.
+   La herramienta solo lee el origen (no adquiere lock, no borra lock/pending,
+   no modifica ni crea archivos en el origen) y escribe una copia validada en el
+   destino con una identidad/génesis nuevos; los registros históricos conservan
+   sus bytes y cadena exactos.
+4. Evidencia admitida: estado limpio; copia/hardlink duplicado de un registro o
+   génesis ya publicado (`ignored-duplicate-pending`, sin duplicar); pending de
+   registro siguiente válido (`completed-pending`); pending válido de génesis
+   sin publicar tras crash inicial (`completed-genesis-pending`); pending sin
+   lock solo si su contenido es inequívoco y encaja con la cadena existente.
+   Pending inválido, ambiguo, múltiple, archivo extraño o destino no vacío
+   fallan cerrado sin modificar origen ni destino. La salida indica `status:
+   "rebuilt"`, `sourcePreserved: true`, `action`, `sequence` y `revision`.
+5. Tras verificar el destino, el operador cambia explícitamente
+   `DI_TASK_USAGE_LINK_DIR` al destino y reinicia la API de forma controlada. El
+   directorio origen se conserva como archivo histórico (lock/pending incluidos);
+   no hay limpieza, fusión ni borrado automáticos. Si el rebuild falla a mitad
+   de escritura del destino, el origen sigue intacto y el destino parcial se
+   descarta creando uno nuevo vacío; no se reutiliza.
+
+Límites y pendientes: la frontera de confianza es el UID/operador local y el
+inventario no protege frente a un proceso hostil del mismo UID ni detecta
+rollback completo del directorio sin una copia/pin externa. La identidad de
+tarea del origen sigue siendo un identificador pseudonimizado del importador y
+la vinculación es una **declaración de operador**, no una asociación probada por
+el origen; falta la ampliación versionada del escritor de myopencode para una
+identidad DI verificable y el flujo visual/API de presentación. Esta entrega no
+activa fuentes privadas reales, no lee el PC del operador y no cambia la UI.

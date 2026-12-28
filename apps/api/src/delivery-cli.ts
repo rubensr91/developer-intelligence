@@ -4,7 +4,9 @@ import { buildDogfoodDraft, dogfoodCheck } from './delivery/dogfood';
 import { relayFixture } from './delivery/relay';
 import { randomUUID } from 'node:crypto';
 import { readSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { DELIVERY_MAX_BYTES } from './delivery/contracts';
+import { rebuildTaskUsageLinkInventory } from './delivery/task-usage-link-inventory';
 import { catalogFixture } from './delivery/catalog-fixtures';
 import { executionBinding, type ExecutionEventV1, type ExecutionStateV1 } from './delivery/execution';
 import type { ExecutionLedgerV1, LedgerOperationV1, ObservedAmountsV1, ResourceAmountsV1 } from './delivery/ledger';
@@ -44,6 +46,7 @@ const help = {
     'trace-review': 'trace-review --task TASK --checkout ABS [--confirm DIGEST] < review-input.json (protected local authority; preview without confirm)',
     'self-check': 'self-check --checkout ABS --base SHA --candidate SHA --head SHA (read-only real DI materialized Git)',
     'relay-fixture': 'relay-fixture (synthetic private-mailbox conversation, no connection or process)',
+    'task-link-rebuild': 'task-link-rebuild --source ABS --destination ABS --confirm rebuild-task-usage-link-offline --execute (offline copy; source untouched, stop writers first)',
   },
   note: 'No command launches a process, contacts a model, approves QA/audit, publishes or merges. Reserve and settle only local observations.',
 };
@@ -80,6 +83,7 @@ const commands: Record<string, { required: string[]; optional?: string[]; write?
   'trace-report': { required: [] },
   'trace-review': { required: ['task','checkout'], optional: ['confirm'] },
   'self-check': { required: ['checkout','base','candidate','head'] },
+  'task-link-rebuild': { required: ['source','destination','confirm'], write: true },
 };
 function parseArgs(raw: string[]): { command: string; flags: Flags } {
   const args = raw[0] === '--' ? raw.slice(1) : raw;
@@ -211,6 +215,11 @@ function main() {
   if (command === 'trace-report') return preview(dogfoodTraceReport(decodeDeliveryJson(stdin())));
   if (command === 'self-check') return preview(dogfoodCheck(get(flags,'checkout'),get(flags,'base'),get(flags,'candidate'),get(flags,'head')));
   if (command === 'relay-fixture') return preview(relayFixture());
+  if (command === 'task-link-rebuild') {
+    const projectRoot = process.env.DI_DELIVERY_PROJECT_ROOT || resolve(__dirname, '../../..');
+    return preview(rebuildTaskUsageLinkInventory(get(flags,'source'), get(flags,'destination'),
+      projectRoot, get(flags,'confirm')));
+  }
   const store = new PrivateDeliveryStore({
     dataRoot: process.env.DI_DELIVERY_DATA_DIR ?? '', authorityRoot: process.env.DI_DELIVERY_AUTHORITY_DIR ?? '',
     projectRoot: process.env.DI_DELIVERY_PROJECT_ROOT,
@@ -311,6 +320,7 @@ const safeErrors = new Set([
   'Plan not ready for local approval', 'Invalid execution transition', 'Ledger admission or correlation denied',
   'Private delivery record conflict', 'Unknown reported receipt', 'Missing reported receipt', 'Manual role or scope denied',
   'Cannot approve an obsolete specification or policy', 'Invalid protected approval record', 'Approval chain mismatch',
+  'Task usage link inventory unavailable', 'Task usage link inventory full',
 ]);
 try { main(); }
 catch (e) {

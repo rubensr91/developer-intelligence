@@ -404,7 +404,7 @@ export class PrivateDeliveryStore {
   readPlan(taskInput: string, digestInput: string): VerifiedPlanBundleV1 {
     return this.exclusive(() => this.bundle(checkedId(taskSchema, taskInput), checkedId(sha256, digestInput)));
   }
-  private executionJournal(task: string): { ledger: ExecutionLedgerV1; tail: string;
+  private executionJournal(task: string): { ledger: ExecutionLedgerV1; tail: string; bundle: VerifiedPlanBundleV1;
     entries: Array<{ event: ExecutionEventV1; operation: LedgerOperationV1 }> } {
     const prefix = 'execution.' + task + '.';
     const names = fileNames(this.authority).filter((n) => n.startsWith(prefix)).sort();
@@ -414,7 +414,8 @@ export class PrivateDeliveryStore {
     if (!first.success) throw conflict();
     const { digest: startDigest, ...start } = first.data;
     if (start.taskId !== task || deliveryDigest('event', { executionJournal: start }) !== startDigest) throw conflict();
-    let bundle = this.bundle(task, start.initialPlanDigest);
+    const initialBundle = this.bundle(task, start.initialPlanDigest);
+    let bundle = initialBundle;
     let ledger = startLedger(bundle);
     let tail = startDigest;
     const entries: Array<{ event: ExecutionEventV1; operation: LedgerOperationV1 }> = [];
@@ -431,7 +432,7 @@ export class PrivateDeliveryStore {
       if (next) bundle = next;
       entries.push({ event: e, operation: op }); tail = actual;
     }
-    return { ledger, tail, entries };
+    return { ledger, tail, bundle: initialBundle, entries };
   }
   initExecution(taskInput: string, digestInput: string): ExecutionLedgerV1 {
     const task = checkedId(taskSchema, taskInput), digest = checkedId(sha256, digestInput);
@@ -453,6 +454,13 @@ export class PrivateDeliveryStore {
   readExecution(taskInput: string): ExecutionLedgerV1 {
     const task = checkedId(taskSchema, taskInput);
     return this.exclusive(() => this.executionJournal(task).ledger);
+  }
+  readTaskUsageExecution(taskInput: string): { bundle: VerifiedPlanBundleV1; events: ExecutionEventV1[] } {
+    const task = checkedId(taskSchema, taskInput);
+    return this.exclusive(() => {
+      const journal = this.executionJournal(task);
+      return { bundle: journal.bundle, events: journal.entries.map((entry) => entry.event) };
+    });
   }
   private pilotClaimContext(plan:PilotInferencePlan,actorId:string,at:string) {
     const p=plan.policy,task=p.taskId,trusted=this.loadTrustedContext();

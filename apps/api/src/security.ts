@@ -10,7 +10,7 @@ const WINDOW_MS = 60_000;
 const FAILURE_LIMIT = 12;
 const digest = (value: string | Buffer) => createHash('sha256').update(value).digest();
 const invalid = () => new Error('Invalid DI_AUTH_MODE, DI_AUTH_PASSWORD or DI_HTTPS_ORIGIN configuration');
-type OperatorActions = {questions:boolean;control:boolean;profile?:boolean;interrupt?:boolean};
+type OperatorActions = {questions:boolean;control:boolean;profile?:boolean;interrupt?:boolean;taskLink?:boolean};
 
 export function securityConfig(env: NodeJS.ProcessEnv = process.env): SecurityConfig {
   const mode = env.DI_AUTH_MODE ?? 'local';
@@ -74,7 +74,8 @@ function sameOriginRequest(req: IncomingMessage, config: SecurityConfig, actions
   // No cross-origin, URL parameters, proxy headers, chunking or simple-form CSRF.
   const length=req.headers['content-length'];
   const route=actions.questions&&req.url==='/api/agents/questions/respond'||actions.control&&req.url==='/api/agents/control/request'||
-    actions.profile===true&&req.url==='/api/profile'||actions.interrupt===true&&req.url==='/api/agents/opencode/interrupt';
+    actions.profile===true&&req.url==='/api/profile'||actions.interrupt===true&&req.url==='/api/agents/opencode/interrupt'||
+    actions.taskLink===true&&req.url==='/api/agents/task-usage/link';
   return route&&config.mode==='single-user'&&config.origin===null&&req.method==='POST'&&
     localAuthority(host)&&typeof origin==='string'&&allowedOrigin(origin,host,config)&&site==='same-origin'&&
     !FORWARDED.some(name=>req.headers[name]!==undefined)&&req.headers['x-di-operator-action']==='1'&&headerCount(req,'x-di-operator-action')===1&&
