@@ -170,6 +170,21 @@ la selección de descubrimiento activo (valores ficticios, `0600`):
 {"schemaVersion":2,"instanceId":"INSTANCE-OPENCODE","discovery":"active"}
 ```
 
+Por defecto el observador no conserva títulos. El operador puede añadir
+`"includeTitle": true` a `opencode-observer.json` (selección explícita o
+descubrimiento activo) para publicar como `observedTitle` únicamente el campo
+`title` propio que ya devuelve la lectura autorizada `/api/session/{id}`. Antes
+de guardarlo se sanea: normalización NFC, eliminación de controles C0/C1,
+caracteres bidi/zero-width y espacios colapsados, recorte a 160 puntos de código
+con elipsis si excede y ausencia si queda vacío o el valor no es texto. Es
+mutable entre revisiones (una ausencia posterior lo borra y nunca se hereda del
+padre) y no se asocia a tarea, binding ni rol. No se consultan prompts,
+mensajes, comandos ni rutas adicionales. La UI lo rotula «Título de sesión» o
+«Título observado en OpenCode», con ausencia explícita «Título no observado»,
+y lo presenta como texto no confiable por interpolación, nunca como HTML. No se
+envía a MCP, relay, health, logs ni a `/api/agents` cuando hay un origen HTTPS
+remoto configurado; queda acotado a la interfaz local existente.
+
 Con `"observerSource": "shared"` en `di-up/settings.json`, DI verifica la
 identidad y autenticación del servicio compartido activo, como antes; este
 modo no lo inicia, reinicia ni detiene. Una instancia dedicada tiene sus
@@ -177,8 +192,10 @@ propios datos y base, por lo que no ve las sesiones del servicio compartido:
 no usar dedicado para este objetivo. El observador consulta únicamente
 `/api/session/active` y los shells en ejecución de `/api/shell`, y lee el
 detalle de cada sesión activa; no descarga la lista histórica paginada ni
-conserva títulos, prompts, mensajes, comandos, rutas, `location` ni nombres
-de agente. Del `parentID` real expuesto por `/api/session/{id}` solo deriva un
+conserva prompts, mensajes, comandos, rutas, `location` ni nombres de agente.
+Sin `includeTitle: true` tampoco conserva títulos; con esa opción explícita solo
+conserva el título propio saneado descrito arriba. Del `parentID` real expuesto
+por `/api/session/{id}` solo deriva un
 `parentSessionId` opaco (misma clave determinista de sesión de la instancia);
 el ID crudo del proveedor no se conserva ni se publica. Si una sesión activa
 apunta a un padre que no está en `/api/session/active` ni en shells en
@@ -280,14 +297,17 @@ archivo que el lector vaya a rechazar. `di-up` no reenvía stdout/stderr del
 observer supervisado: su estado refleja el último snapshot válido/stale, no el
 motivo tipado de la CLI. Comprobación local con el servicio
 OpenCode 2.6.7 activo: se observaron dos sesiones activas con IDs opacos,
-`binding: null`, solo lectura y sin títulos, IDs crudos ni credencial en el
+`binding: null`, solo lectura y sin títulos por defecto (opt-in explícito
+`includeTitle` para el título visible saneado), IDs crudos ni credencial en el
 snapshot; el servicio no se inició, detuvo ni reinició. OpenCode 2.6.7 expone
 `metadata` de sesión suministrado por el host (JSON arbitrario, heredado por
 hijos/forks) además de `agent`, `projectID`, `parentID` o `location`, pero no
 un campo de tarea estándar; DI solo usa `agent` validado como `observedRole`
 propio de la fila (sin añadir lecturas, también para el padre enlazado con
 `model`/`usage` nulos) y no usa ni infiere tarea desde `metadata`,
-`projectID`, `location`, `title` ni mensajes. De `parentID` solo deriva la relación opaca
+`projectID`, `location` ni mensajes; `title` solo se muestra saneado como
+título propio de la sesión cuando el operador lo activa, nunca como tarea,
+proyecto o rol. De `parentID` solo deriva la relación opaca
 `parentSessionId` (inmutable una vez observada; se conserva si una lectura
 posterior lo omite y un valor distinto se rechaza como `parent-conflict`, con
 el aislamiento por sesión y fallo cerrado total descritos arriba); no se
@@ -333,6 +353,24 @@ identificadores opacos se conservan en `<details>` de identificadores. La
 prueba E2E cubre relación neutral, tarea distinta en hija, ausencia de padre,
 cobertura de padres, no herencia, filtros, axe y peticiones sin cambios.
 
+### Título observado y proyecto en la consola (#254)
+
+La consola muestra en cada fila y en el detalle «Proyecto» con el valor
+`binding.projectId` cuando existe un binding explícito, y «Proyecto no
+observado» en ausencia. No se infiere ni se inventa un nombre de proyecto a
+partir de rutas, título, `projectID` de OpenCode, carpeta o relación padre; si
+solo hay `projectID` crudo del proveedor no se publica como nombre. El título
+observado (`observedTitle`) se rotula «Título de sesión» en la fila y «Título
+observado en OpenCode» en el detalle, con «Título no observado» cuando falta.
+Se actualiza en cada snapshot, puede cambiar sin alterar tarea, rol, binding ni
+proyecto, y una sesión hija nunca hereda el título del padre. Todo el texto se
+renderiza por interpolación como dato no confiable, sin HTML; el contrato
+estricto de snapshots, el cupo de 64 sesiones, el presupuesto de 256 KiB y el
+aislamiento remoto se conservan. Las pruebas usan fixtures ficticias y cubren
+sanitización, ausencia, mutabilidad, no herencia, etiquetas visibles, proyecto
+no inferido, texto con HTML inerte, navegador, axe y ausencia de títulos en
+MCP y relay.
+
 Con `DI_AGENT_REGISTRY_DIR` apuntando a ese directorio tanto para la API de DI
 como para el observador, compilar y ejecutar desde la raíz:
 
@@ -351,8 +389,10 @@ Los importes quedan desconocidos. Reservar una sesión por tarea si se quiere
 que ese subtotal sea útil para compararlas.
 
 Consulta identidad, turnos activos, comandos en ejecución vinculados a una
-sesión y metadatos de los IDs elegidos. Descarta títulos, comandos, PIDs y
-rutas; no consulta mensajes, prompts ni logs. «Inactivo» indica que no se
+sesión y metadatos de los IDs elegidos. Por defecto descarta títulos; con el
+opt-in explícito `includeTitle` conserva solo el título visible saneado descrito
+arriba, y en ambos casos descarta comandos, PIDs y rutas; no consulta mensajes,
+prompts ni logs. «Inactivo» indica que no se
 observó un turno ni un comando activo. «Activo sin actividad reciente»
 indica 90 s sin actualización desde la última actividad o inicio de la
 ejecución; puede ser una espera normal. La señal de conexión es independiente.

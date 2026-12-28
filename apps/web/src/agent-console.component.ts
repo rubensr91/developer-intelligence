@@ -22,7 +22,7 @@ type Stream={id:string;tokens:Metric<number>;estimatedCostUsd:Metric<string>;lis
 type Binding={projectId:string;taskId:string;runId:string;attempt:number;roleId:string};
 type Event={revision:number;at:string;state:State;kind:'registered'|'heartbeat'|'state-changed'|'milestone'|'evidence';referenceId:string|null};
 export type AgentRow={instanceId:string;sessionId:string;agentId:string;adapter:string;adapterVersion:string;mode:'external'|'fixture';binding:Binding|null;model:string|null;
-  observedRole?:string;parentSessionId?:string;
+  observedRole?:string;observedTitle?:string;parentSessionId?:string;
   startedAt:string;heartbeatAt:string;lastActivityAt:string;executionStartedAt?:string;executionRef?:string;
   effectiveState:State;revision?:number;usage:Stream[]|null;events:Event[];readOnly:true};
 type Source={instanceId:string;adapter:string;version:string;mode:'external'|'fixture';status:'observed'|'unknown'|'stale';observedAt:string|null;coverage?:{selected:number;unavailable:number};parentCoverage?:{candidates:number;observed:number;unavailable:number;omitted:number}};
@@ -30,6 +30,24 @@ export type AgentFeed={schemaVersion:1;checkedAt:string;status:'ok'|'partial'|'u
 const obj=(v:unknown):v is Record<string,unknown>=>!!v&&typeof v==='object'&&!Array.isArray(v);
 const text=(v:unknown):v is string=>typeof v==='string'&&/^[A-Za-z0-9][A-Za-z0-9._:/-]{0,129}$/.test(v);
 const roleName=(v:unknown):v is string=>typeof v==='string'&&/^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$/.test(v);
+const observedTitleMax=160;
+function cleanObservedTitle(v:unknown):string|undefined{
+  if(typeof v!=='string')return undefined;
+  let cleaned='';
+  for(const character of v.normalize('NFC')){
+    const code=character.codePointAt(0)??0;
+    const forbidden=code<32||(code>=127&&code<=159)||(code>=0xd800&&code<=0xdfff)||
+      code===0x061c||(code>=0x200b&&code<=0x200f)||
+      (code>=0x202a&&code<=0x202e)||(code>=0x2066&&code<=0x2069);
+    if(forbidden){if(code===9||code===10||code===13)cleaned+=' ';continue;}
+    cleaned+=character;
+  }
+  cleaned=cleaned.replace(/\s+/g,' ').trim();
+  if(!cleaned)return undefined;
+  const characters=Array.from(cleaned);
+  return characters.length>observedTitleMax?characters.slice(0,observedTitleMax-1).join('').trimEnd()+'…':cleaned;
+}
+const titleName=(v:unknown):v is string=>typeof v==='string'&&v.length<=observedTitleMax*4&&cleanObservedTitle(v)===v;
 const date=(v:unknown):v is string=>typeof v==='string'&&Number.isFinite(Date.parse(v))&&new Date(v).toISOString()===v;
 const count=(v:unknown):v is number=>typeof v==='number'&&Number.isSafeInteger(v)&&v>=0;
 const state=(v:unknown):v is State=>typeof v==='string'&&Object.hasOwn(agentStates,v);
@@ -45,6 +63,7 @@ const binding=(v:unknown)=>obj(v)&&['projectId','taskId','runId','roleId'].every
 const row=(v:unknown)=>obj(v)&&['instanceId','sessionId','agentId','adapter','adapterVersion'].every(k=>text(v[k]))&&mode(v.mode)&&
   (v.binding===null||binding(v.binding))&&(v.model===null||text(v.model))&&
   (v.observedRole===undefined||roleName(v.observedRole))&&
+  (v.observedTitle===undefined||titleName(v.observedTitle))&&
   (v.parentSessionId===undefined||text(v.parentSessionId)&&v.parentSessionId!==v.sessionId)&&date(v.startedAt)&&date(v.heartbeatAt)&&date(v.lastActivityAt)&&
   (v.executionStartedAt===undefined?v.executionRef===undefined:date(v.executionStartedAt)&&text(v.executionRef))&&
   state(v.effectiveState)&&v.readOnly===true&&(v.usage===null||Array.isArray(v.usage)&&v.usage.length<=16&&v.usage.every(stream)&&v.usage.every(u=>!u.cacheBreakdown||v.binding!==null&&u.cacheBreakdown.asOf<=String(v.heartbeatAt)))&&
@@ -174,6 +193,8 @@ export class AgentConsole {
     this.detailTrigger=undefined;
   }
   roleLabel(row:AgentRow){return row.binding?.roleId??row.observedRole??'Rol no observado';}
+  titleLabel(row:AgentRow){return cleanObservedTitle(row.observedTitle)??'Título no observado';}
+  projectLabel(row:AgentRow){return row.binding?.projectId??'Proyecto no observado';}
   parentOf(row:AgentRow){return row.parentSessionId?this.relations().byKey.get(row.instanceId+':'+row.parentSessionId)??null:null;}
   childrenOf(row:AgentRow){return this.relations().children.get(key(row))??[];}
   relationshipSummary(row:AgentRow){
