@@ -4,6 +4,8 @@ import { createConnection } from 'node:net';
 import { dirname, isAbsolute } from 'node:path';
 
 const invalid=()=>new Error('Shared OpenCode service unavailable or unverified');
+const identityUnverified=()=>new Error('Shared OpenCode service identity unverified');
+const verificationTimeout=()=>new Error('Shared OpenCode service verification timeout');
 const supportedVersions=new Set(['2.6.6','2.6.7']);
 const safeFile=info=>info.isFile()&&info.uid===process.getuid()&&(info.mode&0o7777)===0o600&&info.nlink===1&&info.size>0&&info.size<=4096;
 const endpoint=port=>'0100007F:'+port.toString(16).padStart(4,'0').toUpperCase();
@@ -51,28 +53,30 @@ export function sharedOpenCodeAgent(identity){
     }
     const socket=createConnection({host:'127.0.0.1',port:identity.port});
     let finished=false,timer;
-    const done=error=>{
+    const finish=error=>{
       if(finished)return;
-      finished=true;clearTimeout(timer);socket.removeListener('error',done);
-      if(error){socket.destroy();callback(invalid());}else callback(null,socket);
+      finished=true;clearTimeout(timer);socket.removeListener('error',onError);
+      if(error){socket.destroy();callback(error);}else callback(null,socket);
     };
-    socket.once('error',done);
+    const onError=()=>finish(invalid());
+    socket.once('error',onError);
     const deadline=Date.now()+1000;
     const check=()=>{
       try{
-        if(!verified(identity)||socket.destroyed)return done(invalid());
+        if(socket.destroyed)return finish(invalid());
+        if(!verified(identity))return finish(identityUnverified());
         if(socket.localPort){
           const peer=rows().filter(row=>row[1]===endpoint(identity.port)&&row[2]===endpoint(socket.localPort));
           const established=peer.filter(row=>row[3]==='01');
-          if(established.length===1&&ownsSocket(identity.pid,established[0][9]))return done();
-          if(peer.length===1&&peer[0][3]==='03'&&peer[0][7]===String(process.getuid())&&verified(identity))return done();
+          if(established.length===1&&ownsSocket(identity.pid,established[0][9]))return finish();
+          if(peer.length===1&&peer[0][3]==='03'&&peer[0][7]===String(process.getuid())&&verified(identity))return finish();
         }
-      }catch{return done(invalid());}
-      if(Date.now()>=deadline)return done(invalid());
+      }catch{return finish(invalid());}
+      if(Date.now()>=deadline)return finish(verificationTimeout());
       timer=setTimeout(check,20);
     };
     socket.once('connect',()=>{clearTimeout(timer);check();});
-    timer=setTimeout(()=>done(invalid()),1000);
+    timer=setTimeout(()=>finish(verificationTimeout()),1000);
   };
   return agent;
 }

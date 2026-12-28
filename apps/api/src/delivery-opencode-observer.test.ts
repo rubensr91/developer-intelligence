@@ -135,6 +135,42 @@ test('real loopback HTTP publishes only selected agent observations and preserve
   }
 });
 
+test('explicit selection of a parent does not request or expose unselected child sessions', async () => {
+  const root=mkdtempSync(join(tmpdir(),'di-opencode-parent-'));
+  const credential=randomUUID();
+  const parent='ses_parent',child='ses_child';
+  const requests:string[]=[];
+  const start=Date.now()-10_000;
+  const server=createServer((req,res)=>{
+    requests.push(`${req.method} ${req.url}`);
+    if(req.headers.authorization!==`Basic ${Buffer.from(`opencode:${credential}`).toString('base64')}`){res.statusCode=401;return res.end();}
+    res.setHeader('content-type','application/json');
+    if(req.url==='/api/info')return res.end(JSON.stringify({version:source.version}));
+    if(req.url==='/api/session/active')return res.end(JSON.stringify({data:{}}));
+    if(req.url==='/api/shell')return res.end(JSON.stringify({data:[]}));
+    const id=req.url?.split('/').at(-1);
+    if(id!==parent&&id!==child){res.statusCode=404;return res.end();}
+    res.end(JSON.stringify({data:{id,parentID:id===child?parent:undefined,title:'private prompt',
+      time:{created:start,updated:start}}}));
+  });
+  try{
+    writeFileSync(join(root,'registry.json'),JSON.stringify({schemaVersion:1,sources:[source]}),{mode:0o600});
+    writeFileSync(join(root,'opencode-observer.json'),JSON.stringify({instanceId:source.instanceId,
+      sessions:[{openCodeSessionId:parent,agentId:'AGENT-PARENT',binding:null}]}),{mode:0o600});
+    await new Promise<void>(resolve=>server.listen(0,'127.0.0.1',resolve));
+    const address=server.address();assert.ok(address&&typeof address!=='string');
+    assert.equal(await observeOpenCode(root,address.port,credential),1);
+    const snapshot=JSON.parse(readFileSync(join(root,`${source.instanceId}.json`),'utf8'));
+    assert.equal(snapshot.sessions.length,1);
+    assert.deepEqual(new Set(requests),new Set(['GET /api/info','GET /api/session/active','GET /api/shell',`GET /api/session/${parent}`]));
+    assert.equal(requests.includes(`GET /api/session/${child}`),false);
+    assert.doesNotMatch(JSON.stringify(snapshot),/ses_parent|ses_child|private prompt|parentID/);
+  }finally{
+    await new Promise<void>(resolve=>server.close(()=>resolve()));
+    rmSync(root,{recursive:true,force:true});
+  }
+});
+
 test('observed role is optional, validated and never invented from missing or invalid agent data', async () => {
   const root=mkdtempSync(join(tmpdir(),'di-opencode-role-'));
   const credential=randomUUID();

@@ -118,6 +118,13 @@ modo, corregir el permiso local sin detener el servicio. Las conexiones
 autenticadas comprueban la propiedad del socket aceptado antes de enviar
 credenciales, incluyendo el estado `SYN_RECV` que produce `TCP_DEFER_ACCEPT`
 del servidor real mientras solo se ha verificado el listener propietario.
+El cliente HTTP envía solo la petición HTTP normal, sin bytes de activación
+previos que un parser estricto pueda rechazar. La comprobación depende de
+`/proc/net/tcp` y `/proc/PID/fd` de Linux y de un plazo máximo de 1 s para
+obtener evidencia positiva; si no la obtiene, falla cerrado sin ampliar
+acceso ni enviar credenciales. No defiende frente a un proceso comprometido
+del mismo UID que comparta, herede o transfiera descriptores del PID
+verificado.
 Si la identidad cambia,
 el observador queda indisponible y DI solo reemplaza su propio lector.
 No inicia ni detiene el servicio compartido, no necesita iniciar el
