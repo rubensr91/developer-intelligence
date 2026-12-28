@@ -20,6 +20,7 @@ import { AgentConsoleHealth } from './delivery/agent-console-health';
 import { TaskUsageModule } from './metrics/task-usage-http';
 import { CvStore } from './cv-store';
 const PUBLIC_CONFIG = Symbol('public-config');
+const AGENT_TITLE_LOCAL = Symbol('agent-title-local');
 
 @Controller('api')
 export class IntelligenceController {
@@ -34,13 +35,21 @@ export class IntelligenceController {
     @Inject(AgentControl) private readonly agentControl: AgentControl,
     @Inject(OpenCodeInterrupt) private readonly openCodeInterrupt: OpenCodeInterrupt,
     @Inject(CvStore) private readonly cvStore: CvStore,
+    @Inject(AGENT_TITLE_LOCAL) private readonly agentTitleLocal: boolean,
   ) {}
   @Get('health') health() { return { status: 'ok' }; }
   @Get('agents')
   @Header('Cache-Control', 'no-store')
   agents() {
     const snapshot = this.agentRegistry.snapshot();
-    return {...snapshot, attention:projectAgentAttention(snapshot), interruptible:this.openCodeInterrupt.available(snapshot.sessions)};
+    const sessions = this.agentTitleLocal ? snapshot.sessions :
+      snapshot.sessions.map(row => {
+        const copy = {...row};
+        if (copy.observedTitle !== undefined) delete copy.observedTitle;
+        return copy;
+      });
+    return {...snapshot, sessions, attention:projectAgentAttention(snapshot),
+      interruptible:this.openCodeInterrupt.available(snapshot.sessions)};
   }
   @Get('agents/health')
   @Header('Cache-Control', 'no-store')
@@ -132,6 +141,7 @@ export class AppModule {
       providers: [
         { provide: APP_GUARD, useValue: new ApiSecurityGuard(config,Date.now,{questions:writable,control:controlWritable,profile:profileEnabled,interrupt:interruptTransport.enabled}) },
         { provide: PUBLIC_CONFIG, useValue: deployment.public },
+        { provide: AGENT_TITLE_LOCAL, useValue: config.mode === 'local' || config.origin === null },
         { provide: CvStore, useFactory: () => new CvStore(env.DI_CV_PROFILE_DIR,profileEnabled) },
         { provide: AgentRegistry, useFactory: () => new AgentRegistry(env.DI_AGENT_REGISTRY_DIR) },
         { provide: AgentConsoleHealth, inject:[AgentRegistry,HISTORY_READER], useFactory:(registry:AgentRegistry,history:RelayHistoryReader)=>

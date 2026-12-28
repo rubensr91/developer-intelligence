@@ -1,48 +1,92 @@
 {
   "schemaVersion": 1,
-  "taskId": "TASK-DI-250",
+  "taskId": "TASK-DI-254",
   "base": {
     "algorithm": "sha1",
-    "hash": "2a417ae3d3b9f2597c16b5dd0db3ea05fd194129"
+    "hash": "32392ea71ab3f3b94479aeb986c9b39fc2b20289"
   },
   "allowedPrefixes": [
     ".github/di-change-scope.json",
-    "apps/api/src/delivery/private-store.ts",
-    "apps/api/src/delivery-pilot-ledger-claim.test.ts",
-    "docs/remote-agent-pilot.md",
-    "apps/api/src/delivery/pilot-inference.ts",
-    "apps/api/src/delivery-pilot-inference.test.ts"
+    "apps/api/src/app.ts",
+    "apps/api/src/delivery/agent-registry.ts",
+    "apps/api/src/delivery/opencode-observer.ts",
+    "apps/api/src/delivery-agent-registry.test.ts",
+    "apps/api/src/delivery-opencode-observer.test.ts",
+    "apps/api/src/mcp-agent-registry.test.ts",
+    "apps/api/src/delivery-relay-agent-observation.test.ts",
+    "apps/web/src/agent-console.component.ts",
+    "apps/web/src/agent-console.component.html",
+    "apps/web/src/agent-console.component.css",
+    "apps/web/e2e/agent-console.spec.ts",
+    "docs/agent-console.md",
+    "docs/security.md",
+    "docs/STATUS.md"
   ],
   "sensitivePrefixes": [
     ".github",
-    "apps/api/src/delivery-pilot-ledger-claim.test.ts",
-    "apps/api/src/delivery-pilot-inference.test.ts"
+    "apps/api/src/app.ts",
+    "apps/api/src/delivery-agent-registry.test.ts",
+    "apps/api/src/delivery-opencode-observer.test.ts",
+    "apps/api/src/mcp-agent-registry.test.ts",
+    "apps/api/src/delivery-relay-agent-observation.test.ts",
+    "apps/web/e2e/agent-console.spec.ts"
   ],
   "trace": {
     "revision": 1,
-    "objective": "Connect the fixed bounded model pilot to the existing protected delivery ledger through an atomic, one-use local claim. No network or provider start.",
+    "objective": "Mostrar en la consola local de agentes el título real opt-in observado en OpenCode y la etiqueta de proyecto del binding explícito, sin confundir título con tarea ni filtrar a MCP, relay o remoto.",
     "requirements": [
       {
-        "id": "REQ-DI-250-LEDGER-CLAIM",
-        "statement": "Claim only an exact already dispatched reservation with current approved plan, authorized local actor, matching broker digest, task/run/session and maximum; durable no-overwrite marker before any future provider I/O; no settlement or execution authority.",
+        "id": "REQ-DI-254-OBSERVATION",
+        "statement": "El observador OpenCode opt-in conserva un título propio saneado y mutable por sesión, sin asociarlo a tarea ni heredarlo del padre, manteniendo snapshots estrictos, 64 sesiones y 256 KiB.",
         "criteria": [
           {
-            "id": "AC-DI-250-LEDGER-CLAIM",
-            "expected": "Protected store fixtures prove wrong/expired/revoked approval, mismatched reservation, unauthorized roles, replay after reopening and reservation retained; no model, transport or credential access.",
+            "id": "AC-DI-254-OBSERVATION",
+            "expected": "Pruebas sintéticas cubren opt-in/ausencia, sanitización de controles/bidi/longitud, actualización mutable, borrado por ausencia, no herencia padre-hijo, validación estricta, límites de tamaño y 64 sesiones; lint, test, build, smoke y secretos verdes.",
             "checks": [
               "scope",
               "test",
               "lint",
               "build",
+              "smoke",
               "secrets"
             ],
             "paths": [
+              "apps/api/src/delivery/agent-registry.ts",
+              "apps/api/src/delivery/opencode-observer.ts",
+              "apps/api/src/delivery-agent-registry.test.ts",
+              "apps/api/src/delivery-opencode-observer.test.ts"
+            ]
+          }
+        ]
+      },
+      {
+        "id": "REQ-DI-254-INTERFACE",
+        "statement": "La interfaz local muestra Título observado en OpenCode y Proyecto con ausencias explícitas, sin inferencias ni HTML; API remota, MCP, relay, health y logs no exponen títulos.",
+        "criteria": [
+          {
+            "id": "AC-DI-254-INTERFACE",
+            "expected": "Pruebas HTTP, MCP, relay, UI Playwright y axe acreditan etiquetas visibles, proyecto no inferido, texto no confiable como datos, actualización, ausencia y aislamiento remoto; documentación actualizada y checks verdes.",
+            "checks": [
+              "scope",
+              "test",
+              "lint",
+              "build",
+              "smoke",
+              "secrets",
+              "browser"
+            ],
+            "paths": [
               ".github/di-change-scope.json",
-              "apps/api/src/delivery/private-store.ts",
-              "apps/api/src/delivery-pilot-ledger-claim.test.ts",
-              "docs/remote-agent-pilot.md",
-              "apps/api/src/delivery/pilot-inference.ts",
-              "apps/api/src/delivery-pilot-inference.test.ts"
+              "apps/api/src/app.ts",
+              "apps/api/src/mcp-agent-registry.test.ts",
+              "apps/api/src/delivery-relay-agent-observation.test.ts",
+              "apps/web/src/agent-console.component.ts",
+              "apps/web/src/agent-console.component.html",
+              "apps/web/src/agent-console.component.css",
+              "apps/web/e2e/agent-console.spec.ts",
+              "docs/agent-console.md",
+              "docs/security.md",
+              "docs/STATUS.md"
             ]
           }
         ]

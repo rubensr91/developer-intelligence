@@ -179,6 +179,106 @@ test('observed role is optional, validated and never invented from missing or in
   }
 });
 
+test('opt-in observed title is sanitized, mutable, cleared when absent and never inherited from the parent', async () => {
+  const root=mkdtempSync(join(tmpdir(),'di-opencode-title-'));
+  const credential=randomUUID();
+  const sourceAuto={instanceId:'INSTANCE-TITLE',adapter:'opencode',version:'2.6.7',mode:'external',retention:'live'};
+  const filename=join(root,`${sourceAuto.instanceId}.json`);
+  const a='ses_titlea',b='ses_titleb',c='ses_titlec';
+  const sid=(id:string)=>'SESSION-'+createHash('sha256').update(`di-opencode-auto-session-v1\0${sourceAuto.instanceId}:${id}`).digest('hex').slice(0,40).toUpperCase();
+  const started=Date.now()-10_000;
+  let phase=1;
+  const server=createServer((req,res)=>{
+    if(req.headers.authorization!==`Basic ${Buffer.from(`opencode:${credential}`).toString('base64')}`){res.statusCode=401;return res.end();}
+    res.setHeader('content-type','application/json');
+    if(req.url==='/api/info')return res.end(JSON.stringify({version:sourceAuto.version}));
+    if(req.url==='/api/session/active')return res.end(JSON.stringify({data:{[a]:{type:'running'},[b]:{type:'running'},[c]:{type:'running'}}}));
+    if(req.url==='/api/shell')return res.end(JSON.stringify({data:[]}));
+    const id=req.url?.split('/').at(-1)??'';
+    if(![a,b,c].includes(id)){res.statusCode=404;return res.end();}
+    const titles=phase===1?
+      {[a]:'  Buscador\u202e de sesión\tficticia  ',[b]:undefined,[c]:'<img src=x onerror=alert(1)>'}:
+      {[a]:'Título ficticio actualizado',[b]:'Sesión hija ficticia',[c]:42};
+    res.end(JSON.stringify({data:{id,...(id===b?{parentID:a}:{}),...(titles[id as keyof typeof titles]===undefined?{}:{title:titles[id as keyof typeof titles]}),
+      agent:id===a?'parent-role':id===b?'child-role':'other-role',time:{created:started,updated:started}}}));
+  });
+  try{
+    writeFileSync(join(root,'registry.json'),JSON.stringify({schemaVersion:1,sources:[sourceAuto]}),{mode:0o600});
+    writeFileSync(join(root,'opencode-observer.json'),JSON.stringify({schemaVersion:2,instanceId:sourceAuto.instanceId,discovery:'active',includeTitle:true}),{mode:0o600});
+    await new Promise<void>(resolve=>server.listen(0,'127.0.0.1',resolve));
+    const address=server.address();assert.ok(address&&typeof address!=='string');
+    const registry=new AgentRegistry(root);
+    assert.equal(await observeOpenCode(root,address.port,credential),3);
+    let snapshot=registry.snapshot();
+    assert.equal(snapshot.status,'ok');assert.equal(snapshot.sessions.length,3);
+    const row=(id:string)=>snapshot.sessions.find(item=>item.sessionId===sid(id));
+    assert.equal(row(a)?.observedTitle,'Buscador de sesión ficticia');
+    assert.equal(row(a)?.observedRole,'parent-role');
+    assert.equal(row(b)?.observedTitle,undefined);
+    assert.equal(row(b)?.parentSessionId,row(a)?.sessionId);
+    assert.equal(row(c)?.observedTitle,'<img src=x onerror=alert(1)>');
+    assert(snapshot.sessions.every(item=>item.binding===null));
+    const first=readFileSync(filename,'utf8');
+    assert.equal(first.includes('\u202e'),false);
+    assert.equal(first.includes('ses_title'),false);
+
+    phase=2;
+    assert.equal(await observeOpenCode(root,address.port,credential),3);
+    snapshot=registry.snapshot();
+    assert.equal(snapshot.status,'ok');assert.equal(snapshot.sessions.length,3);
+    assert.equal(row(a)?.observedTitle,'Título ficticio actualizado');
+    assert.equal(row(a)?.revision,2);
+    assert.equal(row(b)?.observedTitle,'Sesión hija ficticia');
+    assert.equal(row(b)?.parentSessionId,row(a)?.sessionId);
+    assert.equal(row(c)?.observedTitle,undefined);
+    assert.equal(row(c)?.revision,2);
+    assert(snapshot.sessions.every(item=>item.binding===null));
+    const second=readFileSync(filename,'utf8');
+    assert(second.includes('"observedTitle":"Título ficticio actualizado"'));
+    assert(second.includes('"observedTitle":"Sesión hija ficticia"'));
+    assert.equal(second.includes('<img'),false);
+    assert.equal(second.includes('\u202e'),false);
+  }finally{
+    await new Promise<void>(resolve=>server.close(()=>resolve()));
+    rmSync(root,{recursive:true,force:true});
+  }
+});
+
+test('explicit selection observes a sanitized own title without altering binding or role', async () => {
+  const root=mkdtempSync(join(tmpdir(),'di-opencode-title-explicit-'));
+  const credential=randomUUID();
+  const filename=join(root,`${source.instanceId}.json`);
+  const started=Date.now()-10_000;
+  const server=createServer((req,res)=>{
+    if(req.headers.authorization!==`Basic ${Buffer.from(`opencode:${credential}`).toString('base64')}`){res.statusCode=401;return res.end();}
+    res.setHeader('content-type','application/json');
+    if(req.url==='/api/info')return res.end(JSON.stringify({version:source.version}));
+    if(req.url==='/api/session/active')return res.end(JSON.stringify({data:{[first]:{type:'running'}}}));
+    if(req.url==='/api/shell')return res.end(JSON.stringify({data:[]}));
+    if(req.url===`/api/session/${first}`)return res.end(JSON.stringify({data:{id:first,title:'Título ficticio explícito',
+      agent:'build',time:{created:started,updated:started}}}));
+    res.statusCode=404;return res.end();
+  });
+  try{
+    writeFileSync(join(root,'registry.json'),JSON.stringify({schemaVersion:1,sources:[source]}),{mode:0o600});
+    writeFileSync(join(root,'opencode-observer.json'),JSON.stringify({instanceId:source.instanceId,includeTitle:true,
+      sessions:[{openCodeSessionId:first,agentId:'AGENT-DEV',binding}]}),{mode:0o600});
+    await new Promise<void>(resolve=>server.listen(0,'127.0.0.1',resolve));
+    const address=server.address();assert.ok(address&&typeof address!=='string');
+    assert.equal(await observeOpenCode(root,address.port,credential),1);
+    const row=new AgentRegistry(root).snapshot().sessions[0];
+    assert.equal(row.observedTitle,'Título ficticio explícito');
+    assert.deepEqual(row.binding,binding);assert.equal(row.observedRole,'build');
+    assert.equal(readFileSync(filename,'utf8').includes('private'),false);
+    writeFileSync(join(root,'opencode-observer.json'),JSON.stringify({instanceId:source.instanceId,includeTitle:'yes',
+      sessions:[{openCodeSessionId:first,agentId:'AGENT-DEV',binding}]}),{mode:0o600});
+    await assert.rejects(observeOpenCode(root,address.port,credential));
+  }finally{
+    await new Promise<void>(resolve=>server.close(()=>resolve()));
+    rmSync(root,{recursive:true,force:true});
+  }
+});
+
 test('auto discovery observes all active turns and running shells with opaque IDs and live-only retention', async () => {
   const root = mkdtempSync(join(tmpdir(), 'di-opencode-auto-'));
   const credential = randomUUID();
@@ -751,7 +851,7 @@ test('sustained 64-session auto discovery with maximum data and hidden history s
   });
   try{
     writeFileSync(join(root,'registry.json'),JSON.stringify({schemaVersion:1,sources:[sourceAuto]}),{mode:0o600});
-    writeFileSync(join(root,'opencode-observer.json'),JSON.stringify({schemaVersion:2,instanceId:sourceAuto.instanceId,discovery:'active'}),{mode:0o600});
+    writeFileSync(join(root,'opencode-observer.json'),JSON.stringify({schemaVersion:2,instanceId:sourceAuto.instanceId,discovery:'active',includeTitle:true}),{mode:0o600});
     writeFileSync(filename,seed,{mode:0o600});
     await new Promise<void>(resolve=>server.listen(0,'127.0.0.1',resolve));
     const address=server.address();assert.ok(address&&typeof address!=='string');
@@ -782,6 +882,7 @@ test('sustained 64-session auto discovery with maximum data and hidden history s
         if(row.events[0].revision>1&&row.events.length<row.revision)sawTruncated=true;
         for(let i=1;i<row.events.length;i++)assert.equal(row.events[i].revision,row.events[i-1].revision+1);
         assert.equal(row.binding,null);assert.equal(row.model,maxModel);
+        assert.equal(row.observedTitle,'private sustain title');
         assert.equal(row.parentSessionId,row.sessionId===sid(ids[0])?undefined:sid(ids[0]));
         assert(row.executionRef&&row.executionStartedAt);
       }

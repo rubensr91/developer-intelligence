@@ -71,9 +71,20 @@
                       }
                     </div>
                     <div class="assignment">
-                      <span class="field-name">Tarea</span>
-                      <strong>{{ agent.binding?.taskId ?? 'Sin tarea asignada' }}</strong>
-                      @if (agent.binding; as binding) { <p class="meta">{{ binding.projectId }}</p> }
+                      <dl class="row-facts">
+                        <div>
+                          <dt>Título de sesión</dt>
+                          <dd>{{ titleLabel(agent) }}</dd>
+                        </div>
+                        <div>
+                          <dt>Proyecto</dt>
+                          <dd>{{ projectLabel(agent) }}</dd>
+                        </div>
+                        <div>
+                          <dt>Tarea</dt>
+                          <dd>{{ agent.binding?.taskId ?? 'Sin tarea asignada' }}</dd>
+                        </div>
+                      </dl>
                     </div>
                     <div class="metrics">
                       <span class="field-name">Modelo seleccionado</span>
@@ -117,19 +128,21 @@
             <button type="button" class="secondary" (click)="closeDetail()">Cerrar detalle</button>
           </div>
           <p class="meta">{{ agent.adapter }} {{ agent.adapterVersion }} · {{ stateLabel(agent) }}</p>
-          @if (agent.binding; as binding) {
-            <dl class="facts">
+          <dl class="facts">
+            <div><dt>Título observado en OpenCode</dt><dd>{{ titleLabel(agent) }}</dd></div>
+            <div><dt>Proyecto</dt><dd>{{ projectLabel(agent) }}</dd></div>
+            @if (agent.binding; as binding) {
               <div><dt>Tarea</dt><dd>{{ binding.taskId }}</dd></div>
               <div><dt>Rol</dt><dd>{{ roleLabel(agent) }}</dd></div>
-              <div><dt>Proyecto</dt><dd>{{ binding.projectId }}</dd></div>
               <div><dt>Intento</dt><dd>{{ binding.attempt }}</dd></div>
-            </dl>
-          } @else {
-            <p class="meta">Sin atribución explícita a un plan o tarea.</p>
-            <dl class="facts">
+            } @else {
               <div><dt>Rol</dt><dd>{{ roleLabel(agent) }}</dd></div>
-            </dl>
+            }
+          </dl>
+          @if (!agent.binding) {
+            <p class="meta">Sin atribución explícita a un plan o tarea.</p>
           }
+          <p class="meta">Título propio de la sesión en OpenCode; no es el nombre de la tarea.</p>
           <h3>Relación de sesiones</h3>
           @if (agent.parentSessionId) {
             @if (parentOf(agent); as parent) {

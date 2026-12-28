@@ -259,6 +259,53 @@ test('agent console shows observed local agent roles and explicit absence',async
   expect(mock.unexpectedApiRequests).toEqual([]);expect(mock.externalRequests).toEqual([]);
 });
 
+test('agent console shows mutable observed titles and explicit project labels without treating untrusted text as HTML',async({page})=>{
+  const local={...source,adapter:'opencode',mode:'external' as const};
+  const xssTitle='Título <img src=x onerror="window.__titleXss=1"> ficticio';
+  const base:AgentRow={...waiting,instanceId:local.instanceId,mode:'external',adapter:local.adapter,effectiveState:'active',revision:1,
+    observedTitle:xssTitle};
+  const parent:AgentRow={...base,sessionId:'SESSION-PARENT',agentId:'AGENT-PARENT',
+    binding:{projectId:'PROJECT-DEMO',taskId:'TASK-PARENT',runId:'RUN-PARENT',attempt:1,roleId:'ROLE-ORCH'}};
+  const child:AgentRow={...base,sessionId:'SESSION-CHILD',agentId:'AGENT-CHILD',parentSessionId:'SESSION-PARENT',
+    observedTitle:undefined,binding:null,usage:null,model:null};
+  const unbound:AgentRow={...base,sessionId:'SESSION-UNBOUND',agentId:'AGENT-UNBOUND',observedTitle:undefined,
+    binding:null,usage:null,model:null,effectiveState:'idle'};
+  const updatedParent:AgentRow={...parent,observedTitle:'Título ficticio actualizado',revision:2,
+    events:[...parent.events,{revision:2,at:CHECKED_AT,state:'active',kind:'heartbeat',referenceId:null}]};
+  const mock=await installApiMocks(page,{agents:(_url,n)=>({...feed(n===1?[parent,child,unbound]:[updatedParent,child,unbound]),sources:[local]})});
+  await page.goto('/#agentes');
+  const panel=page.getByRole('region',{name:'Centro de control de agentes'});
+  const row=(agentId:string)=>panel.locator('li.session-row').filter({has:page.getByRole('heading',{name:agentId,exact:true})});
+  await expect(row('AGENT-PARENT').getByText('Título de sesión',{exact:true})).toBeVisible();
+  await expect(row('AGENT-PARENT').getByText(xssTitle,{exact:true})).toBeVisible();
+  await expect(row('AGENT-PARENT').getByText('Proyecto',{exact:true})).toBeVisible();
+  await expect(row('AGENT-PARENT').getByText('PROJECT-DEMO',{exact:true})).toBeVisible();
+  await expect(row('AGENT-PARENT').getByText('TASK-PARENT',{exact:true})).toBeVisible();
+  await expect(row('AGENT-PARENT').locator('img')).toHaveCount(0);
+  expect(await page.evaluate(()=>(window as {__titleXss?:number}).__titleXss)).toBeUndefined();
+  await expect(row('AGENT-CHILD').getByText('Título no observado',{exact:true})).toBeVisible();
+  await expect(row('AGENT-CHILD').getByText(xssTitle,{exact:true})).toHaveCount(0);
+  await expect(row('AGENT-UNBOUND').getByText('Proyecto no observado',{exact:true})).toBeVisible();
+  await panel.getByRole('button',{name:'Detalle de AGENT-PARENT'}).click();
+  let inspector=panel.getByRole('complementary',{name:'AGENT-PARENT'});
+  await expect(inspector.getByText('Título observado en OpenCode',{exact:true})).toBeVisible();
+  await expect(inspector.getByText(xssTitle,{exact:true})).toBeVisible();
+  await expect(inspector.getByText('Proyecto',{exact:true})).toBeVisible();
+  await expect(inspector.getByText('PROJECT-DEMO',{exact:true})).toBeVisible();
+  await expect(inspector.getByText('Título propio de la sesión en OpenCode; no es el nombre de la tarea.',{exact:true})).toBeVisible();
+  await panel.getByRole('button',{name:'Detalle de AGENT-UNBOUND'}).click();
+  inspector=panel.getByRole('complementary',{name:'AGENT-UNBOUND'});
+  await expect(inspector.getByText('Título no observado',{exact:true})).toBeVisible();
+  await expect(inspector.getByText('Proyecto no observado',{exact:true})).toBeVisible();
+  await expect(inspector.getByText('Sin atribución explícita a un plan o tarea.',{exact:true})).toBeVisible();
+  await panel.getByRole('button',{name:'Actualizar ahora'}).click();
+  await expect(row('AGENT-PARENT').getByText('Título ficticio actualizado',{exact:true})).toBeVisible();
+  await expect(panel.getByText(xssTitle,{exact:true})).toHaveCount(0);
+  const axe=await new AxeBuilder({page}).withTags(['wcag2a','wcag2aa','wcag21a','wcag21aa','wcag22aa']).analyze();
+  expect(axe.violations).toEqual([]);
+  expect(mock.unexpectedApiRequests).toEqual([]);expect(mock.externalRequests).toEqual([]);
+});
+
 test('agent console empty and not configured, keyboard and mobile',async({page},info)=>{
   await page.setViewportSize({width:390,height:844});
   const mock=await installApiMocks(page,{agents:(_u,n)=>n===1?{...feed([]),status:'not-configured',sources:[]}:n===2?feed([]):feed()});
