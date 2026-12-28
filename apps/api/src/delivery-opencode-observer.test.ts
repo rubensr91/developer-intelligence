@@ -11,7 +11,7 @@ import { test } from 'node:test';
 import { NestFactory } from '@nestjs/core';
 import { AppModule } from './app';
 import { AGENT_SNAPSHOT_MAX_BYTES, AgentRegistry } from './delivery/agent-registry';
-import { OpenCodeInterrupt, OpenCodeSnapshotSizeLimitExceeded, OPENCODE_SNAPSHOT_BUDGET_BYTES, observeOpenCode } from './delivery/opencode-observer';
+import { OpenCodeInterrupt, OpenCodeParentConflictError, OpenCodeSnapshotSizeLimitExceeded, OPENCODE_SNAPSHOT_BUDGET_BYTES, observeOpenCode } from './delivery/opencode-observer';
 import { initializeOpenCodeInterruptJournal, OpenCodeInterruptJournal } from './delivery/opencode-interrupt-journal';
 
 const source = {instanceId:'INSTANCE-OPENCODE', adapter:'opencode', version:'2.6.6', mode:'external'};
@@ -62,7 +62,7 @@ test('real loopback HTTP publishes only selected agent observations and preserve
       res.statusCode = 404;
       return res.end();
     }
-    res.end(JSON.stringify({data:{id, title:'private prompt', agent:'build', time:{created:start, updated:start},
+    res.end(JSON.stringify({data:{id, ...(id === second ? {parentID:first} : {}), title:'private prompt', agent:'build', time:{created:start, updated:start},
       ...(id === first ? {model:{providerID:'fixture', id:'model'}, cost:99, tokens:{input:120, output:20, reasoning:15, cache:{read:10,write:0}}} : {})}}));
   });
   try {
@@ -89,6 +89,8 @@ test('real loopback HTTP publishes only selected agent observations and preserve
     assert.equal(qa.effectiveState, 'idle');
     assert.equal(qa.usage, null);
     assert.equal(qa.binding, null);
+    assert.equal(qa.parentSessionId, dev.sessionId);
+    assert.equal(dev.parentSessionId, undefined);
     assert.notEqual(dev.sessionId, qa.sessionId);
     assert.equal(statSync(filename).mode & 0o777, 0o600);
     const published = readFileSync(filename, 'utf8');
@@ -137,6 +139,7 @@ test('auto discovery observes all active turns and running shells with opaque ID
   const sourceAuto = {instanceId:'INSTANCE-AUTO', adapter:'opencode', version:'2.6.7', mode:'external', retention:'live'};
   const filename = join(root, `${sourceAuto.instanceId}.json`);
   const a='ses_auto1', b='ses_auto2', c='ses_auto3';
+  const sid=(id:string)=>'SESSION-'+createHash('sha256').update(`di-opencode-auto-session-v1\0${sourceAuto.instanceId}:${id}`).digest('hex').slice(0,40).toUpperCase();
   const started=Date.now()-10_000;
   let active:{[key:string]:{type:string}}={[a]:{type:'running'},[b]:{type:'running'}};
   let shellRunning=true;
@@ -152,7 +155,7 @@ test('auto discovery observes all active turns and running shells with opaque ID
     ]:[]}));
     const id=req.url?.split('/').at(-1)??'';
     if(![a,b,c].includes(id)){res.statusCode=404;return res.end();}
-    res.end(JSON.stringify({data:{id,title:'private auto title',agent:'private-agent',time:{created:started-1000,updated:started,busy:id===a?started:undefined},
+    res.end(JSON.stringify({data:{id,...(id===b?{parentID:a}:{}),title:'private auto title',agent:'private-agent',time:{created:started-1000,updated:started,busy:id===a?started:undefined},
       model:{providerID:'fixture',id:'model'},tokens:{input:12,output:3}}}));
   });
   try{
@@ -169,6 +172,8 @@ test('auto discovery observes all active turns and running shells with opaque ID
     assert(snapshot.sessions.every(row=>row.binding===null&&row.readOnly===true));
     assert(snapshot.sessions.every(row=>/^SESSION-[A-F0-9]{40}$/.test(row.sessionId)&&/^AGENT-[A-F0-9]{40}$/.test(row.agentId)));
     assert(snapshot.sessions.every(row=>row.effectiveState==='active'));
+    const rowA=snapshot.sessions.find(row=>row.sessionId===sid(a)),rowB=snapshot.sessions.find(row=>row.sessionId===sid(b));
+    assert.ok(rowA&&rowB);assert.equal(rowB.parentSessionId,rowA.sessionId);assert.equal(rowA.parentSessionId,undefined);
     assert.deepEqual(new Set(snapshot.sessions.map(row=>row.agentId)).size,3);
     assert(snapshot.sessions.some(row=>row.executionRef&&row.executionStartedAt));
     assert.deepEqual(new OpenCodeInterrupt(root,address.port,credential).available(snapshot.sessions),[]);
@@ -178,10 +183,12 @@ test('auto discovery observes all active turns and running shells with opaque ID
     assert.deepEqual(new Set(requests),new Set(['GET /api/info','GET /api/session/active','GET /api/shell',`GET /api/session/${a}`,`GET /api/session/${b}`,`GET /api/session/${c}`]));
 
     active={[b]:{type:'running'}};shellRunning=false;
-    assert.equal(await observeOpenCode(root,address.port,credential),1);
+    assert.equal(await observeOpenCode(root,address.port,credential),2);
     snapshot=registry.snapshot();
-    assert.equal(snapshot.sessions.length,1);
-    assert.equal(snapshot.sessions[0].revision,2);
+    assert.equal(snapshot.status,'ok');assert.equal(snapshot.sessions.length,2);
+    const linkedParent=snapshot.sessions.find(row=>row.sessionId===sid(a)),activeChild=snapshot.sessions.find(row=>row.sessionId===sid(b));
+    assert.ok(linkedParent&&activeChild);assert.equal(linkedParent.effectiveState,'idle');assert.equal(activeChild.effectiveState,'active');
+    assert.equal(activeChild.parentSessionId,linkedParent.sessionId);assert.equal(linkedParent.revision,2);assert.equal(activeChild.revision,2);
 
     active={};
     assert.equal(await observeOpenCode(root,address.port,credential),0);
@@ -199,6 +206,401 @@ test('auto discovery observes all active turns and running shells with opaque ID
       {selected:1,unavailable:1,omittedSessionIds:[]});
   }finally{
     await new Promise<void>(resolve=>server.close(()=>resolve()));
+    rmSync(root,{recursive:true,force:true});
+  }
+});
+
+test('auto discovery resolves only the immediate non-active parent without ancestors, model or usage', async () => {
+  const root=mkdtempSync(join(tmpdir(),'di-opencode-parent-link-'));
+  const credential=randomUUID();
+  const sourceAuto={instanceId:'INSTANCE-PARENT-LINK',adapter:'opencode',version:'2.6.7',mode:'external',retention:'live'};
+  const filename=join(root,`${sourceAuto.instanceId}.json`);
+  const child='ses_child',parent='ses_parent',grandparent='ses_grandparent';
+  const sid=(id:string)=>'SESSION-'+createHash('sha256').update(`di-opencode-auto-session-v1\0${sourceAuto.instanceId}:${id}`).digest('hex').slice(0,40).toUpperCase();
+  const started=Date.now()-10_000;
+  const requests:string[]=[];
+  const server=createServer((req,res)=>{
+    requests.push(`${req.method} ${req.url}`);
+    if(req.headers.authorization!==`Basic ${Buffer.from(`opencode:${credential}`).toString('base64')}`){res.statusCode=401;return res.end();}
+    res.setHeader('content-type','application/json');
+    if(req.url==='/api/info')return res.end(JSON.stringify({version:sourceAuto.version}));
+    if(req.url==='/api/session/active')return res.end(JSON.stringify({data:{[child]:{type:'running'}}}));
+    if(req.url==='/api/shell')return res.end(JSON.stringify({data:[]}));
+    const id=req.url?.split('/').at(-1)??'';
+    if(id!==child&&id!==parent&&id!==grandparent){res.statusCode=404;return res.end();}
+    const extra=id===child?{parentID:parent,model:{providerID:'fixture',id:'childmodel'},tokens:{input:5,output:7}}:
+      id===parent?{parentID:grandparent,model:{providerID:'fixture',id:'parentmodel'},tokens:{input:123456789,output:987654321}}:{};
+    res.end(JSON.stringify({data:{id,...extra,time:{created:started,updated:started}}}));
+  });
+  try{
+    writeFileSync(join(root,'registry.json'),JSON.stringify({schemaVersion:1,sources:[sourceAuto]}),{mode:0o600});
+    writeFileSync(join(root,'opencode-observer.json'),JSON.stringify({schemaVersion:2,instanceId:sourceAuto.instanceId,discovery:'active'}),{mode:0o600});
+    await new Promise<void>(resolve=>server.listen(0,'127.0.0.1',resolve));
+    const address=server.address();assert.ok(address&&typeof address!=='string');
+    assert.equal(await observeOpenCode(root,address.port,credential),2);
+    const snapshot=new AgentRegistry(root).snapshot();
+    assert.equal(snapshot.status,'ok');assert.equal(snapshot.sessions.length,2);
+    const parentRow=snapshot.sessions.find(row=>row.sessionId===sid(parent)),childRow=snapshot.sessions.find(row=>row.sessionId===sid(child));
+    assert.ok(parentRow&&childRow);assert.equal(parentRow.effectiveState,'idle');assert.equal(childRow.effectiveState,'active');
+    assert.equal(childRow.parentSessionId,parentRow.sessionId);assert.equal(parentRow.parentSessionId,undefined);
+    assert.equal(parentRow.model,null);assert.equal(parentRow.usage,null);
+    assert.equal(childRow.model,'fixture/childmodel');assert.equal(childRow.usage?.[0].tokens.knownSubtotal,12);
+    assert.deepEqual(snapshot.sources[0].parentCoverage,{candidates:1,observed:1,unavailable:0,omitted:0});
+    assert.deepEqual(new Set(requests),new Set(['GET /api/info','GET /api/session/active','GET /api/shell',
+      `GET /api/session/${child}`,`GET /api/session/${parent}`]));
+    const published=readFileSync(filename,'utf8');
+    for(const hidden of [child,parent,grandparent,'parentmodel','123456789','987654321'])assert(!published.includes(hidden),hidden);
+  }finally{
+    await new Promise<void>((resolve)=>server.close(()=>resolve()));
+    rmSync(root,{recursive:true,force:true});
+  }
+});
+
+test('parent omission keeps observed evidence and a conflicting parentID fails closed with typed reason', async () => {
+  const root=mkdtempSync(join(tmpdir(),'di-opencode-parent-conflict-'));
+  const credential=randomUUID();
+  const filename=join(root,`${source.instanceId}.json`);
+  const started=Date.now()-10_000;
+  let parentID:string|null|undefined='ses_parentA';
+  const requests:string[]=[];
+  const server=createServer((req,res)=>{
+    requests.push(`${req.method} ${req.url}`);
+    if(req.headers.authorization!==`Basic ${Buffer.from(`opencode:${credential}`).toString('base64')}`){res.statusCode=401;return res.end();}
+    res.setHeader('content-type','application/json');
+    if(req.url==='/api/info')return res.end(JSON.stringify({version:source.version}));
+    if(req.url==='/api/session/active')return res.end(JSON.stringify({data:{[first]:{type:'running'}}}));
+    if(req.url==='/api/shell')return res.end(JSON.stringify({data:[]}));
+    if(req.url===`/api/session/${first}`)return res.end(JSON.stringify({data:{id:first,
+      ...(parentID===undefined?{}:{parentID}),time:{created:started,updated:started}}}));
+    res.statusCode=404;return res.end();
+  });
+  const explicitSid=(id:string)=>'SESSION-'+createHash('sha256').update(`${source.instanceId}:${id}`).digest('hex').slice(0,40).toUpperCase();
+  try{
+    writeFileSync(join(root,'registry.json'),JSON.stringify({schemaVersion:1,sources:[source]}),{mode:0o600});
+    writeFileSync(join(root,'opencode-observer.json'),JSON.stringify({instanceId:source.instanceId,
+      sessions:[{openCodeSessionId:first,agentId:'AGENT-DEV',binding:null}]}),{mode:0o600});
+    await new Promise<void>(resolve=>server.listen(0,'127.0.0.1',resolve));
+    const address=server.address();assert.ok(address&&typeof address!=='string');
+    const registry=new AgentRegistry(root);
+    assert.equal(await observeOpenCode(root,address.port,credential),1);
+    assert.equal(registry.snapshot().sessions[0].parentSessionId,explicitSid('ses_parentA'));
+    assert.deepEqual(new Set(requests),new Set(['GET /api/info','GET /api/session/active','GET /api/shell',`GET /api/session/${first}`]));
+    parentID=undefined;
+    assert.equal(await observeOpenCode(root,address.port,credential),1);
+    let snapshot=registry.snapshot();
+    assert.equal(snapshot.status,'ok');assert.equal(snapshot.sessions[0].revision,2);
+    assert.equal(snapshot.sessions[0].parentSessionId,explicitSid('ses_parentA'));
+    const afterOmission=readFileSync(filename,'utf8');
+    parentID='ses_parentB';
+    await assert.rejects(observeOpenCode(root,address.port,credential),(error:unknown)=>
+      error instanceof OpenCodeParentConflictError&&error.code==='parent-conflict');
+    assert.equal(readFileSync(filename,'utf8'),afterOmission);
+    await assert.rejects(promisify(execFile)(process.execPath,['--import','tsx',join(__dirname,'opencode-observer-cli.ts'),
+      '--execute','--port',String(address.port)],{cwd:resolve(__dirname,'..'),timeout:12000,
+      env:{PATH:process.env.PATH,HOME:process.env.HOME,DI_AGENT_REGISTRY_DIR:root,['OPENCODE_SERVER_PASSWORD']:credential}}),(error:unknown)=>{
+      const e=error as {code?:number;stderr?:string};
+      try{return e.code===1&&JSON.stringify(JSON.parse(e.stderr?.trim()??''))===JSON.stringify({status:'unavailable',reason:'parent-conflict'});}
+      catch{return false;}
+    });
+    assert.equal(readFileSync(filename,'utf8'),afterOmission);
+    parentID=null;
+    assert.equal(await observeOpenCode(root,address.port,credential),1);
+    snapshot=registry.snapshot();
+    assert.equal(snapshot.status,'ok');assert.equal(snapshot.sessions[0].parentSessionId,explicitSid('ses_parentA'));
+  }finally{
+    await new Promise<void>(resolve=>server.close(()=>resolve()));
+    rmSync(root,{recursive:true,force:true});
+  }
+});
+
+test('auto discovery isolates self or malformed parentID and keeps a missing parent explicit', async () => {
+  const root=mkdtempSync(join(tmpdir(),'di-opencode-parent-faults-'));
+  const credential=randomUUID();
+  const sourceAuto={instanceId:'INSTANCE-PARENT-FAULTS',adapter:'opencode',version:'2.6.7',mode:'external',retention:'live'};
+  const filename=join(root,`${sourceAuto.instanceId}.json`);
+  const good='ses_good',bad='ses_bad',child='ses_orphan',missing='ses_missingparent';
+  const sid=(id:string)=>'SESSION-'+createHash('sha256').update(`di-opencode-auto-session-v1\0${sourceAuto.instanceId}:${id}`).digest('hex').slice(0,40).toUpperCase();
+  const started=Date.now()-10_000;
+  let badParent='ses_bad',activeIds={[good]:{type:'running'},[bad]:{type:'running'}} as Record<string,{type:string}>;
+  let parentFault:'404'|'500'|'401'='404';
+  const server=createServer((req,res)=>{
+    if(req.headers.authorization!==`Basic ${Buffer.from(`opencode:${credential}`).toString('base64')}`){res.statusCode=401;return res.end();}
+    res.setHeader('content-type','application/json');
+    if(req.url==='/api/info')return res.end(JSON.stringify({version:sourceAuto.version}));
+    if(req.url==='/api/session/active')return res.end(JSON.stringify({data:activeIds}));
+    if(req.url==='/api/shell')return res.end(JSON.stringify({data:[]}));
+    const id=req.url?.split('/').at(-1)??'';
+    if(id===good)return res.end(JSON.stringify({data:{id,time:{created:started,updated:started}}}));
+    if(id===bad)return res.end(JSON.stringify({data:{id,parentID:badParent,time:{created:started,updated:started}}}));
+    if(id===child)return res.end(JSON.stringify({data:{id,parentID:missing,time:{created:started,updated:started}}}));
+    if(id===missing){
+      if(parentFault==='401'){res.statusCode=401;return res.end();}
+      if(parentFault==='500'){res.statusCode=500;return res.end('{}');}
+    }
+    res.statusCode=404;return res.end();
+  });
+  try{
+    writeFileSync(join(root,'registry.json'),JSON.stringify({schemaVersion:1,sources:[sourceAuto]}),{mode:0o600});
+    writeFileSync(join(root,'opencode-observer.json'),JSON.stringify({schemaVersion:2,instanceId:sourceAuto.instanceId,discovery:'active'}),{mode:0o600});
+    await new Promise<void>(resolve=>server.listen(0,'127.0.0.1',resolve));
+    const address=server.address();assert.ok(address&&typeof address!=='string');
+    const registry=new AgentRegistry(root);
+    assert.equal(await observeOpenCode(root,address.port,credential),1);
+    let snapshot=registry.snapshot();
+    assert.equal(snapshot.status,'partial');assert.deepEqual(snapshot.sessions.map(row=>row.sessionId),[sid(good)]);
+    assert.deepEqual(snapshot.sources[0].coverage,{selected:2,unavailable:1});
+    assert.equal(readFileSync(filename,'utf8').includes(bad),false);
+    badParent='malformed-parent';
+    assert.equal(await observeOpenCode(root,address.port,credential),1);
+    snapshot=registry.snapshot();assert.equal(snapshot.status,'partial');
+    assert.equal(snapshot.sessions.some(row=>row.sessionId===sid(bad)),false);
+    assert.equal(readFileSync(filename,'utf8').includes('malformed-parent'),false);
+
+    activeIds={[child]:{type:'running'}};
+    assert.equal(await observeOpenCode(root,address.port,credential),1);
+    snapshot=registry.snapshot();
+    assert.equal(snapshot.status,'partial');assert.equal(snapshot.sessions.length,1);
+    assert.equal(snapshot.sessions[0].parentSessionId,sid(missing));
+    assert.equal(snapshot.sources[0].coverage,undefined);
+    assert.deepEqual(snapshot.sources[0].parentCoverage,{candidates:1,observed:0,unavailable:1,omitted:0});
+    parentFault='500';
+    assert.equal(await observeOpenCode(root,address.port,credential),1);
+    snapshot=registry.snapshot();
+    assert.equal(snapshot.status,'partial');assert.equal(snapshot.sessions.length,1);
+    assert.deepEqual(snapshot.sources[0].parentCoverage,{candidates:1,observed:0,unavailable:1,omitted:0});
+    const beforeAuth=readFileSync(filename,'utf8');
+    parentFault='401';
+    await assert.rejects(observeOpenCode(root,address.port,credential));
+    assert.equal(readFileSync(filename,'utf8'),beforeAuth);
+    const published=readFileSync(filename,'utf8');
+    for(const hidden of [child,missing,'malformed-parent'])assert(!published.includes(hidden),hidden);
+  }finally{
+    await new Promise<void>(resolve=>server.close(()=>resolve()));
+    rmSync(root,{recursive:true,force:true});
+  }
+});
+
+test('auto discovery keeps linked parent rows outside active selection when an active session is unavailable and retained', async () => {
+  const root=mkdtempSync(join(tmpdir(),'di-opencode-parent-coverage-'));
+  const credential=randomUUID();
+  const sourceAuto={instanceId:'INSTANCE-PARENT-COVERAGE',adapter:'opencode',version:'2.6.7',mode:'external',retention:'live'};
+  const filename=join(root,`${sourceAuto.instanceId}.json`);
+  const child='ses_pcchild',peer='ses_pcpeer',parent='ses_pcparent';
+  const sid=(id:string)=>'SESSION-'+createHash('sha256').update(`di-opencode-auto-session-v1\0${sourceAuto.instanceId}:${id}`).digest('hex').slice(0,40).toUpperCase();
+  const started=Date.now()-10_000;
+  let peerMissing=false;
+  const requests:string[]=[];
+  const server=createServer((req,res)=>{
+    requests.push(`${req.method} ${req.url}`);
+    if(req.headers.authorization!==`Basic ${Buffer.from(`opencode:${credential}`).toString('base64')}`){res.statusCode=401;return res.end();}
+    res.setHeader('content-type','application/json');
+    if(req.url==='/api/info')return res.end(JSON.stringify({version:sourceAuto.version}));
+    if(req.url==='/api/session/active')return res.end(JSON.stringify({data:{[child]:{type:'running'},[peer]:{type:'running'}}}));
+    if(req.url==='/api/shell')return res.end(JSON.stringify({data:[]}));
+    const id=req.url?.split('/').at(-1)??'';
+    if(id===child)return res.end(JSON.stringify({data:{id,parentID:parent,title:'private child title',time:{created:started,updated:started}}}));
+    if(id===peer){
+      if(peerMissing){res.statusCode=404;return res.end();}
+      return res.end(JSON.stringify({data:{id,title:'private peer title',time:{created:started,updated:started}}}));
+    }
+    if(id===parent)return res.end(JSON.stringify({data:{id,parentID:'ses_pcgrandparent',
+      title:'private parent title',time:{created:started,updated:started}}}));
+    res.statusCode=404;return res.end();
+  });
+  try{
+    writeFileSync(join(root,'registry.json'),JSON.stringify({schemaVersion:1,sources:[sourceAuto]}),{mode:0o600});
+    writeFileSync(join(root,'opencode-observer.json'),JSON.stringify({schemaVersion:2,instanceId:sourceAuto.instanceId,discovery:'active'}),{mode:0o600});
+    await new Promise<void>(resolve=>server.listen(0,'127.0.0.1',resolve));
+    const address=server.address();assert.ok(address&&typeof address!=='string');
+    const registry=new AgentRegistry(root);
+    assert.equal(await observeOpenCode(root,address.port,credential),3);
+    let snapshot=registry.snapshot();
+    assert.equal(snapshot.status,'ok');assert.equal(snapshot.sessions.length,3);
+    assert.deepEqual(snapshot.sources[0].parentCoverage,{candidates:1,observed:1,unavailable:0,omitted:0});
+    const peerBefore=snapshot.sessions.find(row=>row.sessionId===sid(peer));
+    assert.ok(peerBefore);
+    peerMissing=true;
+    assert.equal(await observeOpenCode(root,address.port,credential),2);
+    snapshot=registry.snapshot();
+    assert.equal(snapshot.status,'partial');
+    assert.equal(snapshot.sessions.length,3);
+    assert.deepEqual(snapshot.sources[0].coverage,{selected:2,unavailable:1});
+    assert.deepEqual(snapshot.sources[0].parentCoverage,{candidates:1,observed:1,unavailable:0,omitted:0});
+    assert.equal(snapshot.sessions.find(row=>row.sessionId===sid(child))?.effectiveState,'active');
+    assert.equal(snapshot.sessions.find(row=>row.sessionId===sid(parent))?.effectiveState,'idle');
+    const peerRetained=snapshot.sessions.find(row=>row.sessionId===sid(peer));
+    assert.ok(peerRetained);assert.equal(peerRetained.effectiveState,'stale');
+    assert.equal(peerRetained.revision,peerBefore.revision);assert.equal(peerRetained.heartbeatAt,peerBefore.heartbeatAt);
+    const recorded=JSON.parse(readFileSync(filename,'utf8'));
+    assert.deepEqual(recorded.coverage,{selected:2,unavailable:1,omittedSessionIds:[sid(peer)]});
+    assert.deepEqual(recorded.parentCoverage,{candidates:1,observed:1,unavailable:0,omitted:0});
+    assert.equal(new AgentRegistry(root).snapshot().status,'partial');
+    const published=readFileSync(filename,'utf8');
+    for(const hidden of [child,peer,parent,'ses_pcgrandparent','private child title','private peer title','private parent title'])
+      assert(!published.includes(hidden),hidden);
+    assert.equal(requests.includes(`/api/session/ses_pcgrandparent`),false);
+  }finally{
+    await new Promise<void>(resolve=>server.close(()=>resolve()));
+    rmSync(root,{recursive:true,force:true});
+  }
+});
+
+test('parentOnly rows preserve prior relation without revalidating or following their own parentID', async () => {
+  const root=mkdtempSync(join(tmpdir(),'di-opencode-parent-only-'));
+  const credential=randomUUID();
+  const sourceAuto={instanceId:'INSTANCE-PARENT-ONLY',adapter:'opencode',version:'2.6.7',mode:'external',retention:'live'};
+  const filename=join(root,`${sourceAuto.instanceId}.json`);
+  const parent='ses_poparent',child='ses_pochild',grandOne='ses_pog1',grandTwo='ses_pog2';
+  const sid=(id:string)=>'SESSION-'+createHash('sha256').update(`di-opencode-auto-session-v1\0${sourceAuto.instanceId}:${id}`).digest('hex').slice(0,40).toUpperCase();
+  const started=Date.now()-10_000;
+  let phase:1|2=1;
+  const requests:string[]=[];
+  const server=createServer((req,res)=>{
+    requests.push(`${req.method} ${req.url}`);
+    if(req.headers.authorization!==`Basic ${Buffer.from(`opencode:${credential}`).toString('base64')}`){res.statusCode=401;return res.end();}
+    res.setHeader('content-type','application/json');
+    if(req.url==='/api/info')return res.end(JSON.stringify({version:sourceAuto.version}));
+    if(req.url==='/api/session/active')return res.end(JSON.stringify({data:phase===1?
+      {[parent]:{type:'running'}}:{[child]:{type:'running'}}}));
+    if(req.url==='/api/shell')return res.end(JSON.stringify({data:[]}));
+    const id=req.url?.split('/').at(-1)??'';
+    if(id===parent)return res.end(JSON.stringify({data:{id,parentID:phase===1?grandOne:grandTwo,
+      model:{providerID:'fixture',id:'parentmodel'},tokens:{input:123456789,output:987654321},
+      time:{created:started,updated:started}}}));
+    if(id===child)return res.end(JSON.stringify({data:{id,parentID:parent,
+      model:{providerID:'fixture',id:'childmodel'},tokens:{input:5,output:7},time:{created:started,updated:started}}}));
+    if(id===grandOne)return res.end(JSON.stringify({data:{id,time:{created:started,updated:started}}}));
+    res.statusCode=404;return res.end();
+  });
+  try{
+    writeFileSync(join(root,'registry.json'),JSON.stringify({schemaVersion:1,sources:[sourceAuto]}),{mode:0o600});
+    writeFileSync(join(root,'opencode-observer.json'),JSON.stringify({schemaVersion:2,instanceId:sourceAuto.instanceId,discovery:'active'}),{mode:0o600});
+    await new Promise<void>(resolve=>server.listen(0,'127.0.0.1',resolve));
+    const address=server.address();assert.ok(address&&typeof address!=='string');
+    assert.equal(await observeOpenCode(root,address.port,credential),2);
+    let snapshot=new AgentRegistry(root).snapshot();
+    assert.equal(snapshot.status,'ok');
+    assert.equal(snapshot.sessions.find(row=>row.sessionId===sid(parent))?.parentSessionId,sid(grandOne));
+    requests.length=0;
+    phase=2;
+    assert.equal(await observeOpenCode(root,address.port,credential),2);
+    snapshot=new AgentRegistry(root).snapshot();
+    assert.equal(snapshot.status,'ok');assert.equal(snapshot.sessions.length,2);
+    const parentRow=snapshot.sessions.find(row=>row.sessionId===sid(parent));
+    const childRow=snapshot.sessions.find(row=>row.sessionId===sid(child));
+    assert.ok(parentRow&&childRow);
+    assert.equal(parentRow.effectiveState,'idle');assert.equal(parentRow.parentSessionId,sid(grandOne));
+    assert.equal(parentRow.model,null);assert.equal(parentRow.usage,null);
+    assert.equal(childRow.parentSessionId,sid(parent));
+    assert.deepEqual(snapshot.sources[0].parentCoverage,{candidates:1,observed:1,unavailable:0,omitted:0});
+    assert.deepEqual(new Set(requests),new Set(['GET /api/info','GET /api/session/active','GET /api/shell',
+      `GET /api/session/${child}`,`GET /api/session/${parent}`]));
+    const published=readFileSync(filename,'utf8');
+    for(const hidden of [parent,child,grandOne,grandTwo,'parentmodel','123456789','987654321'])
+      assert(!published.includes(hidden),hidden);
+  }finally{
+    await new Promise<void>(resolve=>server.close(()=>resolve()));
+    rmSync(root,{recursive:true,force:true});
+  }
+});
+
+test('auto discovery isolates a conflicting parentID while siblings continue and keeps total conflict fail-closed', async () => {
+  const root=mkdtempSync(join(tmpdir(),'di-opencode-parent-isolate-'));
+  const credential=randomUUID();
+  const sourceAuto={instanceId:'INSTANCE-PARENT-ISOLATE',adapter:'opencode',version:'2.6.7',mode:'external',retention:'live'};
+  const filename=join(root,`${sourceAuto.instanceId}.json`);
+  const a='ses_pia',b='ses_pib',p1='ses_pip1',p2='ses_pip2';
+  const sid=(id:string)=>'SESSION-'+createHash('sha256').update(`di-opencode-auto-session-v1\0${sourceAuto.instanceId}:${id}`).digest('hex').slice(0,40).toUpperCase();
+  const started=Date.now()-10_000;
+  let conflict=false,onlyA=false;
+  const requests:string[]=[];
+  const server=createServer((req,res)=>{
+    requests.push(`${req.method} ${req.url}`);
+    if(req.headers.authorization!==`Basic ${Buffer.from(`opencode:${credential}`).toString('base64')}`){res.statusCode=401;return res.end();}
+    res.setHeader('content-type','application/json');
+    if(req.url==='/api/info')return res.end(JSON.stringify({version:sourceAuto.version}));
+    if(req.url==='/api/session/active')return res.end(JSON.stringify({data:onlyA?
+      {[a]:{type:'running'}}:{[a]:{type:'running'},[b]:{type:'running'}}}));
+    if(req.url==='/api/shell')return res.end(JSON.stringify({data:[]}));
+    const id=req.url?.split('/').at(-1)??'';
+    if(id===a)return res.end(JSON.stringify({data:{id,parentID:conflict?p2:p1,time:{created:started,updated:started}}}));
+    if(id===b)return res.end(JSON.stringify({data:{id,time:{created:started,updated:started}}}));
+    if(id===p1)return res.end(JSON.stringify({data:{id,time:{created:started,updated:started}}}));
+    res.statusCode=404;return res.end();
+  });
+  try{
+    writeFileSync(join(root,'registry.json'),JSON.stringify({schemaVersion:1,sources:[sourceAuto]}),{mode:0o600});
+    writeFileSync(join(root,'opencode-observer.json'),JSON.stringify({schemaVersion:2,instanceId:sourceAuto.instanceId,discovery:'active'}),{mode:0o600});
+    await new Promise<void>(resolve=>server.listen(0,'127.0.0.1',resolve));
+    const address=server.address();assert.ok(address&&typeof address!=='string');
+    const registry=new AgentRegistry(root);
+    assert.equal(await observeOpenCode(root,address.port,credential),3);
+    assert.equal(registry.snapshot().status,'ok');
+    requests.length=0;
+    conflict=true;
+    assert.equal(await observeOpenCode(root,address.port,credential),1);
+    const snapshot=registry.snapshot();
+    assert.equal(snapshot.status,'partial');
+    assert.equal(snapshot.sessions.find(row=>row.sessionId===sid(a))?.effectiveState,'stale');
+    assert.equal(snapshot.sessions.find(row=>row.sessionId===sid(b))?.effectiveState,'active');
+    assert.deepEqual(snapshot.sources[0].coverage,{selected:2,unavailable:1});
+    const recorded=JSON.parse(readFileSync(filename,'utf8'));
+    assert.deepEqual(recorded.coverage,{selected:2,unavailable:1,omittedSessionIds:[sid(a)]});
+    assert.equal(requests.includes(`GET /api/session/${p2}`),false);
+    const afterPartial=readFileSync(filename,'utf8');
+    onlyA=true;
+    await assert.rejects(observeOpenCode(root,address.port,credential),(error:unknown)=>
+      error instanceof OpenCodeParentConflictError&&error.code==='parent-conflict');
+    assert.equal(readFileSync(filename,'utf8'),afterPartial);
+    assert.equal(requests.includes(`GET /api/session/${p2}`),false);
+  }finally{
+    await new Promise<void>(resolve=>server.close(()=>resolve()));
+    rmSync(root,{recursive:true,force:true});
+  }
+});
+
+test('auto discovery keeps active sessions first and omits surplus linked parents without failing', async () => {
+  const root=mkdtempSync(join(tmpdir(),'di-opencode-parent-quota-'));
+  const credential=randomUUID();
+  const sourceAuto={instanceId:'INSTANCE-PARENT-QUOTA',adapter:'opencode',version:'2.6.7',mode:'external',retention:'live'};
+  const filename=join(root,`${sourceAuto.instanceId}.json`);
+  const children=Array.from({length:63},(_,i)=>`ses_c${String(i).padStart(2,'0')}`);
+  const parentOne='ses_parent0',parentTwo='ses_parent1';
+  const started=Date.now()-10_000;
+  const requests:string[]=[];
+  const server=createServer((req,res)=>{
+    requests.push(`${req.method} ${req.url}`);
+    if(req.headers.authorization!==`Basic ${Buffer.from(`opencode:${credential}`).toString('base64')}`){res.statusCode=401;return res.end();}
+    res.setHeader('content-type','application/json');
+    if(req.url==='/api/info')return res.end(JSON.stringify({version:sourceAuto.version}));
+    if(req.url==='/api/session/active')return res.end(JSON.stringify({data:Object.fromEntries(children.map(id=>[id,{type:'running'}]))}));
+    if(req.url==='/api/shell')return res.end(JSON.stringify({data:[]}));
+    const id=req.url?.split('/').at(-1)??'';
+    if(id===children[0])return res.end(JSON.stringify({data:{id,parentID:parentOne,time:{created:started,updated:started}}}));
+    if(id===children[1])return res.end(JSON.stringify({data:{id,parentID:parentTwo,time:{created:started,updated:started}}}));
+    if(children.includes(id)||id===parentOne||id===parentTwo)return res.end(JSON.stringify({data:{id,time:{created:started,updated:started}}}));
+    res.statusCode=404;return res.end();
+  });
+  try{
+    writeFileSync(join(root,'registry.json'),JSON.stringify({schemaVersion:1,sources:[sourceAuto]}),{mode:0o600});
+    writeFileSync(join(root,'opencode-observer.json'),JSON.stringify({schemaVersion:2,instanceId:sourceAuto.instanceId,discovery:'active'}),{mode:0o600});
+    await new Promise<void>(resolve=>server.listen(0,'127.0.0.1',resolve));
+    const address=server.address();assert.ok(address&&typeof address!=='string');
+    assert.equal(await observeOpenCode(root,address.port,credential),64);
+    const snapshot=new AgentRegistry(root).snapshot();
+    assert.equal(snapshot.sessions.length,64);
+    assert.equal(snapshot.sessions.filter(row=>row.effectiveState==='active').length,63);
+    assert.equal(snapshot.sessions.some(row=>row.effectiveState==='idle'),true);
+    assert.deepEqual(snapshot.sources[0].parentCoverage,{candidates:2,observed:1,unavailable:0,omitted:1});
+    assert.equal(snapshot.sources[0].coverage,undefined);
+    assert.equal(snapshot.status,'partial');
+    assert.equal(requests.includes(`GET /api/session/${parentOne}`),true);
+    assert.equal(requests.includes(`GET /api/session/${parentTwo}`),false);
+    const published=JSON.parse(readFileSync(filename,'utf8'));
+    assert.deepEqual(published.parentCoverage,{candidates:2,observed:1,unavailable:0,omitted:1});
+    for(const hidden of [...children,parentOne,parentTwo])assert(!JSON.stringify(published).includes(hidden),hidden);
+  }finally{
+    await new Promise<void>((resolve)=>server.close(()=>resolve()));
     rmSync(root,{recursive:true,force:true});
   }
 });
@@ -294,7 +696,7 @@ test('sustained 64-session auto discovery with maximum data and hidden history s
     if(req.url==='/api/shell')return res.end(JSON.stringify({data:[]}));
     const id=req.url?.split('/').at(-1)??'';
     if(!ids.includes(id)){res.statusCode=404;return res.end();}
-    res.end(JSON.stringify({data:{id,title:'private sustain title',time:{created:started,updated:started,busy:started},
+    res.end(JSON.stringify({data:{id,...(id===ids[0]?{}:{parentID:ids[0]}),title:'private sustain title',time:{created:started,updated:started,busy:started},
       model:{providerID:'P'.repeat(63),id:'M'.repeat(63)},tokens:maxTokens}}));
   });
   try{
@@ -330,6 +732,7 @@ test('sustained 64-session auto discovery with maximum data and hidden history s
         if(row.events[0].revision>1&&row.events.length<row.revision)sawTruncated=true;
         for(let i=1;i<row.events.length;i++)assert.equal(row.events[i].revision,row.events[i-1].revision+1);
         assert.equal(row.binding,null);assert.equal(row.model,maxModel);
+        assert.equal(row.parentSessionId,row.sessionId===sid(ids[0])?undefined:sid(ids[0]));
         assert(row.executionRef&&row.executionStartedAt);
       }
       const snapshot=registry.snapshot();
@@ -368,8 +771,9 @@ test('minimum payload with 64 max sessions and 8 max explicit history rows fits 
   const at='2026-12-28T00:00:00.000Z';
   const executionRef='REF-'+'R'.repeat(40);
   const event=(revision:number)=>({revision,at,state:'active',kind:'state-changed',referenceId:null});
+  const parentSessionId=maxUniqueId('SESSION','root');
   const row=(sessionId:string,agentId:string,binding:unknown,events:unknown[])=>({
-    sessionId,agentId,binding,model:maxModel,executionStartedAt:at,executionRef,
+    sessionId,agentId,binding,parentSessionId,model:maxModel,executionStartedAt:at,executionRef,
     startedAt:at,heartbeatAt:at,lastActivityAt:at,state:'active',revision:9999,
     declaredCapabilities:['observe'],probedCapabilities:['observe'],usage:maxUsage,events
   });

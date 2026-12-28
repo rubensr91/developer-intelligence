@@ -22,9 +22,10 @@ type Stream={id:string;tokens:Metric<number>;estimatedCostUsd:Metric<string>;lis
 type Binding={projectId:string;taskId:string;runId:string;attempt:number;roleId:string};
 type Event={revision:number;at:string;state:State;kind:'registered'|'heartbeat'|'state-changed'|'milestone'|'evidence';referenceId:string|null};
 export type AgentRow={instanceId:string;sessionId:string;agentId:string;adapter:string;adapterVersion:string;mode:'external'|'fixture';binding:Binding|null;model:string|null;
+  parentSessionId?:string;
   startedAt:string;heartbeatAt:string;lastActivityAt:string;executionStartedAt?:string;executionRef?:string;
   effectiveState:State;revision?:number;usage:Stream[]|null;events:Event[];readOnly:true};
-type Source={instanceId:string;adapter:string;version:string;mode:'external'|'fixture';status:'observed'|'unknown'|'stale';observedAt:string|null;coverage?:{selected:number;unavailable:number}};
+type Source={instanceId:string;adapter:string;version:string;mode:'external'|'fixture';status:'observed'|'unknown'|'stale';observedAt:string|null;coverage?:{selected:number;unavailable:number};parentCoverage?:{candidates:number;observed:number;unavailable:number;omitted:number}};
 export type AgentFeed={schemaVersion:1;checkedAt:string;status:'ok'|'partial'|'unavailable'|'not-configured';sources:Source[];sessions:AgentRow[];readOnly:true;interruptible?:string[];attention?:unknown};
 const obj=(v:unknown):v is Record<string,unknown>=>!!v&&typeof v==='object'&&!Array.isArray(v);
 const text=(v:unknown):v is string=>typeof v==='string'&&/^[A-Za-z0-9][A-Za-z0-9._:/-]{0,129}$/.test(v);
@@ -41,15 +42,19 @@ const stream=(v:unknown)=>obj(v)&&text(v.id)&&metric(v.tokens,count)&&['estimate
 const event=(v:unknown)=>obj(v)&&count(v.revision)&&date(v.at)&&state(v.state)&&['registered','heartbeat','state-changed','milestone','evidence'].includes(String(v.kind))&&(v.referenceId===null||text(v.referenceId));
 const binding=(v:unknown)=>obj(v)&&['projectId','taskId','runId','roleId'].every(k=>text(v[k]))&&count(v.attempt)&&v.attempt>0;
 const row=(v:unknown)=>obj(v)&&['instanceId','sessionId','agentId','adapter','adapterVersion'].every(k=>text(v[k]))&&mode(v.mode)&&
-  (v.binding===null||binding(v.binding))&&(v.model===null||text(v.model))&&date(v.startedAt)&&date(v.heartbeatAt)&&date(v.lastActivityAt)&&
+  (v.binding===null||binding(v.binding))&&(v.model===null||text(v.model))&&
+  (v.parentSessionId===undefined||text(v.parentSessionId)&&v.parentSessionId!==v.sessionId)&&date(v.startedAt)&&date(v.heartbeatAt)&&date(v.lastActivityAt)&&
   (v.executionStartedAt===undefined?v.executionRef===undefined:date(v.executionStartedAt)&&text(v.executionRef))&&
   state(v.effectiveState)&&v.readOnly===true&&(v.usage===null||Array.isArray(v.usage)&&v.usage.length<=16&&v.usage.every(stream)&&v.usage.every(u=>!u.cacheBreakdown||v.binding!==null&&u.cacheBreakdown.asOf<=String(v.heartbeatAt)))&&
   Array.isArray(v.events)&&v.events.length<=32&&v.events.every(event)&&
   (v.revision===undefined||count(v.revision)&&v.revision>0&&v.events.at(-1)?.revision===v.revision);
+const parentCoverage=(v:unknown)=>obj(v)&&['candidates','observed','unavailable','omitted'].every(k=>count(v[k])&&v[k]<=64)&&
+  Number(v.observed)+Number(v.unavailable)+Number(v.omitted)===Number(v.candidates);
 const source=(v:unknown)=>obj(v)&&text(v.instanceId)&&text(v.adapter)&&text(v.version)&&mode(v.mode)&&
   ['observed','unknown','stale'].includes(String(v.status))&&(v.observedAt===null||date(v.observedAt))&&
   (v.coverage===undefined||obj(v.coverage)&&count(v.coverage.selected)&&v.coverage.selected>=1&&v.coverage.selected<=64&&
-   count(v.coverage.unavailable)&&v.coverage.unavailable>=1&&v.coverage.unavailable<=v.coverage.selected);
+   count(v.coverage.unavailable)&&v.coverage.unavailable>=1&&v.coverage.unavailable<=v.coverage.selected)&&
+  (v.parentCoverage===undefined||parentCoverage(v.parentCoverage));
 function validFeed(v:unknown):v is AgentFeed{
   if(!obj(v)||v.schemaVersion!==1||v.readOnly!==true||!date(v.checkedAt)||!['ok','partial','unavailable','not-configured'].includes(String(v.status))||
     !Array.isArray(v.sources)||v.sources.length>16||!v.sources.every(source)||!Array.isArray(v.sessions)||v.sessions.length>1024||!v.sessions.every(row)||
@@ -108,6 +113,16 @@ export class AgentConsole {
     (!f||r.effectiveState===f)&&(!q||[r.agentId,r.sessionId,r.binding?.taskId,r.binding?.projectId,r.binding?.roleId,r.model].some(v=>v?.toLowerCase().includes(q))));});
   readonly sessionGroups=computed(()=>groups.map(group=>({...group,rows:this.filtered().filter(row=>group.states.includes(row.effectiveState))}))
     .filter(group=>group.rows.length>0 || group.alwaysVisible && (this.filter()===''||this.filter()==='active') && this.filtered().length>0));
+  readonly relations=computed(()=>{
+    const sessions=this.feed()?.sessions??[];
+    const byKey=new Map<string,AgentRow>(sessions.map(row=>[key(row),row])), children=new Map<string,AgentRow[]>();
+    for(const row of sessions){
+      if(!row.parentSessionId)continue;
+      const parentKey=row.instanceId+':'+row.parentSessionId, list=children.get(parentKey);
+      if(list)list.push(row);else children.set(parentKey,[row]);
+    }
+    return {byKey,children};
+  });
   readonly detail=computed(()=>this.filtered().find(r=>key(r)===this.selected())??null);
   readonly confirmable=computed(()=>{
     const target=this.choice();
@@ -155,6 +170,15 @@ export class AgentConsole {
     this.selected.set(null);
     this.detailTrigger?.focus();
     this.detailTrigger=undefined;
+  }
+  parentOf(row:AgentRow){return row.parentSessionId?this.relations().byKey.get(row.instanceId+':'+row.parentSessionId)??null:null;}
+  childrenOf(row:AgentRow){return this.relations().children.get(key(row))??[];}
+  relationshipSummary(row:AgentRow){
+    const parts:string[]=[], parent=this.parentOf(row);
+    if(row.parentSessionId)parts.push(parent?'Sesión padre: '+parent.agentId:'Sesión padre no observada');
+    const count=this.childrenOf(row).length;
+    if(count)parts.push(count===1?'1 sesión hija observada':count+' sesiones hijas observadas');
+    return parts.join(' · ');
   }
   sourceLabel(s:Source['status']){return s==='observed'?'Observada':s==='stale'?'Caducada':'Desconocida';}
   time(v:string){return new Date(v).toLocaleString('es-ES');}

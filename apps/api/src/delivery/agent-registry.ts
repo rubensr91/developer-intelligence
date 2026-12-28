@@ -38,11 +38,12 @@ const stream = z.strictObject({id:label, tokens:metric, estimatedCostUsd:money, 
 // Only opaque IDs and typed metadata. No messages, arbitrary activity text, paths or prompts.
 const event = z.strictObject({revision:sequence,at:utc,state,kind:z.enum(['registered','heartbeat','state-changed','milestone','evidence']),referenceId:id('REF').nullable()});
 const session = z.strictObject({sessionId:id('SESSION'),agentId:id('AGENT'),binding:binding.nullable(),model:model.nullable(),
+  parentSessionId:id('SESSION').optional(),
   executionStartedAt:utc.optional(),executionRef:id('REF').optional(),
   startedAt:utc,heartbeatAt:utc,lastActivityAt:utc,state,revision:sequence,declaredCapabilities:z.array(capability).max(5),probedCapabilities:z.array(z.literal('observe')).max(1),
   usage:z.array(stream).max(16).nullable(),questions:z.array(AgentQuestionSchema).max(8).optional(),events:z.array(event).min(1).max(32)}).superRefine((s,ctx)=>{
   const bad=()=>ctx.addIssue({code:'custom',message:'Invalid session observation'});
-  if(s.startedAt>s.lastActivityAt||s.lastActivityAt>s.heartbeatAt||!!s.executionStartedAt!==!!s.executionRef||s.executionStartedAt&&
+  if(s.parentSessionId===s.sessionId||s.startedAt>s.lastActivityAt||s.lastActivityAt>s.heartbeatAt||!!s.executionStartedAt!==!!s.executionRef||s.executionStartedAt&&
     (s.state!=='active'||s.executionStartedAt<s.startedAt||s.executionStartedAt>s.heartbeatAt)||new Set(s.declaredCapabilities).size!==s.declaredCapabilities.length||
     s.probedCapabilities.some(c=>!s.declaredCapabilities.includes(c))||s.usage&&new Set(s.usage.map(u=>u.id)).size!==s.usage.length)bad();
   if(s.usage?.some(u=>u.cacheBreakdown&&(!s.binding||u.cacheBreakdown.asOf>s.heartbeatAt)))bad();
@@ -52,13 +53,19 @@ const session = z.strictObject({sessionId:id('SESSION'),agentId:id('AGENT'),bind
   if(last.revision!==s.revision||last.state!==s.state)bad();
 });
 // Optional snapshot-only coverage for an explicitly selected source. Omitted
-// IDs refer to retained historical rows, not refreshed observations. A failed
-// selection with no prior row is counted without inventing its identity.
+// IDs refer to retained historical rows, not refreshed observations. Linked
+// parent rows are counted separately in parentCoverage.observed and never as
+// selected active sessions. A failed selection with no prior row is counted
+// without inventing its identity.
 const coverage = z.strictObject({selected:z.number().int().min(1).max(64),unavailable:z.number().int().min(1).max(64),
   omittedSessionIds:z.array(id('SESSION')).max(64)});
+const parentCoverage = z.strictObject({candidates:z.number().int().min(0).max(64),observed:z.number().int().min(0).max(64),
+  unavailable:z.number().int().min(0).max(64),omitted:z.number().int().min(0).max(64)})
+  .refine(p=>p.observed+p.unavailable+p.omitted===p.candidates);
 const envelope = z.strictObject({schemaVersion:z.literal(1),instanceId:id('INSTANCE'),adapter:label,version:label,sequence,observedAt:utc,
   kind:z.enum(['snapshot','delta']),sessions:z.array(session).max(64),coverage:coverage.optional(),
-  discovery:z.literal('active').optional(),history:z.array(session).max(64).optional()});
+  parentCoverage:parentCoverage.optional(),discovery:z.literal('active').optional(),history:z.array(session).max(64).optional()})
+  .refine(e=>!e.parentCoverage||e.discovery==='active');
 type Registration = z.infer<typeof registration>;
 type Session = z.infer<typeof session>;
 export type AgentSession = Session;
@@ -95,6 +102,7 @@ function read(root:Root,name:string):unknown {
 }
 function checkSessionChange(old:Session,next:Session){
   if(old.agentId!==next.agentId||old.startedAt!==next.startedAt||!same(old.binding,next.binding)||next.revision<old.revision||next.heartbeatAt<old.heartbeatAt||next.lastActivityAt<old.lastActivityAt)return invalid();
+  if(old.parentSessionId!==undefined&&old.parentSessionId!==next.parentSessionId)return invalid();
   if(next.revision===old.revision){if(!same(old,next))invalid();return;}
   if(['stopped','failed'].includes(old.state)&&next.state!==old.state)return invalid();
   for(const q of old.questions??[]){const n=next.questions?.find(x=>x.id===q.id);if(n&&(n.revision<q.revision||n.revision===q.revision&&!same(n,q)))return invalid();}
@@ -103,9 +111,11 @@ function checkSessionChange(old:Session,next:Session){
 }
 type SourceState={last:Envelope; sessions:Map<string,Session>;present:Set<string>;history:Map<string,Session>};
 function validCoverage(e:Envelope,omitted:Set<string>) {
+  const parentObserved=e.parentCoverage?.observed??0;
+  const selectedObserved=e.sessions.length-omitted.size-parentObserved;
   return !e.coverage||(e.kind==='snapshot'&&omitted.size===e.coverage.omittedSessionIds.length&&
     omitted.size<=e.coverage.unavailable&&e.coverage.unavailable<=e.coverage.selected&&
-    e.sessions.length-omitted.size+e.coverage.unavailable===e.coverage.selected&&
+    selectedObserved>=0&&selectedObserved+e.coverage.unavailable===e.coverage.selected&&
     [...omitted].every(s=>e.sessions.some(row=>row.sessionId===s)));
 }
 
@@ -208,11 +218,15 @@ export class AgentRegistry {
         sourceStatus=coverage&&coverage.unavailable===coverage.selected?'unknown':
           now.getTime()-Date.parse(next.last.observedAt)>ttl?'stale':'observed';
         if(coverage)incomplete=true;
+        const parent=next.last.parentCoverage;
+        if(parent&&(parent.unavailable>0||parent.omitted>0))incomplete=true;
       }catch{ /* Fail closed; do not expose error details or paths. */ }
       const cached=this.cache.get(reg.instanceId);
       const coverage=cached?.last.coverage;
+      const parentCoverage=cached?.last.parentCoverage;
       sources.push({...reg,status:sourceStatus,observedAt:cached?.last.observedAt??null,
-        ...(coverage?{coverage:{selected:coverage.selected,unavailable:coverage.unavailable}}:{})});
+        ...(coverage?{coverage:{selected:coverage.selected,unavailable:coverage.unavailable}}:{}),
+        ...(parentCoverage?{parentCoverage}: {})});
       for(const s of cached?.sessions.values()??[]){
         const omitted=!cached?.present.has(s.sessionId);
         const terminal=s.state==='stopped'||s.state==='failed';
