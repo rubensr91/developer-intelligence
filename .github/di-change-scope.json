@@ -26,15 +26,15 @@
   ],
   "trace": {
     "revision": 1,
-    "objective": "Visualizar en la consola de agentes la relación real padre-subagente observada en OpenCode (parentID opaco) sin inferir tareas ni identidades, preservando evidencia ante omisiones y conflictos, con estados ausentes explícitos y cobertura de pruebas.",
+    "objective": "Visualizar en la consola de agentes la relación real de sesión padre observada en OpenCode (parentID opaco) sin inferir tareas, identidades ni tipo de relación, con límites acotados y cobertura veraz.",
     "requirements": [
       {
         "id": "REQ-DI-246-HIERARCHY",
-        "statement": "El observador y el registro validan parentID real como parentSessionId opaco e inmutable, preservan el hecho previo si se omite, fallan seguro ante conflicto sin ocultar evidencia, resuelven el padre legible en descubrimiento y la UI muestra padre/subagentes y ausencias sin inferir tarea.",
+        "statement": "El observador valida parentID como parentSessionId opaco e inmutable, conserva evidencia ante omisión y conflicto, resuelve solo padres inmediatos de sesiones activas dentro del cupo 64 con omisión explícita y aislamiento seguro; la UI usa relación de sesión padre neutral y muestra límites.",
         "criteria": [
           {
             "id": "AC-HIERARCHY-BACKEND",
-            "expected": "Pruebas backend cubren parentID explícito y automático, ausencia, padre en espera no activo resuelto por parentID, omisión preservada, conflicto real seguro, rechazo de padre propio/malformado, inmutabilidad, identidad opaca y presupuesto con padre; lint, build, tests y secretos verdes.",
+            "expected": "Pruebas backend cubren padre inmediato no activo sin ancestros ni modelo/consumo innecesarios, cupo 64 con omisión separada de cobertura activa, fallo de padre aislado y auth global fail-closed, omisión/conflicto, explícito, cadena, privacidad, inmutabilidad y presupuesto; lint, build, tests y secretos verdes.",
             "checks": [
               "scope",
               "test",
@@ -54,7 +54,7 @@
           },
           {
             "id": "AC-HIERARCHY-UI",
-            "expected": "Componente y E2E cubren relación padre/subagente, tarea distinta del hijo sin herencia, padre no observado, etiquetas/recuentos y filtros coherentes, estados ausentes, accesibilidad axe, responsive y sin peticiones extra; browser verde.",
+            "expected": "Componente y E2E cubren relación de sesión padre neutral sin afirmar creación ni subagente, tarea distinta del hijo sin herencia, padre no observado, límites/cobertura visibles si aplica, etiquetas/recuentos y filtros coherentes, accesibilidad axe, responsive y sin peticiones extra; browser verde.",
             "checks": [
               "scope",
               "test",

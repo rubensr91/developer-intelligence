@@ -180,21 +180,32 @@ detalle de cada sesión activa; no descarga la lista histórica paginada ni
 conserva títulos, prompts, mensajes, comandos, rutas, `location` ni nombres
 de agente. Del `parentID` real expuesto por `/api/session/{id}` solo deriva un
 `parentSessionId` opaco (misma clave determinista de sesión de la instancia);
-el ID crudo del proveedor no se conserva ni se publica. Si el hijo observado
+el ID crudo del proveedor no se conserva ni se publica. Si una sesión activa
 apunta a un padre que no está en `/api/session/active` ni en shells en
-ejecución, el descubrimiento consulta una sola lectura dirigida
-`/api/session/{parentID}` (sin listar histórico ni ampliar a otras sesiones)
-para poder mostrar la relación real; ese padre se marca activo o inactivo
-según los workloads reales. Si la lectura del padre falla o no existe, el hijo
-se publica con su `parentSessionId` y la cobertura parcial explícita, sin
-inventar una fila padre. La API real 2.6.7 devuelve `/api/session` paginado con
+ejecución, el descubrimiento consulta como máximo una lectura dirigida
+`/api/session/{parentID}` para ese padre inmediato (sin listar histórico, sin
+seguir el `parentID` del padre ni leer abuelos o ancestros adicionales). Ese
+padre enlazado se publica como sesión inactiva con identidad, tiempos y
+relación reales, pero con `model: null` y `usage: null`: no se recopila ni
+expone su modelo o consumo innecesarios. Las sesiones activas siempre tienen
+prioridad sobre los padres enlazados; el cupo total de 64 filas de sesión
+reserva primero las activas (y shells) y solo usa los huecos restantes para
+padres inmediatos en orden determinista. Si sobran padres candidatos, se
+omiten sin tumbar el snapshot y el campo opcional `parentCoverage`
+(`candidates`, `observed`, `unavailable`, `omitted`) lo declara por separado
+de `coverage` de sesiones activas. Un fallo de lectura del padre que no sea
+autenticación/redirección se aísla en `parentCoverage.unavailable` sin
+inventar una fila padre ni alterar la cobertura de sesiones activas; una
+autenticación o redirección rechazada del padre mantiene el fallo global
+cerrado. La API real 2.6.7 devuelve `/api/session` paginado con
 hasta 200 elementos por página y metadatos de título; el descubrimiento
 automático no usa esa lista. Se admiten como máximo 64 sesiones activas
-distintas (incluidas las de shells en ejecución y los padres enlazados por
-`parentID` que se añadan a la observación): un exceso falla cerrado,
+distintas (incluidas las de shells en ejecución): un exceso falla cerrado,
 conserva la última observación publicada y la CLI sin `--watch` emite el motivo
 cerrado `active-session-limit` (en `--watch`, `status: unavailable` con ese
-motivo). Una versión no coincidente, autenticación/redirección rechazada o
+motivo). Los padres inmediatos enlazados no amplían ese límite de sesiones
+activas: solo ocupan huecos libres hasta 64 filas totales y los sobrantes se
+cuentan en `parentCoverage.omitted` sin bloquear el snapshot. Una versión no coincidente, autenticación/redirección rechazada o
 fallo global de `/api/info`, `/api/session/active` o `/api/shell` también falla
 cerrado y conserva la última observación publicada. Un `parentID` que cambie
 respecto a la relación ya observada para la misma sesión es un conflicto real:
@@ -268,33 +279,39 @@ hereda tarea, rol, binding ni estado del padre. Un uso futuro de `metadata` exig
 y decisión explícita del operador sobre quién lo escribe y qué IDs opacos son
 publicables; nunca se publicaría contenido libre.
 
-### Relación padre-subagente en la consola (#246)
+### Relación de sesión padre en la consola (#246)
 
 Cada fila del registro puede incluir `parentSessionId`, un `SESSION-` opaco
 derivado del `parentID` real de OpenCode en el mismo espacio de sesiones de la
 fuente (explícito o automático). El registro lo valida, rechaza que una sesión
 sea su propio padre y conserva el valor inmutable una vez observado. En modo
-automático el padre enlazado por un hijo activo se intenta resolver con una
-lectura dirigida aunque no tenga turno activo; en modo explícito solo aparecen
-las sesiones seleccionadas y un padre no seleccionado queda solo como
-`parentSessionId` sin fila observada. Un padre ausente o ilegible no se
-inventa ni se completa con datos aproximados. No se expone el ID crudo `ses_`
-ni se atribuyen tareas o roles por la relación.
+automático solo se intenta resolver el padre inmediato de sesiones activas con
+una lectura dirigida por hijo, aunque no tenga turno activo; nunca se sigue la
+cadena a ancestros adicionales. En modo explícito solo aparecen las sesiones
+seleccionadas y un padre no seleccionado queda solo como `parentSessionId` sin
+fila observada. Un padre ausente o ilegible no se inventa ni se completa con
+datos aproximados. No se expone el ID crudo `ses_` ni se atribuyen tareas o
+roles por la relación; `parentID` también puede corresponder a un fork, no
+solo a un subagente, por lo que la UI no afirma que una sesión haya sido
+creada por otra.
 
-El Centro de control muestra en cada fila un resumen de relación cuando
-existe (`Subagente de AGENT-…`, `N subagentes observados`) y, en el detalle,
-la sección «Relación de sesiones»: sesión padre observada con su tarea, rol y
-estado declarados propios, aviso explícito si el padre no está observado, y
-lista de subagentes observados con la tarea y rol propios de cada hijo. Las
-ausencias se indican como «Sin sesión padre observada» y «Sin subagentes
-observados»; el hijo sin binding sigue mostrando «Sin atribución explícita» y
-nunca hereda la tarea del padre. Los recuentos de subagentes y relaciones
-reflejan el snapshot completo del registro, también cuando el filtro de filas
-oculta al padre o a algún hijo; el filtro de búsqueda sigue aplicando campos
-propios de cada fila y el detalle abierto conserva la relación real del
-snapshot. Los identificadores opacos se conservan en `<details>` de
-identificadores. La prueba E2E cubre relación, tarea distinta en hijo, ausencia
-de padre, no herencia, filtros, axe y peticiones sin cambios.
+El Centro de control muestra en cada fila un resumen de relación neutral
+(`Sesión padre: AGENT-…`, `Sesión padre no observada`, `N sesiones hijas
+observadas`) y, en el detalle, la sección «Relación de sesiones»: sesión padre
+observada con su tarea, rol y estado declarados propios, aviso explícito si el
+padre no está observado, y lista de sesiones hijas observadas con la tarea y
+rol propios de cada una. Las ausencias se indican como «Sin sesión padre
+observada» y «Sin sesiones hijas observadas»; la sesión hija sin binding sigue
+mostrando «Sin atribución explícita» y nunca hereda la tarea del padre. Si una
+fuente informa `parentCoverage`, la vista indica padres enlazados observados,
+no disponibles u omitidos por el límite de 64, aclarando que no son sesiones
+activas ausentes. Los recuentos de sesiones hijas y relaciones reflejan el
+snapshot completo del registro, también cuando el filtro de filas oculta al
+padre o a algún hijo; el filtro de búsqueda sigue aplicando campos propios de
+cada fila y el detalle abierto conserva la relación real del snapshot. Los
+identificadores opacos se conservan en `<details>` de identificadores. La
+prueba E2E cubre relación neutral, tarea distinta en hija, ausencia de padre,
+cobertura de padres, no herencia, filtros, axe y peticiones sin cambios.
 
 Con `DI_AGENT_REGISTRY_DIR` apuntando a ese directorio tanto para la API de DI
 como para el observador, compilar y ejecutar desde la raíz:

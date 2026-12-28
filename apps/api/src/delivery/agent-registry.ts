@@ -57,9 +57,13 @@ const session = z.strictObject({sessionId:id('SESSION'),agentId:id('AGENT'),bind
 // selection with no prior row is counted without inventing its identity.
 const coverage = z.strictObject({selected:z.number().int().min(1).max(64),unavailable:z.number().int().min(1).max(64),
   omittedSessionIds:z.array(id('SESSION')).max(64)});
+const parentCoverage = z.strictObject({candidates:z.number().int().min(0).max(64),observed:z.number().int().min(0).max(64),
+  unavailable:z.number().int().min(0).max(64),omitted:z.number().int().min(0).max(64)})
+  .refine(p=>p.observed+p.unavailable+p.omitted===p.candidates);
 const envelope = z.strictObject({schemaVersion:z.literal(1),instanceId:id('INSTANCE'),adapter:label,version:label,sequence,observedAt:utc,
   kind:z.enum(['snapshot','delta']),sessions:z.array(session).max(64),coverage:coverage.optional(),
-  discovery:z.literal('active').optional(),history:z.array(session).max(64).optional()});
+  parentCoverage:parentCoverage.optional(),discovery:z.literal('active').optional(),history:z.array(session).max(64).optional()})
+  .refine(e=>!e.parentCoverage||e.discovery==='active');
 type Registration = z.infer<typeof registration>;
 type Session = z.infer<typeof session>;
 export type AgentSession = Session;
@@ -210,11 +214,15 @@ export class AgentRegistry {
         sourceStatus=coverage&&coverage.unavailable===coverage.selected?'unknown':
           now.getTime()-Date.parse(next.last.observedAt)>ttl?'stale':'observed';
         if(coverage)incomplete=true;
+        const parent=next.last.parentCoverage;
+        if(parent&&(parent.unavailable>0||parent.omitted>0))incomplete=true;
       }catch{ /* Fail closed; do not expose error details or paths. */ }
       const cached=this.cache.get(reg.instanceId);
       const coverage=cached?.last.coverage;
+      const parentCoverage=cached?.last.parentCoverage;
       sources.push({...reg,status:sourceStatus,observedAt:cached?.last.observedAt??null,
-        ...(coverage?{coverage:{selected:coverage.selected,unavailable:coverage.unavailable}}:{})});
+        ...(coverage?{coverage:{selected:coverage.selected,unavailable:coverage.unavailable}}:{}),
+        ...(parentCoverage?{parentCoverage}: {})});
       for(const s of cached?.sessions.values()??[]){
         const omitted=!cached?.present.has(s.sessionId);
         const terminal=s.state==='stopped'||s.state==='failed';

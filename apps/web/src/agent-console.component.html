@@ -130,7 +130,7 @@
           <h3>Relación de sesiones</h3>
           @if (agent.parentSessionId) {
             @if (parentOf(agent); as parent) {
-              <p class="meta">Subagente creado por la sesión padre observada. Su tarea y rol propios no se heredan.</p>
+              <p class="meta">Sesión padre observada mediante parentID. La tarea y el rol propios de esta sesión no se heredan.</p>
               <dl class="facts">
                 <div><dt>Sesión padre</dt><dd>{{ parent.agentId }}</dd></div>
                 <div><dt>Tarea del padre</dt><dd>{{ parent.binding?.taskId ?? 'Sin tarea asignada' }}</dd></div>
@@ -145,8 +145,8 @@
           }
           @if (childrenOf(agent); as children) {
             @if (children.length) {
-              <p class="field-name">Subagentes observados ({{ children.length }})</p>
-              <ul class="relations" aria-label="Subagentes observados">
+              <p class="field-name">Sesiones hijas observadas ({{ children.length }})</p>
+              <ul class="relations" aria-label="Sesiones hijas observadas">
                 @for (child of children; track rowKey(child)) {
                   <li>
                     <strong>{{ child.agentId }}</strong>
@@ -155,7 +155,7 @@
                 }
               </ul>
             } @else {
-              <p class="meta">Sin subagentes observados.</p>
+              <p class="meta">Sin sesiones hijas observadas.</p>
             }
           }
           <h3>Ejecución</h3>
@@ -231,7 +231,11 @@
       <summary>Conexiones del registro ({{ data.sources.length }})</summary>
       <ul>
         @for (src of data.sources; track src.instanceId) {
-          <li>{{ src.adapter }} {{ src.version }} · {{ src.mode==='fixture'?'Simulación':'Local' }} · {{ sourceLabel(src.status) }}</li>
+          <li>{{ src.adapter }} {{ src.version }} · {{ src.mode==='fixture'?'Simulación':'Local' }} · {{ sourceLabel(src.status) }}
+            @if (src.parentCoverage && (src.parentCoverage.omitted>0 || src.parentCoverage.unavailable>0)) {
+              <span> · Padres enlazados: {{ src.parentCoverage.observed }} observados, {{ src.parentCoverage.unavailable }} no disponibles, {{ src.parentCoverage.omitted }} omitidos por límite de 64 (no son sesiones activas ausentes)</span>
+            }
+          </li>
         }
       </ul>
     </details>

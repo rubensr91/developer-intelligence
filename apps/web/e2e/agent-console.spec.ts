@@ -172,7 +172,7 @@ test('agent console reconnects via full snapshots, degrades cached active state,
   expect(mock.agentsRequests.length).toBe(before);
 });
 
-test('agent console shows observed parent and subagent links without inheriting task',async({page})=>{
+test('agent console shows observed parent and child session links without inheriting task',async({page})=>{
   const local={...source,adapter:'opencode',mode:'external' as const};
   const parent:AgentRow={...waiting,instanceId:local.instanceId,mode:'external',adapter:local.adapter,effectiveState:'active',
     sessionId:'SESSION-PARENT',agentId:'AGENT-PARENT',
@@ -182,19 +182,20 @@ test('agent console shows observed parent and subagent links without inheriting 
   const unbound:AgentRow={...parent,sessionId:'SESSION-UNBOUND',agentId:'AGENT-UNBOUND',parentSessionId:'SESSION-PARENT',binding:null,usage:null,model:null};
   const orphan:AgentRow={...parent,sessionId:'SESSION-ORPHAN',agentId:'AGENT-ORPHAN',parentSessionId:'SESSION-MISSING',
     binding:{projectId:'PROJECT-DEMO',taskId:'TASK-ORPHAN',runId:'RUN-ORPHAN',attempt:1,roleId:'ROLE-ORPHAN'}};
-  const mock=await installApiMocks(page,{agents:{...feed([parent,child,unbound,orphan]),sources:[{...local,status:'observed',observedAt:CHECKED_AT}]}});
+  const mock=await installApiMocks(page,{agents:{...feed([parent,child,unbound,orphan]),sources:[{...local,status:'observed',observedAt:CHECKED_AT,parentCoverage:{candidates:2,observed:1,unavailable:0,omitted:1}}]}});
   await page.goto('/#agentes');
   const panel=page.getByRole('region',{name:'Centro de control de agentes'});
-  await expect(panel.getByText('Subagente de AGENT-PARENT',{exact:true}).first()).toBeVisible();
-  await expect(panel.getByText('2 subagentes observados',{exact:true})).toBeVisible();
+  await expect(panel.getByText('Sesión padre: AGENT-PARENT',{exact:true}).first()).toBeVisible();
+  await expect(panel.getByText('2 sesiones hijas observadas',{exact:true})).toBeVisible();
+  await expect(panel.getByText('Sesión padre no observada',{exact:true})).toBeVisible();
   await panel.getByRole('button',{name:'Detalle de AGENT-CHILD'}).click();
   let inspector=panel.getByRole('complementary',{name:'AGENT-CHILD'});
   await expect(inspector.getByRole('heading',{name:'Relación de sesiones'})).toBeVisible();
-  await expect(inspector.getByText('Subagente creado por la sesión padre observada. Su tarea y rol propios no se heredan.')).toBeVisible();
+  await expect(inspector.getByText('Sesión padre observada mediante parentID. La tarea y el rol propios de esta sesión no se heredan.')).toBeVisible();
   await expect(inspector.getByText('TASK-CHILD',{exact:true})).toBeVisible();
   await expect(inspector.getByText('TASK-PARENT',{exact:true})).toBeVisible();
   await expect(inspector.getByText('AGENT-PARENT',{exact:true})).toBeVisible();
-  await expect(inspector.getByText('Sin subagentes observados.',{exact:true})).toBeVisible();
+  await expect(inspector.getByText('Sin sesiones hijas observadas.',{exact:true})).toBeVisible();
   await panel.getByRole('button',{name:'Detalle de AGENT-UNBOUND'}).click();
   inspector=panel.getByRole('complementary',{name:'AGENT-UNBOUND'});
   await expect(inspector.getByText('Sin atribución explícita a un plan o tarea.',{exact:true})).toBeVisible();
@@ -202,7 +203,7 @@ test('agent console shows observed parent and subagent links without inheriting 
   await panel.getByRole('button',{name:'Detalle de AGENT-PARENT'}).click();
   inspector=panel.getByRole('complementary',{name:'AGENT-PARENT'});
   await expect(inspector.getByText('Sin sesión padre observada.',{exact:true})).toBeVisible();
-  await expect(inspector.getByText('Subagentes observados (2)',{exact:true})).toBeVisible();
+  await expect(inspector.getByText('Sesiones hijas observadas (2)',{exact:true})).toBeVisible();
   await expect(inspector.getByText('AGENT-CHILD',{exact:true})).toBeVisible();
   await expect(inspector.getByText(/TASK-CHILD/)).toBeVisible();
   await expect(inspector.getByText(/Sin tarea asignada/)).toBeVisible();
@@ -213,11 +214,13 @@ test('agent console shows observed parent and subagent links without inheriting 
   await panel.getByRole('searchbox',{name:'Agente, tarea o proyecto'}).fill('TASK-CHILD');
   await expect(panel.getByRole('heading',{name:'AGENT-CHILD'})).toBeVisible();
   await expect(panel.getByRole('heading',{name:'AGENT-PARENT'})).toHaveCount(0);
-  await expect(panel.getByText('Subagente de AGENT-PARENT',{exact:true})).toBeVisible();
+  await expect(panel.getByText('Sesión padre: AGENT-PARENT',{exact:true})).toBeVisible();
   await panel.getByRole('button',{name:'Detalle de AGENT-CHILD'}).click();
   inspector=panel.getByRole('complementary',{name:'AGENT-CHILD'});
   await expect(inspector.getByText('AGENT-PARENT',{exact:true})).toBeVisible();
   await panel.getByRole('searchbox').fill('');
+  await panel.getByText('Conexiones del registro (1)',{exact:true}).click();
+  await expect(panel.getByText(/Padres enlazados: 1 observados, 0 no disponibles, 1 omitidos por límite de 64 \(no son sesiones activas ausentes\)/)).toBeVisible();
   const axe=await new AxeBuilder({page}).withTags(['wcag2a','wcag2aa','wcag21a','wcag21aa','wcag22aa']).analyze();
   expect(axe.violations).toEqual([]);
   expect(mock.unexpectedApiRequests).toEqual([]);expect(mock.externalRequests).toEqual([]);

@@ -25,7 +25,7 @@ export type AgentRow={instanceId:string;sessionId:string;agentId:string;adapter:
   parentSessionId?:string;
   startedAt:string;heartbeatAt:string;lastActivityAt:string;executionStartedAt?:string;executionRef?:string;
   effectiveState:State;revision?:number;usage:Stream[]|null;events:Event[];readOnly:true};
-type Source={instanceId:string;adapter:string;version:string;mode:'external'|'fixture';status:'observed'|'unknown'|'stale';observedAt:string|null;coverage?:{selected:number;unavailable:number}};
+type Source={instanceId:string;adapter:string;version:string;mode:'external'|'fixture';status:'observed'|'unknown'|'stale';observedAt:string|null;coverage?:{selected:number;unavailable:number};parentCoverage?:{candidates:number;observed:number;unavailable:number;omitted:number}};
 export type AgentFeed={schemaVersion:1;checkedAt:string;status:'ok'|'partial'|'unavailable'|'not-configured';sources:Source[];sessions:AgentRow[];readOnly:true;interruptible?:string[];attention?:unknown};
 const obj=(v:unknown):v is Record<string,unknown>=>!!v&&typeof v==='object'&&!Array.isArray(v);
 const text=(v:unknown):v is string=>typeof v==='string'&&/^[A-Za-z0-9][A-Za-z0-9._:/-]{0,129}$/.test(v);
@@ -48,10 +48,13 @@ const row=(v:unknown)=>obj(v)&&['instanceId','sessionId','agentId','adapter','ad
   state(v.effectiveState)&&v.readOnly===true&&(v.usage===null||Array.isArray(v.usage)&&v.usage.length<=16&&v.usage.every(stream)&&v.usage.every(u=>!u.cacheBreakdown||v.binding!==null&&u.cacheBreakdown.asOf<=String(v.heartbeatAt)))&&
   Array.isArray(v.events)&&v.events.length<=32&&v.events.every(event)&&
   (v.revision===undefined||count(v.revision)&&v.revision>0&&v.events.at(-1)?.revision===v.revision);
+const parentCoverage=(v:unknown)=>obj(v)&&['candidates','observed','unavailable','omitted'].every(k=>count(v[k])&&v[k]<=64)&&
+  Number(v.observed)+Number(v.unavailable)+Number(v.omitted)===Number(v.candidates);
 const source=(v:unknown)=>obj(v)&&text(v.instanceId)&&text(v.adapter)&&text(v.version)&&mode(v.mode)&&
   ['observed','unknown','stale'].includes(String(v.status))&&(v.observedAt===null||date(v.observedAt))&&
   (v.coverage===undefined||obj(v.coverage)&&count(v.coverage.selected)&&v.coverage.selected>=1&&v.coverage.selected<=64&&
-   count(v.coverage.unavailable)&&v.coverage.unavailable>=1&&v.coverage.unavailable<=v.coverage.selected);
+   count(v.coverage.unavailable)&&v.coverage.unavailable>=1&&v.coverage.unavailable<=v.coverage.selected)&&
+  (v.parentCoverage===undefined||parentCoverage(v.parentCoverage));
 function validFeed(v:unknown):v is AgentFeed{
   if(!obj(v)||v.schemaVersion!==1||v.readOnly!==true||!date(v.checkedAt)||!['ok','partial','unavailable','not-configured'].includes(String(v.status))||
     !Array.isArray(v.sources)||v.sources.length>16||!v.sources.every(source)||!Array.isArray(v.sessions)||v.sessions.length>1024||!v.sessions.every(row)||
@@ -172,9 +175,9 @@ export class AgentConsole {
   childrenOf(row:AgentRow){return this.relations().children.get(key(row))??[];}
   relationshipSummary(row:AgentRow){
     const parts:string[]=[], parent=this.parentOf(row);
-    if(row.parentSessionId)parts.push(parent?'Subagente de '+parent.agentId:'Subagente de sesión no observada');
+    if(row.parentSessionId)parts.push(parent?'Sesión padre: '+parent.agentId:'Sesión padre no observada');
     const count=this.childrenOf(row).length;
-    if(count)parts.push(count===1?'1 subagente observado':count+' subagentes observados');
+    if(count)parts.push(count===1?'1 sesión hija observada':count+' sesiones hijas observadas');
     return parts.join(' · ');
   }
   sourceLabel(s:Source['status']){return s==='observed'?'Observada':s==='stale'?'Caducada':'Desconocida';}

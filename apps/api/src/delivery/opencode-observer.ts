@@ -237,6 +237,7 @@ type SnapshotDraft = {
   schemaVersion:1; instanceId:string; adapter:string; version:string; sequence:number; observedAt:string;
   kind:'snapshot'; sessions:AgentSession[]; discovery?:'active'; history?:AgentSession[];
   coverage?:{selected:number;unavailable:number;omittedSessionIds:string[]};
+  parentCoverage?:{candidates:number;observed:number;unavailable:number;omitted:number};
 };
 type FitEntry = {
   row:AgentSession;
@@ -280,7 +281,8 @@ function fitSnapshotSize(next:SnapshotDraft):{snapshot:SnapshotDraft;encoded:Buf
     sessions:current.map(entry=>entry.row),
     ...(next.discovery?{discovery:next.discovery}:{}),
     ...(hasHistory?{history:hidden}:{}),
-    ...(next.coverage?{coverage:next.coverage}:{})
+    ...(next.coverage?{coverage:next.coverage}:{}),
+    ...(next.parentCoverage?{parentCoverage:next.parentCoverage}:{})
   };
   encoded=encode(snapshot.sessions,snapshot.history??[]);
   if(encoded.length>OPENCODE_SNAPSHOT_BUDGET_BYTES)throw new OpenCodeSnapshotSizeLimitExceeded('encoded-payload-exceeds-limit');
@@ -304,7 +306,7 @@ export async function observeOpenCode(directory: string, port: number, credentia
     const current = await workloads(read);
     const opaqueSessionId = (openCodeSessionId:string) =>
       explicit === null ? autoSessionKey(source.instanceId, openCodeSessionId) : sessionKey(source.instanceId, openCodeSessionId);
-    type Target = {openCodeSessionId:string;sessionId:string;agentId:string;binding:AgentSession['binding'];unavailable:boolean};
+    type Target = {openCodeSessionId:string;sessionId:string;agentId:string;binding:AgentSession['binding'];unavailable:boolean;parentOnly:boolean};
     let targets:Target[];
     const ids = new Set<string>();
     if (explicit === null) {
@@ -318,7 +320,7 @@ export async function observeOpenCode(directory: string, port: number, credentia
       if (ids.size > maxDiscoveredSessions) throw new OpenCodeActiveSessionLimitExceeded();
       targets = [...ids].sort().map(id => ({openCodeSessionId:id,
         sessionId:autoSessionKey(source.instanceId,id),agentId:autoAgentKey(source.instanceId,id),
-        binding:null,unavailable:invalidActive.has(id)}));
+        binding:null,unavailable:invalidActive.has(id),parentOnly:false}));
     } else {
       // A selected session may disappear entirely, but a malformed global active
       // entry for it is still a workload failure. Do not mask it with omission.
@@ -328,12 +330,10 @@ export async function observeOpenCode(directory: string, port: number, credentia
       }
       targets = explicit.map(selected => ({openCodeSessionId:selected.openCodeSessionId,
         sessionId:sessionKey(source.instanceId,selected.openCodeSessionId),
-        agentId:selected.agentId,binding:selected.binding,unavailable:false}));
+        agentId:selected.agentId,binding:selected.binding,unavailable:false,parentOnly:false}));
     }
-    const unavailable = new Set<string>();
-    const observations:Array<{selected:Target;data:z.infer<typeof sessionSchema>;work:ReturnType<typeof runningWork>}> = [];
-    let pending = targets;
-    while (pending.length) {
+    const activeTargets = targets;
+    const readTargets = async (pending:Target[]) => {
       const settled = await Promise.allSettled(pending.map(async selected => {
         if (selected.unavailable) return null;
         try {
@@ -350,26 +350,35 @@ export async function observeOpenCode(directory: string, port: number, credentia
       }));
       // Wait for every read while holding the lock. A global failure in any
       // result aborts the poll, even if a sibling happened to be healthy.
-      const found = settled.flatMap((result, index) => {
+      const found:Array<{selected:Target;data:z.infer<typeof sessionSchema>;work:ReturnType<typeof runningWork>}> = [];
+      const failed = new Set<string>();
+      settled.forEach((result, index) => {
         if (result.status === 'rejected') throw result.reason;
-        if (result.value) { observations.push(result.value); return [result.value]; }
-        unavailable.add(pending[index].sessionId);
-        return [];
+        if (result.value) found.push(result.value);
+        else failed.add(pending[index].sessionId);
       });
-      if (explicit !== null) break;
+      return {found, failed};
+    };
+    const activeRead = await readTargets(activeTargets);
+    const observations = [...activeRead.found];
+    const unavailable = new Set(activeRead.failed);
+    let parentCoverage:{candidates:number;observed:number;unavailable:number;omitted:number}|undefined;
+    if (explicit === null) {
       const parents = new Set<string>();
-      for (const {data} of found) if (data.parentID && !ids.has(data.parentID)) parents.add(data.parentID);
-      if (!parents.size) break;
-      if (ids.size + parents.size > maxDiscoveredSessions) throw new OpenCodeActiveSessionLimitExceeded();
-      pending = [...parents].sort().flatMap(id => {
-        if (ids.has(id)) return [];
-        ids.add(id);
-        return [{openCodeSessionId:id,sessionId:opaqueSessionId(id),agentId:autoAgentKey(source.instanceId,id),
-          binding:null,unavailable:false}];
-      });
-      targets = [...targets, ...pending];
+      for (const {data} of activeRead.found) if (data.parentID && !ids.has(data.parentID)) parents.add(data.parentID);
+      const candidates = [...parents].sort();
+      if (candidates.length) {
+        const slots = Math.max(0, maxDiscoveredSessions - activeTargets.length);
+        const attempted = candidates.slice(0, slots);
+        const parentTargets:Target[] = attempted.map(id => ({openCodeSessionId:id,
+          sessionId:opaqueSessionId(id),agentId:autoAgentKey(source.instanceId,id),binding:null,unavailable:false,parentOnly:true}));
+        const parentRead = await readTargets(parentTargets);
+        observations.push(...parentRead.found);
+        parentCoverage = {candidates:candidates.length,observed:parentRead.found.length,
+          unavailable:parentRead.failed.size,omitted:candidates.length-attempted.length};
+      }
+      observations.sort((left, right) => left.selected.openCodeSessionId.localeCompare(right.selected.openCodeSessionId));
     }
-    if (explicit === null) observations.sort((left, right) => left.selected.openCodeSessionId.localeCompare(right.selected.openCodeSessionId));
 
     const now = new Date();
     const at = now.toISOString();
@@ -379,7 +388,8 @@ export async function observeOpenCode(directory: string, port: number, credentia
       const state:'active'|'idle' = work.running ? 'active' : 'idle';
       const revision = (old?.revision ?? 0) + 1;
       const choice = choicesSchema.safeParse(data.model);
-      const model = choice.success ? agentModelSchema.safeParse(`${choice.data.providerID}/${choice.data.id}`).data ?? null : null;
+      const model = selected.parentOnly ? null :
+        choice.success ? agentModelSchema.safeParse(`${choice.data.providerID}/${choice.data.id}`).data ?? null : null;
       const kind:'registered'|'heartbeat'|'state-changed' = !old ? 'registered' : old.state === state ? 'heartbeat' : 'state-changed';
       const event = {revision, at, state, referenceId:null, kind};
       const observedParent = data.parentID ? opaqueSessionId(data.parentID) : undefined;
@@ -387,13 +397,15 @@ export async function observeOpenCode(directory: string, port: number, credentia
         throw new OpenCodeParentConflictError();
       // A previously observed parent relation is an immutable fact; an omitted
       // field keeps it instead of invalidating the whole registry snapshot.
-      const parentSessionId = observedParent ?? old?.parentSessionId;
+      // Inactive linked parents never add a further ancestor or expose their
+      // model/consumption; only immediate parents of active sessions are read.
+      const parentSessionId = selected.parentOnly ? old?.parentSessionId : observedParent ?? old?.parentSessionId;
       return {
         sessionId, agentId:selected.agentId, binding:selected.binding, model,
         ...(parentSessionId ? {parentSessionId} : {}),
         ...evidence(data, work, now.getTime()),
         startedAt:new Date(data.time.created).toISOString(), lastActivityAt:new Date(data.time.updated).toISOString(),
-        heartbeatAt:at, state, revision, usage:sessionUsage(data.tokens),
+        heartbeatAt:at, state, revision, usage:selected.parentOnly ? null : sessionUsage(data.tokens),
         declaredCapabilities:['observe'], probedCapabilities:['observe'],
         events:[...(old?.events.slice(-31) ?? []), event]
       };
@@ -416,9 +428,10 @@ export async function observeOpenCode(directory: string, port: number, credentia
         discovery:'active',
         ...(explicitHistory.size ? {
           history:[...explicitHistory.values()].sort((left, right) => left.sessionId.localeCompare(right.sessionId))
-        } : {})
+        } : {}),
+        ...(parentCoverage ? {parentCoverage} : {})
       } : {}),
-      ...(unavailable.size ? {coverage:{selected:targets.length,unavailable:unavailable.size,
+      ...(unavailable.size ? {coverage:{selected:activeTargets.length,unavailable:unavailable.size,
         omittedSessionIds:retained.map(s=>s.sessionId)}} : {})
     };
     const {snapshot:next,encoded}=fitSnapshotSize(nextDraft);
@@ -443,7 +456,7 @@ export async function observeOpenCode(directory: string, port: number, credentia
     // Publish explicit unavailable coverage (and any old evidence) first, then
     // tell the CLI the poll observed no sessions. An auto poll with no active
     // sessions is a successful empty observation, not an unavailable source.
-    if (!sessions.length && targets.length) throw new Error('OpenCode observation unavailable');
+    if (!sessions.length && activeTargets.length) throw new Error('OpenCode observation unavailable');
     return sessions.length;
   } finally {
     rmdirSync(lock);
