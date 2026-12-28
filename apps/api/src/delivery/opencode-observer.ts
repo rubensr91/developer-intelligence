@@ -4,8 +4,9 @@ import { request as httpRequest, type IncomingMessage, type Agent } from 'node:h
 import { join } from 'node:path';
 import { z } from 'zod';
 import {
-  AGENT_SNAPSHOT_MAX_BYTES, agentBindingSchema, agentManifestSchema, agentModelSchema, applyAgentSnapshot, restoreAgentSnapshot,
-  checkAgentRegistryRoot, openAgentRegistryRoot, readAgentRegistryFile, type AgentRegistry, type AgentSession
+  AGENT_SNAPSHOT_MAX_BYTES, agentBindingSchema, agentManifestSchema, agentModelSchema, agentObservedRoleSchema,
+  applyAgentSnapshot, restoreAgentSnapshot, checkAgentRegistryRoot, openAgentRegistryRoot, readAgentRegistryFile,
+  type AgentRegistry, type AgentSession
 } from './agent-registry';
 import { OpenCodeInterruptJournal, type InterruptJournalCandidate, type InterruptOutcome } from './opencode-interrupt-journal';
 import { canonicalDeliveryJson } from './snapshots';
@@ -33,6 +34,7 @@ const milliseconds = z.number().int().min(0).max(253402300799999);
 const sessionSchema = z.object({
   id: openCodeId,
   parentID: openCodeId.nullable().optional(),
+  agent: z.unknown().optional(),
   time: z.object({created: milliseconds, updated: milliseconds, busy: milliseconds.optional()}),
   model: z.unknown().optional(),
   tokens: z.unknown().optional()
@@ -414,8 +416,10 @@ export async function observeOpenCode(directory: string, port: number, credentia
       // Inactive linked parents never add a further ancestor or expose their
       // model/consumption; only immediate parents of active sessions are read.
       const parentSessionId = selected.parentOnly ? old?.parentSessionId : observedParent ?? old?.parentSessionId;
+      const observedRole = agentObservedRoleSchema.safeParse(data.agent);
       return {
         sessionId, agentId:selected.agentId, binding:selected.binding, model,
+        ...(observedRole.success ? {observedRole:observedRole.data} : {}),
         ...(parentSessionId ? {parentSessionId} : {}),
         ...evidence(data, work, now.getTime()),
         startedAt:new Date(data.time.created).toISOString(), lastActivityAt:new Date(data.time.updated).toISOString(),

@@ -22,13 +22,14 @@ type Stream={id:string;tokens:Metric<number>;estimatedCostUsd:Metric<string>;lis
 type Binding={projectId:string;taskId:string;runId:string;attempt:number;roleId:string};
 type Event={revision:number;at:string;state:State;kind:'registered'|'heartbeat'|'state-changed'|'milestone'|'evidence';referenceId:string|null};
 export type AgentRow={instanceId:string;sessionId:string;agentId:string;adapter:string;adapterVersion:string;mode:'external'|'fixture';binding:Binding|null;model:string|null;
-  parentSessionId?:string;
+  observedRole?:string;parentSessionId?:string;
   startedAt:string;heartbeatAt:string;lastActivityAt:string;executionStartedAt?:string;executionRef?:string;
   effectiveState:State;revision?:number;usage:Stream[]|null;events:Event[];readOnly:true};
 type Source={instanceId:string;adapter:string;version:string;mode:'external'|'fixture';status:'observed'|'unknown'|'stale';observedAt:string|null;coverage?:{selected:number;unavailable:number};parentCoverage?:{candidates:number;observed:number;unavailable:number;omitted:number}};
 export type AgentFeed={schemaVersion:1;checkedAt:string;status:'ok'|'partial'|'unavailable'|'not-configured';sources:Source[];sessions:AgentRow[];readOnly:true;interruptible?:string[];attention?:unknown};
 const obj=(v:unknown):v is Record<string,unknown>=>!!v&&typeof v==='object'&&!Array.isArray(v);
 const text=(v:unknown):v is string=>typeof v==='string'&&/^[A-Za-z0-9][A-Za-z0-9._:/-]{0,129}$/.test(v);
+const roleName=(v:unknown):v is string=>typeof v==='string'&&/^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$/.test(v);
 const date=(v:unknown):v is string=>typeof v==='string'&&Number.isFinite(Date.parse(v))&&new Date(v).toISOString()===v;
 const count=(v:unknown):v is number=>typeof v==='number'&&Number.isSafeInteger(v)&&v>=0;
 const state=(v:unknown):v is State=>typeof v==='string'&&Object.hasOwn(agentStates,v);
@@ -43,6 +44,7 @@ const event=(v:unknown)=>obj(v)&&count(v.revision)&&date(v.at)&&state(v.state)&&
 const binding=(v:unknown)=>obj(v)&&['projectId','taskId','runId','roleId'].every(k=>text(v[k]))&&count(v.attempt)&&v.attempt>0;
 const row=(v:unknown)=>obj(v)&&['instanceId','sessionId','agentId','adapter','adapterVersion'].every(k=>text(v[k]))&&mode(v.mode)&&
   (v.binding===null||binding(v.binding))&&(v.model===null||text(v.model))&&
+  (v.observedRole===undefined||roleName(v.observedRole))&&
   (v.parentSessionId===undefined||text(v.parentSessionId)&&v.parentSessionId!==v.sessionId)&&date(v.startedAt)&&date(v.heartbeatAt)&&date(v.lastActivityAt)&&
   (v.executionStartedAt===undefined?v.executionRef===undefined:date(v.executionStartedAt)&&text(v.executionRef))&&
   state(v.effectiveState)&&v.readOnly===true&&(v.usage===null||Array.isArray(v.usage)&&v.usage.length<=16&&v.usage.every(stream)&&v.usage.every(u=>!u.cacheBreakdown||v.binding!==null&&u.cacheBreakdown.asOf<=String(v.heartbeatAt)))&&
@@ -110,7 +112,7 @@ export class AgentConsole {
   readonly rowKey=key;
   readonly eventsTruncated=eventsTruncated;
   readonly filtered=computed(()=>{const q=this.query().trim().toLowerCase(), f=this.filter();return (this.feed()?.sessions??[]).filter(r=>
-    (!f||r.effectiveState===f)&&(!q||[r.agentId,r.sessionId,r.binding?.taskId,r.binding?.projectId,r.binding?.roleId,r.model].some(v=>v?.toLowerCase().includes(q))));});
+    (!f||r.effectiveState===f)&&(!q||[r.agentId,r.sessionId,r.binding?.taskId,r.binding?.projectId,r.binding?.roleId,r.observedRole,r.model].some(v=>v?.toLowerCase().includes(q))));});
   readonly sessionGroups=computed(()=>groups.map(group=>({...group,rows:this.filtered().filter(row=>group.states.includes(row.effectiveState))}))
     .filter(group=>group.rows.length>0 || group.alwaysVisible && (this.filter()===''||this.filter()==='active') && this.filtered().length>0));
   readonly relations=computed(()=>{
@@ -171,6 +173,7 @@ export class AgentConsole {
     this.detailTrigger?.focus();
     this.detailTrigger=undefined;
   }
+  roleLabel(row:AgentRow){return row.binding?.roleId??row.observedRole??'Rol no observado';}
   parentOf(row:AgentRow){return row.parentSessionId?this.relations().byKey.get(row.instanceId+':'+row.parentSessionId)??null:null;}
   childrenOf(row:AgentRow){return this.relations().children.get(key(row))??[];}
   relationshipSummary(row:AgentRow){

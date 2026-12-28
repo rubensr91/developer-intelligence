@@ -9,7 +9,7 @@ import { AgentRegistry } from './delivery/agent-registry';
 
 const at='2026-12-25T10:00:00.000Z';
 const source={instanceId:'INSTANCE-DEMO',adapter:'fixture',version:'1',mode:'fixture'};
-const session={sessionId:'SESSION-DEMO',agentId:'AGENT-DEMO',binding:null,model:null,startedAt:at,heartbeatAt:at,lastActivityAt:at,
+const session={sessionId:'SESSION-DEMO',agentId:'AGENT-DEMO',binding:null,model:null,observedRole:'persistente-coder',startedAt:at,heartbeatAt:at,lastActivityAt:at,
   state:'active',revision:1,declaredCapabilities:['observe','cancel'],probedCapabilities:['observe'],usage:null,
   events:[{revision:1,at,state:'active',kind:'registered',referenceId:null}]};
 const snapshot=(sequence=1,sessions:unknown[]=[session],kind='snapshot',observedAt=at)=>({schemaVersion:1,instanceId:source.instanceId,adapter:source.adapter,version:source.version,sequence,observedAt,kind,sessions});
@@ -137,6 +137,30 @@ test('registry exposes opaque parent links once, rejects self-parent and immutab
   }finally{f.clean();}
 });
 
+test('observed role is optional and bounded without inference',()=>{
+  const valid=fixture();try{
+    valid.put(snapshot(1,[{...session,observedRole:'persistente-coder'}]));
+    assert.equal(valid.registry.snapshot().sessions[0].observedRole,'persistente-coder');
+    valid.put(snapshot(1,[{...session,observedRole:'invalid role'}]));
+    assert.equal(valid.registry.snapshot().status,'unavailable');
+    valid.put(snapshot(1,[{...session,observedRole:'x'.repeat(65)}]));
+    assert.equal(valid.registry.snapshot().status,'unavailable');
+  }finally{valid.clean();}
+  const absent=fixture();try{
+    const withoutRole={...session};delete (withoutRole as {observedRole?:string}).observedRole;
+    absent.put(snapshot(1,[withoutRole]));
+    assert.equal(absent.registry.snapshot().status,'ok');
+    assert.equal(absent.registry.snapshot().sessions[0].observedRole,undefined);
+    absent.advance(1000);
+    const t=new Date(Date.parse(at)+1000).toISOString();
+    absent.put({...snapshot(1,[{...withoutRole,revision:2,heartbeatAt:t,lastActivityAt:t,
+      events:[...withoutRole.events,{revision:2,at:t,state:'active',kind:'heartbeat',referenceId:null}]}]),
+      sequence:2,observedAt:t});
+    assert.equal(absent.registry.snapshot().status,'ok');
+    assert.equal(absent.registry.snapshot().sessions[0].observedRole,undefined);
+  }finally{absent.clean();}
+});
+
 test('rejects private fields, duplicates, unknown file mode, symlinks, and unconfigured instance',()=>{
   const f=fixture();try{
     f.put(snapshot(1,[{...session,prompt:'fixture private text'}]));assert.deepEqual(f.registry.snapshot().sessions,[]);
@@ -187,6 +211,7 @@ test('HTTP agent registry is guarded and no-store, with no mutation route',async
     const base=await app.getUrl();
     const ok=await fetch(base+'/api/agents');assert.equal(ok.status,200);assert.equal(ok.headers.get('cache-control'),'no-store');
     const body=await ok.json();assert.equal(body.readOnly,true);assert.equal(body.sessions.length,1);
+    assert.equal(body.sessions[0].observedRole,'persistente-coder');
     assert.equal((await fetch(base+'/api/agents',{headers:{Origin:'https://example.invalid'}})).status,403);
     assert.notEqual((await fetch(base+'/api/agents',{method:'POST'})).status,200);
     assert.equal(JSON.stringify(body).includes(f.root),false);

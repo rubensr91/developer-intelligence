@@ -16,6 +16,7 @@ import { archivePreviousBootLock, releaseSha, verifyReleaseDirectory } from './d
 import { linuxBootTime, portsFree } from './di-release-supervisor.mjs';
 import { readSharedOpenCodeService, sameSharedOpenCodeIdentity } from './di-opencode-service.mjs';
 import { agentObservationGrantId, openAgentObservationState, revokeStoppedAgentObservation } from './di-agent-observation-grant.mjs';
+import { verifyLocalHeadRepo } from './di-release-local.mjs';
 
 const script = fileURLToPath(import.meta.url);
 const root = realpathSync(resolve(dirname(script), '../..'));
@@ -42,15 +43,16 @@ class LocalError extends Error {}
 
 export function releaseStatusFromEvent(event, active) {
   if (!supervisorEvents.includes(event.state) || ['journal-rotated', 'stopped'].includes(event.state)) return null;
+  const provenance = event.provenance === 'local-head' ? { provenance: 'local-head' } : {};
   if (['running', 'rolled-back', 'up-to-date'].includes(event.state)) {
-    return releaseSha(event.sha) ? status(event.state === 'rolled-back' ? 'degraded' : 'healthy', event.state) : null;
+    return releaseSha(event.sha) ? status(event.state === 'rolled-back' ? 'degraded' : 'healthy', event.state, provenance) : null;
   }
   const reason = stageErrors.includes(event.reason) ? event.reason : event.state;
   const hasFallback = active && ['update-unverified', 'journal-capacity', 'candidate-blocked'].includes(event.state);
   const retryAt = typeof event.retryAt === 'string' ? Date.parse(event.retryAt) : NaN;
   const cooldown = reason === 'github-rate-limited' && Number.isFinite(retryAt) &&
     new Date(retryAt).toISOString() === event.retryAt ? { retryAt: event.retryAt } : {};
-  return status(hasFallback ? 'degraded' : 'blocked', reason, cooldown);
+  return status(hasFallback ? 'degraded' : 'blocked', reason, { ...cooldown, ...provenance });
 }
 
 function isPrivate(info, mode) {
@@ -95,7 +97,7 @@ function layout(base) {
   const opencode = join(base, 'di-opencode-observer');
   return {
     base, control, socket: join(control, 'control.sock'), lock: join(control, 'control.lock'),
-    release: join(base, 'di-releases'), releaseConfig: join(base, 'di-release-control', 'release.json'),
+    release: join(base, 'di-releases'), localRelease: join(base, 'di-releases-local'), releaseConfig: join(base, 'di-release-control', 'release.json'),
     diagnostics: join(base, 'di-diagnostics'), history: join(base, 'di-relay-history'),
     registry, selection: join(registry, 'opencode-observer.json'), manifest: join(registry, 'registry.json'),
     relay, relayConfig: join(relay, 'relay.json'), spool: join(relay, 'relay-inbox.json'),
@@ -131,7 +133,8 @@ export function settings(paths) {
   const value = JSON.parse(privateFile(join(paths.control, 'settings.json'), 8192, true) ?? '{}');
   const validRef = ref => typeof ref === 'string' && /^[A-Za-z0-9][A-Za-z0-9._/-]{0,127}$/.test(ref);
   if (!value || Array.isArray(value) || typeof value !== 'object' ||
-      Object.keys(value).some(key => !['historyBaseRef', 'historyHeadRef', 'taskMetricsDir', 'allowJournalRotation', 'observerSource', 'agentObservation'].includes(key)) ||
+      Object.keys(value).some(key => !['historyBaseRef', 'historyHeadRef', 'taskMetricsDir', 'allowJournalRotation', 'observerSource', 'agentObservation', 'releaseMode'].includes(key)) ||
+      ('releaseMode' in value && !['attested', 'local-head'].includes(value.releaseMode)) ||
       ('agentObservation' in value && !validAgentObservation(value.agentObservation)) ||
       ('allowJournalRotation' in value && typeof value.allowJournalRotation !== 'boolean') ||
       ('observerSource' in value && !['dedicated', 'shared'].includes(value.observerSource)) ||
@@ -522,16 +525,24 @@ function startController(paths) {
       enabled = true;
       return status('degraded', 'reconciling');
     }
-    if (!privateFile(paths.releaseConfig, 8192, true)) return status('not-configured', 'set-up-release-config');
-    privateDirectory(dirname(paths.releaseConfig));
-    readReleaseConfig(paths.releaseConfig);
+    const localMode = config.releaseMode === 'local-head';
+    if (localMode) {
+      try { verifyLocalHeadRepo(root, [paths.localRelease, paths.diagnostics, paths.history, paths.registry]); }
+      catch { return status('blocked', 'local-head-source-invalid'); }
+    } else {
+      if (!privateFile(paths.releaseConfig, 8192, true)) return status('not-configured', 'set-up-release-config');
+      privateDirectory(dirname(paths.releaseConfig));
+      readReleaseConfig(paths.releaseConfig);
+    }
     const pnpm = executable('pnpm');
     if (!pnpm) return status('blocked', 'install-pinned-pnpm');
     try { requirePinnedPnpmVersion(toolVersion(verifyRuntimeExecutable(pnpm, 'pnpm'), env)); }
     catch { return status('blocked', 'install-pinned-pnpm'); }
-    for (const dir of [paths.release, paths.diagnostics, paths.history, paths.registry]) privateDirectory(dir, true);
+    const releaseDir = localMode ? paths.localRelease : paths.release;
+    for (const dir of [releaseDir, paths.diagnostics, paths.history, paths.registry]) privateDirectory(dir, true);
     if (config.taskMetricsDir) verifyReleaseDirectory(privateDirectory(config.taskMetricsDir), root);
-    const args = ['--config', paths.releaseConfig, '--state-dir', paths.release, '--diagnostic-dir', paths.diagnostics,
+    const args = [...(localMode ? ['--local-head-repo', root, '--state-dir', releaseDir]
+      : ['--config', paths.releaseConfig, '--state-dir', releaseDir]), '--diagnostic-dir', paths.diagnostics,
       '--agent-registry-dir', paths.registry, '--history-dir', paths.history,
       '--pnpm', pnpm, '--allow-network-install', '--allow-start', '--recover-after-boot', '--execute'];
     if (config.taskMetricsDir) args.push('--task-metrics-dir', config.taskMetricsDir);
@@ -555,7 +566,7 @@ function startController(paths) {
   }
 
   const relayArgs = () => ['--config', paths.relayConfig];
-  const watcherRoot = () => join(paths.release, `release-${active}`, 'repo');
+  const watcherRoot = () => join(config.releaseMode === 'local-head' ? paths.localRelease : paths.release, `release-${active}`, 'repo');
   const locks = {
     history: join(paths.history, 'di-relay-conversation-history.json.lock'),
     inbox: paths.spool + '.lock',
@@ -768,7 +779,8 @@ function startController(paths) {
       usage?.value?.schemaVersion === 1 && usage.value.readOnly === true && usage.value.executionAuthorized === false &&
       usage.value.status === 'ok' && Number.isSafeInteger(totalTasks) && totalTasks >= 0 ?
         status('healthy', 'local-task-snapshot-readable', { tasks: totalTasks }) : status('degraded', 'task-metrics-unverified');
-    return { enabled, updatePending, release: { ...releaseState, sha: active }, ui, opencode: oc,
+    const provenance = config.releaseMode === 'local-head' ? { provenance: 'local-head' } : {};
+    return { enabled, updatePending, release: { ...releaseState, sha: active, ...provenance }, ui, opencode: oc,
       observer: {...observer,source:config.observerSource??'dedicated'}, history, inbox,
       diagnostics, agentObservation:observation, relay: inbox.state === 'not-configured' ? inbox : relay, metrics,
       logs: outcomes.get('logs') ?? status('healthy', 'redacted-event-log') };

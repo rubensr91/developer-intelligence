@@ -36,6 +36,14 @@ o sucio. Conserva el release servido durante el staging y revierte como
 máximo una vez si una activación falla y la parada es comprobable. No instala
 servicios de sistema, cron ni versiones de Node/pnpm.
 
+Para desarrollo local, el operador puede optar en `$STATE/di-up/settings.json`
+por `{"releaseMode":"local-head"}` y reiniciar solo DI con `stop`/`start`:
+prepara el HEAD commiteado del checkout local en `di-releases-local` con
+journal, controles de árbol/lockfile/build, salud y rollback propios, sin
+consultar GitHub ni mezclar la cadena atestada de `develop`/CI. Procedencia
+`local-head`, límites y pasos en
+[modo local](docs/reconcile.md#modo-local-explícito-local-head-separado-del-flujo-atestado).
+
 ### Configuración inicial
 
 Los nombres siguientes son relativos a `${XDG_STATE_HOME:-$HOME/.local/state}`.

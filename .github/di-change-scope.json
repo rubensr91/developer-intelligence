@@ -1,40 +1,54 @@
 {
   "schemaVersion": 1,
-  "taskId": "TASK-DI-249",
+  "taskId": "TASK-DI-250",
   "base": {
     "algorithm": "sha1",
-    "hash": "819ce73ae8a3718e7fe09efcba93c757039c69e9"
+    "hash": "719a3abcaf2abcd0015a99d094c780f3b0de0a08"
   },
   "allowedPrefixes": [
     ".github/di-change-scope.json",
-    "apps/api/src/delivery/agent-registry.ts",
-    "apps/api/src/delivery/opencode-observer.ts",
-    "apps/api/src/opencode-observer-cli.ts",
+    ".github/scripts/di-release-local.mjs",
+    ".github/scripts/di-release-local.test.mjs",
+    ".github/scripts/di-release-state.mjs",
+    ".github/scripts/di-release-stage.mjs",
+    ".github/scripts/di-release-supervisor.mjs",
+    ".github/scripts/di-up.mjs",
+    ".github/scripts/di-release-supervisor.test.mjs",
+    ".github/scripts/di-release-stage.test.mjs",
+    ".github/scripts/di-up.test.mjs",
+    ".github/workflows/ci.yml",
+    "docs/reconcile.md",
+    "README.md",
     "apps/api/src/delivery-agent-registry.test.ts",
     "apps/api/src/delivery-opencode-observer.test.ts",
-    "apps/web/src/agent-console.component.ts",
-    "apps/web/src/agent-console.component.html",
-    "apps/web/src/agent-console.component.css",
+    "apps/api/src/delivery/agent-registry.ts",
+    "apps/api/src/delivery/opencode-observer.ts",
     "apps/web/e2e/agent-console.spec.ts",
+    "apps/web/src/agent-console.component.html",
+    "apps/web/src/agent-console.component.ts",
     "docs/agent-console.md"
   ],
   "sensitivePrefixes": [
     ".github",
+    ".github/scripts/di-release-local.test.mjs",
+    ".github/scripts/di-release-supervisor.test.mjs",
+    ".github/scripts/di-release-stage.test.mjs",
+    ".github/scripts/di-up.test.mjs",
     "apps/api/src/delivery-agent-registry.test.ts",
     "apps/api/src/delivery-opencode-observer.test.ts",
     "apps/web/e2e/agent-console.spec.ts"
   ],
   "trace": {
     "revision": 1,
-    "objective": "Visualizar en la consola de agentes la relación real de sesión padre observada en OpenCode (parentID opaco) sin inferir tareas, identidades ni tipo de relación, con límites acotados, cobertura veraz y conflictos parentales aislados sin ocultar incertidumbre.",
+    "objective": "Integrar dos entregas apiladas: descubrimiento automático de sesiones activas de OpenCode (#246) y modo local-head de DI local (#250), con controles de privacidad, alcance y procedencia honestos y sin alterar la cadena de confianza de develop/CI.",
     "requirements": [
       {
-        "id": "REQ-DI-246-HIERARCHY",
-        "statement": "El observador valida parentID como parentSessionId opaco e inmutable, conserva evidencia ante omisión y conflicto, resuelve solo padres inmediatos de sesiones activas dentro del cupo 64 con omisión explícita y aislamiento seguro; la UI usa relación de sesión padre neutral y muestra límites.",
+        "id": "REQ-DI-246-ACTIVE-DISCOVERY",
+        "statement": "El observador y el registro de agentes descubren solo sesiones activas reales del servicio OpenCode compartido mediante endpoint permitido, sin exponer prompts, rutas ni IDs crudos del proveedor; el panel muestra cobertura y padres enlazados con límites explícitos y documentación actualizada.",
         "criteria": [
           {
-            "id": "AC-HIERARCHY-BACKEND",
-            "expected": "Pruebas backend cubren padre inmediato no activo sin ancestros ni modelo/consumo innecesarios, cupo 64 con omisión separada de cobertura activa, fallo de padre aislado y auth global fail-closed, omisión/conflicto, explícito, cadena, privacidad, inmutabilidad y presupuesto; lint, build, tests y secretos verdes.",
+            "id": "AC-DI-246-BACKEND",
+            "expected": "Pruebas API cubren registro, observador, descubrimiento activo, límites, privacidad del parentID y degradación aislada; lint, typecheck, build y escaneo de secretos en verde.",
             "checks": [
               "scope",
               "test",
@@ -43,43 +57,38 @@
               "secrets"
             ],
             "paths": [
-              ".github/di-change-scope.json",
-              "apps/api/src/delivery/agent-registry.ts",
-              "apps/api/src/delivery/opencode-observer.ts",
-              "apps/api/src/opencode-observer-cli.ts",
               "apps/api/src/delivery-agent-registry.test.ts",
               "apps/api/src/delivery-opencode-observer.test.ts",
-              "docs/agent-console.md"
+              "apps/api/src/delivery/agent-registry.ts",
+              "apps/api/src/delivery/opencode-observer.ts"
             ]
           },
           {
-            "id": "AC-HIERARCHY-UI",
-            "expected": "Componente y E2E cubren relación de sesión padre neutral sin afirmar creación ni subagente, tarea distinta del hijo sin herencia, padre no observado, límites/cobertura visibles si aplica, etiquetas/recuentos y filtros coherentes, accesibilidad axe, responsive y sin peticiones extra; browser verde.",
+            "id": "AC-DI-246-WEB-DOCS",
+            "expected": "Panel y pruebas E2E reflejan el descubrimiento activo y sus estados; la documentación describe activación, límites de cobertura y privacidad sin atribuir capacidades no demostradas.",
             "checks": [
               "scope",
-              "test",
               "lint",
+              "test",
               "build",
-              "secrets",
               "browser"
             ],
             "paths": [
-              "apps/web/src/agent-console.component.ts",
-              "apps/web/src/agent-console.component.html",
-              "apps/web/src/agent-console.component.css",
               "apps/web/e2e/agent-console.spec.ts",
+              "apps/web/src/agent-console.component.html",
+              "apps/web/src/agent-console.component.ts",
               "docs/agent-console.md"
             ]
           }
         ]
       },
       {
-        "id": "REQ-DI-249-COVERAGE",
-        "statement": "La cobertura activa cuenta por separado las filas de padres inmediatos (parentCoverage.observed) sin inferir identidades: un padre observado no invalida el snapshot si una activa queda ilegible y retenida; parentOnly no revalida su parentID y un conflicto real se aísla por sesión si hay hermanas, conservando evidencia, cobertura e incertidumbre; el conflicto total falla cerrado tipado.",
+        "id": "REQ-DI-LOCAL-HEAD",
+        "statement": "El operador puede optar explícitamente por releaseMode local-head en su configuración privada; DI prepara el HEAD local en un release privado aislado, verifica y activa con salud/rollback propios, detecta nuevos commits en ejecuciones sucesivas y muestra procedencia local-head, manteniendo intacta la release atestada por develop/CI.",
         "criteria": [
           {
-            "id": "AC-COVERAGE-CONFLICT",
-            "expected": "Regresión backend cubre padre observado + activa ilegible con fila previa retenida, coverage.selected/unavailable/omittedSessionIds y parentCoverage coherentes, rechazo de cobertura incoherente, parentOnly sin falso parent-conflict ni lecturas de ancestros, aislamiento de conflicto con hermana viva y conflicto total fail-closed; privacidad, lint, build, tests y secretos verdes.",
+            "id": "AC-LOCAL-HEAD-SAFETY",
+            "expected": "Pruebas de scripts cubren opt-in privado, validación de repositorio/permisos/rutas, staging local con política de árbol/dependencias/build existente, journal y binding separados, sin runId de CI falso, actualización al nuevo HEAD, rechazo de saltos no descendientes, procedencia local-head y conservación del flujo atestado; lint y pruebas verdes y sin secretos.",
             "checks": [
               "scope",
               "test",
@@ -89,11 +98,30 @@
             ],
             "paths": [
               ".github/di-change-scope.json",
-              "apps/api/src/delivery/agent-registry.ts",
-              "apps/api/src/delivery/opencode-observer.ts",
-              "apps/api/src/delivery-agent-registry.test.ts",
-              "apps/api/src/delivery-opencode-observer.test.ts",
-              "docs/agent-console.md"
+              ".github/scripts/di-release-local.mjs",
+              ".github/scripts/di-release-local.test.mjs",
+              ".github/scripts/di-release-state.mjs",
+              ".github/scripts/di-release-stage.mjs",
+              ".github/scripts/di-release-supervisor.mjs",
+              ".github/scripts/di-up.mjs",
+              ".github/scripts/di-release-supervisor.test.mjs",
+              ".github/scripts/di-release-stage.test.mjs",
+              ".github/scripts/di-up.test.mjs",
+              ".github/workflows/ci.yml"
+            ]
+          },
+          {
+            "id": "AC-LOCAL-HEAD-DOCS",
+            "expected": "Documentación describe activación, alcance local loopback, límites honestos (sin CI/atestación, HEAD solo commiteado, avance fast-forward, binario supervisor en memoria) y el flujo atestado sigue documentado sin cambios de confianza.",
+            "checks": [
+              "scope",
+              "lint",
+              "test"
+            ],
+            "paths": [
+              ".github/di-change-scope.json",
+              "docs/reconcile.md",
+              "README.md"
             ]
           }
         ]

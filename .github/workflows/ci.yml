@@ -63,6 +63,8 @@ jobs:
         run: node --test .github/scripts/di-release-stage.test.mjs
       - name: DI owned release supervisor synthetic tests
         run: node --test .github/scripts/di-release-supervisor.test.mjs
+      - name: DI local head release synthetic tests
+        run: node --test .github/scripts/di-release-local.test.mjs
       - name: DI local startup and failure tests
         run: node --test .github/scripts/di-up.test.mjs
       - name: Shared OpenCode identity tests

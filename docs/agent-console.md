@@ -234,7 +234,11 @@ publica la cobertura completa no disponible y la fuente queda `unknown`
 autenticación/redirección no se enmascaran como omisiones de sesión.
 
 Cada sesión descubierta tiene `binding: null` (no se infiere tarea ni
-project), `agentId` opaco determinista derivado de instancia/ID de sesión y no
+project), `observedRole` opcional extraído del campo `agent` real de OpenCode
+(solo si cumple la etiqueta acotada de 1 a 64 caracteres
+`[A-Za-z0-9][A-Za-z0-9._:-]*`; si falta o no es válido se omite sin inventar
+ningún rol y nunca se deriva de `title`, `location`, binding, carpeta ni
+relación padre), `agentId` opaco determinista derivado de instancia/ID de sesión y no
 se habilitan capacidades de pregunta, interrupción ni control (`allowInterrupt`
 no existe en este modo). El descubrimiento publica solo la observación
 vigente: `retention: "live"` sustituye las filas presentes en cada snapshot
@@ -280,8 +284,10 @@ OpenCode 2.6.7 activo: se observaron dos sesiones activas con IDs opacos,
 snapshot; el servicio no se inició, detuvo ni reinició. OpenCode 2.6.7 expone
 `metadata` de sesión suministrado por el host (JSON arbitrario, heredado por
 hijos/forks) además de `agent`, `projectID`, `parentID` o `location`, pero no
-un campo de tarea estándar; DI no usa ni infiere tarea desde esos campos,
-`title` ni mensajes. De `parentID` solo deriva la relación opaca
+un campo de tarea estándar; DI solo usa `agent` validado como `observedRole`
+propio de la fila (sin añadir lecturas, también para el padre enlazado con
+`model`/`usage` nulos) y no usa ni infiere tarea desde `metadata`,
+`projectID`, `location`, `title` ni mensajes. De `parentID` solo deriva la relación opaca
 `parentSessionId` (inmutable una vez observada; se conserva si una lectura
 posterior lo omite y un valor distinto se rechaza como `parent-conflict`, con
 el aislamiento por sesión y fallo cerrado total descritos arriba); no se
@@ -310,9 +316,13 @@ El Centro de control muestra en cada fila un resumen de relación neutral
 observadas`) y, en el detalle, la sección «Relación de sesiones»: sesión padre
 observada con su tarea, rol y estado declarados propios, aviso explícito si el
 padre no está observado, y lista de sesiones hijas observadas con la tarea y
-rol propios de cada una. Las ausencias se indican como «Sin sesión padre
-observada» y «Sin sesiones hijas observadas»; la sesión hija sin binding sigue
-mostrando «Sin atribución explícita» y nunca hereda la tarea del padre. Si una
+rol propios de cada una. El rol mostrado prioriza el `binding.roleId`
+explícito de esa fila; si no existe usa su `observedRole` propio; si tampoco
+existe indica explícitamente «Rol no observado». El filtro de búsqueda incluye
+el rol observado y el hijo nunca hereda tarea ni rol del padre. Las ausencias
+se indican como «Sin sesión padre observada» y «Sin sesiones hijas
+observadas»; la sesión hija sin binding sigue mostrando «Sin atribución
+explícita» y nunca hereda la tarea del padre. Si una
 fuente informa `parentCoverage`, la vista indica padres enlazados observados,
 no disponibles u omitidos por el límite de 64, aclarando que no son sesiones
 activas ausentes. Los recuentos de sesiones hijas y relaciones reflejan el
