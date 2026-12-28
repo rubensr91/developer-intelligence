@@ -14,6 +14,7 @@
     "apps/api/src/delivery-opencode-observer.test.ts",
     "apps/api/src/mcp-agent-registry.test.ts",
     "apps/api/src/delivery-relay-agent-observation.test.ts",
+    "apps/web/src/agent-title.ts",
     "apps/web/src/agent-console.component.ts",
     "apps/web/src/agent-console.component.html",
     "apps/web/src/agent-console.component.css",
@@ -33,15 +34,15 @@
   ],
   "trace": {
     "revision": 1,
-    "objective": "Mostrar en la consola local de agentes el título real opt-in observado en OpenCode y la etiqueta de proyecto del binding explícito, sin confundir título con tarea ni filtrar a MCP, relay o remoto.",
+    "objective": "Mostrar en la consola local de agentes el título real opt-in observado en OpenCode, que puede contener fragmentos o resúmenes de mensajes y se persiste local 0600 aunque HTTP remoto lo omita, y la etiqueta de proyecto del binding explícito; actualizar observador y API juntos.",
     "requirements": [
       {
         "id": "REQ-DI-254-OBSERVATION",
-        "statement": "El observador OpenCode opt-in conserva un título propio saneado y mutable por sesión, sin asociarlo a tarea ni heredarlo del padre, manteniendo snapshots estrictos, 64 sesiones y 256 KiB.",
+        "statement": "El observador OpenCode opt-in conserva un título de esa sesión saneado, idempotente y mutable, que puede contener fragmentos o resúmenes de mensajes, persistido local 0600 aunque HTTP remoto lo omita; sin asociarlo a tarea ni heredarlo del padre, manteniendo snapshots estrictos, 64 sesiones y 256 KiB.",
         "criteria": [
           {
             "id": "AC-DI-254-OBSERVATION",
-            "expected": "Pruebas sintéticas cubren opt-in/ausencia, sanitización de controles/bidi/longitud, actualización mutable, borrado por ausencia, no herencia padre-hijo, validación estricta, límites de tamaño y 64 sesiones; lint, test, build, smoke y secretos verdes.",
+            "expected": "Pruebas sintéticas cubren opt-in/ausencia, sanitización idempotente API/web, controles/bidi/longitud, mutabilidad, borrado, no herencia, single-user local vs HTTPS remoto, límites 64/256 KiB; lint, test, build, smoke y secretos verdes.",
             "checks": [
               "scope",
               "test",
@@ -61,11 +62,11 @@
       },
       {
         "id": "REQ-DI-254-INTERFACE",
-        "statement": "La interfaz local muestra Título observado en OpenCode y Proyecto con ausencias explícitas, sin inferencias ni HTML; API remota, MCP, relay, health y logs no exponen títulos.",
+        "statement": "La interfaz local muestra Título observado en OpenCode (posible texto con fragmentos o resúmenes de mensajes) y Proyecto con ausencias explícitas, sin inferencias ni HTML; API remota, MCP, relay, health y logs no exponen títulos HTTP, aunque el snapshot local 0600 persiste.",
         "criteria": [
           {
             "id": "AC-DI-254-INTERFACE",
-            "expected": "Pruebas HTTP, MCP, relay, UI Playwright y axe acreditan etiquetas visibles, proyecto no inferido, texto no confiable como datos, actualización, ausencia y aislamiento remoto; documentación actualizada y checks verdes.",
+            "expected": "Pruebas HTTP single-user local/HTTPS remoto, MCP, relay, UI Playwright, paridad API/web y axe acreditan etiquetas, aviso de contenido, proyecto no inferido, texto inerte, actualización, ausencia y aislamiento; docs actualizadas y checks verdes.",
             "checks": [
               "scope",
               "test",
@@ -80,6 +81,7 @@
               "apps/api/src/app.ts",
               "apps/api/src/mcp-agent-registry.test.ts",
               "apps/api/src/delivery-relay-agent-observation.test.ts",
+              "apps/web/src/agent-title.ts",
               "apps/web/src/agent-console.component.ts",
               "apps/web/src/agent-console.component.html",
               "apps/web/src/agent-console.component.css",

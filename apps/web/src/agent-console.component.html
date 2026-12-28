@@ -142,7 +142,8 @@
           @if (!agent.binding) {
             <p class="meta">Sin atribución explícita a un plan o tarea.</p>
           }
-          <p class="meta">Título propio de la sesión en OpenCode; no es el nombre de la tarea.</p>
+          <p class="meta">Título de esta sesión en OpenCode; puede contener fragmentos o resúmenes de mensajes y no es el nombre de la tarea.</p>
+          <p class="meta">Se guarda en el snapshot local privado 0600 aunque la API remota omita el título.</p>
           <h3>Relación de sesiones</h3>
           @if (agent.parentSessionId) {
             @if (parentOf(agent); as parent) {

@@ -2,6 +2,8 @@ import AxeBuilder from '@axe-core/playwright';
 import { expect,test } from '@playwright/test';
 import type { AgentFeed, AgentRow } from '../src/agent-console.component';
 import { CHECKED_AT,installApiMocks } from './support/api-mocks';
+import { OBSERVED_TITLE_MAX_LENGTH, sanitizeObservedTitle } from '../src/agent-title';
+import { sanitizeObservedTitle as sanitizeApiObservedTitle } from '../../api/src/delivery/agent-registry';
 
 const source={instanceId:'INSTANCE-DEMO',adapter:'fixture',version:'1',mode:'fixture' as const,status:'observed' as const,observedAt:CHECKED_AT};
 const metric={knownSubtotal:'0.03',knownObservations:1,missingObservations:1};
@@ -259,6 +261,20 @@ test('agent console shows observed local agent roles and explicit absence',async
   expect(mock.unexpectedApiRequests).toEqual([]);expect(mock.externalRequests).toEqual([]);
 });
 
+test('observed title sanitizer is idempotent after removing separators and truncating',()=>{
+  const separated=sanitizeObservedTitle('e\u200B\u0301');
+  expect(separated).toBe('é');
+  expect(sanitizeObservedTitle(separated)).toBe(separated);
+  for(const raw of ['e\u200B\u0301','  Sesión\u202e ficticia\u0085  de\tprueba  ','x'.repeat(OBSERVED_TITLE_MAX_LENGTH+50),'<img src=x onerror=alert(1)>']){
+    const once=sanitizeObservedTitle(raw);
+    expect(once).toBeTruthy();
+    expect(sanitizeObservedTitle(once)).toBe(once);
+    expect(once).toBe(sanitizeApiObservedTitle(raw));
+  }
+  expect(sanitizeObservedTitle('\u0000\u202e \n')).toBeUndefined();
+  expect(sanitizeApiObservedTitle('\u0000\u202e \n')).toBeUndefined();
+});
+
 test('agent console shows mutable observed titles and explicit project labels without treating untrusted text as HTML',async({page})=>{
   const local={...source,adapter:'opencode',mode:'external' as const};
   const xssTitle='Título <img src=x onerror="window.__titleXss=1"> ficticio';
@@ -292,7 +308,8 @@ test('agent console shows mutable observed titles and explicit project labels wi
   await expect(inspector.getByText(xssTitle,{exact:true})).toBeVisible();
   await expect(inspector.getByText('Proyecto',{exact:true})).toBeVisible();
   await expect(inspector.getByText('PROJECT-DEMO',{exact:true})).toBeVisible();
-  await expect(inspector.getByText('Título propio de la sesión en OpenCode; no es el nombre de la tarea.',{exact:true})).toBeVisible();
+  await expect(inspector.getByText('Título de esta sesión en OpenCode; puede contener fragmentos o resúmenes de mensajes y no es el nombre de la tarea.',{exact:true})).toBeVisible();
+  await expect(inspector.getByText('Se guarda en el snapshot local privado 0600 aunque la API remota omita el título.',{exact:true})).toBeVisible();
   await panel.getByRole('button',{name:'Detalle de AGENT-UNBOUND'}).click();
   inspector=panel.getByRole('complementary',{name:'AGENT-UNBOUND'});
   await expect(inspector.getByText('Título no observado',{exact:true})).toBeVisible();
