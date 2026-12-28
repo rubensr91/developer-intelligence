@@ -32,6 +32,7 @@ const selectionSchema = z.union([explicitSelectionSchema, autoSelectionSchema]);
 const milliseconds = z.number().int().min(0).max(253402300799999);
 const sessionSchema = z.object({
   id: openCodeId,
+  parentID: openCodeId.nullable().optional(),
   time: z.object({created: milliseconds, updated: milliseconds, busy: milliseconds.optional()}),
   model: z.unknown().optional(),
   tokens: z.unknown().optional()
@@ -158,7 +159,7 @@ async function readSession(read: ReturnType<typeof connect>, id:string) {
   const parsed = z.object({data:sessionSchema}).safeParse(await read(`/api/session/${id}`));
   if (!parsed.success || parsed.data.data.id !== id) throw new MalformedOpenCodeObservation();
   const data = parsed.data.data;
-  if (data.time.created > data.time.updated || data.time.updated > Date.now()) throw new MalformedOpenCodeObservation();
+  if (data.parentID === data.id || data.time.created > data.time.updated || data.time.updated > Date.now()) throw new MalformedOpenCodeObservation();
   return data;
 }
 
@@ -357,8 +358,12 @@ export async function observeOpenCode(directory: string, port: number, credentia
       const model = choice.success ? agentModelSchema.safeParse(`${choice.data.providerID}/${choice.data.id}`).data ?? null : null;
       const kind:'registered'|'heartbeat'|'state-changed' = !old ? 'registered' : old.state === state ? 'heartbeat' : 'state-changed';
       const event = {revision, at, state, referenceId:null, kind};
+      const parentSessionId = data.parentID
+        ? (explicit === null ? autoSessionKey(source.instanceId, data.parentID) : sessionKey(source.instanceId, data.parentID))
+        : undefined;
       return {
         sessionId, agentId:selected.agentId, binding:selected.binding, model,
+        ...(parentSessionId ? {parentSessionId} : {}),
         ...evidence(data, work, now.getTime()),
         startedAt:new Date(data.time.created).toISOString(), lastActivityAt:new Date(data.time.updated).toISOString(),
         heartbeatAt:at, state, revision, usage:sessionUsage(data.tokens),

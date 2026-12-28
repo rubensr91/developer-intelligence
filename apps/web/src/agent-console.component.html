@@ -66,6 +66,9 @@
                       <h3>{{ agent.agentId }}</h3>
                       <p class="meta">{{ agent.binding?.roleId ?? 'Rol sin asignar' }}</p>
                       <p class="meta">{{ agent.mode==='fixture'?'Simulación':agent.adapter }}</p>
+                      @if (relationshipSummary(agent); as relation) {
+                        <p class="meta relation">{{ relation }}</p>
+                      }
                     </div>
                     <div class="assignment">
                       <span class="field-name">Tarea</span>
@@ -123,6 +126,37 @@
             </dl>
           } @else {
             <p class="meta">Sin atribución explícita a un plan o tarea.</p>
+          }
+          <h3>Relación de sesiones</h3>
+          @if (agent.parentSessionId) {
+            @if (parentOf(agent); as parent) {
+              <p class="meta">Subagente creado por la sesión padre observada. Su tarea y rol propios no se heredan.</p>
+              <dl class="facts">
+                <div><dt>Sesión padre</dt><dd>{{ parent.agentId }}</dd></div>
+                <div><dt>Tarea del padre</dt><dd>{{ parent.binding?.taskId ?? 'Sin tarea asignada' }}</dd></div>
+                <div><dt>Rol del padre</dt><dd>{{ parent.binding?.roleId ?? 'Rol sin asignar' }}</dd></div>
+                <div><dt>Estado del padre</dt><dd>{{ stateLabel(parent) }}</dd></div>
+              </dl>
+            } @else {
+              <p class="meta">Sesión padre no observada en este registro. La relación procede del identificador padre real de OpenCode; no se infiere tarea.</p>
+            }
+          } @else {
+            <p class="meta">Sin sesión padre observada.</p>
+          }
+          @if (childrenOf(agent); as children) {
+            @if (children.length) {
+              <p class="field-name">Subagentes observados ({{ children.length }})</p>
+              <ul class="relations" aria-label="Subagentes observados">
+                @for (child of children; track rowKey(child)) {
+                  <li>
+                    <strong>{{ child.agentId }}</strong>
+                    <span class="meta">{{ child.binding?.taskId ?? 'Sin tarea asignada' }} · {{ child.binding?.roleId ?? 'Rol sin asignar' }} · {{ stateLabel(child) }}</span>
+                  </li>
+                }
+              </ul>
+            } @else {
+              <p class="meta">Sin subagentes observados.</p>
+            }
           }
           <h3>Ejecución</h3>
           @if (agent.adapter==='opencode' && agent.effectiveState==='idle') {
@@ -183,6 +217,7 @@
             <summary>Identificadores</summary>
             <dl>
               <dt>Sesión</dt><dd>{{ agent.sessionId }}</dd>
+              @if (agent.parentSessionId) { <dt>Sesión padre</dt><dd>{{ agent.parentSessionId }}</dd> }
               <dt>Instancia</dt><dd>{{ agent.instanceId }}</dd>
               @if (agent.binding; as binding) { <dt>Ejecución DI</dt><dd>{{ binding.runId }}</dd> }
             </dl>

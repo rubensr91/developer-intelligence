@@ -177,8 +177,10 @@ propios datos y base, por lo que no ve las sesiones del servicio compartido:
 no usar dedicado para este objetivo. El observador consulta únicamente
 `/api/session/active` y los shells en ejecución de `/api/shell`, y lee el
 detalle de cada sesión activa; no descarga la lista histórica paginada ni
-conserva títulos, prompts, mensajes, comandos, rutas, `parentID`, `location`
-ni nombres de agente. La API real 2.6.7 devuelve `/api/session` paginado con
+conserva títulos, prompts, mensajes, comandos, rutas, `location` ni nombres
+de agente. Del `parentID` real expuesto por `/api/session/{id}` solo deriva un
+`parentSessionId` opaco (misma clave determinista de sesión de la instancia);
+el ID crudo del proveedor no se conserva ni se publica. La API real 2.6.7 devuelve `/api/session` paginado con
 hasta 200 elementos por página y metadatos de título; el descubrimiento
 automático no usa esa lista. Se admiten como máximo 64 sesiones activas
 distintas (incluidas las de shells en ejecución): un exceso falla cerrado,
@@ -246,9 +248,32 @@ snapshot; el servicio no se inició, detuvo ni reinició. OpenCode 2.6.7 expone
 `metadata` de sesión suministrado por el host (JSON arbitrario, heredado por
 hijos/forks) además de `agent`, `projectID`, `parentID` o `location`, pero no
 un campo de tarea estándar; DI no usa ni infiere tarea desde esos campos,
-`title` ni mensajes. Un uso futuro de `metadata` exigiría un namespace cerrado
+`title` ni mensajes. De `parentID` solo deriva la relación opaca
+`parentSessionId` (inmutable una vez observada); no se hereda tarea, rol,
+binding ni estado del padre. Un uso futuro de `metadata` exigiría un namespace cerrado
 y decisión explícita del operador sobre quién lo escribe y qué IDs opacos son
 publicables; nunca se publicaría contenido libre.
+
+### Relación padre-subagente en la consola (#246)
+
+Cada fila del registro puede incluir `parentSessionId`, un `SESSION-` opaco
+derivado del `parentID` real de OpenCode en el mismo espacio de sesiones de la
+fuente (explícito o automático). El registro lo valida, rechaza que una sesión
+sea su propio padre y conserva el valor inmutable una vez observado; un padre
+fuera de la selección o sin turno activo no se inventa, solo queda como
+`parentSessionId` sin fila observada. No se expone el ID crudo `ses_` ni se
+atribuyen tareas o roles por la relación.
+
+El Centro de control muestra en cada fila un resumen de relación cuando
+existe (`Subagente de AGENT-…`, `N subagentes observados`) y, en el detalle,
+la sección «Relación de sesiones»: sesión padre observada con su tarea, rol y
+estado declarados propios, aviso explícito si el padre no está observado, y
+lista de subagentes observados con la tarea y rol propios de cada hijo. Las
+ausencias se indican como «Sin sesión padre observada» y «Sin subagentes
+observados»; el hijo sin binding sigue mostrando «Sin atribución explícita» y
+nunca hereda la tarea del padre. Los identificadores opacos se conservan en
+`<details>` de identificadores. La prueba E2E cubre relación, ausencia de padre,
+no herencia de tarea, axe y peticiones sin cambios.
 
 Con `DI_AGENT_REGISTRY_DIR` apuntando a ese directorio tanto para la API de DI
 como para el observador, compilar y ejecutar desde la raíz:

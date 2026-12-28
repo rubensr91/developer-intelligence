@@ -110,6 +110,33 @@ test('registry enforces discovery, retention and adapter contracts and preserves
   }finally{rmSync(root,{recursive:true,force:true});}
 });
 
+test('registry exposes opaque parent links once, rejects self-parent and immutable parent changes',()=>{
+  const f=fixture();try{
+    const parent={...session,sessionId:'SESSION-PARENT',agentId:'AGENT-PARENT'};
+    const child={...session,sessionId:'SESSION-CHILD',agentId:'AGENT-CHILD',parentSessionId:'SESSION-PARENT'};
+    f.put(snapshot(1,[parent,child]));let r=f.registry.snapshot();
+    assert.equal(r.status,'ok');assert.equal(r.sessions.find(s=>s.sessionId==='SESSION-CHILD')?.parentSessionId,'SESSION-PARENT');
+    f.put(snapshot(1,[parent,{...child,parentSessionId:'SESSION-CHILD'}]));assert.equal(f.registry.snapshot().status,'unavailable');
+    f.put(snapshot(1,[parent,child]));assert.equal(f.registry.snapshot().status,'ok');
+    f.advance(1000);const t=new Date(Date.parse(at)+1000).toISOString();
+    const next=(s:typeof session,extra:Record<string,unknown>={})=>({...s,revision:2,heartbeatAt:t,lastActivityAt:t,
+      events:[...s.events,{revision:2,at:t,state:'active',kind:'heartbeat',referenceId:null}],...extra});
+    f.put(snapshot(2,[next(parent),next(child,{parentSessionId:'SESSION-OTHER'})],'delta',t));
+    assert.equal(f.registry.snapshot().status,'unavailable');
+    f.put(snapshot(2,[next(parent),next(child)],'delta',t));r=f.registry.snapshot();
+    assert.equal(r.status,'ok');assert.equal(r.sessions.find(s=>s.sessionId==='SESSION-CHILD')?.parentSessionId,'SESSION-PARENT');
+    // A legacy row without a parent may be enriched once; it cannot lose or swap it afterwards.
+    f.advance(2000);const t2=new Date(Date.parse(at)+2000).toISOString();
+    const fresh={...session,sessionId:'SESSION-FRESH',agentId:'AGENT-FRESH'};
+    f.put(snapshot(3,[fresh],'delta',t2));assert.equal(f.registry.snapshot().status,'ok');
+    f.advance(3000);const t3=new Date(Date.parse(at)+3000).toISOString();
+    f.put(snapshot(4,[{...fresh,revision:2,heartbeatAt:t3,lastActivityAt:t3,parentSessionId:parent.sessionId,
+      events:[...fresh.events,{revision:2,at:t3,state:'active',kind:'heartbeat',referenceId:null}]}],'delta',t3));
+    r=f.registry.snapshot();
+    assert.equal(r.status,'ok');assert.equal(r.sessions.find(s=>s.sessionId==='SESSION-FRESH')?.parentSessionId,'SESSION-PARENT');
+  }finally{f.clean();}
+});
+
 test('rejects private fields, duplicates, unknown file mode, symlinks, and unconfigured instance',()=>{
   const f=fixture();try{
     f.put(snapshot(1,[{...session,prompt:'fixture private text'}]));assert.deepEqual(f.registry.snapshot().sessions,[]);

@@ -62,7 +62,7 @@ test('real loopback HTTP publishes only selected agent observations and preserve
       res.statusCode = 404;
       return res.end();
     }
-    res.end(JSON.stringify({data:{id, title:'private prompt', agent:'build', time:{created:start, updated:start},
+    res.end(JSON.stringify({data:{id, ...(id === second ? {parentID:first} : {}), title:'private prompt', agent:'build', time:{created:start, updated:start},
       ...(id === first ? {model:{providerID:'fixture', id:'model'}, cost:99, tokens:{input:120, output:20, reasoning:15, cache:{read:10,write:0}}} : {})}}));
   });
   try {
@@ -89,6 +89,8 @@ test('real loopback HTTP publishes only selected agent observations and preserve
     assert.equal(qa.effectiveState, 'idle');
     assert.equal(qa.usage, null);
     assert.equal(qa.binding, null);
+    assert.equal(qa.parentSessionId, dev.sessionId);
+    assert.equal(dev.parentSessionId, undefined);
     assert.notEqual(dev.sessionId, qa.sessionId);
     assert.equal(statSync(filename).mode & 0o777, 0o600);
     const published = readFileSync(filename, 'utf8');
@@ -137,6 +139,7 @@ test('auto discovery observes all active turns and running shells with opaque ID
   const sourceAuto = {instanceId:'INSTANCE-AUTO', adapter:'opencode', version:'2.6.7', mode:'external', retention:'live'};
   const filename = join(root, `${sourceAuto.instanceId}.json`);
   const a='ses_auto1', b='ses_auto2', c='ses_auto3';
+  const sid=(id:string)=>'SESSION-'+createHash('sha256').update(`di-opencode-auto-session-v1\0${sourceAuto.instanceId}:${id}`).digest('hex').slice(0,40).toUpperCase();
   const started=Date.now()-10_000;
   let active:{[key:string]:{type:string}}={[a]:{type:'running'},[b]:{type:'running'}};
   let shellRunning=true;
@@ -152,7 +155,7 @@ test('auto discovery observes all active turns and running shells with opaque ID
     ]:[]}));
     const id=req.url?.split('/').at(-1)??'';
     if(![a,b,c].includes(id)){res.statusCode=404;return res.end();}
-    res.end(JSON.stringify({data:{id,title:'private auto title',agent:'private-agent',time:{created:started-1000,updated:started,busy:id===a?started:undefined},
+    res.end(JSON.stringify({data:{id,...(id===b?{parentID:a}:{}),title:'private auto title',agent:'private-agent',time:{created:started-1000,updated:started,busy:id===a?started:undefined},
       model:{providerID:'fixture',id:'model'},tokens:{input:12,output:3}}}));
   });
   try{
@@ -169,6 +172,8 @@ test('auto discovery observes all active turns and running shells with opaque ID
     assert(snapshot.sessions.every(row=>row.binding===null&&row.readOnly===true));
     assert(snapshot.sessions.every(row=>/^SESSION-[A-F0-9]{40}$/.test(row.sessionId)&&/^AGENT-[A-F0-9]{40}$/.test(row.agentId)));
     assert(snapshot.sessions.every(row=>row.effectiveState==='active'));
+    const rowA=snapshot.sessions.find(row=>row.sessionId===sid(a)),rowB=snapshot.sessions.find(row=>row.sessionId===sid(b));
+    assert.ok(rowA&&rowB);assert.equal(rowB.parentSessionId,rowA.sessionId);assert.equal(rowA.parentSessionId,undefined);
     assert.deepEqual(new Set(snapshot.sessions.map(row=>row.agentId)).size,3);
     assert(snapshot.sessions.some(row=>row.executionRef&&row.executionStartedAt));
     assert.deepEqual(new OpenCodeInterrupt(root,address.port,credential).available(snapshot.sessions),[]);
@@ -294,7 +299,7 @@ test('sustained 64-session auto discovery with maximum data and hidden history s
     if(req.url==='/api/shell')return res.end(JSON.stringify({data:[]}));
     const id=req.url?.split('/').at(-1)??'';
     if(!ids.includes(id)){res.statusCode=404;return res.end();}
-    res.end(JSON.stringify({data:{id,title:'private sustain title',time:{created:started,updated:started,busy:started},
+    res.end(JSON.stringify({data:{id,...(id===ids[0]?{}:{parentID:ids[0]}),title:'private sustain title',time:{created:started,updated:started,busy:started},
       model:{providerID:'P'.repeat(63),id:'M'.repeat(63)},tokens:maxTokens}}));
   });
   try{
@@ -330,6 +335,7 @@ test('sustained 64-session auto discovery with maximum data and hidden history s
         if(row.events[0].revision>1&&row.events.length<row.revision)sawTruncated=true;
         for(let i=1;i<row.events.length;i++)assert.equal(row.events[i].revision,row.events[i-1].revision+1);
         assert.equal(row.binding,null);assert.equal(row.model,maxModel);
+        assert.equal(row.parentSessionId,row.sessionId===sid(ids[0])?undefined:sid(ids[0]));
         assert(row.executionRef&&row.executionStartedAt);
       }
       const snapshot=registry.snapshot();
