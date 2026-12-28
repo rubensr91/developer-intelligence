@@ -37,7 +37,7 @@
         "criteria": [
           {
             "id": "AC-DI-186-INVENTORY",
-            "expected": "Pruebas de inventario cubren write/reopen, CAS, idempotencia, conflictos por sourceKey/observación/tarea, revocación sin resurrección, corrupción/permisos/límites, privacidad y utilidad de lectura para mediciones; lint, test, build, smoke y secretos en verde.",
+            "expected": "Pruebas de inventario cubren write/reopen, CAS, idempotencia, conflictos, expiración sin bloquear, revocación, corrupción/permisos/límites, recuperación explícita de lock/pending, privacidad y lectura para mediciones; lint, test, build, smoke y secretos verdes.",
             "checks": [
               "scope",
               "test",
@@ -61,7 +61,7 @@
         "criteria": [
           {
             "id": "AC-DI-186-ACTION",
-            "expected": "Pruebas HTTP reales cubren autenticación/opt-in, preview, confirmación con CAS y sourceReadAt, fixture rechazado, conflicto persistido, revocación, modo remoto deshabilitado, privacidad y no mutación del endpoint unlinked; documentación refleja límites y pendientes.",
+            "expected": "Pruebas HTTP cubren auth/opt-in, preview, confirmación con CAS y sourceReadAt, fixture rechazado, conflicto, revocación, recuperación, códigos seguros, modo remoto, privacidad y endpoint unlinked; documentación refleja vigencia, TOCTOU, límites y pendientes.",
             "checks": [
               "scope",
               "test",

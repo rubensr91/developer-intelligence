@@ -32,7 +32,11 @@ y `DI_DELIVERY_DATA_DIR` / `DI_DELIVERY_AUTHORITY_DIR` (journal de ejecución
 verificado de DI). El cliente no envía snapshots, bundles, eventos ni rutas: solo
 la selección opaca y, al confirmar o revocar, el documento ya revisado. Cambiar
 cualquier fuente, fecha de lectura, revisión del journal o del registro exige
-una nueva previsualización.
+una nueva previsualización. `DI_TASK_METRICS_DIR` aplica la misma política de
+canonicalidad que la consulta `task-usage`: ruta absoluta, `resolve` normalizado,
+`realpath` canónico, fuera y no ancestro del proyecto; el adaptador vuelve a
+comprobar canonicalidad, propietario y modos 0700/0600, por lo que esta
+comprobación temprana no amplía el conjunto de directorios aceptados.
 
 `POST /api/agents/task-usage/link` acepta un JSON estricto ≤ 4096 bytes con
 `schemaVersion: 1` y `action`:
@@ -48,24 +52,79 @@ una nueva previsualización.
   idempotente; una revocada no resucita; solapamiento con una declaración activa
   por `sourceKey`, observación de origen o tarea DI genera un registro de
   conflicto y responde 409 sin sobrescribir la anterior. Un conflicto idéntico
-  no se duplica.
+  no se duplica. Las fuentes se leen y verifican **antes** del lock del
+  inventario; el lock solo cubre CAS, conflictos y append para que una lectura
+  `GET` no quede bloqueada durante una importación lenta. Las fuentes no están
+  bloqueadas: un cambio concurrente después de verificar es un límite TOCTOU
+  documentado; la declaración fija el snapshot exacto verificado y nunca afirma
+  frescura ni procedencia del origen.
 - `revoke` con `confirmation: "revoke-task-usage-link"`, `expectedRevision` y
   `associationDigest`: añade una revocación explícita y conserva la declaración
   como histórico. Es idempotente y no requiere que las fuentes sigan disponibles.
+- `recover` con `confirmation: "recover-task-usage-link-inventory"`: acción
+  local explícita tras un fallo/crash de publicación. Nunca se ejecuta
+  automáticamente. Primero valida permisos, nombres, génesis y cadena de
+  registros; solo retira un `writer.lock` residual si el contenido ya es
+  consistente; si existe un `.pending-*.json` válido y su destino falta lo
+  publica conservando el registro; si es una copia/hardlink idéntico de un
+  registro ya publicado elimina únicamente el enlace temporal; si el pending es
+  inválido, ambiguo o hay más de uno falla cerrado (`409`) sin borrar ni
+  modificar ningún fichero. Un lock ausente con pending presente también se
+  rechaza como incierto. Tras la recuperación, `GET` vuelve a estar disponible.
+
+**Ventana de confirmación y vigencia del vínculo.** `confirmedAt`/`expiresAt`
+acotan la confirmación de evidencia (≤ 120 s, validada al escribir y al leer el
+registro). El estado de cada declaración en `GET` se evalúa con `checkedAt`:
+`active` mientras no esté revocada y `checkedAt < expiresAt`; pasada esa fecha
+es `expired`, que es histórico y **no** se presenta como vigente ni como
+`declaredTaskLinkStatus=declared`, y **no** bloquea una nueva declaración por
+conflicto. `revoked` prevalece y tampoco bloquea. Declaraciones activas,
+expiradas y revocadas siguen siendo solo declaraciones de operador: el inventario
+no asume validez ni frescura del origen (`sourceFreshness=not-observed`).
 
 El inventario bajo `DI_TASK_USAGE_LINK_DIR` es append-only con génesis ligado a
 la identidad del directorio (dispositivo/inodo/UID), registros JSON canónicos
-0600 con cadena de digests SHA-256, secuencia contigua, límite de 512 registros
-y 512 KiB, lock exclusivo y escritura sin reemplazo. Un fichero extraño, permiso
-débil, lock residual, salto de secuencia o cadena rota falla cerrado
-(`unavailable`) sin reparar ni borrar. El listado `GET` devuelve solo digests,
-fechas, estados, contadores e histórico (`declarations`, `conflicts`,
-`revocations`, `history`), nunca rutas, IDs originales, etiquetas, modelos ni
-importes. `declaredTaskLinkStatus` permite a un consumidor de mediciones
-comprobar igualdad exacta de `proof` (declarada/revocada/ninguna) sin inferir ni
-repartir streams; `bindingApplied`, `sourceProvenAssociation` y
-`executionAuthorized` siguen en `false`, `attribution` en `none` y
-`runUsage`/`actorUsage`/`crossStreamTotal` en `null`.
+0600 con cadena de digests SHA-256, secuencia contigua, límite de 512 registros,
+32 KiB por registro y 512 KiB totales, lock exclusivo y escritura sin reemplazo.
+Un fichero extraño, permiso débil, salto de secuencia o cadena rota falla cerrado
+(`unavailable`) sin reparar ni borrar. Un lock o pending residual falla cerrado
+hasta usar `recover`. `GET` devuelve solo digests, fechas, estados, contadores e
+histórico (`declarations`, `conflicts`, `revocations`, `history`), nunca rutas,
+IDs originales, etiquetas, modelos ni importes. `declaredTaskLinkStatus` permite
+a un consumidor de mediciones comprobar igualdad exacta de `proof` y devuelve
+`declared`, `expired`, `revoked` o `none` sin inferir ni repartir streams;
+`bindingApplied`, `sourceProvenAssociation` y `executionAuthorized` siguen en
+`false`, `attribution` en `none` y `runUsage`/`actorUsage`/`crossStreamTotal` en
+`null`.
+
+**Códigos HTTP seguros.** El guard responde `401/403` para autenticación,
+origen, cabecera de acción o ruta POST deshabilitada. En errores de acción el
+cuerpo es `{status:"rejected", reason:<enum>}` sin detalles privados: `400` para
+solicitud inválida/selección inválida; `403` para fixture no publicable; `503`
+para inventario o fuente no disponible (los estados `not-configured` y
+`remote-disabled` del servicio también se mapean a `503` si llegan al
+controlador); `507` cuando el inventario está lleno; `409` para CAS, conflictos,
+declaración inválida/obsoleta/expirada/revocada, evidencia no coincidente o
+recuperación rechazada.
+
+**Agotamiento del inventario.** Al llegar a 512 registros o 512 KiB las
+escrituras fallan cerrado con `inventory-full` (`507`); los registros no se
+borran, compactan ni se reescriben automáticamente, y las revocaciones/conflictos
+también ocupan plaza. Procedimiento explícito: conservar intacto el directorio
+actual como archivo histórico (no borrar ni editar), crear fuera del checkout un
+directorio nuevo vacío 0700 propiedad del operador, cambiar explícitamente
+`DI_TASK_USAGE_LINK_DIR` a ese directorio y reiniciar la API de forma
+controlada por el operador. Los vínculos del archivo antiguo no se fusionan; no
+hay compactación implementada.
+
+**Recuperación operativa manual.** Ante `GET` unavailable por lock/pending
+residual: no borrar archivos a mano; verificar que no hay otro proceso usando el
+directorio, conservar una copia si se va a inspeccionar, y llamar autenticado a
+`POST /api/agents/task-usage/link` con
+`{"schemaVersion":1,"action":"recover","confirmation":"recover-task-usage-link-inventory"}`.
+Si responde `409 inventory-recovery-rejected`, no toca nada: preservar el
+directorio y analizarlo sin eliminar evidencia. Tras `200` (`status:"recovered"`
+o `"clean"`, `recoveryAction`) reconsultar `GET`.
 
 Límites y pendientes: la frontera de confianza es el UID/operador local y el
 inventario no protege frente a un proceso hostil del mismo UID ni detecta

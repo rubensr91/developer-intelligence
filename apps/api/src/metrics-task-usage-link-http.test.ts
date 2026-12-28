@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import {
-  chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync,
+  chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync,
 } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { tmpdir } from 'node:os';
@@ -13,6 +13,7 @@ import { encodeDraftPlanExchange, PrivateDeliveryStore } from './delivery/privat
 import { policySnapshot, sealPlan } from './delivery/snapshots';
 import { opencodeMetricsAdapter } from './metrics/opencode';
 import { createTaskUsageLinkService } from './metrics/task-usage-link-service';
+import { createTaskUsageReader } from './metrics/task-usage-http';
 
 const projectRoot = realpathSync(resolve(__dirname, '../../..'));
 const uuid = (n: number) => '00000000-0000-0000-0000-' + String(n).padStart(12, '0');
@@ -159,7 +160,8 @@ type PreviewBody = {
   };
 };
 type ActionBody = {
-  ok?: boolean; action?: string; status?: string; associationDigest?: string; revision?: string;
+  ok?: boolean; action?: string; status?: string; associationDigest?: string; revision?: string | null;
+  recoveryAction?: string; sequence?: number; reason?: string;
 };
 
 test('authenticated local opt-in previews, confirms, conflicts and revokes explicit task links without exposing sources', async () => {
@@ -192,6 +194,9 @@ test('authenticated local opt-in previews, confirms, conflicts and revokes expli
     assert.equal(initialBody.bindingApplied, false);
     assert.equal(initialBody.attribution, 'none');
     assert.equal(initialBody.sourceProvenAssociation, false);
+    const invalidBody = await post({ schemaVersion: 1, action: 'preview' });
+    assert.equal(invalidBody.status, 400);
+    assert.equal((await invalidBody.json() as ActionBody).reason, 'invalid-request');
 
     const firstSelection = f.selection(f.source.tasks[0].taskId);
     const previewResponse = await post({ schemaVersion: 1, action: 'preview', selection: firstSelection });
@@ -235,7 +240,7 @@ test('authenticated local opt-in previews, confirms, conflicts and revokes expli
       declarations: Array<{
         associationDigest: string; status: string; declaration: Record<string, unknown>;
       }>;
-      counts: { declarations: number; active: number; revoked: number; conflicts: number; revocations: number };
+      counts: { declarations: number; active: number; expired: number; revoked: number; conflicts: number; revocations: number };
     };
     assert.equal(afterConfirm.status, 'ok');
     assert.equal(afterConfirm.revision, firstRevision);
@@ -244,7 +249,7 @@ test('authenticated local opt-in previews, confirms, conflicts and revokes expli
     assert.equal(afterConfirm.declarations[0].status, 'active');
     assert.equal(afterConfirm.declarations[0].associationDigest, confirmed.associationDigest);
     assert.deepEqual(afterConfirm.declarations[0].declaration, declaration);
-    assert.deepEqual(afterConfirm.counts, { declarations: 1, active: 1, revoked: 0, conflicts: 0, revocations: 0 });
+    assert.deepEqual(afterConfirm.counts, { declarations: 1, active: 1, expired: 0, revoked: 0, conflicts: 0, revocations: 0 });
     const serialized = JSON.stringify(afterConfirm);
     for (const hidden of [
       uuid(101), uuid(201), f.metrics, f.registry, f.data, f.authority, f.inventory,
@@ -274,6 +279,7 @@ test('authenticated local opt-in previews, confirms, conflicts and revokes expli
       selection: secondSelection, declaration: secondDeclaration,
     });
     assert.equal(conflictResponse.status, 409);
+    assert.equal((await conflictResponse.json() as ActionBody).reason, 'declaration-conflict');
     const afterConflict = await (await fetch(linkUrl, { headers: readHeaders })).json() as {
       revision: string; sequence: number;
       declarations: unknown[];
@@ -319,6 +325,26 @@ test('authenticated local opt-in previews, confirms, conflicts and revokes expli
       expectedRevision: afterRevoke.revision, sourceReadAt: reviewedAt, selection: firstSelection, declaration,
     });
     assert.equal(resurrect.status, 409);
+    assert.equal((await resurrect.json() as ActionBody).reason, 'revoked');
+
+    writeFileSync(join(f.inventory, 'writer.lock'), 'stale\n', { mode: 0o600 });
+    const locked = await (await fetch(linkUrl, { headers: readHeaders })).json() as { status: string };
+    assert.equal(locked.status, 'unavailable');
+    const recoveredResponse = await post({
+      schemaVersion: 1, action: 'recover', confirmation: 'recover-task-usage-link-inventory',
+    });
+    assert.equal(recoveredResponse.status, 200);
+    const recoveredBody = await recoveredResponse.json() as ActionBody;
+    assert.equal(recoveredBody.ok, true);
+    assert.equal(recoveredBody.action, 'recover');
+    assert.equal(recoveredBody.status, 'recovered');
+    assert.equal(recoveredBody.recoveryAction, 'removed-stale-lock');
+    const afterRecovery = await (await fetch(linkUrl, { headers: readHeaders })).json() as {
+      status: string; sequence: number;
+    };
+    assert.equal(afterRecovery.status, 'ok');
+    assert.equal(afterRecovery.sequence, 3);
+
     const usage = await (await fetch(base + '/api/agents/task-usage', { headers: readHeaders })).json() as {
       status: string; snapshot: { tasks: Array<{ binding: string }> };
     };
@@ -387,6 +413,24 @@ test('opt-in is disabled without directory and remote mode cannot expose or muta
     const fixtureSnapshot = fixtureService.snapshot();
     assert.equal(fixtureSnapshot.status, 'ok');
     if (fixtureSnapshot.status === 'ok') assert.equal(fixtureSnapshot.declarations.length, 0);
+
+    const paritySelection = f.selection(f.source.tasks[0].taskId);
+    const alias = join(f.parent, 'metrics-alias');
+    symlinkSync(f.metrics, alias);
+    for (const bad of [alias, f.metrics + '/../metrics', join(projectRoot, 'docs')]) {
+      const linkService = createTaskUsageLinkService(
+        { ...f.env, DI_TASK_METRICS_DIR: bad }, projectRoot, () => new Date(f.base + 15_000),
+      );
+      const linkPreview = linkService.act({
+        schemaVersion: 1, action: 'preview', selection: paritySelection,
+      });
+      assert.equal(linkPreview.ok, true);
+      if (linkPreview.ok && linkPreview.action === 'preview') {
+        assert.equal(linkPreview.result.status, 'unlinked');
+        if (linkPreview.result.status === 'unlinked') assert.equal(linkPreview.result.reason, 'source-unavailable');
+      }
+      assert.equal(createTaskUsageReader({ DI_TASK_METRICS_DIR: bad }, projectRoot).snapshot().status, 'unavailable');
+    }
 
     const app = await NestFactory.create(AppModule.register({
       pool: null, env: { ...f.env, DI_TASK_USAGE_LINK_DIR: undefined },

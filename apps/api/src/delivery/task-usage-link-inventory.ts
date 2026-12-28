@@ -16,6 +16,10 @@ const LOCK = 'writer.lock';
 const MAX_RECORDS = 512;
 const MAX_RECORD_BYTES = 32 * 1024;
 const MAX_STORE_BYTES = 512 * 1024;
+export const TASK_USAGE_LINK_INVENTORY_LIMITS = Object.freeze({
+  records: MAX_RECORDS, recordBytes: MAX_RECORD_BYTES, storeBytes: MAX_STORE_BYTES,
+});
+const PENDING = /^\.pending-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.json$/;
 const digest = z.string().regex(/^[a-f0-9]{64}$/);
 const utc = z.string().regex(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/)
   .refine((value) => Number.isFinite(Date.parse(value)) && new Date(Date.parse(value)).toISOString() === value);
@@ -52,6 +56,13 @@ type ConflictRecord = z.infer<typeof conflictRecordSchema>;
 type RevocationRecord = z.infer<typeof revocationRecordSchema>;
 type InventoryRecord = z.infer<typeof recordSchema>;
 
+export class TaskUsageLinkInventoryError extends Error {
+  constructor(readonly code: 'unavailable' | 'full') {
+    super(code === 'full' ? 'Task usage link inventory full' : 'Task usage link inventory unavailable');
+    this.name = 'TaskUsageLinkInventoryError';
+  }
+}
+
 export interface TaskUsageLinkInventoryBoundary {
   readonly schemaVersion: 1;
   readonly readOnly: true;
@@ -70,7 +81,7 @@ export interface TaskUsageLinkDeclarationView {
   readonly registryMode: 'external';
   readonly recordedAt: string;
   readonly recordDigest: string;
-  readonly status: 'active' | 'revoked';
+  readonly status: 'active' | 'expired' | 'revoked';
   readonly revokedAt: string | null;
 }
 export interface TaskUsageLinkConflictView {
@@ -100,6 +111,7 @@ export interface TaskUsageLinkHistoryEntry {
 export interface TaskUsageLinkInventoryCounts {
   readonly declarations: number;
   readonly active: number;
+  readonly expired: number;
   readonly revoked: number;
   readonly conflicts: number;
   readonly revocations: number;
@@ -126,19 +138,27 @@ export type TaskUsageLinkInventoryView = TaskUsageLinkInventoryOkView | (TaskUsa
 });
 export type TaskUsageLinkConfirmOutcome =
   | { readonly status: 'recorded' | 'unchanged'; readonly associationDigest: string; readonly revision: string }
-  | { readonly status: 'rejected'; readonly reason: 'revision-mismatch' | 'revoked' }
+  | { readonly status: 'rejected'; readonly reason: 'revision-mismatch' | 'revoked' | 'expired' }
   | { readonly status: 'conflict'; readonly reason: 'declaration-conflict'; readonly recorded: boolean;
     readonly existingAssociationDigests: readonly string[]; readonly revision: string | null };
 export type TaskUsageLinkRevokeOutcome =
   | { readonly status: 'revoked' | 'unchanged'; readonly associationDigest: string; readonly revision: string }
   | { readonly status: 'rejected'; readonly reason: 'revision-mismatch' | 'unknown' };
+export interface TaskUsageLinkRecoveryResult {
+  readonly status: 'recovered' | 'clean';
+  readonly action: 'removed-stale-lock' | 'completed-pending' | 'removed-duplicate-pending' | 'none';
+  readonly revision: string | null;
+  readonly sequence: number;
+}
 
-const invalid = (): never => { throw new Error('Task usage link inventory unavailable'); };
+const invalid = (): never => { throw new TaskUsageLinkInventoryError('unavailable'); };
+const full = (): never => { throw new TaskUsageLinkInventoryError('full'); };
 const inside = (parent: string, child: string) => {
   const rel = relative(parent, child);
   return rel === '' || (!isAbsolute(rel) && rel !== '..' && !rel.startsWith('..' + sep));
 };
 const fileName = (n: number) => 'record-' + String(n).padStart(4, '0') + '.json';
+const isPending = (name: string) => PENDING.test(name);
 const recordPayload = (record: InventoryRecord): unknown => {
   const { digest: _digest, ...payload } = record;
   void _digest;
@@ -191,9 +211,64 @@ function privateDirectory(stat: BigIntStats): boolean {
   return stat.isDirectory() && process.getuid !== undefined && stat.uid === BigInt(process.getuid()) &&
     (stat.mode & 0o7777n) === 0o700n;
 }
-function privateFile(stat: BigIntStats, max: number): boolean {
+function privateFile(stat: BigIntStats, max: number, allowLinked = false): boolean {
   return stat.isFile() && process.getuid !== undefined && stat.uid === BigInt(process.getuid()) &&
-    (stat.mode & 0o7777n) === 0o600n && stat.nlink === 1n && stat.size > 0n && stat.size <= BigInt(max);
+    (stat.mode & 0o7777n) === 0o600n && (stat.nlink === 1n || (allowLinked && stat.nlink === 2n)) &&
+    stat.size > 0n && stat.size <= BigInt(max);
+}
+function parseCanonicalRecord(raw: Buffer): InventoryRecord {
+  const decoded = decodeDeliveryJson(raw);
+  if (!Buffer.from(canonicalDeliveryJson(decoded) + '\n', 'utf8').equals(raw)) invalid();
+  return recordSchema.parse(decoded);
+}
+function validateInventoryRecords(records: readonly InventoryRecord[]): void {
+  let previous: string | null = null;
+  let lastAt: string | null = null;
+  for (let index = 0; index < records.length; index++) {
+    const record = records[index];
+    if (recordDigest(recordPayload(record)) !== record.digest ||
+      record.sequence !== index + 1 || record.previous !== previous) invalid();
+    if (lastAt !== null && record.at < lastAt) invalid();
+    if (record.kind === 'declaration') {
+      if (record.registryMode !== 'external' ||
+        taskLinkAssociationDigest(record.declaration) !== record.associationDigest ||
+        !validDeclarationAt(record.declaration, record.at)) invalid();
+    }
+    if (record.kind === 'conflict') {
+      if (taskLinkAssociationDigest(record.attemptedDeclaration) !== record.attemptedAssociationDigest ||
+        !validDeclarationAt(record.attemptedDeclaration, record.at)) invalid();
+    }
+    previous = record.digest;
+    lastAt = record.at;
+  }
+  const declarations = records.filter((record): record is DeclarationRecord => record.kind === 'declaration');
+  const declarationDigests = new Set<string>();
+  for (const record of declarations) {
+    if (declarationDigests.has(record.associationDigest)) invalid();
+    declarationDigests.add(record.associationDigest);
+  }
+  const revoked = new Map<string, number>();
+  for (const record of records) {
+    if (record.kind !== 'revocation') continue;
+    if (!declarationDigests.has(record.targetAssociationDigest) || revoked.has(record.targetAssociationDigest)) invalid();
+    revoked.set(record.targetAssociationDigest, record.sequence);
+  }
+  for (const record of records) {
+    if (record.kind !== 'conflict') continue;
+    if (record.existingAssociationDigests.some((item) => !declarationDigests.has(item) ||
+      item === record.attemptedAssociationDigest)) invalid();
+  }
+  for (let i = 0; i < declarations.length; i++) {
+    for (let j = i + 1; j < declarations.length; j++) {
+      const earlier = declarations[i], later = declarations[j];
+      const revokedBefore = (revoked.get(earlier.associationDigest) ?? Number.MAX_SAFE_INTEGER) < later.sequence;
+      const expiredAtLater = Date.parse(earlier.declaration.expiresAt) <= Date.parse(later.at);
+      if (revokedBefore || expiredAtLater) continue;
+      const a = earlier.declaration, b = later.declaration;
+      if (a.sourceKey === b.sourceKey || a.sourceObservationDigest === b.sourceObservationDigest ||
+        a.targetTaskDigest === b.targetTaskDigest) invalid();
+    }
+  }
 }
 
 class InventoryStore {
@@ -226,21 +301,21 @@ class InventoryStore {
     try {
       for (let item = directory.readSync(); item !== null; item = directory.readSync()) {
         names.push(item.name);
-        if (names.length > MAX_RECORDS + 3) invalid();
+        if (names.length > MAX_RECORDS + 4) invalid();
       }
     } finally { directory.closeSync(); }
     this.check();
     return names.sort();
   }
-  read(name: string, max: number): Buffer {
+  read(name: string, max: number, allowLinked = false): Buffer {
     this.check();
     const path = join(this.directory, name);
     const before = lstatSync(path, { bigint: true });
-    if (!privateFile(before, max)) invalid();
+    if (!privateFile(before, max, allowLinked)) invalid();
     const fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
     try {
       const opened = fstatSync(fd, { bigint: true });
-      if (!privateFile(opened, max) || !sameFile(before, opened)) invalid();
+      if (!privateFile(opened, max, allowLinked) || !sameFile(before, opened)) invalid();
       const bytes = Buffer.alloc(Number(opened.size));
       let offset = 0;
       while (offset < bytes.length) {
@@ -288,7 +363,7 @@ class InventoryStore {
       }
     }
   }
-  readState(allowLock: boolean): {
+  readState(allowLock: boolean, ignorePending: readonly string[] = []): {
     genesis: z.infer<typeof genesisSchema> | null;
     records: InventoryRecord[];
     totalBytes: number;
@@ -301,7 +376,9 @@ class InventoryStore {
       const lock = lstatSync(join(this.directory, LOCK), { bigint: true });
       if (!privateFile(lock, 128)) invalid();
     }
-    const contentNames = names.filter((name) => name !== LOCK);
+    if (ignorePending.some((name) => !isPending(name) || !names.includes(name))) invalid();
+    if (names.some((name) => isPending(name) && !ignorePending.includes(name))) invalid();
+    const contentNames = names.filter((name) => name !== LOCK && !ignorePending.includes(name));
     const hasGenesis = contentNames.includes(GENESIS);
     const recordNames = contentNames.filter((name) => name !== GENESIS);
     if (!hasGenesis && recordNames.length) invalid();
@@ -312,6 +389,7 @@ class InventoryStore {
       expected.push(name);
     });
     if (lockPresent) expected.push(LOCK);
+    expected.push(...ignorePending);
     if (!same(names, expected.sort())) invalid();
 
     let genesis: z.infer<typeof genesisSchema> | null = null;
@@ -324,60 +402,14 @@ class InventoryStore {
       genesis = genesisSchema.parse(value);
       if (!same(genesis.directory, this.id)) invalid();
     }
-
     const records: InventoryRecord[] = [];
-    let previous: string | null = null;
-    let lastAt: string | null = null;
-    for (let index = 0; index < recordNames.length; index++) {
-      const raw = this.read(recordNames[index], MAX_RECORD_BYTES);
+    for (const name of recordNames) {
+      const raw = this.read(name, MAX_RECORD_BYTES);
       totalBytes += raw.length;
       if (totalBytes > MAX_STORE_BYTES) invalid();
-      const decoded = decodeDeliveryJson(raw);
-      if (!Buffer.from(canonicalDeliveryJson(decoded) + '\n', 'utf8').equals(raw)) invalid();
-      const record = recordSchema.parse(decoded);
-      const { digest: actual } = record;
-      if (recordDigest(recordPayload(record)) !== actual ||
-        record.sequence !== index + 1 || record.previous !== previous) invalid();
-      if (lastAt !== null && record.at < lastAt) invalid();
-      if (record.kind === 'declaration') {
-        if (record.registryMode !== 'external' ||
-          taskLinkAssociationDigest(record.declaration) !== record.associationDigest ||
-          !validDeclarationAt(record.declaration, record.at)) invalid();
-      }
-      if (record.kind === 'conflict') {
-        if (taskLinkAssociationDigest(record.attemptedDeclaration) !== record.attemptedAssociationDigest ||
-          !validDeclarationAt(record.attemptedDeclaration, record.at)) invalid();
-      }
-      records.push(record);
-      previous = actual;
-      lastAt = record.at;
+      records.push(parseCanonicalRecord(raw));
     }
-    const declarationDigests = new Set<string>();
-    for (const record of records) {
-      if (record.kind !== 'declaration') continue;
-      if (declarationDigests.has(record.associationDigest)) invalid();
-      declarationDigests.add(record.associationDigest);
-    }
-    const revoked = new Set<string>();
-    for (const record of records) {
-      if (record.kind !== 'revocation') continue;
-      if (!declarationDigests.has(record.targetAssociationDigest) || revoked.has(record.targetAssociationDigest)) invalid();
-      revoked.add(record.targetAssociationDigest);
-    }
-    for (const record of records) {
-      if (record.kind !== 'conflict') continue;
-      if (record.existingAssociationDigests.some((item) => !declarationDigests.has(item) ||
-        item === record.attemptedAssociationDigest)) invalid();
-    }
-    const active = records.filter((record): record is DeclarationRecord =>
-      record.kind === 'declaration' && !revoked.has(record.associationDigest));
-    for (let i = 0; i < active.length; i++) {
-      for (let j = i + 1; j < active.length; j++) {
-        const a = active[i].declaration, b = active[j].declaration;
-        if (a.sourceKey === b.sourceKey || a.sourceObservationDigest === b.sourceObservationDigest ||
-          a.targetTaskDigest === b.targetTaskDigest) invalid();
-      }
-    }
+    validateInventoryRecords(records);
     return { genesis, records, totalBytes };
   }
   writer<T>(fn: (publish: (name: string, content: string, max: number) => void) => T): T {
@@ -411,25 +443,69 @@ class InventoryStore {
       } finally { closeSync(fd); }
     }
   }
+  unlinkEntry(name: string, max: number, allowLinked = false): void {
+    this.check();
+    const path = join(this.directory, name);
+    const before = lstatSync(path, { bigint: true });
+    if (!privateFile(before, max, allowLinked)) invalid();
+    unlinkSync(path);
+    this.sync();
+  }
+  linkPendingToTarget(pending: string, target: string): void {
+    this.check();
+    const pendingPath = join(this.directory, pending);
+    const targetPath = join(this.directory, target);
+    const before = lstatSync(pendingPath, { bigint: true });
+    if (!privateFile(before, MAX_RECORD_BYTES)) invalid();
+    let exists = true;
+    try { lstatSync(targetPath); } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') exists = false;
+      else invalid();
+    }
+    if (exists) invalid();
+    linkSync(pendingPath, targetPath);
+    this.sync();
+    const linked = lstatSync(pendingPath, { bigint: true });
+    const published = lstatSync(targetPath, { bigint: true });
+    if (linked.nlink !== 2n || published.nlink !== 2n || !sameFile(linked, published)) invalid();
+    unlinkSync(pendingPath);
+    this.sync();
+  }
+  releaseLock(): void {
+    this.check();
+    const lockPath = join(this.directory, LOCK);
+    const before = lstatSync(lockPath, { bigint: true });
+    if (!privateFile(before, 128)) invalid();
+    unlinkSync(lockPath);
+    this.sync();
+  }
 }
 
 function open<T>(directory: string, projectRoot: string, fn: (store: InventoryStore) => T): T {
   try {
     const store = new InventoryStore(directory, projectRoot);
     try { return fn(store); } finally { store.close(); }
-  } catch { return invalid(); }
+  } catch (error) {
+    if (error instanceof TaskUsageLinkInventoryError) throw error;
+    return invalid();
+  }
 }
-function viewFrom(records: readonly InventoryRecord[]): TaskUsageLinkInventoryOkView {
+function viewFrom(records: readonly InventoryRecord[], now: string): TaskUsageLinkInventoryOkView {
+  const nowValue = utc.parse(now);
   const revocations = records.filter((record): record is RevocationRecord => record.kind === 'revocation');
   const revokedAt = new Map<string, string>();
   for (const revocation of revocations) revokedAt.set(revocation.targetAssociationDigest, revocation.at);
   const declarations: TaskUsageLinkDeclarationView[] = records.filter((record): record is DeclarationRecord =>
-    record.kind === 'declaration').map((record) => ({
-    associationDigest: record.associationDigest, declaration: record.declaration,
-    registryMode: record.registryMode, recordedAt: record.at, recordDigest: record.digest,
-    status: revokedAt.has(record.associationDigest) ? 'revoked' : 'active',
-    revokedAt: revokedAt.get(record.associationDigest) ?? null,
-  }));
+    record.kind === 'declaration').map((record) => {
+    const revoked = revokedAt.has(record.associationDigest);
+    const expired = !revoked && Date.parse(record.declaration.expiresAt) <= Date.parse(nowValue);
+    return {
+      associationDigest: record.associationDigest, declaration: record.declaration,
+      registryMode: record.registryMode, recordedAt: record.at, recordDigest: record.digest,
+      status: revoked ? 'revoked' : expired ? 'expired' : 'active',
+      revokedAt: revokedAt.get(record.associationDigest) ?? null,
+    };
+  });
   const conflicts: TaskUsageLinkConflictView[] = records.filter((record): record is ConflictRecord =>
     record.kind === 'conflict').map((record) => ({
     sequence: record.sequence, at: record.at, recordDigest: record.digest,
@@ -449,21 +525,26 @@ function viewFrom(records: readonly InventoryRecord[]): TaskUsageLinkInventoryOk
     ...(record.kind === 'conflict' ? { associationDigest: record.attemptedAssociationDigest } : {}),
   }));
   const active = declarations.filter((declaration) => declaration.status === 'active').length;
+  const expired = declarations.filter((declaration) => declaration.status === 'expired').length;
+  const revoked = declarations.filter((declaration) => declaration.status === 'revoked').length;
   return {
     ...boundary(), status: 'ok' as const, revision: records.at(-1)?.digest ?? null, sequence: records.length,
     declarations, conflicts, revocations: revocationsView, history,
     counts: {
-      declarations: declarations.length, active, revoked: declarations.length - active,
+      declarations: declarations.length, active, expired, revoked,
       conflicts: conflicts.length, revocations: revocationsView.length,
     },
   };
 }
 
 /** Read-only inspection. Unknown files, stale locks, broken chains or invalid permissions fail closed. */
-export function readTaskUsageLinkInventory(directory: string | undefined, projectRoot: string): TaskUsageLinkInventoryView {
+export function readTaskUsageLinkInventory(
+  directory: string | undefined, projectRoot: string, now: string,
+): TaskUsageLinkInventoryView {
   if (directory === undefined) return emptyTaskUsageLinkInventoryView('not-configured');
   try {
-    return open(directory, projectRoot, (store) => viewFrom(store.readState(false).records));
+    utc.parse(now);
+    return open(directory, projectRoot, (store) => viewFrom(store.readState(false).records, now));
   } catch { return emptyTaskUsageLinkInventoryView('unavailable'); }
 }
 
@@ -489,13 +570,13 @@ export function withTaskUsageLinkInventory<T>(
     let state = store.readState(true);
     const lastAt = state.records.at(-1)?.at;
     if (lastAt !== undefined && time < lastAt) invalid();
-    const currentView = viewFrom(state.records);
+    const currentView = viewFrom(state.records, time);
     const nextBase = () => ({
       schemaVersion: 1 as const, sequence: state.records.length + 1,
       previous: state.records.at(-1)?.digest ?? null, at: time,
     });
     const write = (record: InventoryRecord): void => {
-      if (state.records.length >= MAX_RECORDS) invalid();
+      if (state.records.length >= MAX_RECORDS) full();
       const content = canonicalDeliveryJson(record) + '\n';
       const bytes = Buffer.byteLength(content, 'utf8');
       let genesisContent: string | null = null;
@@ -508,7 +589,7 @@ export function withTaskUsageLinkInventory<T>(
         genesisBytes = Buffer.byteLength(genesisContent, 'utf8');
         if (genesisBytes > 4096) invalid();
       }
-      if (bytes > MAX_RECORD_BYTES || state.totalBytes + genesisBytes + bytes > MAX_STORE_BYTES) invalid();
+      if (bytes > MAX_RECORD_BYTES || state.totalBytes + genesisBytes + bytes > MAX_STORE_BYTES) full();
       if (genesisContent !== null) publish(GENESIS, genesisContent, 4096);
       publish(fileName(record.sequence), content, MAX_RECORD_BYTES);
       state = store.readState(true);
@@ -519,15 +600,18 @@ export function withTaskUsageLinkInventory<T>(
       declaration: TaskLinkDeclaration): TaskUsageLinkConfirmOutcome => {
       const parsed = taskLinkDeclarationSchema.parse(declaration);
       void digest.parse(associationDigest);
-      if (taskLinkAssociationDigest(parsed) !== associationDigest || !validDeclarationAt(parsed, time)) invalid();
+      if (taskLinkAssociationDigest(parsed) !== associationDigest || !validDeclaration(parsed)) invalid();
       if ((currentView.revision ?? null) !== expectedRevision) {
         return { status: 'rejected', reason: 'revision-mismatch' };
       }
       const exact = currentView.declarations.find((item) => item.associationDigest === associationDigest);
       if (exact) {
         if (exact.status === 'revoked') return { status: 'rejected', reason: 'revoked' };
+        if (exact.status === 'expired') return { status: 'rejected', reason: 'expired' };
         return { status: 'unchanged', associationDigest, revision: currentView.revision! };
       }
+      if (parsed.confirmedAt > time) invalid();
+      if (!validDeclarationAt(parsed, time)) return { status: 'rejected', reason: 'expired' };
       const active = currentView.declarations.filter((item) => item.status === 'active');
       const existing = new Set<string>();
       const reasons = new Set<TaskUsageLinkConflictReason>();
@@ -591,9 +675,73 @@ export function withTaskUsageLinkInventory<T>(
   }));
 }
 
+/**
+ * Explicit local recovery after an interrupted publish. It verifies the chain
+ * and pending content before touching anything; ambiguous states fail closed
+ * and keep every existing file untouched. Records are never deleted.
+ */
+export function recoverTaskUsageLinkInventory(
+  directory: string, projectRoot: string, confirmation: unknown,
+): TaskUsageLinkRecoveryResult {
+  if (confirmation !== 'recover-task-usage-link-inventory') invalid();
+  return open(directory, projectRoot, (store) => {
+    const names = store.names();
+    const lockPresent = names.includes(LOCK);
+    const pending = names.filter(isPending);
+    if (pending.length > 1) invalid();
+    const pendingName = pending[0];
+    if (!lockPresent) {
+      if (pendingName !== undefined) invalid();
+      const clean = store.readState(false);
+      return {
+        status: 'clean', action: 'none', revision: clean.records.at(-1)?.digest ?? null,
+        sequence: clean.records.length,
+      };
+    }
+    let action: TaskUsageLinkRecoveryResult['action'];
+    if (pendingName !== undefined) {
+      const raw = store.read(pendingName, MAX_RECORD_BYTES, true);
+      const pendingRecord = parseCanonicalRecord(raw);
+      const targetName = fileName(pendingRecord.sequence);
+      if (names.includes(targetName)) {
+        const pendingStat = lstatSync(join(directory, pendingName), { bigint: true });
+        const targetStat = lstatSync(join(directory, targetName), { bigint: true });
+        if (pendingStat.nlink === 2n) {
+          if (targetStat.dev !== pendingStat.dev || targetStat.ino !== pendingStat.ino || targetStat.nlink !== 2n) invalid();
+          store.unlinkEntry(pendingName, MAX_RECORD_BYTES, true);
+        } else {
+          if (pendingStat.nlink !== 1n || targetStat.nlink !== 1n) invalid();
+          const targetBytes = store.read(targetName, MAX_RECORD_BYTES);
+          if (!targetBytes.equals(raw)) invalid();
+          store.unlinkEntry(pendingName, MAX_RECORD_BYTES);
+        }
+        action = 'removed-duplicate-pending';
+      } else {
+        const pendingStat = lstatSync(join(directory, pendingName), { bigint: true });
+        if (pendingStat.nlink !== 1n) invalid();
+        const existing = store.readState(true, [pendingName]);
+        if (!existing.genesis || pendingRecord.sequence !== existing.records.length + 1) invalid();
+        validateInventoryRecords([...existing.records, pendingRecord]);
+        store.linkPendingToTarget(pendingName, targetName);
+        action = 'completed-pending';
+      }
+      store.readState(true);
+    } else {
+      store.readState(true);
+      action = 'removed-stale-lock';
+    }
+    store.releaseLock();
+    const final = store.readState(false);
+    return {
+      status: 'recovered', action, revision: final.records.at(-1)?.digest ?? null,
+      sequence: final.records.length,
+    };
+  });
+}
+
 /** Safe lookup for a measurement consumer: exact proof equality only, never inferred or partial matching. */
 export function declaredTaskLinkStatus(view: TaskUsageLinkInventoryView, proofInput: unknown):
-  { status: 'none' | 'declared' | 'revoked'; associationDigest: string | null } {
+  { status: 'none' | 'declared' | 'expired' | 'revoked'; associationDigest: string | null } {
   if (view.status !== 'ok') return { status: 'none', associationDigest: null };
   let proof: TaskLinkProof;
   const direct = taskLinkProofSchema.safeParse(proofInput);
@@ -619,5 +767,7 @@ export function declaredTaskLinkStatus(view: TaskUsageLinkInventoryView, proofIn
   if (active) return { status: 'declared', associationDigest: active.associationDigest };
   const revoked = matches.find((item) => item.status === 'revoked');
   if (revoked) return { status: 'revoked', associationDigest: revoked.associationDigest };
+  const expired = matches.find((item) => item.status === 'expired');
+  if (expired) return { status: 'expired', associationDigest: expired.associationDigest };
   return { status: 'none', associationDigest: null };
 }

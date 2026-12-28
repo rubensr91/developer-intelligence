@@ -25,6 +25,10 @@ const inside = (parent: string, child: string): boolean => {
   return rel === '' || (!isAbsolute(rel) && rel !== '..' && !rel.startsWith('..' + sep));
 };
 
+// Same canonicality/containment policy as task-usage-http checkDirectory:
+// absolute, resolve-normalized, realpath-canonical, disjoint from the project
+// root. The adapter independently rechecks realpath, ownership and 0700/0600,
+// so this early check never widens the accepted directory set.
 function metricsDirectory(directory: string, root: string): string {
   const canonicalRoot = realpathSync(root);
   if (!isAbsolute(directory) || resolve(directory) !== directory || realpathSync(directory) !== directory ||

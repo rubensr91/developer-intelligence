@@ -1,7 +1,8 @@
 import 'reflect-metadata';
 import {
-  BadRequestException, ConflictException, Controller, DynamicModule, Get, Header, HttpCode, HttpException,
-  Inject, Injectable, Module, Post, Req, UseGuards, type CanActivate, type ExecutionContext,
+  BadRequestException, ConflictException, Controller, DynamicModule, ForbiddenException, Get, Header,
+  HttpCode, HttpException, Inject, Injectable, Module, Post, Req, UseGuards,
+  type CanActivate, type ExecutionContext,
 } from '@nestjs/common';
 import type { IncomingMessage } from 'node:http';
 import { resolve } from 'node:path';
@@ -11,6 +12,17 @@ import { createTaskUsageLinkService, type TaskUsageLinkService } from './task-us
 
 const SERVICE = Symbol('task-usage-link-service');
 const GUARD = Symbol('task-usage-link-guard');
+const invalidRequest = () => new BadRequestException({ status: 'rejected', reason: 'invalid-request' });
+function rejection(reason: string): HttpException {
+  const body = { status: 'rejected', reason };
+  if (reason === 'invalid-request' || reason === 'selection-invalid') return new BadRequestException(body);
+  if (reason === 'fixture-not-allowed') return new ForbiddenException(body);
+  if (['not-configured', 'remote-disabled', 'inventory-unavailable', 'source-unavailable'].includes(reason)) {
+    return new HttpException({ ...body, message: 'Task usage link unavailable' }, 503);
+  }
+  if (reason === 'inventory-full') return new HttpException({ ...body, message: 'Task usage link inventory full' }, 507);
+  return new ConflictException(body);
+}
 
 @Injectable()
 class TaskUsageLinkGuard implements CanActivate {
@@ -35,14 +47,14 @@ class TaskUsageLinkController {
   @Header('Cache-Control', 'no-store')
   async act(@Req() req: IncomingMessage) {
     let value: unknown;
-    try { value = await readAgentAction(req); } catch { throw new BadRequestException('Invalid task usage link action'); }
+    try { value = await readAgentAction(req); } catch { throw invalidRequest(); }
     try {
       const result = this.service.act(value);
-      if (!result.ok) throw new ConflictException('Task usage link action rejected');
+      if (!result.ok) throw rejection(result.reason);
       return result;
     } catch (error) {
       if (error instanceof HttpException) throw error;
-      throw new ConflictException('Task usage link action rejected');
+      throw rejection('inventory-unavailable');
     }
   }
 }
