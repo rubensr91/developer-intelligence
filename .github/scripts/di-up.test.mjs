@@ -23,6 +23,7 @@ import {
 } from './di-up.mjs';
 import { openAgentObservationState, revokeStoppedAgentObservation } from './di-agent-observation-grant.mjs';
 import { dependencyEvidence } from './di-doctor.mjs';
+import { createHandoffFixture } from './di-epoch-pointer-fixture.mjs';
 
 const bash = fileURLToPath(new URL('./di-up.sh', import.meta.url));
 const diUpScript = fileURLToPath(new URL('./di-up.mjs', import.meta.url));
@@ -71,6 +72,7 @@ async function invoke(dir, command) {
 test('di-up layout separates private doctor state from diagnostic journal', async t => {
   const dir = await stateDir(t);
   const paths = layout(join(dir, 'state'));
+  assert.equal(paths.epochPointer, join(dir, 'state', 'di-up', 'diagnostic-epoch.json'));
   assert.equal(paths.diagnostics, join(dir, 'state', 'di-diagnostics'));
   assert.equal(paths.doctorState, join(dir, 'state', 'di-doctor-state'));
   assert.notEqual(paths.diagnostics, paths.doctorState);
@@ -897,6 +899,8 @@ async function controllerFixture(t, { dedicated = false } = {}) {
   writeFileSync(join(repo, '.github', 'scripts', 'di-release-supervisor.mjs'), fakeSupervisorSource, { mode: 0o600 });
   copyFileSync(join(scripts, '..', '..', 'apps', 'api', 'src', 'delivery', 'directory-lock.js'),
     join(repo, 'apps', 'api', 'src', 'delivery', 'directory-lock.js'));
+  copyFileSync(join(scripts, '..', '..', 'apps', 'api', 'src', 'delivery', 'diagnostic-epoch-pointer-core.js'),
+    join(repo, 'apps', 'api', 'src', 'delivery', 'diagnostic-epoch-pointer-core.js'));
   writeFileSync(join(bin, 'pnpm'), '#!/bin/sh\nif [ "$1" = "--version" ]; then printf "10.28.0\\n"; exit 0; fi\nexit 1\n', { mode: 0o755 });
   await provisionAnchor(base);
   const paths = {
@@ -1451,4 +1455,32 @@ test('real controller update failure does not kill existing consolidated OpenCod
   await controlPost(f.base, 'stop');
   await killFixtureOpenCode(f);
   await waitChildExit(child);
+});
+
+test('di-up accepts verified handoff for preflight/gate but still denies diagnostic watcher auto-start', async t => {
+  const f = createHandoffFixture(t);
+  const paths = f.paths;
+  assert.equal(diUpRotationGuard(paths, {}).state, 'handoff');
+  assert.equal(diUpRotationGuard(paths, {}).reason, 'verified-diagnostic-handoff');
+  assert.equal(probeDiUpRotationGuard(paths, {}).state, 'handoff');
+  assert.equal(diUpPreflightRotation(paths, {}).state, 'handoff');
+  assert.equal(diUpStartPreflight(paths, {}, false), null);
+  assert.deepEqual(diUpStartPreflight(paths, {}, true), { state: 'degraded', reason: 'already-running' });
+  const watcher = diUpWatcherRotationGuard(paths, {});
+  assert.equal(watcher.allowed, false);
+  assert.equal(watcher.value, undefined);
+  assert.equal(watcher.decision.state, 'blocked');
+  assert.equal(watcher.decision.reason, 'rotation-startup-guard');
+  assert.equal(watcher.decision.handoffVerified, false);
+  let actions = 0;
+  const launched = await diUpSupervisorLaunch(paths, {}, () => {
+    actions++;
+    assert.equal(probeDiUpRotationGuard(paths, {}).reason, 'rotation-state-busy');
+    return ['mock-supervisor'];
+  });
+  assert.equal(launched.ran, true);
+  assert.equal(actions, 1);
+  assert.equal(launched.decision.state, 'handoff');
+  assert.deepEqual(launched.result, ['mock-supervisor']);
+  assert.equal(probeDiUpRotationGuard(paths, {}).state, 'handoff');
 });

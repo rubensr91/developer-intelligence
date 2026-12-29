@@ -1,6 +1,7 @@
 import { accessSync, closeSync, constants, fstatSync, lstatSync, openSync, opendirSync, readFileSync, readSync, realpathSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { dirname, isAbsolute, join, resolve } from 'node:path';
+import epochPointerCore from '../../apps/api/src/delivery/diagnostic-epoch-pointer-core.js';
 
 const SELECTION = 'diagnostic-epoch-selection.json';
 const RETIRED = 'di-relay-diagnostic-retired.json';
@@ -35,13 +36,18 @@ function decision(state, reason, observed) {
     reason,
     rotationObserved: observed,
     legacyCompatible: state === 'clear',
-    blockLaunch: state !== 'clear',
+    handoffVerified: state === 'handoff',
+    blockLaunch: !['clear', 'handoff'].includes(state),
     executionAuthorized: false,
     providerVerified: false,
     automaticActivation: false,
     automaticReplay: false,
     externalNetworkUsed: false,
   });
+}
+
+export function rotationLaunchAllowed(decision) {
+  return Boolean(decision && ['clear', 'handoff'].includes(decision.state));
 }
 
 const comparePath = (left, right) => left < right ? -1 : left > right ? 1 : 0;
@@ -76,7 +82,24 @@ function guardInput(input) {
     canonicalPath(input.controlDir),
     dirname(canonicalPath(input.relayConfig))
   ]);
-  return { directories: [...directories].sort(comparePath), anchor: canonicalPath(input.rotationAnchor) };
+  let epochPointer = null;
+  if (Object.prototype.hasOwnProperty.call(input, 'epochPointer') && input.epochPointer !== undefined) {
+    const value = input.epochPointer;
+    if (typeof value !== 'string' || value.length === 0 || value.length > 4096 ||
+        [...value].some(char => char.codePointAt(0) < 32 || char.codePointAt(0) === 127) ||
+        !isAbsolute(value) || resolve(value) !== value) throw new Error('invalid guard input');
+    epochPointer = value;
+    const parent = dirname(value);
+    canonicalPath(parent);
+    directories.add(parent);
+  }
+  return {
+    directories: [...directories].sort(comparePath),
+    anchor: canonicalPath(input.rotationAnchor),
+    epochPointer,
+    diagnosticDir: canonicalPath(input.diagnosticDir),
+    relayConfig: canonicalPath(input.relayConfig)
+  };
 }
 
 function validUnicode(value) {
@@ -542,17 +565,32 @@ function scanHeldAll(helds) {
   return findings;
 }
 
-function fromFindings(findings) {
-  if (findings.size === 0) return decision('clear', 'legacy-no-rotation', false);
-  const match = PRIORITY.find(([key]) => findings.has(key));
-  return decision('blocked', match ? match[1] : 'rotation-state-unverified', true);
+const HANDOFF_FINDINGS = new Set(['retired', 'epoch', 'transition', 'config', 'legacyLock', 'journal']);
+function decisionFromFindings(findings, info) {
+  if (!info.epochPointer) {
+    if (findings.size === 0) return decision('clear', 'legacy-no-rotation', false);
+    const match = PRIORITY.find(([key]) => findings.has(key));
+    return decision('blocked', match ? match[1] : 'rotation-state-unverified', true);
+  }
+  try {
+    const verified = epochPointerCore.verifyDiagnosticEpochPointer(info.epochPointer);
+    if (!verified || verified.status !== 'verified' || verified.handoffVerified !== true ||
+      verified.sourceConfig !== info.relayConfig ||
+      (verified.sourceStateDir !== info.diagnosticDir && verified.sourceJournalDir !== info.diagnosticDir)) {
+      throw blockedError();
+    }
+    if ([...findings].some(key => !HANDOFF_FINDINGS.has(key))) throw blockedError();
+    return decision('handoff', 'verified-diagnostic-handoff', true);
+  } catch {
+    return decision('blocked', 'rotation-handoff-unverified', true);
+  }
 }
 
 export function rotationStartupGuard(input) {
   try {
-    const { directories, anchor } = guardInput(input);
-    anchorIdentity(anchor);
-    return fromFindings(scanAll(directories));
+    const info = guardInput(input);
+    anchorIdentity(info.anchor);
+    return decisionFromFindings(scanAll(info.directories), info);
   } catch {
     return decision('blocked', 'rotation-state-unverified', true);
   }
@@ -563,7 +601,8 @@ export function beginRotationStartupGuard(input) {
   let helds = [];
   let anchorLease = null;
   try {
-    const { directories, anchor } = guardInput(input);
+    const info = guardInput(input);
+    const { directories, anchor } = info;
     for (const directory of directories) {
       try { lstatSync(directory); }
       catch (error) {
@@ -580,12 +619,13 @@ export function beginRotationStartupGuard(input) {
       if (!verifyAnchorLease(anchorLease)) return false;
       return helds.every(verifyHeldDirectory);
     };
-    if (findings.size > 0 || !verifyAll()) {
+    const initial = decisionFromFindings(findings, info);
+    if (!rotationLaunchAllowed(initial) || !verifyAll()) {
       closeHeldDirectories(helds);
       helds = [];
       closeSync(anchorLease.fd);
       anchorLease = null;
-      return { decision: findings.size > 0 ? fromFindings(findings) : decision('blocked', 'rotation-state-unverified', true),
+      return { decision: rotationLaunchAllowed(initial) ? decision('blocked', 'rotation-state-unverified', true) : initial,
         release: noRelease, locked: false };
     }
     let released = false;
@@ -607,7 +647,7 @@ export function beginRotationStartupGuard(input) {
       if (!verifyAnchorLease(lease) || !ownedDirs.every(verifyHeldDirectory)) {
         return decision('blocked', 'rotation-state-unverified', true);
       }
-      return fromFindings(current);
+      return decisionFromFindings(current, info);
     };
     const release = () => {
       if (released) return;
@@ -620,7 +660,7 @@ export function beginRotationStartupGuard(input) {
       if (mismatch) throw blockedError();
     };
     return {
-      decision: decision('clear', 'legacy-no-rotation', false),
+      decision: initial,
       release,
       locked: true,
       assertCurrent,
@@ -645,7 +685,7 @@ export function beginRotationStartupGuard(input) {
 
 export function probeRotationStartupGuard(input) {
   const gate = beginRotationStartupGuard(input);
-  if (gate.decision.state !== 'clear') return gate.decision;
+  if (!rotationLaunchAllowed(gate.decision)) return gate.decision;
   try {
     gate.release();
     return gate.decision;
@@ -662,7 +702,7 @@ export async function revalidateRotationStartupAfter(input, awaited) {
 export async function withRotationStartupAfterAwait(input, awaited, action) {
   const awaitedValue = await awaited;
   const gate = beginRotationStartupGuard(input);
-  if (gate.decision.state !== 'clear') {
+  if (!rotationLaunchAllowed(gate.decision)) {
     return { awaitedValue, decision: gate.decision, ran: false, result: undefined };
   }
   let checked;
@@ -672,7 +712,7 @@ export async function withRotationStartupAfterAwait(input, awaited, action) {
   } catch {
     checked = decision('blocked', 'rotation-state-unverified', true);
   }
-  if (checked.state !== 'clear') {
+  if (!rotationLaunchAllowed(checked)) {
     try { gate.release(); } catch { /* identity already changed */ }
     return { awaitedValue, decision: checked, ran: false, result: undefined };
   }
@@ -700,7 +740,8 @@ export function validateInheritedRotationLease(input, expected, fd, directoryFds
   try {
     if (!Number.isSafeInteger(fd) || fd < 3 || !Array.isArray(directoryFds) ||
         directoryFds.length !== expected?.layoutIdentities?.length) throw blockedError();
-    const { directories, anchor } = guardInput(input);
+    const info = guardInput(input);
+    const { directories, anchor } = info;
     if (!expected || typeof expected !== 'object' ||
         !expected.anchorIdentity || !Array.isArray(expected.layoutIdentities)) throw blockedError();
     const expectedAnchor = expected.anchorIdentity;
@@ -744,8 +785,7 @@ export function validateInheritedRotationLease(input, expected, fd, directoryFds
     const findings = scanHeldAll(inherited);
     for (const held of inherited) if (!verifyHeldDirectory(held)) findings.add('unverified');
     verifyAnchor();
-    if (findings.size > 0) return fromFindings(findings);
-    return decision('clear', 'legacy-no-rotation', false);
+    return decisionFromFindings(findings, info);
   } catch (error) {
     if (error && error.code === 'DI_EXCLUSION_BUSY') return decision('blocked', 'rotation-state-busy', true);
     return decision('blocked', 'rotation-state-unverified', true);

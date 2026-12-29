@@ -10,6 +10,7 @@ import {
   ROTATION_LAYOUT_WRITERS, beginRotationStartupGuard, probeRotationStartupGuard,
   revalidateRotationStartupAfter, rotationStartupGuard, withRotationStartupAfterAwait
 } from './di-rotation-startup-guard.mjs';
+import { canonicalJson, createHandoffFixture } from './di-epoch-pointer-fixture.mjs';
 
 const LEGACY_JOURNAL = {
   schemaVersion: 1, bindingDigest: 'a'.repeat(64), lastFingerprint: null,
@@ -583,4 +584,113 @@ test('clean supervisor CLI without bootstrap fails closed before journals or con
   assert.equal(report.reason, 'rotation-startup-guard');
   assert.equal(run.stdout.includes(f.base), false);
   assert.deepEqual(snapshot(f.base), before);
+});
+
+test('verified B.4 epoch pointer enables handoff without clear/legacy authority or mutation', async t => {
+  const f = createHandoffFixture(t);
+  const input = f.guardInput();
+  const before = snapshot(f.parent);
+  const direct = rotationStartupGuard(input);
+  assert.equal(direct.state, 'handoff');
+  assert.equal(direct.reason, 'verified-diagnostic-handoff');
+  assert.equal(direct.rotationObserved, true);
+  assert.equal(direct.legacyCompatible, false);
+  assert.equal(direct.handoffVerified, true);
+  assert.equal(direct.blockLaunch, false);
+  for (const flag of ['executionAuthorized', 'providerVerified', 'automaticActivation',
+    'automaticReplay', 'externalNetworkUsed']) assert.equal(direct[flag], false);
+  assert.equal(JSON.stringify(direct).includes(f.base), false);
+  assert.equal(probeRotationStartupGuard(input).state, 'handoff');
+  const gate = beginRotationStartupGuard(input);
+  assert.equal(gate.decision.state, 'handoff');
+  assert.equal(gate.decision.blockLaunch, false);
+  assert.equal(gate.locked, true);
+  const busy = probeRotationStartupGuard(input);
+  assert.equal(busy.state, 'blocked');
+  assert.equal(busy.reason, 'rotation-state-busy');
+  assert.equal(gate.recheck().state, 'handoff');
+  gate.release();
+  assert.equal(probeRotationStartupGuard(input).state, 'handoff');
+  const awaited = await withRotationStartupAfterAwait(input, Promise.resolve(true), () => ({
+    lockDuringAction: probeRotationStartupGuard(input),
+  }));
+  assert.equal(awaited.ran, true);
+  assert.equal(awaited.decision.state, 'handoff');
+  assert.equal(awaited.result.lockDuringAction.reason, 'rotation-state-busy');
+  assert.equal(probeRotationStartupGuard(input).state, 'handoff');
+  assert.deepEqual(snapshot(f.parent), before);
+});
+
+test('epoch handoff guard blocks every tampered or missing pointer state without mutation', t => {
+  const rewrite = (path, value) => writeFileSync(path, canonicalJson(value) + '\n', { mode: 0o600 });
+  const cases = [
+    ['epoch without completed', f => rmSync(`${f.destinationConfig}.rotation-completed.json`)],
+    ['completed does not match pending', f => rewrite(`${f.destinationConfig}.rotation-completed.json`, {
+      schemaVersion: 1, mode: 'offline-diagnostic-rotation-completed', pendingSha256: 'f'.repeat(64),
+    })],
+    ['epoch and transition uncorrelated', f => {
+      const transition = JSON.parse(readFileSync(join(f.next, 'di-relay-diagnostic-transition.json'), 'utf8'));
+      rewrite(join(f.next, 'di-relay-diagnostic-transition.json'), { ...transition, activationDigest: 'f'.repeat(64) });
+    }],
+    ['journal without ancestors', f => {
+      const journal = JSON.parse(readFileSync(join(f.next, 'di-relay-diagnostic-journal.json'), 'utf8'));
+      delete journal.ancestors;
+      rewrite(join(f.next, 'di-relay-diagnostic-journal.json'), journal);
+    }],
+    ['journal cooldown not inherited', f => {
+      const journal = JSON.parse(readFileSync(join(f.next, 'di-relay-diagnostic-journal.json'), 'utf8'));
+      rewrite(join(f.next, 'di-relay-diagnostic-journal.json'), { ...journal, lastPostAt: '2025-12-31T10:00:00.000Z' });
+    }],
+    ['source without retired', f => {
+      chmodSync(f.state, 0o700);
+      rmSync(join(f.state, 'di-relay-diagnostic-retired.json'));
+      chmodSync(f.state, 0o500);
+    }],
+    ['source with completed marker', f => rewrite(`${f.sourceConfig}.rotation-completed.json`, {
+      schemaVersion: 1, mode: 'offline-diagnostic-rotation-completed', pendingSha256: 'f'.repeat(64),
+    })],
+    ['destination pending on source config', f => rewrite(`${f.sourceConfig}.rotation-pending.json`, {
+      schemaVersion: 1, mode: 'offline-diagnostic-rotation-pending', transitionId: f.transitionId,
+      planDigest: f.planDigest, consentDigest: f.consentDigest, role: 'destination',
+      configSha256: JSON.parse(readFileSync(f.sourceConfig, 'utf8')).sha256 ?? 'f'.repeat(64),
+    })],
+    ['pointer absent with markers', f => {
+      rmSync(f.pointerPath);
+      delete f.guardInput().epochPointer;
+    }, f => {
+      const input = f.guardInput();
+      delete input.epochPointer;
+      return input;
+    }],
+    ['pointer path missing with markers', f => rmSync(f.pointerPath)],
+    ['different lifecycle pin', f => f.writePointer({
+      lifecyclePin: { ...f.lifecyclePin, sequence: 2, head: 'f'.repeat(64) },
+    })],
+    ['non-canonical path', f => f.writePointer({
+      sourceStateDir: `${f.state}/../di-diagnostics`,
+    })],
+    ['different selection digest', f => f.writePointer({ selectionDigest: 'd'.repeat(64) })],
+    ['replaced destination directory', f => {
+      renameSync(f.next, `${f.next}-moved`);
+      mkdirSync(f.next, { mode: 0o700 });
+      t.after(() => rmSync(`${f.next}-moved`, { recursive: true, force: true }));
+    }],
+  ];
+  for (const [label, mutate, customInput] of cases) {
+    const f = createHandoffFixture(t);
+    mutate(f);
+    const input = customInput ? customInput(f) : f.guardInput();
+    const before = snapshot(f.parent);
+    const result = rotationStartupGuard(input);
+    assert.equal(result.state, 'blocked', label);
+    assert.equal(result.blockLaunch, true, label);
+    assert.equal(result.legacyCompatible, false, label);
+    assert.equal(result.handoffVerified, false, label);
+    assert.equal(result.rotationObserved, true, label);
+    for (const flag of ['executionAuthorized', 'providerVerified', 'automaticActivation',
+      'automaticReplay', 'externalNetworkUsed']) assert.equal(result[flag], false, label);
+    assert.equal(JSON.stringify(result).includes(f.base), false, label);
+    assert.equal(probeRotationStartupGuard(input).state, 'blocked', label);
+    assert.deepEqual(snapshot(f.parent), before, `${label} mutated files`);
+  }
 });

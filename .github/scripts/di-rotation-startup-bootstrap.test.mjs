@@ -10,6 +10,7 @@ import {
   provisionRotationAnchor, runRotationStartupBootstrapChild, spawnRotationBootstrapped
 } from './di-rotation-startup-bootstrap.mjs';
 import { beginRotationStartupGuard } from './di-rotation-startup-guard.mjs';
+import { createHandoffFixture } from './di-epoch-pointer-fixture.mjs';
 import directoryLock from '../../apps/api/src/delivery/directory-lock.js';
 
 const bootstrapUrl = new URL('./di-rotation-startup-bootstrap.mjs', import.meta.url).href;
@@ -539,4 +540,29 @@ test('guard and bootstrap share code-unit path ordering for mixed-case directori
   await waitExit(spawned.child);
   assert.equal(existsSync(started), true);
   spawned.gate.release();
+});
+
+test('bootstrap and inherited lease accept a verified handoff pointer without becoming clear', async t => {
+  const f = createHandoffFixture(t);
+  const input = f.guardInput();
+  const script = childScript(t, 'write');
+  const started = join(f.base, 'handoff-child-started');
+  const spawned = await spawnRotationBootstrapped({
+    input,
+    args: [script],
+    env: { ...process.env, CHILD_STARTED: started },
+    timeoutMs: 3000,
+  });
+  assert.equal(spawned.started, true, spawned.decision?.reason);
+  assert.equal(spawned.decision.state, 'handoff');
+  assert.equal(spawned.decision.legacyCompatible, false);
+  assert.equal(spawned.decision.handoffVerified, true);
+  await waitLine(spawned.child, 'STARTED');
+  assert.equal(existsSync(started), true);
+  assert.equal(spawned.gate.recheck().state, 'handoff');
+  await waitExit(spawned.child);
+  spawned.gate.release();
+  const after = beginRotationStartupGuard(input);
+  assert.equal(after.decision.state, 'handoff');
+  after.release();
 });

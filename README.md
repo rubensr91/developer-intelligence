@@ -59,7 +59,7 @@ enlaces. Arranque requiere `node`, `pnpm` y `/usr/bin/flock`.
    node .github/scripts/di-rotation-startup-bootstrap.mjs --provision-anchor "$STATE/di-rotation-anchor" --execute
    ```
 
-   La guardia no crea ni borra el ancla: si falta, `start`/`update` bloquean con `rotation-startup-guard`. No reprovisiones ni borres un ancla existente.
+   La guardia no crea ni borra el ancla: si falta, `start`/`update` bloquean con `rotation-startup-guard`. No reprovisiones ni borres un ancla existente. Tras una activación B.4 completa, el operador puede escribir el puntero privado de época `$STATE/di-up/diagnostic-epoch.json` (ver [rotación diagnóstica](docs/diagnostic-rotation.md)); sin un puntero verificado los markers siguen bloqueando y el watcher diagnóstico nunca se autoarranca.
 2. **Release:** reutiliza `di-release-control/release.json`. Si no existe,
    crea el directorio privado y prepara el manifiesto con repositorio público,
    `origin`, IDs reales de repositorio y workflow y rama `develop`, como

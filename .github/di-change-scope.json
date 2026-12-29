@@ -3,46 +3,45 @@
   "taskId": "TASK-DI-169",
   "base": {
     "algorithm": "sha1",
-    "hash": "3f0b9142822c0029e3f9de61940646bf5bf734c6"
+    "hash": "5bdbe36f5b6e40117557a3032eaf2c6591f6a4d5"
   },
   "allowedPrefixes": [
     ".github/di-change-scope.json",
-    ".github/scripts/di-up.mjs",
-    ".github/scripts/di-up.test.mjs",
-    ".github/scripts/di-diagnostic-relay.mjs",
-    ".github/scripts/di-diagnostic-relay.test.mjs",
+    ".github/scripts/di-epoch-pointer-fixture.mjs",
     ".github/scripts/di-release-supervisor.mjs",
     ".github/scripts/di-release-supervisor.test.mjs",
-    ".github/scripts/di-release-pilot.mjs",
-    ".github/scripts/di-release-pilot.test.mjs",
-    ".github/scripts/di-doctor.test.mjs",
-    "docs/diagnostics.md",
+    ".github/scripts/di-rotation-startup-bootstrap.mjs",
+    ".github/scripts/di-rotation-startup-bootstrap.test.mjs",
+    ".github/scripts/di-rotation-startup-guard.mjs",
+    ".github/scripts/di-rotation-startup-guard.test.mjs",
+    ".github/scripts/di-up.mjs",
+    ".github/scripts/di-up.test.mjs",
+    "README.md",
+    "apps/api/src/delivery-diagnostic-epoch-pointer.test.ts",
+    "apps/api/src/delivery/diagnostic-epoch-pointer-core.js",
+    "apps/api/src/delivery/diagnostic-epoch-pointer.ts",
     "docs/diagnostic-rotation.md",
+    "docs/diagnostics.md",
     "docs/reconcile.md"
   ],
   "sensitivePrefixes": [
     ".github",
-    ".github/scripts/di-up.mjs",
-    ".github/scripts/di-up.test.mjs",
-    ".github/scripts/di-diagnostic-relay.mjs",
-    ".github/scripts/di-diagnostic-relay.test.mjs",
-    ".github/scripts/di-release-supervisor.mjs",
-    ".github/scripts/di-release-supervisor.test.mjs",
-    ".github/scripts/di-release-pilot.mjs",
-    ".github/scripts/di-release-pilot.test.mjs",
-    ".github/scripts/di-doctor.test.mjs"
+    ".github/scripts/di-epoch-pointer-fixture.mjs",
+    "apps/api/src/delivery-diagnostic-epoch-pointer.test.ts",
+    "apps/api/src/delivery/diagnostic-epoch-pointer-core.js",
+    "apps/api/src/delivery/diagnostic-epoch-pointer.ts"
   ],
   "trace": {
     "revision": 1,
-    "objective": "P0 #169: separar el directorio de snapshots del doctor (di-doctor-state) del diario/marcadores/grant de diagnóstico (di-diagnostics) para que el modo 0500 durante la activación de rotación no rompa los snapshots ni sus locks, sin cambiar el protocolo del worker ni activar rotación real.",
+    "objective": "PR-A #169: puntero privado de época verificado offline y estado handoff en la guardia/di-up para arrancar/actualizar tras B.4 sin reabrir origen ni autoarrancar diagnóstico.",
     "requirements": [
       {
-        "id": "REQ-DOCTOR-STATE-LAYOUT",
-        "statement": "di-up añade un directorio privado di-doctor-state, lo crea/verifica y pasa --diagnostic-dir a supervisor/doctor apuntando a ese directorio mientras --journal-dir conserva paths.diagnostics para la guardia de rotación; el worker diagnóstico recibe --doctor-state-dir con doctorState y mantiene --state-dir paths.diagnostics para diario, marcadores y grant.",
+        "id": "REQ-EPOCH-POINTER",
+        "statement": "Nuevo módulo offline diagnostic-epoch-pointer verifica puntero privado 0700/0600 canónico con schema estricto y APIs existentes: origen retirado/locks, destino correlacionado v2 con ancestros y cooldown, evidencia y selección/lifecycle pins.",
         "criteria": [
           {
-            "id": "AC-DOCTOR-STATE-LAYOUT",
-            "expected": "Tests de di-up, supervisor y piloto verifican layout/flags separados, parseo/validación de journal-dir opcional con fallback legacy, creación privada del nuevo directorio y que paths.diagnostics conserva diario/marcadores/grant/revocaciones.",
+            "id": "AC-EPOCH-POINTER",
+            "expected": "Fixtures reales temporales prueban handoff válido y negativos: epoch sin completed, completed ajeno, epoch/transition descorrelacionados, journal sin ancestros/cooldown, origen sin retired, origen con completed, pending destino en origen, pin lifecycle distinto, selectionDigest distinto, ruta no canónica y directorio sustituido.",
             "checks": [
               "scope",
               "test",
@@ -52,23 +51,46 @@
             ],
             "paths": [
               ".github/di-change-scope.json",
-              ".github/scripts/di-up.mjs",
-              ".github/scripts/di-up.test.mjs",
+              "apps/api/src/delivery/diagnostic-epoch-pointer.ts",
+              "apps/api/src/delivery/diagnostic-epoch-pointer-core.js",
+              "apps/api/src/delivery-diagnostic-epoch-pointer.test.ts"
+            ]
+          }
+        ]
+      },
+      {
+        "id": "REQ-STARTUP-GUARD-HANDOFF",
+        "statement": "La guardia acepta epochPointer opcional y emite estado handoff blockLaunch:false solo si verifyDiagnosticEpochPointer valida el handoff; puntero ausente o inválido con markers bloquea. Mantiene flags de autoridad en false y no reutiliza clear/legacyCompatible.",
+        "criteria": [
+          {
+            "id": "AC-STARTUP-GUARD-HANDOFF",
+            "expected": "Pruebas negativas obligatorias bloquean sin mutar y handoff válido permite; bootstrap/lease aceptan input opcional y supervisor/di-up tratan clear y handoff como lanzables solo para servicios propios.",
+            "checks": [
+              "scope",
+              "test",
+              "lint",
+              "build",
+              "secrets"
+            ],
+            "paths": [
+              ".github/scripts/di-epoch-pointer-fixture.mjs",
               ".github/scripts/di-release-supervisor.mjs",
               ".github/scripts/di-release-supervisor.test.mjs",
-              ".github/scripts/di-release-pilot.mjs",
-              ".github/scripts/di-release-pilot.test.mjs"
+              ".github/scripts/di-rotation-startup-bootstrap.mjs",
+              ".github/scripts/di-rotation-startup-bootstrap.test.mjs",
+              ".github/scripts/di-rotation-startup-guard.mjs",
+              ".github/scripts/di-rotation-startup-guard.test.mjs"
             ]
           }
         ]
       },
       {
-        "id": "REQ-RELAY-DOCTOR-READ",
-        "statement": "El worker diagnóstico acepta --doctor-state-dir opcional (por defecto --state-dir) para leer snapshots del doctor desde doctorState mientras abre/escribe diario, locks y estado de grant en --state-dir; CLI y colector conservan compatibilidad legacy sin flag.",
+        "id": "REQ-DIUP-HANDOFF",
+        "statement": "di-up añade epochPointer al layout, lo pasa best-effort, usa la config destino del puntero verificado para history/inbox y evita fallos por paths.diagnostics 0500 o grant sin reabrir origen; ensureWatcher diagnostics sigue bloqueado sin autoarranque.",
         "criteria": [
           {
-            "id": "AC-RELAY-DOCTOR-READ",
-            "expected": "Tests offline verifican parseo del flag nuevo y default legacy, lectura de registros desde doctor-state con diario/marcadores/grant en state, y que con paths.diagnostics a 0500 los snapshots/locks del doctor siguen funcionando en doctor-state separado durante activación fixture.",
+            "id": "AC-DIUP-HANDOFF",
+            "expected": "Tests de di-up con handoff válido permiten preflight/start/update y watcher sigue denegado; guardias negativas bloquean; relay usa config destino sin tocar origen; fixtures no mutan source retirado ni autoarrancan diagnóstico.",
             "checks": [
               "scope",
               "test",
@@ -77,20 +99,21 @@
               "secrets"
             ],
             "paths": [
-              ".github/scripts/di-diagnostic-relay.mjs",
-              ".github/scripts/di-diagnostic-relay.test.mjs",
-              ".github/scripts/di-doctor.test.mjs"
+              ".github/di-change-scope.json",
+              ".github/scripts/di-epoch-pointer-fixture.mjs",
+              ".github/scripts/di-up.mjs",
+              ".github/scripts/di-up.test.mjs"
             ]
           }
         ]
       },
       {
-        "id": "REQ-DOCS-DEGRADATION",
-        "statement": "La documentación describe la separación doctor-state/journal, los flags nuevos y que revocaciones/grant permanecen en paths.diagnostics con degradación esperada si el directorio quedó 0500, sin afirmar activación real de rotación.",
+        "id": "REQ-HANDOFF-DOCS",
+        "statement": "Documentación describe puntero de época/handoff, campos requeridos y quién lo escribe, límites sin activación real ni proveedor verificado, watcher diagnóstico manual y S3/pin externo pendientes, sin prometer rotación real.",
         "criteria": [
           {
-            "id": "AC-DOCS-DEGRADATION",
-            "expected": "docs/diagnostics.md, docs/diagnostic-rotation.md y docs/reconcile.md describen la separación y el impacto de 0500 en revocaciones sin prometer activación real; no se modifican artefactos de estado privado ni se ejecuta activación real.",
+            "id": "AC-HANDOFF-DOCS",
+            "expected": "docs/diagnostic-rotation.md, docs/diagnostics.md, docs/reconcile.md y README describen handoff, verificación, límites y que no autoarranca worker diagnóstico ni reabre buzón origen.",
             "checks": [
               "scope",
               "test",
@@ -99,9 +122,10 @@
               "secrets"
             ],
             "paths": [
-              "docs/diagnostics.md",
               "docs/diagnostic-rotation.md",
-              "docs/reconcile.md"
+              "docs/diagnostics.md",
+              "docs/reconcile.md",
+              "README.md"
             ]
           }
         ]
