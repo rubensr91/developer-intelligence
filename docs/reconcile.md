@@ -62,9 +62,43 @@ Después de comprobar el inspector y preparar directorios privados, el operador 
 
 ```bash
 node .github/scripts/di-release-supervisor.mjs --help
-node .github/scripts/di-release-supervisor.mjs --config "$C" --state-dir "$R" \
-  --diagnostic-dir "$D" --pnpm "$P" --allow-network-install --allow-start --execute
+# El arranque real se hace desde el bootstrap de confianza (di-up/piloto), no
+# invocando el entrypoint aislado: requiere --config/--local-head-repo,
+# --state-dir, --diagnostic-dir, --relay-config, --control-dir y
+# --rotation-anchor preaprovisionado 0600 fuera del layout sustituible.
+# Aprovisionamiento explícito una sola vez, fuera del gate:
+#   node .github/scripts/di-rotation-startup-bootstrap.mjs \
+#     --provision-anchor "$STATE/di-rotation-anchor" --execute
 ```
+
+El ancla no se crea ni borra durante el gate; si falta, el arranque falla
+cerrado y hay que ejecutar el comando anterior con DI detenido. El CLI directo
+sin bootstrap/lease falla cerrado `rotation-startup-guard`; el
+bootstrap hereda el lease y los FD de directorios por stdio y hace
+`VALIDATED→GO→ACK` con nonce y deadline monotónico Linux común comprobado antes
+de GO/ACK; valida posesión por fdinfo, marcadores y no propaga los FD a nietos. El
+supervisor retiene ese mismo lease desde antes de `journal.set(stopping,switch)`
+hasta parada/preflight/spawn/readiness/rollback; un BUSY previo no toca
+par/journal. El deadline del bootstrap se fija al crear el proceso y se
+mantiene tras `VALIDATED`; `di-up` valida el OpenCode provisional con un
+temporizador desde su creación independiente de readiness, revalida salud y
+proceso vivo y el lease antes de consolidar, conserva el proceso si la salud se
+confirmó en plazo aunque el `running` llegue tarde y limpia solo handles
+propios; si el supervisor nunca emite readiness ni termina y el provisional
+sigue vivo y sano, puede quedar `opencode-provisional-ready` sin segundo límite
+de consolidación (límite explícito), mientras el watchdog limpia si muere o se
+degrada. Cualquier parada incierta reporta `stop-unconfirmed`,
+persiste el bloqueo local (o bloqueo en memoria y comprobación real de
+escritura atómica del control dir si falla la escritura) y evita el siguiente
+arranque/update/stop hasta reconciliación explícita: verificar ausencia de
+procesos DI propios, retirar el marcador si existe y ejecutar `di-up stop` para
+revalidar handles/puertos antes de limpiar el bloque.
+La revocación durable de una concesión previa incluye retirar o cambiar su
+configuración con DI detenido; reiniciar o restaurar el objeto antiguo no la
+reactiva. `flock` no protege renombres de un mismo UID no cooperante; todos
+los escritores DI deben usar el ancla común y los legacy/no verificables
+bloquean. El watcher diagnóstico no se autoarranca en este corte y un
+`diagnostics` bloqueado hace que `di-up.sh status` salga con código 1.
 
 `D` es un directorio dedicado 0700, canónico, fuera del checkout y separado de `R`; puede ser el directorio del worker #144 si **no** hay otros wrappers que escriban los registros. Los dos puertos deben estar libres; si ya está ejecutándose la instancia del usuario no la adopta ni detiene. El supervisor no se autoarranca por haber actualizado Git. Antes de una primera activación o nueva versión verifica evidencia real de CI, stage/árbol/dependencias y attestation fresca del SHA; si cambia ref o no hay CI verde, conserva la instancia sana. Consulta cada 15 min (la API pública no autenticada tiene límite; no usa tokens ni reintentos agresivos). Hasta cuatro stages en la ventana activa por directorio delegado; desde #167 es posible archivar evidencia de releases históricos con opt-in explícito (abajo). Sin limpieza automática de releases.
 
@@ -72,13 +106,13 @@ Reserva de activación en diario privado atómico y lock único del supervisor. 
 
 Al fallar el candidato durante arranque o tres comprobaciones consecutivas de salud de la versión activa, tras stop comprobado intenta como máximo una vez el release anterior verificado y disponible. Registra el SHA fallido, no lo reintenta, y no encadena rollbacks. Un fallo sin versión anterior, rollback fallido, registros inválidos, lock de crash o journal no detenido bloquean y conservan evidencia. Una parada normal deja el último SHA verificado y una futura ejecución explícita puede volver a arrancarlo previa revisión del stage, sin adquirir procesos existentes. No borrar manualmente locks ni journals hasta reconciliar el estado y comprobar que no quedan procesos. No hay rollback de datos ni promesa de operación con perfiles, bases o proveedores reales.
 
-Las pruebas de este corte son sintéticas del journal, selección, CLI y correlación; no realizan stage o activación a partir de fixtures. El piloto local y su diagnóstico real por el puente siguen pendientes. No se proclama funcionamiento de extremo a extremo desde el PC de Rubén.
+Además de pruebas sintéticas del journal, selección, CLI y correlación, hay pruebas negativas offline que lanzan el controlador real `di-up.mjs _controller` con estado temporal y supervisores/OpenCode de fixture para lease/rollback/revocación/parada incierta; no realizan stage ni activación real. El piloto local y su diagnóstico real por el puente siguen pendientes. No se proclama funcionamiento de extremo a extremo desde el PC de Rubén.
 
 ### Prueba de integración CI (#156)
 
-La validación de la fase local no debe depender del PC del usuario. La prueba opt-in de release ejecuta el inspector público exacto y el supervisor real en un runner GitHub desechable y sin datos privados. El step solo se aplica en PR de rama propia de este repositorio, Node 24, cuando se modifican scripts release/doctor; no se ejecuta en forks, cambios ajenos al ciclo, ni en CI push que se pretende certificar. El SHA esperado es exactamente la base de esa PR en develop, cuyo CI push debe estar finalizado correctamente. Si el ref cambia o no se pueden obtener las pruebas reales, falla; no se recurre a fixtures ni a tokens.
+La validación de la fase local no debe depender del PC del usuario. La prueba opt-in de release ejecuta el inspector público exacto y el supervisor real en un runner GitHub desechable y sin datos privados. El step solo se aplica en PR de rama propia de este repositorio, Node 24, cuando se modifican scripts release/doctor/rotation-startup/di-up; no se ejecuta en forks, cambios ajenos al ciclo, ni en CI push que se pretende certificar. El SHA esperado es exactamente la base de esa PR en develop, cuyo CI push debe estar finalizado correctamente. Si el ref cambia o no se pueden obtener las pruebas reales, falla; no se recurre a fixtures ni a tokens.
 
-El harness usa el CLI real y directorios privados nuevos con configuración pública del proyecto, pnpm fijado, entorno sin credenciales y permisos de solo lectura del workflow. Antes de stage comprueba que un puerto ocupado por su propio listener benigno provoca rechazo sin crear release; después cierra ese listener y arranca el supervisor. Requiere journal de stage listo y SHA/run exactos, recheck del árbol/lock/dependencias, nuevos intentos de ambos servicios con marcas ready, salud API/web/proxy y posterior stop por handle propio. Comprueba los mismos intentos terminales, journal detenido y capacidad de enlazar ambos puertos. Si el stop es incierto, conserva evidencia y deja al runner desechable su limpieza; no fuerza procesos ajenos.
+El harness usa el CLI real y directorios privados nuevos con configuración pública del proyecto, pnpm fijado, entorno sin credenciales y permisos de solo lectura del workflow. Provisiona en el fixture el ancla preaprovisionada 0600, directorio de control y `relay.json`, y pasa los flags obligatorios `--rotation-anchor`, `--control-dir` y `--relay-config` mediante el bootstrap con lease heredado. Antes de stage comprueba que un puerto ocupado por su propio listener benigno provoca el rechazo exacto `foreign-or-unknown-port` sin crear journals ni tocar el listener; después cierra ese listener y arranca el supervisor. Requiere journal de stage listo y SHA/run exactos, recheck del árbol/lock/dependencias, nuevos intentos de ambos servicios con marcas ready, salud API/web/proxy y posterior stop por handle propio con liberación del lease. Comprueba los mismos intentos terminales, journal detenido y capacidad de enlazar ambos puertos. Si el stop es incierto, conserva evidencia y deja al runner desechable su limpieza; no fuerza procesos ajenos. El piloto solo considera parada confirmada con salida limpia y lease liberado; si la señal falla, expira la espera o el stop ya fue pedido sin confirmación, informa `stopUnconfirmed:true` y no libera el gate. El piloto es offline/disponible solo en CI desechable: no activa el watcher diagnóstico ni una rotación real, y su cobertura del flujo nuevo sigue requiriendo una ejecución CI exacta sobre el SHA candidato.
 
 El artefacto `di-release-pilot-<head SHA>` contiene solo metadatos de CI y resultado cerrado; no se publica la salida de los hijos. **No es una prueba del PC de Rubén, ni del cambio de una versión activa a otra/rollback real**. Para esos casos sigue abierto #151/#148 y se requiere activación local explícita, sin credenciales ni datos de producción.
 

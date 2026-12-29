@@ -56,8 +56,85 @@ El aviso de salud es una observación, no una orden de reparación. Dot debe ver
 
 ### Continuidad de diagnósticos tras la cuota del piloto (#169)
 
-Tras actualizar a una versión validada, detener el worker anterior si sigue activo y relanzar el mismo comando `relay:diagnostics` con el mismo config y directorio privado. No mover, editar ni reiniciar el journal. La versión 1 existente con 20 reservas es compatible y mantiene IDs, digests, último envío y huella de estado. Una nueva solicitud válida puede continuar con la reserva 21 si la capacidad verificada lo permite; no se repiten solicitudes anteriores. El límite de 100 del proveedor es una política del adaptador (una página íntegra y acotada), no un límite absoluto de GitHub. Si se agota, se necesita elegir explícitamente una nueva vinculación privada y conservar el ledger antiguo; renovar el buzón automáticamente y reunir su historial entre épocas es trabajo posterior. Desde el corte offline B.4, un directorio retirado no acepta worker y un diario destino activado (`schemaVersion:2` con `ancestors`) sólo se abre con época y marcador de transición correlacionados; antes de abrir diario para escritura o iniciar transporte, el worker valida bajo el gate exacto de marcadores pendiente+completado de su config, de modo que una caída entre época y completado no reserva ni toca el diario y reconciliación sigue posible. En diagnóstico V2/V3 el gate del directorio padre de config se adquiere antes de la reserva durable y se mantiene hasta completar el POST: la contención entre configs del mismo padre devuelve busy sin reservar ni enviar, conserva el orden reserva antes de POST y no reenvía incertidumbres. Un pendiente sin completado exacto bloquea envíos y un marcador de transición sin época válida no crea diario vacío ni cae a legacy. Worker y remitentes usan `flock(2)` sobre el inodo de directorio (sin locks de nombre que se desenlacen; fail-closed si la primitiva no se verifica); si config y diario comparten directorio, el worker reutiliza el gate ya retenido verificando identidad, marcadores y locks legacy. Hereda `lastPostAt`/`lastFingerprint` y `ancestors`, mantiene el cooldown y bloquea cualquier ID reservado en épocas anteriores (un digest divergente detiene el worker y el mismo ID no se responde). Las revisiones antiguas fallan cerradas ante el diario `schemaVersion:2` o el directorio retirado. Los estados v2 del borrador c3ff6e0 (sin transición/config markers) son incompatibles: se conservan y bloquean sin migración automática. Armado/revocación/envío de piloto no cooperan aún con este handoff y quedan fuera del gate previo a reserva; el planner B.1 y el contrato B.4 comparten el layout de configs con padre privado `0700` disjunto de directorios fuente/destino. La activación real, verificación del proveedor, supervisor y round-trip con Dot siguen bloqueados/pendientes; la pérdida simultánea de marcadores/diario en destino requiere verificación externa de época y los clientes/copias fuera del gate no quedan cubiertos. Esta garantía no sustituye pruebas operativas ni autoriza envíos. Las reservas inciertas, los límites de frecuencia, identidad, privacidad y bloqueo por páginas restantes no se relajan.
+Tras actualizar a una versión validada, detener el worker anterior si sigue activo y relanzar el mismo comando `relay:diagnostics` con el mismo config y directorio privado. No mover, editar ni reiniciar el journal. La versión 1 existente con 20 reservas es compatible y mantiene IDs, digests, último envío y huella de estado. Una nueva solicitud válida puede continuar con la reserva 21 si la capacidad verificada lo permite; no se repiten solicitudes anteriores. El límite de 100 del proveedor es una política del adaptador (una página íntegra y acotada), no un límite absoluto de GitHub. Si se agota, se necesita elegir explícitamente una nueva vinculación privada y conservar el ledger antiguo; renovar el buzón automáticamente y reunir su historial entre épocas es trabajo posterior. Desde el corte offline B.4, un directorio retirado no acepta worker y un diario destino activado (`schemaVersion:2` con `ancestors`) sólo se abre con época y marcador de transición correlacionados; antes de abrir diario para escritura o iniciar transporte, el worker valida bajo el gate exacto de marcadores pendiente+completado de su config, de modo que una caída entre época y completado no reserva ni toca el diario y reconciliación sigue posible. En diagnóstico V2/V3 el gate del directorio padre de config se adquiere antes de la reserva durable y se mantiene hasta completar el POST: la contención entre configs del mismo padre devuelve busy sin reservar ni enviar, conserva el orden reserva antes de POST y no reenvía incertidumbres. Un pendiente sin completado exacto bloquea envíos y un marcador de transición sin época válida no crea diario vacío ni cae a legacy. Worker y remitentes usan `flock(2)` sobre el inodo de directorio (sin locks de nombre que se desenlacen; fail-closed si la primitiva no se verifica); si config y diario comparten directorio, el worker reutiliza el gate ya retenido verificando identidad, marcadores y locks legacy. Hereda `lastPostAt`/`lastFingerprint` y `ancestors`, mantiene el cooldown y bloquea cualquier ID reservado en épocas anteriores (un digest divergente detiene el worker y el mismo ID no se responde). Las revisiones con el preflight de handoff fallan cerradas ante el diario `schemaVersion:2` o el directorio retirado; las revisiones antiguas sin ese preflight (por ejemplo el piloto `9b16f0c` de #250) no leen el marcador de retiro y quedan fuera de esta garantía. Los estados v2 del borrador c3ff6e0 (sin transición/config markers) son incompatibles: se conservan y bloquean sin migración automática. Armado/revocación/envío de piloto no cooperan aún con este handoff y quedan fuera del gate previo a reserva; el planner B.1 y el contrato B.4 comparten el layout de configs con padre privado `0700` disjunto de directorios fuente/destino. La activación real, verificación del proveedor, supervisor y round-trip con Dot siguen bloqueados/pendientes; la pérdida simultánea de marcadores/diario en destino requiere verificación externa de época y los clientes/copias fuera del gate no quedan cubiertos. Esta garantía no sustituye pruebas operativas ni autoriza envíos. Las reservas inciertas, los límites de frecuencia, identidad, privacidad y bloqueo por páginas restantes no se relajan.
 
+La guardia de arranque (`di-rotation-startup-guard.mjs` +
+`di-rotation-startup-bootstrap.mjs`, integrada en `di-up` y supervisor) usa un
+**ancla Linux `flock` privada preaprovisionada** (archivo `$STATE/di-rotation-anchor`
+0600, fuera de los directorios sustituibles del layout) sin crear/borrar en el gate, con flags obligatorios
+`--rotation-anchor`, `--control-dir` y `--relay-config`. Valida layout y ancla
+(dev+ino+UID/permisos) antes y después, escanea los objetos retenidos y
+detecta ausencia/sustitución antes del spawn. El inventario de escritores DI
+marca los no migrados/legacy como no verificables y bloquea; `flock` no
+protege renombres/sustituciones de un mismo UID no cooperante ni copias
+antiguas. Observación read-only y exclusión cooperativa siguen separadas;
+**BUSY siempre bloquea** sin fallback, sin PID/`/proc`, sin señales y sin tocar
+par/journal. Un operador con control DI autenticado prepara la parada offline
+del watcher con el procedimiento existente (`di-up stop`/parada de hijos
+propios); mientras siga vivo los arranques/actualizaciones quedan bloqueados.
+
+El supervisor se lanza mediante el bootstrap de confianza: lease y FD de
+directorios necesarios heredados por stdio e IPC privado versionado
+`VALIDATED→GO→ACK` con nonce y deadline monotónico Linux común comprobado antes
+de GO/ACK; el plazo se fija al crear el proceso hijo y el padre lo mantiene
+también tras recibir `VALIDATED` antes de GO/ACK, sin contarlo desde readiness;
+el hijo valida los FD contra ancla/layout,
+posesión no mutante por `/proc/self/fdinfo`, apertura independiente BUSY y
+reescaneo de marcadores, sin servicios ni escrituras antes de GO; el padre
+revalida antes de GO y espera ACK; los FDs se conservan hasta la frontera de
+salida, las copias cierran sin `LOCK_UN` y no se propagan a nietos y el bucle de
+readiness revalida el lease antes de marcar `running`/emitir. El ancla privada
+se preaprovisiona una sola vez fuera del gate con
+`node .github/scripts/di-rotation-startup-bootstrap.mjs --provision-anchor "$STATE/di-rotation-anchor" --execute`
+(no crea/borra carpetas ni se ejecuta desde el gate). El supervisor retiene el mismo lease desde antes de
+`journal.set(stopping,switch)` hasta parada/preflight/spawn/readiness/rollback
+sin readquirirlo; BUSY previo no toca par/journal; un readiness fallido con
+lease vigente registra el SHA fallido y revierte; `stopped/candidate-failed`
+recuperable solo aplica si el gate quedó inválido y no hay hijos tras parada
+probada, y parada incierta bloquea sin adopción ni replay. `di-up` sincroniza
+sin autobloquearse, registra el OpenCode dedicado provisional en el momento de
+crearlo y valida su salud con un temporizador independiente del evento de
+readiness, contando el deadline desde la creación del proceso: si no confirma
+salud autenticada dentro del plazo, limpia solo su handle propio; si la salud
+quedó confirmada dentro del plazo, conserva el proceso aunque el stage real o
+`running` lleguen después de 15 s, pero **revalida salud/proceso vivo** antes de
+consolidar y no consolida un proceso muerto. Solo consolida tras readiness real
+y último recheck del lease/identidad de directorios, limpiando únicamente
+handles propios en rechazo/salida/timeout/error, conservando existentes o
+compartido; `stop` espera la limpieza o reporta `stop-unconfirmed`. El estado
+`opencode` y el watchdog comprueban liveness/salud del provisional incluso sin
+evento de readiness y limpian si muere o se degrada; límite explícito: si el
+supervisor nunca emite readiness ni termina y el provisional **sigue vivo y
+sano**, puede permanecer `opencode-provisional-ready` sin segundo límite de
+consolidación; no se promete limpieza automática en ese caso.
+
+Cualquier parada no confirmada persiste `$STATE/di-up/stop-unconfirmed.json`
+(0600) y bloquea el siguiente arranque/update/stop; si falla la escritura, el
+bloqueo en memoria consultado por `start/update/stop` se mantiene y
+`controlStorageReady` comprueba antes de lanzar una creación real `O_EXCL` +
+fsync archivo/directorio + rename + limpieza en el directorio de control (no
+solo `W_OK`), sin adoptar ni relanzar OpenCode previo si no puede garantizar el
+marcador. Reconciliación explícita: con el operador habiendo verificado que no
+quedan procesos DI propios, retira el marcador si existe (sin borrar locks ni
+diarios ajenos) y ejecuta `di-up stop`; el controlador revalida handles propios
+cerrados, ausencia de provisional pendiente y, para fallo de supervisor,
+puertos 3000/4200 libres, y solo entonces limpia el bloque en memoria. El
+OpenCode dedicado consolidado y retenido por `stop` no cuenta como handle
+incierto y se conserva intacto. Mientras el marcador siga presente o quede
+proceso/puerto incierto, `start`/`stop` siguen bloqueados. Un fallo verificado
+de limpieza del OpenCode provisional propio se reconcilia en un único `stop`
+posterior que confirme el cierre de ese handle. Los timeouts del cliente de
+control (61 s) superan el peor caso acumulado de parada/limpieza (36 s) y de
+actualización con provisional (33 s) con margen. Un cambio/retiro de grant con
+supervisor vivo bloquea antes de efectos;
+el siguiente arranque o update tras parada confirmada revoca la concesión
+previa. BUSY nunca es éxito.
+El watcher diagnóstico sigue **sin auto-arranque** (no valida
+marcadores de `controlDir` y un piloto offline no lo activa), y un
+`diagnostics` bloqueado hace que `di-up.sh status` salga con código 1. Es
+offline y negativa: no autoriza rotación real, no lee claves, no usa red/pin y
+no sustituye el almacén antirrollback, proveedor o ruta positiva de etapas
+2/4; #169 permanece abierta.
 
 ## Lectura puntual de agentes por el buzón privado (#241)
 
@@ -222,18 +299,30 @@ clave en los settings de DI.
 
 Arranca con el comando habitual `bash .github/scripts/di-up.sh`. Si ya
 ejecutas un controlador que admite este ajuste, `bash .github/scripts/di-up.sh update`
-lo relee incluso si el SHA del release no cambia. Solo reemplaza el worker
-de diagnóstico que posee DI y espera su parada; conserva su journal,
-lock, cooldown y capacidad. No se fabrican nuevos permisos automáticamente.
-Para revocar de forma durable, elimina el campo completo
-`agentObservation` mientras el controlador compatible sigue ejecutándose y
-aplica `update`: tras confirmar la parada de su worker, DI marca esa
-concesión revocada bajo el lock de diagnóstico. Restaurar el objeto antiguo
-no la reactiva. Detener DI normalmente **no** revoca el permiso; editar el
-archivo con DI ya detenido solo desactiva V3 en el siguiente arranque, y
-volver a introducir un objeto no revocado es una nueva acción explícita del
-operador. Si la identidad del estado privado no coincide o el lock sigue
-ocupado, no se puede certificar la revocación ni iniciar otro worker.
+lo relee incluso si el SHA del release no cambia. En este corte la guardia de
+arranque mantiene el auto-arranque del watcher diagnóstico **fail-closed** sin
+protocolo verificado, por lo que `update` no promete reemplazar ni esperar la
+parada del worker; conserva intactos journal, lock, cooldown y capacidad
+existentes, y `diagnostics=blocked` hace que el estado agregado de
+`di-up.sh status` salga con código 1. No se fabrican nuevos permisos
+automáticamente.
+Para revocar de forma durable, si hay supervisor vivo detén primero **solo DI**
+con `bash .github/scripts/di-up.sh stop` y confirma estado saludable; un
+`update` con el supervisor aún vivo y retirada/cambio de grant responde
+bloqueado `agent-observation-revocation-requires-stop` sin efectos. Después
+elimina el campo completo `agentObservation` y arranca o aplica `update`: tras
+confirmar la parada de su worker, DI marca esa concesión revocada bajo el lock
+de diagnóstico. El controlador conserva en
+`$STATE/di-up/agent-observation-grant.json` (0600) la referencia de la última
+concesión aplicada, de modo que la retirada o cambio de configuración con DI
+detenido también produce revocación durable en el siguiente arranque/update y
+reinicio; no depende del estado en memoria ni de que el controlador anterior
+siga vivo. Restaurar el objeto antiguo no la reactiva y el arranque queda
+bloqueado como `agent-observation-revoked`; en cada arranque se valida también
+el `stateDigest` físico del directorio de diagnóstico. Detener DI normalmente
+**no** revoca un permiso que siga configurado. Si la identidad del estado
+privado no coincide o el lock sigue ocupado, no se puede certificar la
+revocación, no se actualiza el contexto y se bloquea sin iniciar otro worker.
 
 Al arrancar desde cualquier release, DI exige soporte explícito al pin
 persistente. Una versión anterior usa solo V2. Con soporte, el worker

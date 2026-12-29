@@ -8,6 +8,10 @@ import { createServer, get } from 'node:http';
 import { createHash } from 'node:crypto';
 import { test } from 'node:test';
 import { readSharedOpenCodeService, sharedOpenCodeIdentity, sharedOpenCodeAgent } from './di-opencode-service.mjs';
+for (const ip of ['/usr/sbin/ip', '/sbin/ip', '/usr/bin/ip']) {
+  const result = spawnSync(ip, ['link', 'set', 'lo', 'up'], { stdio: 'ignore' });
+  if (!result.error && result.status === 0) break;
+}
 
 const key = createHash('sha256').update('shared service fixture').digest('hex');
 const sample = { id: 'service-fixture', version: '2.6.6', url: 'http://127.0.0.1:49100', pid: 123, password: key };

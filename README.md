@@ -51,11 +51,20 @@ Mantén los directorios dedicados canónicos, fuera de Git y con modo `0700`;
 archivos de configuración y credenciales con modo `0600`, de tu UID y sin
 enlaces. Arranque requiere `node`, `pnpm` y `/usr/bin/flock`.
 
-1. **Release:** reutiliza `di-release-control/release.json`. Si no existe,
+1. **Ancla de arranque:** crea una sola vez el ancla privada 0600 fuera del
+   layout sustituible y con el controlador detenido:
+
+   ```bash
+   STATE="${XDG_STATE_HOME:-$HOME/.local/state}"
+   node .github/scripts/di-rotation-startup-bootstrap.mjs --provision-anchor "$STATE/di-rotation-anchor" --execute
+   ```
+
+   La guardia no crea ni borra el ancla: si falta, `start`/`update` bloquean con `rotation-startup-guard`. No reprovisiones ni borres un ancla existente.
+2. **Release:** reutiliza `di-release-control/release.json`. Si no existe,
    crea el directorio privado y prepara el manifiesto con repositorio público,
    `origin`, IDs reales de repositorio y workflow y rama `develop`, como
    indica la [configuración de releases](docs/reconcile.md#evidencia-github-verificable-151-primer-corte).
-2. **OpenCode:** instala una versión soportada **2.6.6** o **2.6.7** y conserva su credencial local
+3. **OpenCode:** instala una versión soportada **2.6.6** o **2.6.7** y conserva su credencial local
    en `di-opencode-observer/password`. Para una instalación nueva, crea el
    directorio `0700` y genera la credencial con `(umask 077; set -C; openssl rand -hex 32 > "$STATE/di-opencode-observer/password")`,
    después de asignar `STATE="${XDG_STATE_HOME:-$HOME/.local/state}"`. El
@@ -102,7 +111,7 @@ enlaces. Arranque requiere `node`, `pnpm` y `/usr/bin/flock`.
    DI verifica identidad, autenticación y versión del servicio
    compartido y no lo inicia, reinicia ni detiene. Esto no habilita acceso
    remoto ni control de agentes.
-3. **Relay:** reutiliza `di-relay/relay.json` y su PEM según la
+4. **Relay:** reutiliza `di-relay/relay.json` y su PEM según la
    [configuración del buzón privado](docs/agent-relay.md#configuración-futura-solo-una-vez-por-el-operador).
    Para el histórico, añade `historyBaseRef` y `historyHeadRef` con las dos
    refs exactas aprobadas del borrador privado en `di-up/settings.json`.

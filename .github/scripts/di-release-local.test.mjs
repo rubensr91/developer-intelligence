@@ -106,7 +106,9 @@ test('local stage rejects unsafe source before reserving a release record', asyn
 test('supervisor local flag is explicit, mutually exclusive with opaque release config and reserves repo path', t => {
   const repo = temp('di-local-supervisor-'), state = temp('di-local-supervisor-state-'), diag = temp('di-local-supervisor-diag-');
   t.after(() => { rmSync(repo, { recursive: true, force: true }); rmSync(state, { recursive: true, force: true }); rmSync(diag, { recursive: true, force: true }); });
-  const base = ['--state-dir', state, '--diagnostic-dir', diag, '--pnpm', '/bin/pnpm', '--allow-network-install', '--allow-start', '--execute'];
+  const base = ['--state-dir', state, '--diagnostic-dir', diag, '--pnpm', '/bin/pnpm',
+    '--relay-config', '/private/relay.json', '--control-dir', '/private/control', '--rotation-anchor', '/private/anchor',
+    '--allow-network-install', '--allow-start', '--execute'];
   const explicit = parseSupervisorArgs(['--local-head-repo', repo, ...base]);
   assert.equal(explicit.localHeadRepo, repo); assert.equal(explicit.configPath, undefined);
   assert.throws(() => parseSupervisorArgs(['--local-head-repo', repo, '--config', '/private/release.json', ...base]));
