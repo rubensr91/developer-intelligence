@@ -303,8 +303,9 @@ exacto; `Recovery` expone `priorJournalVersion`, `nextJournalVersion` y
 ### Límites y gates operativos pendientes (NO aprobación de producción)
 
 - **Proveedor, supervisor y activación real pendientes:** no se ha verificado
-  el nuevo proveedor/PR/identidad/capacidad, no hay integración con `di-up` ni
-  flujo operador de retiro/reinicio, no se ha activado ni retirado ningún
+  el nuevo proveedor/PR/identidad/capacidad, no hay arranque rotado positivo
+  conectado a `di-up` ni flujo operador de retiro/reinicio (solo la guardia
+  negativa descrita abajo), no se ha activado ni retirado ningún
   mailbox/worker real y falta el round-trip real con Dot. `providerVerified`,
   `executionAuthorized`, `automaticReplay` y `automaticActivation` siguen en
   `false`; este corte no cierra #169.
@@ -500,3 +501,193 @@ texto JSON primitivo con `typeof` y límites previos al parseo, y las pruebas
 negativas con evidencias válidas por separado pero incompatibles (diario
 evolucionado `posts>0` o diario reconciliado B.3 con bytes distintos al sellado
 B.2) y de pin conservado tras restauración local total.
+
+## Guardia defensiva de arranque de supervisor/di-up (#169 etapa 3)
+
+`.github/scripts/di-rotation-startup-guard.mjs` añade una comprobación
+**negativa, de solo lectura y offline** al arranque de
+`di-release-supervisor.mjs` y `di-up.mjs`. No envía señales, no coordina
+procesos por PID/`/proc` y no reanuda watchers automáticamente. No habilita arranque rotado, no
+simula autorización ni sustituye el almacén externo antirrollback: sin ese
+almacén clasificado y sin verificación real de proveedor/retiro no existe
+ruta positiva. Solo impide que un supervisor o `di-up` compatibles lancen el
+legado o el destino cuando observan estado de rotación ambiguo o retirado.
+
+La guardia usa un **ancla Linux `flock` privada preaprovisionada** (archivo
+0600 fuera de los directorios sustituibles del layout) y exige los flags
+obligatorios `--relay-config`, `--control-dir` y `--rotation-anchor`; un CLI
+directo sin ellos o sin el bootstrap de confianza falla cerrado con
+`rotation-startup-guard`. Se aprovisiona explícitamente una sola vez fuera del
+gate con `node .github/scripts/di-rotation-startup-bootstrap.mjs --provision-anchor "$STATE/di-rotation-anchor" --execute`;
+sin `--execute` solo muestra ayuda y falla si el ancla ya existe. El gate
+**no crea, borra ni renombra** el ancla ni
+los directorios: valida layout y ancla con dev+ino+UID/permisos antes y después,
+retiene descriptores para escanear el objeto retenido y detecta ausencia o
+sustitución antes de cualquier spawn. El inventario de escritores DI
+(`ROTATION_LAYOUT_WRITERS`) distingue los migrados al ancla común de los
+legacy/no verificables: un writer legacy o no migrable bloquea; los cambios de
+nombres solo quedan cubiertos si todos los escritores cooperan con el mismo
+ancla. `flock` **no** protege renombres de un mismo UID no cooperante ni copias
+o revisiones antiguas. Bloquea sin borrar, renombrar,
+reparar ni reintentar si aparece cualquiera de estos artefactos, aunque sea
+parcial o inválido:
+
+- selección de época (`diagnostic-epoch-selection.json`) o rastros de ciclo de
+  vida `start-NNNN.json`/`stop-NNNN.json` que no tengan un estado soportado;
+- retiro (`di-relay-diagnostic-retired.json`);
+- marcadores de época o transición
+  (`di-relay-diagnostic-epoch.json`, `di-relay-diagnostic-transition.json`);
+- marcadores de config `*.rotation-pending.json`, `*.rotation-completed.json`
+  o locks de path de revisiones antiguas/borrador (`*.send.lock`,
+  `di-relay-diagnostic-journal.lock`), que se rechazan y preservan sin
+  adoptarlos ni desenlazarlos;
+- diario `schemaVersion:2`/activado, con `mode` o `ancestors`, o un diario
+  inválido/no verificable. El legacy `schemaVersion:1` se valida con el
+  esquema estricto equivalente al worker —claves exactas, `bindingDigest` y
+  `lastFingerprint` hex de 64, `lastPostAt` UTC ISO o `null`, `posts` entero
+  0–100, reservas `{id,digest}` únicas con IDs `MSG-*` y longitud ≤ `posts`,
+  `posts:0` sin timestamp, JSON acotado sin claves duplicadas/flotantes— sin
+  leer la config del relay ni la clave; la correlación del `bindingDigest`
+  con la config sigue siendo comprobación del worker. Un directorio limpio
+  sin diario o con v1 válido se considera compatible; un v1 incompleto o
+  inválido bloquea sin tocar sus bytes.
+
+Un resultado bloqueado usa el motivo fijo `rotation-startup-guard` en el
+evento del supervisor y en el estado de `di-up`; no imprime rutas ni nombres
+de artefactos. La guardia separa **observación read-only** de **exclusión
+cooperativa**: observar no toma locks y un v1 sano se ve compatible aunque un
+worker legacy retenga el lock de directorio del diario durante toda su vida;
+tomar la exclusión (`flock` sobre el ancla preaprovisionada) devuelve `rotation-state-busy`, nunca
+limpio, si otro proceso mantiene el lock. Por eso `di-up update/preflight` y
+el poll del supervisor observan sin bloquearse por el lock vital del watcher.
+**BUSY siempre bloquea**: no existe fallback `busy-legacy`, coordinación
+automática por PID/`/proc`, `SIGTERM` ni evento de reanudación. Cualquier lock
+ocupado (por un watcher legacy, un proceso manual o una transición que aún no
+escribió marcadores) impide lanzar, no toca par/journal y permanece intacto:
+la guardia no señala, no espera liberación y no quita ni altera el lock. Un
+operador con control DI autenticado puede preparar la parada offline del
+watcher mediante el procedimiento existente (`di-up stop`/parada ordenada de
+hijos propios) antes del siguiente arranque; un watcher vivo mantiene
+bloqueados los arranques/actualizaciones hasta esa parada manual y no hay
+reanudación automática.
+
+El **gate de arranque** exige que todos los directorios conocidos declarados
+en la comprobación existan, sean privados y válidos; si un padre requerido
+falta, el gate devuelve `rotation-state-unverified` sin crear el directorio,
+sin tomar locks y sin lanzar. Si ese padre aparece después con marcadores,
+el siguiente gate los detecta y bloquea igualmente. La observación read-only
+previa puede ignorar directorios ausentes para preflight de configuración,
+pero ningún lanzamiento se acepta mientras el gate no los verifique presentes.
+La comprobación no autentica procesos ni personas ni usa señales/PID; el
+gate abre y retiene un descriptor por directorio, escanea las entradas del
+objeto retenido (no una ruta potencialmente sustituida) y verifica identidad y
+ausencia de ENOENT bajo el gate. Cualquier reemplazo, desaparición o cambio de
+identidad provisional antes del spawn bloquea sin lanzar; la validación no se
+posterga sólo al `release` tras el spawn.
+
+El **bootstrap de confianza** ocurre antes del entrypoint del supervisor:
+`di-rotation-startup-bootstrap.mjs` adquiere el lease del ancla **y los FD de
+directorio necesarios** (los que respetan los escritores DI), los hereda por
+stdio (`DI_ROTATION_BOOTSTRAP`, FDs explícitos) y abre un IPC privado versionado
+con `VALIDATED→GO→ACK` más nonce y deadline monotónico común verificable en
+Linux (`/proc/uptime`), fijado al crear el proceso hijo y comprobado antes de
+emitir GO y antes de aceptar/arrancar en el hijo, incluso después de recibir
+`VALIDATED`; no se empieza a contar en readiness. El hijo valida cada FD heredado
+contra ancla/layout y comprueba posesión no mutante por `/proc/self/fdinfo`
+(`FLOCK` asociado al descriptor) sin adquirir locks que estaban libres; tras
+ello confirma con apertura independiente BUSY, reescanea marcadores bajo el
+lease y **no inicia servicios ni escribe** antes de GO; el padre revalida
+layout/marcadores antes de enviar GO y solo considera aceptado tras el ACK del
+hijo posterior a la revalidación. Las copias se cierran sin `LOCK_UN` y los FDs
+no se propagan a nietos/servidores; el hijo mantiene los FDs de directorio
+hasta la frontera de salida para que la muerte del padre no libere la exclusión
+de escritores. Un resultado incierto retiene el handle propio hasta cierre
+confirmado. `di-up` sincroniza con el supervisor sin autobloquearse reutilizando
+el lease retenido; el OpenCode dedicado provisional se registra al crearlo,
+valida su salud con temporizador independiente del evento de readiness desde la
+creación del proceso y solo se limpia su propio handle en error, rechazo,
+salida o timeout, conservando OpenCode existente o compartido; si confirma
+salud dentro del plazo no se mata por un `running` tardío, pero revalida salud
+y proceso vivo además de la identidad del lease/directorios antes de consolidar;
+si el supervisor nunca emite readiness ni termina, el watchdog/estado
+comprueban liveness y salud y limpian si muere o se degrada; mientras siga vivo
+y sano puede quedar `opencode-provisional-ready` sin segundo límite de
+consolidación (límite explícito, no se promete limpieza automática). La señalización es solo sobre
+handles propios y cualquier parada no confirmada se reporta como
+`stop-unconfirmed`, persiste el marcador privado de parada incierta y bloquea
+el siguiente arranque/update/stop hasta reconciliación explícita (sin tocar
+locks, diarios o procesos ajenos); si falla la escritura, el bloqueo en memoria
+y la comprobación real de escritura atómica en el directorio de control
+mantienen el fallo cerrado y evitan adoptar OpenCode previo. La reconciliación
+explícita exige verificar ausencia de procesos DI propios, retirar el marcador y
+ejecutar `di-up stop` para revalidar handles/puertos antes de limpiar el bloque. La revocación durable de una concesión
+previa cubre la retirada o cambio de `agentObservation` con el controlador
+detenido (con supervisor vivo el `update` bloquea
+`agent-observation-revocation-requires-stop` y exige parada confirmada): el
+contexto privado de la última concesión se persiste y el siguiente arranque
+valida `stateDigest`/revocaciones y revoca bajo el lock antes de aplicar nada;
+restaurar la configuración antigua no la reactiva.
+
+El supervisor retiene el mismo lease desde antes de `journal.set(stopping,
+switch)` hasta parada confirmada, preflight, spawn bajo ese lease, readiness
+acotado y rollback, sin readquirirlo en el switch. Si el lease está BUSY antes
+del switch no se para el par ni se toca el diario. Ante incertidumbre no se
+adoptan procesos ni se reintenta/replay: un fallo real de readiness con lease
+vigente registra el SHA fallido y revierte sin readquirir el lease; parada
+probada y sin hijos deja `stopped/candidate-failed` recuperable solo si el gate
+quedó inválido; parada incierta o no probada bloquea (`blocked/stop-unknown` o
+`state-unknown`). `guardedReleaseSpawn` sostiene la
+sección crítica y registra cada handle propio inmediatamente; si el primer hijo
+arranca y el segundo falla conserva y limpia solo lo propio (nunca por
+PID/nombre/puerto ni procesos ajenos). Supervisor y `di-up` revalidan bajo el
+lease tras cada `await` antes de parar, lanzar, cambiar, preparar o continuar
+readiness.
+
+El **watcher diagnóstico sigue sin auto-arranque** en esta fase: el protocolo
+de bootstrap/lease cubre el arranque del supervisor y sus hijos, no autoriza
+automáticamente al worker de diagnóstico, que además no valida marcadores de
+`controlDir`. `diUpWatcherRotationGuard` y `ensureWatcher('diagnostics')`
+fallan cerrados sin preview ni spawn y marcan `rotation-startup-guard`; un
+arranque manual queda fuera de la garantía y un piloto offline no activa este
+watcher. Se requiere un protocolo explícito posterior. Un `diagnostics`
+bloqueado forma parte del estado agregado: `di-up.sh status` sale con código 1.
+El lanzamiento del supervisor también es no atómico respecto a la
+inicialización posterior del hijo y a directorios ajenos al layout; por ello
+una transición real no puede habilitarse sin coordinación y gates de las
+etapas 2/4. El resto de pruebas del supervisor y `di-up` conservan su
+comportamiento cuando no hay artefactos de rotación ni locks ocupados.
+
+El preflight inicial de `start/update` en `di-up` se ejecuta antes de crear
+base, control, lock o controlador y antes de responder `already-running`; si
+bloquea ahí, no deja efectos. Tras el probe de socket del controlador se
+vuelve a revalidar antes de crear el lock y lanzar el daemon; en ese punto ya
+pudo crearse el directorio base/control, y los efectos se limitan a lo ya
+creado sin prometer atomicidad global ni ausencia de efectos para
+revalidaciones posteriores. La parada ordenada y segura no consulta la
+guardia ni depende de red o pin: `di-up stop` y la parada por señal del
+supervisor siguen disponibles y solo detienen hijos propios aunque haya
+marcadores; los marcadores y locks ajenos permanecen intactos. La guardia no
+lee claves, no abre red ni modifica procesos, diarios, buzones, `#250` o el
+runtime real. Sus límites son explícitos: solo ve los directorios/ancla que el arranque
+conoce; una selección o directorio de destino ajeno al layout, un artefacto
+añadido después del arranque, un BUSY (siempre se bloquea, sin coordinar),
+renombres/sustituciones de un mismo UID no cooperante que no usen el ancla
+común, writers legacy no migrados, el auto-arranque del watcher diagnóstico
+deshabilitado o la desaparición simultánea de marcadores/diario no quedan
+cubiertos por una garantía de arranque automático. No se atribuye lectura del marcador de retiro a revisiones
+antiguas ni a `9b16f0c` (#250): el piloto remoto de ese corte no consulta
+`di-relay-diagnostic-retired.json` y queda fuera de esta garantía, igual que
+copias o revisiones que ignoren los marcadores/gates. La ruta positiva seguirá
+dependiendo de las etapas 2/4, del almacén externo antirrollback, de la
+verificación real del proveedor y del round-trip con Dot. La prueba offline
+usa un supervisor simulado con reinicio, prefijos de caída, fuente retirada
+bloqueada, hijos propios mock, un `flock` vivo real aislado, un proceso manual
+tipo watcher que no se toca, padres requeridos ausentes, reemplazo/ausencia de
+directorio bajo el gate, BUSY→liberar→reintento con estado recuperable y
+carrera de marcador, sin red ni credenciales. Además, pruebas negativas sobre
+el controlador real (`di-up.mjs _controller` y control socket con directorios
+temporales) cubren rollback, lease BUSY, revocación durable offline con
+retirada de configuración y reinicio, parada incierta, deadline del OpenCode
+provisional desde su creación, limpieza limitada a handles propios y
+transición sin ventana de exclusión; el deadline del padre se prueba tras
+alcanzar `VALIDATED`.

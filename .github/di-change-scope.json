@@ -3,33 +3,59 @@
   "taskId": "TASK-DI-169",
   "base": {
     "algorithm": "sha1",
-    "hash": "d81fc7671b422941c21d0d476f6a67a2b388ad6e"
+    "hash": "9157d2deaf4d8d6625022556cea0c005865acf2b"
   },
   "allowedPrefixes": [
     ".github/di-change-scope.json",
-    "apps/api/src/delivery/relay-destination-preflight.ts",
-    "apps/api/src/delivery/relay-github.ts",
-    "apps/api/src/delivery-relay-destination-preflight.test.ts",
-    "apps/api/src/delivery-relay-github.test.ts",
-    "docs/relay-destination-preflight.md"
+    ".github/scripts/di-rotation-startup-guard.mjs",
+    ".github/scripts/di-rotation-startup-guard.test.mjs",
+    ".github/scripts/di-rotation-startup-bootstrap.mjs",
+    ".github/scripts/di-rotation-startup-bootstrap.test.mjs",
+    ".github/scripts/di-release-supervisor.mjs",
+    ".github/scripts/di-release-supervisor.test.mjs",
+    ".github/scripts/di-up.mjs",
+    ".github/scripts/di-up.test.mjs",
+    ".github/scripts/di-release-pilot.mjs",
+    ".github/scripts/di-release-pilot.test.mjs",
+    ".github/workflows/ci.yml",
+    "docs/diagnostic-rotation.md",
+    "docs/diagnostics.md",
+    "docs/reconcile.md",
+    ".github/scripts/di-release-local.test.mjs",
+    "README.md",
+    "apps/api/src/delivery/directory-lock.js",
+    "apps/api/src/delivery-diagnostic-rotation-activation.test.ts",
+    ".github/scripts/di-opencode-service.test.mjs"
   ],
   "sensitivePrefixes": [
     ".github",
-    "apps/api/src/delivery/relay-github.ts",
-    "apps/api/src/delivery-relay-destination-preflight.test.ts",
-    "apps/api/src/delivery-relay-github.test.ts"
+    ".github/scripts/di-rotation-startup-guard.mjs",
+    ".github/scripts/di-rotation-startup-guard.test.mjs",
+    ".github/scripts/di-rotation-startup-bootstrap.mjs",
+    ".github/scripts/di-rotation-startup-bootstrap.test.mjs",
+    ".github/scripts/di-release-supervisor.mjs",
+    ".github/scripts/di-release-supervisor.test.mjs",
+    ".github/scripts/di-up.mjs",
+    ".github/scripts/di-up.test.mjs",
+    ".github/scripts/di-release-pilot.mjs",
+    ".github/scripts/di-release-pilot.test.mjs",
+    ".github/workflows/ci.yml",
+    "apps/api/src/delivery/directory-lock.js",
+    "apps/api/src/delivery-diagnostic-rotation-activation.test.ts",
+    ".github/scripts/di-opencode-service.test.mjs",
+    ".github/scripts/di-release-local.test.mjs"
   ],
   "trace": {
     "revision": 1,
-    "objective": "Add an offline read-only destination provider preflight reusing the existing GitHub App relay adapter and history observer contract, with bounded transport fixtures and fail-closed capacity/identity checks.",
+    "objective": "Guardia #169: lease/FD heredados y exclusión en transición; blockers 4e56b3b: deadline bootstrap desde creación y tras VALIDATED, deadline OpenCode desde creación y consolidación tras último recheck, limpieza propia, revocación durable offline con retirada/cambio de config sin reactivar al reiniciar, parada incierta persistida bloquea arranque; pilotos/docs/pruebas de controlador real.",
     "requirements": [
       {
-        "id": "REQ-DESTINATION-PREFLIGHT",
-        "statement": "Destination preflight reuses the existing GitHub App adapter and history observer with a pull_requests:read installation credential to verify App, installation, private repo, draft PR and exact base/head refs, requires an empty mailbox within complete 100-comment capacity, fails closed, never POSTs messages, and makes no write-capability or automatic-activation claim.",
+        "id": "REQ-ANCHOR-LEASE",
+        "statement": "Ancla Linux flock privada preprovisionada fuera del layout, sin crear/borrar en gate; identidad layout/ancla (dev,ino,UID,permisos) antes y después, escaneo sobre objetos retenidos, BUSY previo sin tocar par/journal; inventario escritores DI y legacy no verificable bloquea; flock no protege renombres UID no cooperante.",
         "criteria": [
           {
-            "id": "AC-PREFLIGHT-TRANSPORT",
-            "expected": "HTTP fixtures preserve 512 KiB JSON boundary and ignored fields, allow unique constructor/prototype/__proto__ keys without prototype mutation, reject duplicate/escaped keys, bad UTF-8 and >512 KiB, classify 429/5xx Retry-After first, keep 206/malformed Link closed, cover 200 comments/identity/refs/privacy/capacity/credentials; only token POST, no message POST, writeCapabilityVerified:false.",
+            "id": "AC-ANCHOR-LEASE",
+            "expected": "Tests: ancla faltante/no privada/sustituida bloquea sin crear/borrar; BUSY previo no muta journal/par; reemplazo/ausencia de layout o ancla bajo lease detectado antes de spawn; inventario de escritores y límite de renombres no cooperantes documentado y probado; el lease se mantiene durante toda la transición.",
             "checks": [
               "scope",
               "test",
@@ -39,24 +65,99 @@
             ],
             "paths": [
               ".github/di-change-scope.json",
-              "apps/api/src/delivery/relay-destination-preflight.ts",
-              "apps/api/src/delivery/relay-github.ts",
-              "apps/api/src/delivery-relay-destination-preflight.test.ts",
-              "apps/api/src/delivery-relay-github.test.ts"
+              ".github/scripts/di-rotation-startup-guard.mjs",
+              ".github/scripts/di-rotation-startup-guard.test.mjs",
+              ".github/scripts/di-rotation-startup-bootstrap.mjs",
+              ".github/scripts/di-rotation-startup-bootstrap.test.mjs",
+              "docs/diagnostic-rotation.md",
+              "docs/diagnostics.md",
+              "apps/api/src/delivery/directory-lock.js",
+              "apps/api/src/delivery-diagnostic-rotation-activation.test.ts"
             ]
-          },
+          }
+        ]
+      },
+      {
+        "id": "REQ-BOOTSTRAP-IPC",
+        "statement": "Bootstrap antes del entrypoint: ChildProcess propio, lease y FDs de directorios por stdio, IPC VALIDATED→GO→ACK con nonce y deadline monotónico fijado al crear el proceso y comprobado tras VALIDATED antes de GO/ACK; hijo valida FDs/ancla/layout, fdinfo, BUSY y marcadores sin servicios ni escrituras antes de GO; padre revalida, espera ACK y retiene handle incierto; copias sin LOCK_UN ni nietos.",
+        "criteria": [
           {
-            "id": "AC-PREFLIGHT-DOCS",
-            "expected": "Documentation distinguishes installation token from installation scope, exact post-read revalidation, 512 KiB JSON boundary rejecting duplicate keys/UTF-8, accepted unique ignored keys without prototype mutation, no write credential for preflight, fixture-only verification, no write-capability/automatic-activation claim, and pending real activation.",
+            "id": "AC-BOOTSTRAP-IPC",
+            "expected": "Tests Linux con barreras IPC: BUSY previo, escritor cooperante impedido, ausencia/sustitución antes GO, FD incorrecto/libre rechazado sin lock, manual no señalado, sin escrituras antes GO, FDs no propagados, directorios retenidos bloquean flock real, rechazo/exit/timeout/ACK, deadline desde creación y prueba explícita de deadline del padre tras VALIDATED sin GO, handle retenido.",
             "checks": [
               "scope",
+              "test",
               "lint",
               "build",
               "secrets"
             ],
             "paths": [
               ".github/di-change-scope.json",
-              "docs/relay-destination-preflight.md"
+              ".github/scripts/di-rotation-startup-bootstrap.mjs",
+              ".github/scripts/di-rotation-startup-bootstrap.test.mjs",
+              ".github/scripts/di-rotation-startup-guard.mjs",
+              ".github/scripts/di-rotation-startup-guard.test.mjs",
+              ".github/scripts/di-release-supervisor.mjs",
+              ".github/scripts/di-release-supervisor.test.mjs",
+              ".github/scripts/di-up.mjs",
+              ".github/scripts/di-up.test.mjs"
+            ]
+          }
+        ]
+      },
+      {
+        "id": "REQ-SUPERVISOR-LEASE-DIUP",
+        "statement": "Supervisor retiene lease en stop/preflight/spawn/readiness/rollback; readiness fallido con lease vigente registra failed SHA y revierte; di-up no autobloquea; OpenCode provisional con deadline desde creación y consolidación tras salud y último recheck limpiando solo propio; revocación durable offline con retirada/cambio config sin reactivar; stop incierto persiste marker y bloquea arranque.",
+        "criteria": [
+          {
+            "id": "AC-SUPERVISOR-LEASE-DIUP",
+            "expected": "Tests controlador real _controller/socket en state dirs temporales: rollback, BUSY lock, revocación durable offline con retirada config/reinicio/restauración, stop incierto persistido, deadline OpenCode desde creación, consolidación bloqueada por fallo último recheck, limpieza solo propia, transición sin ventana; settle por creación, grant supervisor vivo, BUSY no éxito.",
+            "checks": [
+              "scope",
+              "test",
+              "lint",
+              "build",
+              "secrets"
+            ],
+            "paths": [
+              ".github/di-change-scope.json",
+              ".github/scripts/di-release-supervisor.mjs",
+              ".github/scripts/di-release-supervisor.test.mjs",
+              ".github/scripts/di-up.mjs",
+              ".github/scripts/di-up.test.mjs",
+              ".github/scripts/di-rotation-startup-bootstrap.mjs",
+              ".github/scripts/di-rotation-startup-bootstrap.test.mjs",
+              ".github/scripts/di-rotation-startup-guard.mjs",
+              ".github/scripts/di-rotation-startup-guard.test.mjs",
+              ".github/scripts/di-release-local.test.mjs"
+            ]
+          }
+        ]
+      },
+      {
+        "id": "REQ-PILOT-CI-DOCS",
+        "statement": "Piloto CI provisiona ancla/control/relay fixture y flags obligatorios; negativo exacto foreign-or-unknown-port conserva listener sin journals; positivo readiness/stop fixture; stop incierto sin stopUnconfirmed:false falso si falla señal/espera o stop ya pedido; CI ejecuta tests nuevos; docs documentan protocolo, revocación durable, deadline creación y parada incierta sin prometer activación real.",
+        "criteria": [
+          {
+            "id": "AC-PILOT-CI-DOCS",
+            "expected": "Tests pilot flags/fixture, negativos/positivos, stopPilot/pilotFailureStopUnconfirmed sin éxito falso; CI incluye bootstrap/di-up/supervisor/guard/pilot tests y trigger; docs sin prometer activación runtime del watcher ni ocultar límites UID no cooperante o autoridad de parada.",
+            "checks": [
+              "scope",
+              "test",
+              "lint",
+              "build",
+              "secrets"
+            ],
+            "paths": [
+              ".github/di-change-scope.json",
+              ".github/scripts/di-release-pilot.mjs",
+              ".github/scripts/di-release-pilot.test.mjs",
+              ".github/workflows/ci.yml",
+              "docs/diagnostic-rotation.md",
+              "docs/diagnostics.md",
+              "docs/reconcile.md",
+              "README.md",
+              ".github/scripts/di-opencode-service.test.mjs"
             ]
           }
         ]
