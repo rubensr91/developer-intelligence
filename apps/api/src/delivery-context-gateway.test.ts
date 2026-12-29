@@ -232,7 +232,6 @@ test('exact slice preserves source bytes, CRLF and Unicode with digest, revision
   }
 
   for (const unsupported of [
-    { schemaVersion: 1, contextRef: 'CTX-TEST', operation: 'skeleton', path: 'src/example.ts', budget: { maxResponseBytes: 4096 } },
     { schemaVersion: 1, contextRef: 'CTX-TEST', operation: 'search', query: 'demo', mode: 'literal', budget: { maxResponseBytes: 4096 } },
     { schemaVersion: 1, contextRef: 'CTX-TEST', operation: 'output', outputRef: 'OUT-TEST', kind: 'test', budget: { maxResponseBytes: 4096 } },
   ]) {

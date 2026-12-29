@@ -1,12 +1,12 @@
-# DI Context Gateway v1.1: contrato y lector de snapshot exacto (#266)
+# DI Context Gateway v1.2: contrato, lector exacto y esqueleto AST TypeScript (#266–#267)
 
-Base offline de la especificación #265 (GW.1). Este corte
-define el contrato v1 cerrado y un lector autorizado de snapshot exacto con
-CLI local de fixtures. **No** implementa MCP, red, modelos, inferencia, shell,
-ejecución de código del repositorio, costes ni Repomix. Tampoco implementa aún
-los operadores de esqueleto AST, búsqueda o salida de herramientas: sus schemas
-v1 existen para fijar el contrato y el lector responde `unavailable` con
-`operation-unavailable` cuando se solicitan.
+Base offline de la especificación #265. GW.1 (#266) define el contrato v1
+cerrado y el lector autorizado de snapshot exacto; GW.2 (#267) añade el
+esqueleto sintáctico TypeScript/Angular/Nest y la ampliación exacta por
+slice sobre ese mismo lector y contrato. **No** implementa MCP, red, modelos,
+inferencia, shell, ejecución de código/configuraciones del repositorio, costes
+ni Repomix. Búsqueda y salida de herramientas siguen respondiendo
+`unavailable` con `operation-unavailable` cuando se solicitan.
 
 Reutiliza las políticas y piezas offline existentes: rutas literales relativas
 y política de texto de Context Pack (#172/#173), límites de lectura y
@@ -21,9 +21,13 @@ digests (`deliveryDigest`), revisión Git validada, y la política de prefijos
   y política de texto del gateway.
 - `apps/api/src/delivery/context-gateway-reader.ts`: lector de snapshot exacto
   con verificación de identidad, metadatos y TOCTOU, cursores ligados y
-  ejecución de `slice`.
+  ejecución de `slice`/`skeleton` sobre un único lector autorizado.
+- `apps/api/src/delivery/context-gateway-ast.ts`: extracción sintáctica con el
+  parser oficial de TypeScript (`createSourceFile`), sin `Program`, resolución
+  de módulos, ejecución ni lectura implícita de plantillas externas.
 - `apps/api/src/context-gateway-cli.ts`: CLI offline de fixtures por stdin.
-- `apps/api/src/delivery-context-gateway.test.ts` y
+- `apps/api/src/delivery-context-gateway.test.ts`,
+  `apps/api/src/delivery-context-gateway-ast.test.ts` y
   `apps/api/src/delivery-context-gateway-security.test.ts`: pruebas positivas,
   negativas y de regresión con fixtures sintéticos.
 
@@ -115,8 +119,11 @@ Campos comunes estrictos: `schemaVersion: 1`, `contextRef` opaco
 (`CUR-...`). Operaciones cerradas:
 
 - `skeleton`: `path`, `includeDocs` opcional.
-- `slice`: `path`, `startLine`/`endLine` 1-based inclusivos (rango válido),
-  `sourceDigest` opcional que debe coincidir con el fichero del snapshot.
+- `slice`: `path` y o bien `startLine`/`endLine` 1-based inclusivos con
+  `sourceDigest` opcional, o bien `startOffset`/`endOffset` UTF-8 semiabiertos
+  con `sourceDigest` obligatorio y sin `cursor`; `startLine`/`endLine` y los
+  offsets son modos excluyentes y `sourceDigest` debe coincidir con el fichero
+  del snapshot.
 - `search`: `query` acotada (1-256), `mode: literal|regex-safe`, `pathFilter`
   opcional.
 - `output`: `outputRef` opaco (`OUT-...`), `kind: test|build|lint|git|generic`.
@@ -140,9 +147,10 @@ Campos comunes:
 - `completeness`: `{ complete, omittedCount, reason }`. Para `ok`:
   `complete: true`, `omittedCount: 0`, `reason: null`. Para `partial`:
   `reason` es `budget|file-limit|result-limit|range-limit|scan-limit`,
-  `omittedCount` es el número conocido de líneas/elementos omitidos o `null`
-  si se desconoce. Para `blocked`/`unavailable`: `omittedCount: null` y
-  `reason` es un código estable de la lista segura.
+  `omittedCount` es el número conocido de la unidad documentada para esa
+  operación o `null` si se desconoce o la omisión es heterogénea. Para
+  `blocked`/`unavailable`: `omittedCount: null` y `reason` es un código estable
+  de la lista segura.
 - `data`: `{ items: [...] }`; vacío en `blocked`/`unavailable`.
 - `metrics`: `sourceBytes`, `responseBytes` exacto (JSON canónico + LF), y
   `estimatedInputTokensBefore`, `estimatedInputTokensAfter`, `tokenizer` a
@@ -170,6 +178,31 @@ puede pesar menos que un prefijo parcial); los candidatos multinea mayores que
 sin prefijo válido devuelve `blocked/budget-too-small` sin `invalid-response`.
 El schema exige `nextCursor` no nulo en toda respuesta `slice`/`partial`; un
 `partial` de slice sin cursor se rechaza como `invalid-response`.
+
+#### Ampliación exacta por rango/offset UTF-8
+
+Para líneas que no caben en presupuesto (por ejemplo un cuerpo de más de
+16 KiB en una sola línea), `slice` admite una petición de rango de bytes
+alternativa: `startOffset`/`endOffset` en bytes UTF-8, semiabierto
+`[startOffset, endOffset)`, con `sourceDigest` **obligatorio** (el
+`fileDigest` del fichero que emitió `skeleton`). No se mezclan con
+`startLine`/`endLine` ni admiten `cursor`. El lector comprueba que los offsets
+estén dentro del fichero, ordenados y en frontera de punto de código UTF-8 (no
+dividen una secuencia multibyte); un offset interior a un carácter devuelve
+`blocked/invalid-range`. Devuelve `content` con los bytes exactos decodificados
+sin normalizar, `contentSha256` del fragmento, `fileDigest`, `startOffset`/
+`endOffset` y `startLine`/`endLine` informativos de las líneas tocadas; el
+sellador exige que `byteLength(content) === endOffset - startOffset`. Si el
+fragmento pedido no cabe en el presupuesto devuelve `blocked/budget-too-small`
+sin recortar; el cliente pide un rango más estrecho y compone la evidencia
+exacta. El rango de bytes también respeta `caps.maxSliceLines`: si las líneas
+tocadas por el fragmento superan el techo (aunque el presupuesto sea amplio)
+devuelve `blocked/limit-exceeded` sin datos. Un `ok` de este modo es completo **sólo respecto al rango solicitado**:
+no implica que el símbolo o cuerpo completo se haya entregado, y `skeleton`
+sigue marcando `omittedBody` y `partial` hasta que la ampliación lo recupere.
+El modelo de líneas compartido entre `skeleton` y `slice` usa CRLF, LF y los
+separadores Unicode U+2028/U+2029 como delimitadores; los bytes del delimitador
+se conservan al final de la línea y nunca se normalizan.
 
 Los cursores son **estado opaco en memoria del lector** (token aleatorio de
 `node:crypto.randomBytes`, sin criptografía propia ni claves aceptadas del
@@ -201,11 +234,124 @@ Códigos estables de error:
   `sensitive-path`, `invalid-range`, `unsafe-content`, `file-too-large`,
   `limit-exceeded`, `metadata-over-budget`, `budget-too-small`,
   `cursor-invalid`, `cursor-stale`, `unsupported-platform`,
-  `snapshot-mutable`.
+  `snapshot-mutable`, `parse-error` (AST TypeScript con errores de sintaxis).
 - `unavailable`: `context-unavailable`, `path-not-found`, `stale-source`,
-  `snapshot-invalid`, `operation-unavailable`, `busy`.
+  `snapshot-invalid`, `operation-unavailable`, `busy`,
+  `unsupported-language` (extensión no admitida por el esqueleto AST).
 
 Los errores no incluyen stack, ruta raíz, rutas privadas ni contenido denegado.
+
+### Esqueleto AST TypeScript/Angular/Nest (#267)
+
+`skeleton` reutiliza íntegramente el contrato GW.1, el lector autorizado y la
+misma política de rutas, snapshot sellado, TOCTOU, contenido no confiable y
+límites. No hay un segundo lector ni se relajan controles: el fichero se lee
+por `snapshot.read` (manifiesto SHA-256, tamaño, inodos, mounts y texto seguro)
+y después se analiza sintácticamente con el parser oficial de TypeScript.
+
+- Extensiones admitidas: `.ts`, `.tsx`, `.mts`, `.cts` (incluido `.d.ts`). Una
+  extensión no soportada, como `.html`, devuelve
+  `unavailable/unsupported-language` sin inventar esqueleto.
+- Sólo se usa el AST sintáctico: **no** se crea un `Program`, no se resuelve
+  `tsconfig`, imports, tipos, rutas ni plantillas, y no se ejecuta código,
+  decoradores, configuraciones ni plugins del snapshot. Un `@Component` con
+  `templateUrl` conserva la referencia textual en el decorador (firma exacta o
+  truncada explícita); la plantilla externa **no se lee implícitamente**. El
+  fallback exacto autorizado es un `slice` explícito sobre la ruta de plantilla
+  si está en el manifiesto y scope del operador; si no, falla cerrado.
+- Símbolos extraídos de forma determinista y ordenados por offset: `import`
+  (declaraciones de import con módulo e `ImportEqualsDeclaration`), `export`
+  (re-exportaciones/export assignment), `type`, `interface`, `class`,
+  `property`, `method` (constructores/incluye overloads y accessors),
+  `function` (declaraciones, overloads y variables función) y `decorator`
+  estructural (clase, método, propiedad y parámetro). Los miembros de
+  clase/interfaz se emiten con su propio rango, incluidas firmas de llamada/
+  construcción de interfaz (`call`/`construct`); no se desciende al interior de
+  cuerpos de función. Las declaraciones `Routes`/`Route[]`/`Array<Route>`
+  (también `as`/`satisfies`) emiten propiedades de ruta observables con claves
+  conservadoras (`path`, `component`, `canActivate`, `children`,
+  `loadComponent`, etc.; valores complejos como funciones quedan sólo en
+  cabecera y se recuperan por slice). La forma abreviada `{ path }` conserva la
+  referencia textual `path` sin evaluarla. Los alias sintácticos de imports
+  `@angular/router` (`Routes`/`Route`) y `@angular/core`
+  (`input`/`output`/`model`/`inject`), incluidos namespace imports, se mapean
+  sólo por su declaración de import: homónimos locales sin import Angular no se
+  infieren. Las propiedades de clase o variables con llamadas Angular
+  `input`/`input.required`/`output`/`model`/`model.required`/`inject` sin
+  funciones internas conservan la llamada estructural completa (por ejemplo
+  `inject(Service)` declarado, sin resolver módulos ni ejecutarlo); si contienen
+  funciones o exceden el límite quedan en cabecera omitida. No hay resolución de
+  imports ni inferencia de tipos.
+- Cada símbolo incluye `startLine`/`endLine` 1-based reales según el modelo de
+  líneas compartido con `slice` (CRLF/LF/U+2028/U+2029 sin normalizar bytes),
+  `startOffset`/`endOffset` en bytes UTF-8 del fichero, `signature` con un
+  tramo exacto del fuente (sin reformatear ni ejecutar), `omittedBody` explícito
+  y `signatureTruncated: true` cuando la firma supera 2048 caracteres. Un
+  cuerpo, inicializador o firma truncada nunca se presenta como completo: se
+  recupera con `slice` indicando `sourceDigest = fileDigest` y el rango de
+  líneas u offsets UTF-8 del símbolo, con revisión y digest del snapshot.
+  `export default`/`export =` conserva la referencia segura de `export default
+  handler;`; para arrow/función por defecto conserva parámetros, retorno y
+  decoradores y corta al inicio del cuerpo (`omittedBody: true`) sin emitir
+  implementación. Los bloques `static` y sentencias no admitidas emiten sólo
+  cabecera AST: `static {` o un keyword estructural permitido (`if`, `debugger`,
+  etc.) con `omittedBody: true`; si el primer lexema es un literal o una
+  expresión no estructural se omite la emisión y se marca `partial/result-limit`
+  con `omittedCount: null` en vez de proyectar el literal. Nunca se proyecta un
+  cuerpo entero como firma y el slice recupera el original exacto. Los nombres/firmas usan lexemas originales del
+  fuente (no se decodifican escapes de literales) y el texto final de nombres,
+  firmas, docs y decoradores se valida con la política defensiva compartida de
+  fragmentos: si una proyección resulta insegura se devuelve
+  `blocked/unsafe-content` sin relajar los controles GW.1.
+- `includeDocs=false` (por defecto) no adjunta comentarios a la firma; los
+  comentarios con invariantes, contratos o seguridad del fichero permanecen
+  intactos en el fuente y en cualquier `slice` exacto, no se eliminan ni se
+  convierten en código. `includeDocs=true` adjunta sólo el bloque de comentarios
+  inmediatamente anterior al símbolo, acotado al mismo límite de firma y sin
+  quitar comentarios del original.
+- No hay verificación semántica: los imports no se resuelven y las referencias de
+  plantilla/DI/selector/standalone/inputs/outputs son observables sólo como
+  texto sintáctico exacto de firmas y decoradores.
+- Parse errors (`sourceFile.parseDiagnostics` no vacío o excepción contenida
+  del parser) devuelven `blocked/parse-error` sin esqueleto inventado ni
+  detalles; el cliente puede usar el fallback exacto por `slice` si la política
+  lo autoriza. Los errores no exponen stack, ruta raíz ni fragmentos del
+  contenido.
+- Antes de parsear hay una preadmisión determinista con el scanner oficial de
+  TypeScript que sólo acota el número de lexemas (100 000) y el deadline; **no**
+  infiere sintaxis ni cuenta delimitadores dentro de literales regex/plantillas,
+  de modo que TypeScript válido con paréntesis en regex no se rechaza. Tras
+  parsear, la proyección recorre el AST de forma iterativa y acotada con
+  profundidad total 64 y 20 000 nodos (`blocked/limit-exceeded` si excede; prueba
+  con genéricos anidados). La extracción tiene checkpoints de deadline
+  cooperativos entre sentencias/miembros/símbolos y tras sellar; el parser
+  oficial es síncrono y no se puede expropiar, cancelar ni garantizar una
+  profundidad máxima de pila sin cambiar el contrato GW.1, por lo que **no** se
+  promete timeout duro ni límite de profundidad del parser: los límites de
+  lexemas acotan el coste, las excepciones del parser se contienen como
+  `parse-error` y la cota real se aplica sobre el árbol ya parseado. El deadline
+  se revalida después del sellado incluso cuando no hay símbolos, para no
+  entregar respuestas expiradas.
+- Límites y ampliación: máximo 256 símbolos por página y 2048 símbolos
+  extraídos por operación; presupuesto obligatorio por petición y
+  `min(budget, caps.maxResponseBytes)`. Si todo el rango de símbolos cabe se
+  devuelve `ok`; si el presupuesto limita se pagina con `nextCursor` ligado a
+  proyecto/sesión/`contextRef`/snapshot/revisión/scope/caps/ruta/`fileDigest`/
+  `includeDocs` y siguiente índice, o `blocked/budget-too-small` si ni un símbolo
+  cabe. Cualquier firma truncada, omisión por límite o exceso de extracción
+  deja la respuesta en `partial/result-limit` y nunca en `ok`. `omittedCount`
+  tiene una unidad estable: en paginación pura por presupuesto es el número de
+  símbolos pendientes extraídos; cuando hay truncación/desbordamiento
+  heterogéneo o el total no es observable se usa `null` (nunca se mezclan
+  unidades). El cursor es estado opaco en memoria del mismo lector; usar un
+  cursor desconocido, de otra operación o lector o alterado falla
+  `blocked/cursor-invalid`, y cambiar `includeDocs`, ruta, fichero o
+  configuración ligada falla `blocked/cursor-stale`. Fuente o manifiesto
+  cambiados se detectan por el lector y devuelven `unavailable/stale-source` o
+  `blocked/snapshot-mutable`.
+- El CLI de fixtures mantiene el preview sin continuación: cada invocación crea
+  un lector nuevo y un `nextCursor` de `skeleton` o `slice` no sirve en otra
+  invocación CLI.
 
 ## Seguridad y aislamiento
 
@@ -306,6 +452,7 @@ operador; no deben commitearse ni enviarse a un modelo sin revisión.
 pnpm --silent delivery trace-plan < .github/di-change-scope.json
 pnpm --filter @di/api exec tsx --test \
   src/delivery-context-gateway.test.ts \
+  src/delivery-context-gateway-ast.test.ts \
   src/delivery-context-gateway-security.test.ts
 pnpm --filter @di/api exec tsc --noEmit
 ```
@@ -325,10 +472,11 @@ binarios/UTF-8 inválido, marcadores sintéticos multilínea, metadata excesiva,
 `source: null` en ref ausente/no textual/ajena (exec y JSON), datos no
 confiables y ausencia de shell/red/MCP/Repomix.
 
-## Fuera de alcance GW.1
+## Fuera de alcance GW.2
 
 No hay MCP ni transporte de modelos, no se ejecuta nada, no se leen servicios
-locales, no se llama a Repomix y no se registran costes. No se implementan
-todavía extracción AST/esqueletos (#267), búsqueda compacta (#268) ni
-compactación de salidas de herramientas (#269); esta entrega fija su contrato
-v1 y el lector exacto autorizado que consumirán.
+locales, no se llama a Repomix y no se registran costes. El esqueleto AST no
+ejecuta ni resuelve código/configuraciones/plantillas del snapshot ni usa
+verificación semántica o inferencia. No se implementan todavía búsqueda
+compacta (#268) ni compactación de salidas de herramientas (#269); el mismo
+contrato v1 y lector autorizado quedan listos para consumirlas.

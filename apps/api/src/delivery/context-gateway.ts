@@ -37,6 +37,28 @@ export class ContextGatewayError extends Error {
 const fail = (code: ContextGatewayErrorCode): never => { throw new ContextGatewayError(code); };
 
 const byteLength = (text: string) => Buffer.byteLength(text, 'utf8');
+/** Shared line model for AST/slice: CRLF, LF, and Unicode U+2028/U+2029 are
+ * delimiters; bytes are never normalized and delimiter bytes stay in the
+ * preceding line. Isolated CR is rejected by admission but treated as a break
+ * if it reaches a direct caller. */
+export function contextGatewayLineStarts(text: string): readonly number[] {
+  const starts = [0];
+  for (let index = 0; index < text.length; index++) {
+    const code = text.charCodeAt(index);
+    if (code === 13) {
+      if (text.charCodeAt(index + 1) === 10) index++;
+      if (index + 1 < text.length) starts.push(index + 1);
+    } else if (code === 10 || code === 0x2028 || code === 0x2029) {
+      if (index + 1 < text.length) starts.push(index + 1);
+    }
+  }
+  return starts;
+}
+export function splitContextGatewayLines(text: string): readonly string[] {
+  if (text.length === 0) return [];
+  const starts = contextGatewayLineStarts(text);
+  return starts.map((start, index) => text.slice(start, starts[index + 1] ?? text.length));
+}
 const compare = (a: string, b: string) => a < b ? -1 : a > b ? 1 : 0;
 const opaque = (prefix: string) => z.string().regex(new RegExp(`^${prefix}-[A-Z0-9][A-Z0-9_-]{0,62}$`));
 const contextRefSchema = opaque('CTX');
@@ -197,9 +219,25 @@ const sliceRequestSchema = z.strictObject({
   operation: z.literal('slice'),
   path: ContextPathV1Schema,
   sourceDigest: sha256.optional(),
-  startLine: lineNumber,
-  endLine: lineNumber,
-}).refine(request => request.startLine <= request.endLine);
+  startLine: lineNumber.optional(),
+  endLine: lineNumber.optional(),
+  startOffset: byteCount.optional(),
+  endOffset: byteCount.optional(),
+}).refine(request => {
+  const hasLine = request.startLine !== undefined || request.endLine !== undefined;
+  const hasOffset = request.startOffset !== undefined || request.endOffset !== undefined;
+  if (hasLine === hasOffset) return false;
+  if (hasLine) {
+    return request.startLine !== undefined && request.endLine !== undefined &&
+      request.startLine <= request.endLine &&
+      request.startOffset === undefined && request.endOffset === undefined;
+  }
+  return request.startOffset !== undefined && request.endOffset !== undefined &&
+    request.startOffset < request.endOffset &&
+    request.sourceDigest !== undefined &&
+    request.startLine === undefined && request.endLine === undefined &&
+    request.cursor === undefined;
+});
 const searchRequestSchema = z.strictObject({
   ...commonRequest,
   operation: z.literal('search'),
@@ -228,11 +266,11 @@ export const BLOCKED_REASONS = [
   'invalid-request', 'invalid-path', 'path-not-allowed', 'sensitive-path', 'invalid-range',
   'unsafe-content', 'file-too-large', 'limit-exceeded', 'metadata-over-budget',
   'budget-too-small', 'cursor-invalid', 'cursor-stale', 'unsupported-platform',
-  'snapshot-mutable',
+  'snapshot-mutable', 'parse-error',
 ] as const;
 export const UNAVAILABLE_REASONS = [
   'context-unavailable', 'path-not-found', 'stale-source', 'snapshot-invalid',
-  'operation-unavailable', 'busy',
+  'operation-unavailable', 'busy', 'unsupported-language',
 ] as const;
 export type ContextGatewayBlockedReason = typeof BLOCKED_REASONS[number];
 export type ContextGatewayUnavailableReason = typeof UNAVAILABLE_REASONS[number];
@@ -242,7 +280,7 @@ export type ContextGatewayReason =
 const privateKeyMarker = /-----BEGIN [A-Z0-9 ]{0,40}PRIVATE KEY-----/i;
 const MAX_MARKER_LOOKAHEAD = 1024;
 const textSha256 = (text: string) => createHash('sha256').update(text, 'utf8').digest('hex');
-const textLineCount = (text: string) => (text.match(/[^\n]*\n|[^\n]+$/g) ?? []).length;
+const textLineCount = (text: string) => splitContextGatewayLines(text).length;
 
 function scanAllowedText(text: string, limit: number): boolean {
   let bytes = 0;
@@ -408,19 +446,26 @@ const trustSchema = z.literal('untrusted-data');
 const outputText = (limit: number) => z.string().min(1).max(limit).refine(value =>
   Buffer.from(value, 'utf8').toString('utf8') === value &&
   [...value].every(char => { const cp = char.codePointAt(0)!; return cp === 10 || cp === 13 || cp === 9 || cp >= 32 && !(cp >= 0x7f && cp <= 0x9f); }));
-const skeletonSymbolSchema = z.strictObject({
-  name: z.string().min(1).max(256).refine(value => [...value].every(char => {
+const skeletonNameText = z.string().min(1).max(256).refine(value =>
+  Buffer.from(value, 'utf8').toString('utf8') === value &&
+  [...value].every(char => {
     const cp = char.codePointAt(0)!;
     return cp >= 32 && !(cp >= 0x7f && cp <= 0x9f);
-  })),
+  }) && isContextGatewayFragmentAllowed(value, CONTEXT_GATEWAY_LIMITS.maxFileBytes));
+const skeletonSignatureText = outputText(2048).refine(value =>
+  isContextGatewayFragmentAllowed(value, CONTEXT_GATEWAY_LIMITS.maxFileBytes));
+const skeletonSymbolSchema = z.strictObject({
+  name: skeletonNameText,
   kind: z.enum(['import', 'export', 'type', 'interface', 'class', 'property', 'method', 'function', 'decorator', 'other']),
   startLine: lineNumber,
   endLine: lineNumber,
   startOffset: byteCount,
   endOffset: byteCount,
-  signature: outputText(2048),
+  signature: skeletonSignatureText,
   omittedBody: z.boolean(),
+  signatureTruncated: z.boolean().optional(),
 }).refine(symbol => symbol.startLine <= symbol.endLine && symbol.startOffset <= symbol.endOffset);
+export type ContextGatewaySkeletonSymbol = z.infer<typeof skeletonSymbolSchema>;
 const skeletonItemSchema = z.strictObject({
   path: ContextPathV1Schema,
   fileDigest: sha256,
@@ -433,12 +478,20 @@ const sliceItemSchema = z.strictObject({
   contentSha256: sha256,
   startLine: lineNumber,
   endLine: lineNumber,
+  startOffset: byteCount.optional(),
+  endOffset: byteCount.optional(),
   content: z.string().min(1).max(CONTEXT_GATEWAY_LIMITS.maxFileBytes)
     .refine(content => isContextGatewayFragmentAllowed(content, CONTEXT_GATEWAY_LIMITS.maxFileBytes)),
   trust: trustSchema,
-}).refine(item => item.startLine <= item.endLine &&
-  item.contentSha256 === textSha256(item.content) &&
-  textLineCount(item.content) === item.endLine - item.startLine + 1);
+}).refine(item => {
+  if (item.startLine > item.endLine || item.contentSha256 !== textSha256(item.content)) return false;
+  if (item.startOffset !== undefined || item.endOffset !== undefined) {
+    if (item.startOffset === undefined || item.endOffset === undefined) return false;
+    return item.startOffset < item.endOffset &&
+      byteLength(item.content) === item.endOffset - item.startOffset;
+  }
+  return textLineCount(item.content) === item.endLine - item.startLine + 1;
+});
 const searchMatchSchema = z.strictObject({
   line: lineNumber,
   column: lineNumber,
