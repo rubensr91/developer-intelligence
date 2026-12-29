@@ -250,6 +250,52 @@ test('MCP pin tool disabled without config and rejects invalid private configura
     ...pinEnv(origin, publicDirFile),
   }));
 
+  const looseModeDir = join(f.parent, 'mode-0750');
+  mkdirSync(looseModeDir, { mode: 0o700 });
+  chmodSync(looseModeDir, 0o750);
+  const looseModeFile = join(looseModeDir, 'reader.json');
+  copyFileSync(reader.credentialFile, looseModeFile);
+  chmodSync(looseModeFile, 0o600);
+  await assert.rejects(openClient({
+    ...pinEnv(origin, looseModeFile),
+  }));
+
+  const stickyModeDir = join(f.parent, 'mode-1700');
+  mkdirSync(stickyModeDir, { mode: 0o700 });
+  chmodSync(stickyModeDir, 0o1700);
+  const stickyModeFile = join(stickyModeDir, 'reader.json');
+  copyFileSync(reader.credentialFile, stickyModeFile);
+  chmodSync(stickyModeFile, 0o600);
+  await assert.rejects(openClient({
+    ...pinEnv(origin, stickyModeFile),
+  }));
+
+  const groupAncestor = join(f.parent, 'group-ancestor');
+  mkdirSync(groupAncestor, { mode: 0o700 });
+  chmodSync(groupAncestor, 0o770);
+  const nestedCreds = join(groupAncestor, 'credentials');
+  mkdirSync(nestedCreds, { mode: 0o700 });
+  chmodSync(nestedCreds, 0o700);
+  const nestedCredFile = join(nestedCreds, 'reader.json');
+  copyFileSync(reader.credentialFile, nestedCredFile);
+  chmodSync(nestedCredFile, 0o600);
+  await assert.rejects(openClient({
+    ...pinEnv(origin, nestedCredFile),
+  }));
+
+  const linkedDir = join(f.parent, 'linked-credentials');
+  symlinkSync(f.credentials, linkedDir);
+  await assert.rejects(openClient({
+    ...pinEnv(origin, join(linkedDir, 'INST-READER.json')),
+  }));
+
+  const privateFileMode = join(f.credentials, 'mode-0400.json');
+  copyFileSync(reader.credentialFile, privateFileMode);
+  chmodSync(privateFileMode, 0o400);
+  await assert.rejects(openClient({
+    ...pinEnv(origin, privateFileMode),
+  }));
+
   const failedCli = spawnSync(process.execPath, ['--import', 'tsx', cli, '--serve'], {
     env: launcherEnv(pinEnv(origin, linked)),
     encoding: 'utf8',
@@ -271,6 +317,13 @@ test('MCP pin tool disabled without config and rejects invalid private configura
     const result = await planClient.callTool({ name: 'learning_plan', arguments: { limit: 1 } });
     assert.equal(result.isError, undefined);
   } finally { await planClient.close(); }
+  chmodSync(f.plan, 0o1700);
+  const legacyPlanClient = await openClient({ DI_MCP_ENABLED: 'true', DI_MCP_PLAN_DIR: planDir });
+  try {
+    const tools = (await legacyPlanClient.listTools()).tools;
+    assert.deepEqual(tools.map(tool => tool.name), ['learning_plan']);
+  } finally { await legacyPlanClient.close(); }
+  chmodSync(planDir, 0o700);
 });
 
 test('real MCP stdio pin_node_status follows delegated reader grant and writer CAS sequence without mutating SQLite', { timeout: 45000 }, async t => {

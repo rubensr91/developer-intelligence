@@ -125,13 +125,29 @@ herramientas y una configuración parcial o inválida impide arrancar el MCP.
   userinfo, ruta, query, fragmento y puerto vacío o 0. El cliente acotado usa
   esa IP literal con `node:http`, sin proxy, sin resolución de nombres, sin
   redirecciones (cualquier `3xx` falla cerrado) y sin fallback IPv4/IPv6.
+  Loopback **no autentica ni atestigua el proceso que escucha**: el operador
+  debe garantizar que ese puerto, el proceso del nodo y cualquier túnel local
+  (por ejemplo reenvío SSH propio si el nodo está en otro PC) quedan bajo su
+  control exclusivo, sin puertos públicos, egress general, proxy ni
+  reutilización por otro proceso. En la documentación de este cliente,
+  `verified` significa únicamente que el endpoint loopback previamente
+  confiado respondió con una proyección válida de pin a una petición
+  autenticada con la credencial `reader` privada; no es identidad
+  criptográfica del servidor, no añade TLS, no prueba antirrollback ni
+  autoriza activación.
 - `DI_MCP_PIN_NODE_CREDENTIAL_FILE`: ruta absoluta canónica y privada fuera
   del repositorio a la credencial JSON creada por la CLI del nodo. El
-  directorio padre debe existir `0700` del operador actual y el fichero ser
-  regular `0600`, con un único enlace y sin symlinks. Debe tener
-  `"role":"reader"`; una credencial `writer`, ausente, pública, enlazada o
-  alterada se rechaza fail-closed, sin enviar petición. El valor de la
-  credencial nunca va inline en la configuración, argumentos, logs ni salida.
+  directorio padre debe existir con modo exacto `0700` del operador actual y
+  el fichero ser regular `0600` exacto, con un único enlace y sin symlinks. La
+  cadena de ancestros debe ser confiable: sin symlinks ni directorios
+  escribibles por grupo/otros (se admiten directorios sticky de root como
+  `/tmp`); esta validación estricta se aplica solo a esta credencial de pin y
+  no endurece incidentalmente las demás concesiones MCP. Debe tener
+  `"role":"reader"`; una credencial `writer`, ausente, pública, enlazada,
+  con ancestros no confiables o alterada se rechaza fail-closed, sin enviar
+  petición. El valor de la credencial nunca va inline en la configuración,
+  argumentos, logs ni salida. Usar una credencial `reader` dedicada a esta
+  herramienta, nunca la del `writer` ni una credencial compartida con otro uso.
 
 Alta y revocación siguen siendo exclusivamente de la CLI del operador (no hay
 alta, revocación, CAS, shell ni API de administración en MCP). Para observar el
@@ -190,7 +206,9 @@ argumentos: el esquema estricto vacío rechaza cualquier ruta, ID, token o
 selector que envíe el modelo. En cada llamada relee y revalida la credencial
 privada, hace un solo `GET /v1/installations/<id>/pin` al nodo configurado y
 proyecta solo `{"status":"verified","sequence":N}` si la respuesta valida
-forma, instalación y rol efectivo `reader`. El GET del nodo devuelve el rol
+forma, instalación y rol efectivo `reader`. `verified` describe la respuesta
+validada de ese endpoint confiado por el operador, no una prueba criptográfica
+de identidad del servidor ni de frescura/antirrollback. El GET del nodo devuelve el rol
 efectivo (`writer` para la credencial de instalación; `reader` para el grant
 delegado) y el pin compartido de la instalación. Nunca devuelve el cuerpo
 crudo, bearer, URL, rutas, IDs, digests, `head` ni ningún otro campo; errores de

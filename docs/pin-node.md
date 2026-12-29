@@ -83,8 +83,12 @@ pnpm --silent pin:node revoke-reader \
 genera una credencial aleatoria independiente, la escribe en un archivo nuevo
 exclusivo `0600` sin imprimir el token en la salida y guarda solo su digest en
 la tabla aditiva `credential_grants` (rol forzado `reader`) junto a auditoría
-`grant_audit`. Repetir el alta sobre un ID inexistente, no writer o revocado se
-rechaza sin dejar archivo. La credencial del writer sigue siendo la única que
+`grant_audit`. Los digests de credenciales son únicos entre instalaciones y
+grants, incluso revocados: tanto `enroll` como `grant-reader` comprueban
+dentro de la misma transacción `BEGIN IMMEDIATE` que el digest no esté
+reservado en ninguna de las dos tablas antes de insertar, y rechazan la
+reutilización cruzada sin modificar pines ni auditoría. Repetir el alta sobre
+un ID inexistente, no writer o revocado se rechaza sin dejar archivo. La credencial del writer sigue siendo la única que
 permite `POST .../pin/cas`; el grant nunca puede CAS ni consultar otro pin.
 `revoke-reader` lee la credencial privada del archivo indicado, revoca solo ese
 grant (`alreadyRevoked` idempotente) y no altera ni revoca al writer. Si se
@@ -109,14 +113,24 @@ El servidor MCP estándar `apps/api/src/mcp-cli.ts --serve` solo registra
 `pin_node_status` si el operador define a la vez
 `DI_MCP_PIN_NODE_ORIGIN` (origen literal `http://127.0.0.1:<puerto>` o
 `http://[::1]:<puerto>`) y `DI_MCP_PIN_NODE_CREDENTIAL_FILE` (ruta absoluta
-privada fuera del repo a una credencial creada por `pin:node enroll --role
-reader`). El rol debe ser `reader`; `writer` se rechaza fail-closed. No acepta
-argumentos del cliente, no expone alta/revocación/CAS/shell, hace solo `GET`
-loopback sin redirect/proxy/fallback, revalida el fichero privado en cada
-consulta y devuelve únicamente estado verificado y secuencia sanos; si el nodo
-cae, la credencial se revoca o pierde privacidad, o la respuesta es inválida o
-sobredimensionada, falla cerrado sin caché. Configuración detallada, alta y
-revocación en [mcp.md](mcp.md#estado-del-nodo-local-de-pins-169).
+privada fuera del repo a una credencial `reader` creada por `pin:node enroll
+--role reader` o, preferiblemente, un grant `grant-reader` sobre la
+instalación `writer`). El rol debe ser `reader`; `writer` se rechaza
+fail-closed. El fichero de credencial exige directorio padre `0700` exacto,
+fichero `0600` exacto de un enlace, sin symlinks y cadena de ancestros
+confiable sin escritura de grupo/otros (salvo sticky de root como `/tmp`),
+aplicado solo a esta credencial de pin; no endurece las demás concesiones MCP.
+No acepta argumentos del cliente, no expone alta/revocación/CAS/shell, hace
+solo `GET` loopback sin redirect/proxy/fallback, revalida el fichero privado en
+cada consulta y devuelve únicamente estado verificado y secuencia sanos; si el
+nodo cae, la credencial se revoca o pierde privacidad, o la respuesta es
+inválida o sobredimensionada, falla cerrado sin caché. Loopback no autentica
+criptográficamente al proceso que escucha: el operador debe controlar en
+exclusiva el puerto, el proceso y cualquier túnel privado, y usar una
+credencial `reader` dedicada. `verified` significa respuesta validada del
+endpoint previamente confiado, no identidad del servidor, TLS, antirrollback ni
+autoridad de activación. Configuración detallada, alta y revocación en
+[mcp.md](mcp.md#estado-del-nodo-local-de-pins-169).
 
 ## Servicio loopback
 
@@ -253,3 +267,12 @@ JSON con el aviso experimental de `node:sqlite`.
 - El nodo no ejecuta comandos, no lanza agentes, no lee datos de DI ni
   buzones, no contacta red externa y no modifica la configuración de `di-up`
   ni de OpenCode. Su uso actual es local y de contrato/pruebas.
+- La lectura MCP por loopback no autentica criptográficamente al proceso que
+  escucha en el puerto configurado: el operador debe controlar en exclusiva el
+  puerto, el proceso y cualquier túnel privado, usar una credencial `reader`
+  dedicada (nunca el `writer` ni una credencial compartida) y aplicar la
+  validación estricta de ruta (`0700`/`0600` exactos, cadena de ancestros sin
+  symlinks ni escritura de grupo/otros salvo sticky de root) solo a esa
+  credencial de pin. `verified` en MCP significa respuesta validada del
+  endpoint previamente confiado, no identidad del servidor, TLS, antirrollback
+  ni autoridad de activación.

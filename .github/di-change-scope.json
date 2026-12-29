@@ -3,7 +3,7 @@
   "taskId": "TASK-DI-169",
   "base": {
     "algorithm": "sha1",
-    "hash": "9362223254c38abc550b7f36609e53748530216f"
+    "hash": "a4b473bb610b2c8eb54833a4f1252ac1d44461e8"
   },
   "allowedPrefixes": [
     ".github/di-change-scope.json",
@@ -36,7 +36,13 @@
           {
             "id": "AC-PIN-MCP-OPTIN",
             "expected": "Pruebas con cliente SDK MCP real por stdio verifican desactivado sin config, rechazo de origen no loopback o con ruta/usuario/query/fragmento, rutas relativas/dentro del repo/públicas/enlazadas, credencial writer o inválida, y learning_plan intacta.",
-            "checks": ["scope", "test", "lint", "build", "secrets"],
+            "checks": [
+              "scope",
+              "test",
+              "lint",
+              "build",
+              "secrets"
+            ],
             "paths": [
               ".github/di-change-scope.json",
               "apps/api/src/mcp/server.ts",
@@ -55,7 +61,13 @@
           {
             "id": "AC-READER-GRANT",
             "expected": "Esquema aditivo de grants con digest/retención; enroll writer previo sigue igual; grant reader crea archivo 0600 exclusivo; GET reader lee el mismo pin y nunca CAS ni otro pin; revoke del grant deja writer operativo y revoke de instalación invalida escritor y grants.",
-            "checks": ["scope", "test", "lint", "build", "secrets"],
+            "checks": [
+              "scope",
+              "test",
+              "lint",
+              "build",
+              "secrets"
+            ],
             "paths": [
               ".github/di-change-scope.json",
               "apps/api/src/delivery/pin-node.ts",
@@ -73,7 +85,13 @@
           {
             "id": "AC-PIN-MCP-READONLY",
             "expected": "Pruebas TDD con nodo SQLite descartable en loopback: alta real CLI writer + grant reader, avance por CAS HTTP con credencial writer, consulta MCP SDK stdio reflejando nueva secuencia, rechazo de args, no mutación SQLite/auditoría, revocación de grant con writer intacto, nodo caído, sin seguir 302 y salida saneada.",
-            "checks": ["scope", "test", "lint", "build", "secrets"],
+            "checks": [
+              "scope",
+              "test",
+              "lint",
+              "build",
+              "secrets"
+            ],
             "paths": [
               ".github/di-change-scope.json",
               "apps/api/src/delivery/pin-node.ts",
@@ -95,7 +113,13 @@
           {
             "id": "AC-COMPAT-MIGRATION",
             "expected": "Pruebas focalizadas abren DB #286 sintética sin grants, verifican lectura/CAS con credenciales previas, añaden grant, cierran y reabren conservando pin y grant, y comprueban cross-tenant reader/writer sobre IDs distintos sin fuga ni modificación.",
-            "checks": ["scope", "test", "lint", "build", "secrets"],
+            "checks": [
+              "scope",
+              "test",
+              "lint",
+              "build",
+              "secrets"
+            ],
             "paths": [
               ".github/di-change-scope.json",
               "apps/api/src/delivery/pin-node.ts",
@@ -112,9 +136,41 @@
           {
             "id": "AC-DOCS-LIMITS",
             "expected": "docs/mcp.md y docs/pin-node.md documentan grant reader, revocación de grant e instalación, formato GET con rol efectivo, compatibilidad con #286, ausencia de escritura/CAS/shell en MCP, sin secretos, rutas personales ni promesas de antirrollback o activación.",
-            "checks": ["scope", "test", "lint", "build", "secrets"],
+            "checks": [
+              "scope",
+              "test",
+              "lint",
+              "build",
+              "secrets"
+            ],
             "paths": [
               ".github/di-change-scope.json",
+              "docs/mcp.md",
+              "docs/pin-node.md"
+            ]
+          }
+        ]
+      },
+      {
+        "id": "REQ-SECURITY-REWORK",
+        "statement": "Saneamiento final 2/2: alta y grants rechazan digests de credencial ya reservados en instalaciones o grants (incluidos revocados) dentro de la misma transacción; MCP pin exige directorio 0700 exacto y cadena de ancestros confiable solo para su credencial; docs delimitan confianza loopback y significado de verified.",
+        "criteria": [
+          {
+            "id": "AC-SECURITY-REWORK",
+            "expected": "Pruebas defensivas cubren reutilización cruzada de digest en alta/grant incluso revocados sin mutar tablas, modos/ancestros inválidos del fichero de credencial MCP, y docs declaran endpoint confiable no autenticado criptográficamente, credencial reader dedicada y verified sin antirrollback/autoridad.",
+            "checks": [
+              "scope",
+              "test",
+              "lint",
+              "build",
+              "secrets"
+            ],
+            "paths": [
+              ".github/di-change-scope.json",
+              "apps/api/src/delivery/pin-node.ts",
+              "apps/api/src/delivery-pin-node.test.ts",
+              "apps/api/src/mcp/pin-node.ts",
+              "apps/api/src/mcp-pin-node.test.ts",
               "docs/mcp.md",
               "docs/pin-node.md"
             ]

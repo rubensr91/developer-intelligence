@@ -1124,3 +1124,76 @@ test('opening a #286 schema database migrates additively and preserves pins, aud
     assert.equal(reopened.readPin(legacyCredential, 'INST-LEGACY').pin.sequence, 2);
   } finally { reopened.close(); }
 });
+
+test('credential digests are unique across installations and grants even after revocation', t => {
+  const f = fixture(t);
+  const store = new PinNodeStore(f.stateDir);
+  t.after(() => store.close());
+  const credentialA = 'D'.repeat(43);
+  const credentialB = 'F'.repeat(43);
+  const credentialGrant = 'E'.repeat(43);
+  const invalid = (fn: () => unknown) => assert.throws(fn, (error: unknown) =>
+    error instanceof PinNodeError && error.code === 'invalid-input');
+
+  store.enroll({ installationId: 'INST-A', role: 'writer', selectionDigest: selectionA }, credentialA);
+  invalid(() => store.enroll({
+    installationId: 'INST-C', role: 'writer', selectionDigest: selectionOther,
+  }, credentialA));
+  invalid(() => store.grantReader({ installationId: 'INST-A' }, credentialA));
+
+  store.grantReader({ installationId: 'INST-A' }, credentialGrant);
+  invalid(() => store.enroll({
+    installationId: 'INST-C', role: 'reader', selectionDigest: selectionOther,
+  }, credentialGrant));
+  invalid(() => store.grantReader({ installationId: 'INST-A' }, credentialGrant));
+
+  store.enroll({ installationId: 'INST-B', role: 'writer', selectionDigest: selectionB }, credentialB);
+  invalid(() => store.grantReader({ installationId: 'INST-B' }, credentialGrant));
+  invalid(() => store.grantReader({ installationId: 'INST-B' }, credentialB));
+
+  assert.deepEqual(store.revokeGrant('INST-A', credentialGrant), {
+    installationId: 'INST-A', alreadyRevoked: false,
+  });
+  invalid(() => store.enroll({
+    installationId: 'INST-C', role: 'writer', selectionDigest: selectionOther,
+  }, credentialGrant));
+  invalid(() => store.grantReader({ installationId: 'INST-B' }, credentialGrant));
+  invalid(() => store.grantReader({ installationId: 'INST-A' }, credentialGrant));
+
+  store.revoke('INST-A');
+  invalid(() => store.enroll({
+    installationId: 'INST-C', role: 'writer', selectionDigest: selectionOther,
+  }, credentialA));
+  invalid(() => store.grantReader({ installationId: 'INST-B' }, credentialA));
+
+  const dbPath = join(f.stateDir, 'pin-node.sqlite3');
+  const raw = new DatabaseSync(dbPath, { readOnly: true });
+  try {
+    const installs = raw.prepare('SELECT installation_id FROM installations ORDER BY installation_id')
+      .all() as Array<{ installation_id: string }>;
+    assert.deepEqual(installs.map(row => row.installation_id), ['INST-A', 'INST-B']);
+    const pins = raw.prepare('SELECT installation_id FROM pins ORDER BY installation_id')
+      .all() as Array<{ installation_id: string }>;
+    assert.deepEqual(pins.map(row => row.installation_id), ['INST-A', 'INST-B']);
+    const grants = raw.prepare('SELECT installation_id, credential_digest, revoked_at FROM credential_grants')
+      .all() as Array<{ installation_id: string; credential_digest: string; revoked_at: string | null }>;
+    assert.equal(grants.length, 1);
+    assert.equal(grants[0].installation_id, 'INST-A');
+    assert.equal(grants[0].credential_digest, createHash('sha256').update(credentialGrant).digest('hex'));
+    assert.notEqual(grants[0].revoked_at, null);
+    const audits = raw.prepare('SELECT installation_id, event FROM audit ORDER BY audit_id')
+      .all() as Array<{ installation_id: string; event: string }>;
+    assert.deepEqual(audits.map(row => [row.installation_id, row.event]), [
+      ['INST-A', 'enroll'],
+      ['INST-B', 'enroll'],
+      ['INST-A', 'revoke'],
+    ]);
+    const grantAudits = raw.prepare('SELECT event FROM grant_audit ORDER BY grant_audit_id')
+      .all() as Array<{ event: string }>;
+    assert.deepEqual(grantAudits.map(row => row.event), ['grant', 'revoke_grant']);
+  } finally { raw.close(); }
+  const bytes = readFileSync(dbPath);
+  for (const secret of [credentialA, credentialB, credentialGrant]) {
+    assert.equal(bytes.includes(Buffer.from(secret)), false);
+  }
+});

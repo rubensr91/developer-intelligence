@@ -4,7 +4,6 @@ import { request as httpRequest, type ClientRequest } from 'node:http';
 import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
 import { z } from 'zod';
 import { decodeDeliveryJson } from '../delivery/snapshots';
-import { privateDirectory } from './private-read';
 
 export type PinNodeStatusErrorCode = 'revoked' | 'unavailable';
 export type PinNodeStatus = { status: 'verified'; sequence: number };
@@ -70,9 +69,57 @@ function privateFileOwner(info: { uid: number; mode: number; nlink: number; isFi
     info.uid === process.getuid() && (info.mode & 0o7777) === 0o600 && info.nlink === 1;
 }
 
+function currentUid(): number {
+  const uid = process.getuid?.();
+  if (uid === undefined) throw unavailable();
+  return uid;
+}
+
+function trustedDirectory(info: { uid: number; mode: number; isDirectory(): boolean; isSymbolicLink(): boolean }, uid: number): boolean {
+  if (!info.isDirectory() || info.isSymbolicLink()) return false;
+  if (info.uid !== uid && info.uid !== 0) return false;
+  const rootSticky = info.uid === 0 && (info.mode & 0o1000) !== 0;
+  return rootSticky || (info.mode & 0o022) === 0;
+}
+
+async function assertTrustedAncestors(path: string): Promise<void> {
+  const uid = currentUid();
+  let current = '/';
+  try {
+    const root = await lstat(current);
+    if (!trustedDirectory(root, uid)) throw unavailable();
+    for (const part of path.split('/').filter(Boolean)) {
+      current = current === '/' ? `/${part}` : `${current}/${part}`;
+      let info;
+      try { info = await lstat(current); }
+      catch { throw unavailable(); }
+      if (!trustedDirectory(info, uid)) throw unavailable();
+    }
+  } catch (error) {
+    if (error instanceof PinNodeStatusError) throw error;
+    throw unavailable();
+  }
+}
+
+async function privateCredentialDirectory(path: string): Promise<void> {
+  if (!isAbsolute(path) || resolve(path) !== path) throw unavailable();
+  await assertTrustedAncestors(path);
+  try {
+    const info = await lstat(path);
+    if (!info.isDirectory() || info.isSymbolicLink() || info.uid !== currentUid() ||
+      (info.mode & 0o7777) !== 0o700) {
+      throw unavailable();
+    }
+    if (await realpath(path) !== path) throw unavailable();
+  } catch (error) {
+    if (error instanceof PinNodeStatusError) throw error;
+    throw unavailable();
+  }
+}
+
 async function readReaderCredential(location: CredentialLocation): Promise<Credential> {
   try {
-    await privateDirectory(location.directory);
+    await privateCredentialDirectory(location.directory);
     const info = await lstat(location.path);
     if (!privateFileOwner(info) || info.size > MAX_CREDENTIAL_BYTES || await realpath(location.path) !== location.path) {
       throw unavailable();

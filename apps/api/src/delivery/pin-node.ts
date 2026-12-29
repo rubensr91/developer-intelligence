@@ -462,6 +462,13 @@ export class PinNodeStore {
     }
   }
 
+  private assertCredentialDigestUnused(digest: string): void {
+    const collision = this.db.prepare(`SELECT 1 AS found FROM installations WHERE credential_digest = ?
+      UNION ALL SELECT 1 AS found FROM credential_grants WHERE credential_digest = ?
+      LIMIT 1`).get(digest, digest);
+    if (collision !== undefined) throw new PinNodeError('invalid-input');
+  }
+
   private appendAudit(installationId: string, event: 'enroll' | 'revoke' | 'pin.cas',
     previousSequence: number | null, previousHead: string | null,
     nextSequence: number | null, nextHead: string | null,
@@ -490,6 +497,7 @@ export class PinNodeStore {
       const existing = this.db.prepare('SELECT 1 AS found FROM installations WHERE installation_id = ?')
         .get(input.installationId);
       if (existing !== undefined) throw new PinNodeError('already-enrolled');
+      this.assertCredentialDigestUnused(digest);
       this.db.prepare(`INSERT INTO installations
         (installation_id, role, credential_digest, selection_digest, created_at, revoked_at)
         VALUES (?, ?, ?, ?, ?, NULL)`)
@@ -523,10 +531,7 @@ export class PinNodeStore {
       if (row === undefined) throw new PinNodeError('not-found');
       if (row.revoked_at !== null) throw new PinNodeError('revoked');
       if (row.role !== 'writer') throw new PinNodeError('forbidden');
-      const collision = this.db.prepare(`SELECT 1 AS found FROM installations WHERE credential_digest = ?
-        UNION ALL SELECT 1 AS found FROM credential_grants WHERE credential_digest = ?
-        LIMIT 1`).get(digest, digest);
-      if (collision !== undefined) throw new PinNodeError('invalid-input');
+      this.assertCredentialDigestUnused(digest);
       this.db.prepare(`INSERT INTO credential_grants
         (installation_id, role, credential_digest, created_at, revoked_at)
         VALUES (?, 'reader', ?, ?, NULL)`)
