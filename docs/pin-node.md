@@ -3,8 +3,11 @@
 `apps/api/src/delivery/pin-node.ts` implementa un nodo local de pins con SQLite
 (`node:sqlite`, sin dependencias nuevas) y una CLI de operador
 (`apps/api/src/pin-node-cli.ts`). Es una pieza **local y aislada**: no se conecta
-a `di-up`, MCP, relay, buzones ni a la API de DI, y no arranca solo. Su única
-superficie HTTP es loopback y reducida a lectura y CAS del pin propio.
+a `di-up`, relay, buzones ni a la API de DI, y no arranca solo. Su única
+superficie HTTP es loopback y reducida a lectura y CAS del pin propio. El MCP
+stdio existente puede leer el pin mediante una herramienta opt-in propia
+(`pin_node_status`), configurada solo por el operador con origen loopback
+literal y credencial `reader` privada; ver [mcp.md](mcp.md#estado-del-nodo-local-de-pins-169).
 
 ## Estado, instalación y rutas privadas
 
@@ -70,6 +73,21 @@ vuelo) con esa credencial recibe `403 revoked` y no lee ni modifica el pin:
 ```bash
 pnpm --silent pin:node revoke --id INST-FICTICIA-B
 ```
+
+## Lectura opcional desde MCP (#169)
+
+El servidor MCP estándar `apps/api/src/mcp-cli.ts --serve` solo registra
+`pin_node_status` si el operador define a la vez
+`DI_MCP_PIN_NODE_ORIGIN` (origen literal `http://127.0.0.1:<puerto>` o
+`http://[::1]:<puerto>`) y `DI_MCP_PIN_NODE_CREDENTIAL_FILE` (ruta absoluta
+privada fuera del repo a una credencial creada por `pin:node enroll --role
+reader`). El rol debe ser `reader`; `writer` se rechaza fail-closed. No acepta
+argumentos del cliente, no expone alta/revocación/CAS/shell, hace solo `GET`
+loopback sin redirect/proxy/fallback, revalida el fichero privado en cada
+consulta y devuelve únicamente estado verificado y secuencia sanos; si el nodo
+cae, la credencial se revoca o pierde privacidad, o la respuesta es inválida o
+sobredimensionada, falla cerrado sin caché. Configuración detallada, alta y
+revocación en [mcp.md](mcp.md#estado-del-nodo-local-de-pins-169).
 
 ## Servicio loopback
 

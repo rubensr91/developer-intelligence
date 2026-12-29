@@ -9,6 +9,7 @@ Desactivado por defecto. El operador de una instalación dedicada debe lanzar el
 - `DI_MCP_REPORT_DIR`: raíz privada de estado del scheduler #10 (misma raíz que `REPORT_STATE_DIR`), con subdirectorio existente `di-scheduler-v1`. Solo concede `radar_report`.
 - `DI_MCP_PLAN_DIR`: directorio privado dedicado que contiene, si se preparó, `learning-plan.json`. Solo concede `learning_plan`.
 - `DI_MCP_AGENT_REGISTRY_DIR`: directorio privado del registro de sesiones ya preparado por el operador (misma raíz que `DI_AGENT_REGISTRY_DIR`, pero **no se hereda**). Solo concede `agent_observations`.
+- `DI_MCP_PIN_NODE_ORIGIN` y `DI_MCP_PIN_NODE_CREDENTIAL_FILE`: concesión opt-in para `pin_node_status`. La primera es un origen literal loopback (`127.0.0.1` o `::1`) con puerto explícito; la segunda es la ruta absoluta privada fuera del repositorio a una credencial `reader` creada por la CLI del nodo. Ambas son obligatorias y no se heredan de otros componentes. Solo conceden `pin_node_status`.
 
 No se toma ninguna de estas rutas automáticamente de otros componentes. El cliente no puede enviar rutas, URLs, comandos, credenciales u otros selectores de almacenamiento. Cada concesión registra solo su herramienta; omitirla no concede acceso por defecto. La autorización se realiza por el propietario del proceso y el usuario POSIX que puede leer los directorios, no por una API key ficticia o por anotaciones MCP; el servidor no implementa autenticación remota ni multiusuario. Exige rutas absolutas canónicas, existentes, fuera del repositorio, directorios de propietario actual sin permisos de grupo/otros (p. ej. 700), y ficheros regulares privados (600) con un único enlace, sin symlinks. Solo soporta un host POSIX confiable; no protege frente a un atacante del mismo usuario que pueda manipular concurrentemente el filesystem o ejecutar sus propios programas. Nunca conectar mediante un proxy remoto ni habilitar en un cliente no confiable. **El IDE/cliente puede enviar el resultado a un proveedor de IA o almacenarlo**: activar cada herramienta solo si se acepta ese tratamiento, en especial las recomendaciones de aprendizaje derivadas del perfil. Desactivar la configuración del cliente para revocar acceso futuro.
 
@@ -82,6 +83,7 @@ Eliminar una variable si no se desea compartir ese dato. No se requieren tokens 
 - `radar_report`: `kind: "daily" | "weekly"`, `date: "YYYY-MM-DD"` (UTC, 2000–2099), `limit` opcional (1–20; por defecto 5). `daily` lee un fichero `daily-<fecha>.json` de #10. `weekly` reconstruye los siete días anteriores a la fecha (exclusiva), usando solo las observaciones compatibles con la última selección registrada de fuentes del intervalo. Devuelve cobertura por día (ok/partial/unavailable/missing/incompatible), fecha de consulta, fuentes fallidas, total deduplicado y hasta el límite de metadatos. No lee Markdown, notas arbitrarias, intentos ni histórico como fresco; no hace llamadas de red. El título y enlace son metadatos externos no confiables, nunca instrucciones. Los enlaces se limitan al catálogo oficial y se eliminan query/hash.
 - `agent_observations`: `limit` opcional (1–20; por defecto 5). Devuelve metadatos de sesiones seleccionadas y validadas por el registro: IDs opacos, adaptador, `mode` (`external`/`fixture`), `state` efectivo, `binding` explícito o `null`, fechas y cobertura por fuente. Prioriza filas externas y actividad observada; orden determinista por IDs dentro de cada grupo. `total` cuenta filas conocidas (incluyendo histórico), `omitted` las excluidas por el límite. `unknown` y `stale` no son actividad; las filas terminales son históricas, no prueba de supervivencia. Sin prompts, mensajes, preguntas, modelo, costes, eventos ni rutas.
 - `learning_plan`: `limit` opcional (1–20; por defecto 5). Prioriza `review` y luego recuento de ofertas reconocidas, distingue `maintain` y devuelve denominador, frecuencia, fecha del snapshot y sugerencias de práctica. No conocer una habilidad en el perfil no demuestra que falte; no se mide el mercado completo. La herramienta solo lee `learning-plan.json`.
+- `pin_node_status`: sin argumentos. Solo se registra si el operador configuró el nodo local de pins y una credencial `reader` privada (ver sección siguiente). Hace un único `GET` loopback y devuelve únicamente `{"status":"verified","sequence":N}` o un fallo saneado `revoked`/`unavailable`; no acepta selectores del cliente.
 
 Entradas inválidas y estados de archivos incorrectos fallan cerrados; errores de lectura no incluyen rutas ni contenido. No hay herramientas de escritura, ejecución, shell, merge, envío, scraping, llamadas de modelos ni acceso a secretos. Las anotaciones `readOnlyHint`/`destructiveHint` son informativas; el carácter de solo lectura viene de la implementación y las concesiones locales. Las lecturas de radar/plan se acotan a siete archivos de 256 KiB como máximo por consulta. El registro MCP valida el manifiesto privado al iniciar (hasta 16 fuentes); cada consulta lee hasta 16 snapshots de 256 KiB, devuelve como máximo 20 filas y 16 resúmenes de fuente; el transporte stdio está destinado exclusivamente a un cliente local confiable, no constituye una frontera contra flooding de mensajes hostiles. Referencias: [MCP stdio](https://modelcontextprotocol.io/specification/2025-06-18/basic/transports), [SDK TypeScript v1](https://ts.sdk.modelcontextprotocol.io/), [autorización MCP](https://modelcontextprotocol.io/specification/2026-07-28/basic/authorization).
 
@@ -105,6 +107,79 @@ Función opcional, solo local y desactivada por defecto. No habilitar en un host
 
 El servidor MCP la activa al arrancar con `DI_MCP_USAGE_EVIDENCE_DIR` apuntando a ese directorio y con `DI_MCP_AGENT_REGISTRY_DIR` apuntando al registro privado que declara la misma fuente `opencode` externa con retención viva y descubrimiento activo. La API local usa las mismas variables `DI_MCP_USAGE_EVIDENCE_DIR` y `DI_AGENT_REGISTRY_DIR` (sin combinar con un origen HTTPS remoto). Si faltan permisos, configuración, selección activa o la ruta no es privada, la función queda desactivada o sin evidencia; nunca bloquea las herramientas MCP ni crea herramientas, endpoints, salud, relay ni metadatos nuevos. La configuración y la selección se revalidan en vivo en cada intento de escritura y en cada `GET /api/agents`: si se invalidan o revocan, las escrituras se descartan y la API omite el campo sin reiniciar; si la configuración no era válida al arrancar el proceso MCP, hay que reiniciarlo tras corregirla.
 
-En OpenCode 2.6.6 y 2.6.7 el cliente puede declarar `params._meta["ai.opencode/sessionID"]` en `tools/call`; el SDK lo expone como `extra._meta`. DI lo lee únicamente dentro de los handlers reales de sus herramientas existentes (`radar_report`, `learning_plan`, `agent_observations`, `context_selection`) si la opción está habilitada. No usa `clientInfo` como autenticación, no acepta `instanceId` desde el payload ni consulta prompts, títulos o argumentos. Solo acepta un ID con forma `ses_[A-Za-z0-9]{1,96}` y lo transforma junto al `instanceId` local autorizado en la misma clave opaca determinista que `autoSessionKey` del observador OpenCode (`di-opencode-auto-session-v1`). La metadata es declarada por el cliente: prueba que DI recibió una llamada MCP con esa sesión, no autentica a OpenCode ni demuestra conexión, trabajo, permisos o cobertura multi-CLI.
+En OpenCode 2.6.6 y 2.6.7 el cliente puede declarar `params._meta["ai.opencode/sessionID"]` en `tools/call`; el SDK lo expone como `extra._meta`. DI lo lee únicamente dentro de los handlers reales de sus herramientas existentes (`radar_report`, `learning_plan`, `agent_observations`, `pin_node_status`, `context_selection`) si la opción está habilitada. No usa `clientInfo` como autenticación, no acepta `instanceId` desde el payload ni consulta prompts, títulos o argumentos. Solo acepta un ID con forma `ses_[A-Za-z0-9]{1,96}` y lo transforma junto al `instanceId` local autorizado en la misma clave opaca determinista que `autoSessionKey` del observador OpenCode (`di-opencode-auto-session-v1`). La metadata es declarada por el cliente: prueba que DI recibió una llamada MCP con esa sesión, no autentica a OpenCode ni demuestra conexión, trabajo, permisos o cobertura multi-CLI.
 
 Cada llamada válida solo encola en memoria la clave opaca de sesión y `observedAt` en una cola acotada (16 elementos) que un proceso worker local en segundo plano vacía; el event loop del servidor MCP no hace E/S de ficheros ni `fsync`, y si la cola está llena o el overlay falla se descarta sin bloquear la herramienta. Cada trabajo tiene un deadline acotado; timeout, error/cierre de stdin/stdout o protocolo inválido retiran solo el worker propio de ese ciclo y el siguiente intento crea uno nuevo, sin contaminar el reemplazo. El worker valida el timestamp del mensaje y, tras adquirir el lock, usa su reloj actual para rechazar entradas caducadas o futuras (TTL 120 s), purgar marcas caducadas/futuras y no reescribir una marca válida más reciente de la misma sesión con un trabajo demorado. El worker abre el directorio en Linux con descriptor fijado y opera crear/renombrar/limpiar mediante `/proc/self/fd/<fd>`, comprobando identidad, permisos y enlaces; si `/proc/self/fd` no está disponible la función no se habilita. Serializa admisión, purga y sustitución entre procesos con el bloqueo kernel de directorio del repo (`flock` ligado al descriptor, liberado por el kernel al morir el titular; sin archivo de lock propio y sin borrar locks ajenos por TTL; falla cerrado si `flock` no está disponible). Mantiene como máximo físico 64 marcadores `SESSION-<40 hex>.json` (`0600`) de 512 bytes, purga caducados, inválidos y temporales huérfanos, sustituye el marcador de la misma sesión y expulsa el más antiguo si hace falta; la enumeración está acotada (128 entradas) sin materializar listados ilimitados. La validación de manifiesto y selección del registro se realiza con un único descriptor seguro abierto mediante el mismo anclaje, sin cerrarlo entre ambas lecturas. No se guardan IDs crudos, títulos ni argumentos, no se emiten logs y no hay latido ni renovación salvo otra llamada real. La API lee los marcadores con la misma cota, los caduca a los 120 s, ignora marcas futuras o inválidas y aísla sesiones distintas del mismo transporte stdio. `GET /api/agents` local proyecta `mcpUsageObserved` booleano solo para filas de la fuente OpenCode externa configurada: `true` con evidencia fresca correlacionada, `false` si falta, caducó o está indisponible con configuración válida; se omite por completo cuando la función no está configurada, su configuración/selección no es válida o hay `DI_HTTPS_ORIGIN` remoto. El guard de autenticación existente no cambia. La UI refresca el feed, caduca la marca y degrada positivos a «No verificado» al fallar; ver [consola local](agent-console.md#uso-de-di-observado-en-la-consola-local).
+
+
+## Estado del nodo local de pins (#169)
+
+`pin_node_status` es la única superficie MCP del nodo SQLite de pins descrito en
+[pin-node.md](pin-node.md). Está desactivada por defecto y solo se registra si
+el operador define **ambas** variables nuevas; omitirlas no cambia el resto de
+herramientas y una configuración parcial o inválida impide arrancar el MCP.
+
+- `DI_MCP_PIN_NODE_ORIGIN`: origen literal `http://127.0.0.1:<puerto>` o
+  `http://[::1]:<puerto>`, con puerto explícito 1–65535. Se rechazan
+  `localhost`, nombres DNS, comodines, `0.0.0.0`, interfaces públicas, TLS,
+  userinfo, ruta, query, fragmento y puerto vacío o 0. El cliente acotado usa
+  esa IP literal con `node:http`, sin proxy, sin resolución de nombres, sin
+  redirecciones (cualquier `3xx` falla cerrado) y sin fallback IPv4/IPv6.
+- `DI_MCP_PIN_NODE_CREDENTIAL_FILE`: ruta absoluta canónica y privada fuera
+  del repositorio a la credencial JSON creada por la CLI del nodo. El
+  directorio padre debe existir `0700` del operador actual y el fichero ser
+  regular `0600`, con un único enlace y sin symlinks. Debe tener
+  `"role":"reader"`; una credencial `writer`, ausente, pública, enlazada o
+  alterada se rechaza fail-closed, sin enviar petición. El valor de la
+  credencial nunca va inline en la configuración, argumentos, logs ni salida.
+
+Alta y revocación siguen siendo exclusivamente de la CLI del operador (no hay
+alta, revocación, CAS, shell ni API de administración en MCP). Ejemplo genérico
+con `HOME`/`XDG_STATE_HOME` y credencial `reader` para MCP:
+
+```bash
+umask 077
+STATE="${XDG_STATE_HOME:-$HOME/.local/state}/di-pin-node"
+CREDS="$HOME/.local/state/di-pin-operator-credentials"
+mkdir -p -m 700 "$CREDS" "${XDG_STATE_HOME:-$HOME/.local/state}"
+pnpm --silent pin:node enroll \
+  --id INST-FICTICIA-READ --role reader \
+  --selection-digest aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa \
+  --credential-file "$CREDS/inst-ficticia-read.json"
+pnpm --silent pin:node serve
+```
+
+Configuración MCP resultante (rutas ficticias; usar las propias, no versionar
+credenciales ni archivos de cliente):
+
+```json
+{
+  "env": {
+    "DI_MCP_ENABLED": "true",
+    "DI_MCP_PIN_NODE_ORIGIN": "http://127.0.0.1:8787",
+    "DI_MCP_PIN_NODE_CREDENTIAL_FILE": "/example/private/pin-credentials/inst-ficticia-read.json"
+  }
+}
+```
+
+Si el nodo está en otro PC, el operador debe interponer un túnel privado
+administrado por él (por ejemplo reenvío local SSH) y seguir usando un origen
+loopback literal; nunca exponer el puerto en una interfaz pública, egress
+general, proxy remoto o reenvío no controlado. `pin_node_status` no lleva
+argumentos: el esquema estricto vacío rechaza cualquier ruta, ID, token o
+selector que envíe el modelo. En cada llamada relee y revalida la credencial
+privada, hace un solo `GET /v1/installations/<id>/pin` al nodo configurado y
+proyecta solo `{"status":"verified","sequence":N}` si la respuesta valida
+forma, instalación y rol `reader`. Nunca devuelve el cuerpo crudo, bearer, URL,
+rutas, IDs, digests, `head` ni ningún otro campo; errores de credencial,
+revocación (`status: revoked`), nodo caído, timeout, redirección, estado no 200
+o respuesta sobredimensionada fallan cerrados (`isError` con `status:
+unavailable` o `revoked`) y no conservan snapshot cacheado. Límites de tiempo y
+tamaño de credencial/respuesta están acotados en el cliente.
+
+Esta lectura no escribe SQLite (no hay CAS, alta, revocación ni shell), no
+modifica la autoridad del nodo y no debe interpretarse como prueba
+antirrollback ni como autorización de activación de épocas, #241 o #250. El
+límite de confianza sigue siendo el UID/operador local y su disco; si la base y
+el cliente se revierten conjuntamente, el nodo no lo detecta. Otras
+herramientas MCP mantienen sus concesiones independientes y su comportamiento.

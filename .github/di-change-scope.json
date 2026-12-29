@@ -3,94 +3,72 @@
   "taskId": "TASK-DI-169",
   "base": {
     "algorithm": "sha1",
-    "hash": "57e9d0a1f7ca04a49cef066d33ccb45a5cfb6b93"
+    "hash": "9362223254c38abc550b7f36609e53748530216f"
   },
   "allowedPrefixes": [
     ".github/di-change-scope.json",
-    "apps/api/package.json",
-    "package.json",
-    "apps/api/src/delivery/pin-node.ts",
-    "apps/api/src/pin-node-cli.ts",
-    "apps/api/src/delivery-pin-node.test.ts",
+    "apps/api/src/mcp/server.ts",
+    "apps/api/src/mcp/pin-node.ts",
+    "apps/api/src/mcp-pin-node.test.ts",
+    "docs/mcp.md",
     "docs/pin-node.md"
   ],
   "sensitivePrefixes": [
     ".github",
-    "apps/api/package.json",
-    "package.json",
-    "apps/api/src/delivery/pin-node.ts",
-    "apps/api/src/pin-node-cli.ts",
-    "apps/api/src/delivery-pin-node.test.ts"
+    "apps/api/src/mcp/server.ts",
+    "apps/api/src/mcp/pin-node.ts",
+    "apps/api/src/mcp-pin-node.test.ts"
   ],
   "trace": {
     "revision": 1,
-    "objective": "Nodo local SQLite de pins por instalación con CLI de operador para alta/revocación, API loopback reducida de lectura y CAS transaccional, auditoría, aislamiento, reinicio y documentación de instalación segura.",
+    "objective": "Entrega #169: exponer solo lectura del pin del nodo SQLite local en el MCP stdio existente, opt-in por operador, con credencial reader privada revalidada y sin ampliar autoridad ni mutar SQLite.",
     "requirements": [
       {
-        "id": "REQ-PIN-NODE",
-        "statement": "Almacén SQLite privado por instalación con pin {selectionDigest inmutable, sequence, head}, CAS transaccional sobre el par secuencia/head previo, registro de auditoría append-only, rechazo de saltos/retrocesos/duplicados conflictivos, repetición exacta idempotente, persistencia tras reinicio y reconciliación por lectura.",
+        "id": "REQ-PIN-MCP-OPTIN",
+        "statement": "El MCP stdio existente solo registra la herramienta sin argumentos pin_node_status cuando el operador configura por entorno origen literal loopback IPv4/IPv6 con puerto y ruta absoluta privada fuera del repo a una credencial reader creada por la CLI; sin config no cambia herramientas y con config inválida falla cerrado.",
         "criteria": [
           {
-            "id": "AC-PIN-CAS",
-            "expected": "Dos instalaciones con pines independientes; CAS concurrente con mismo previo solo aplica uno; salto, retroceso, cambio de selectionDigest, head divergente y duplicado conflictivo se rechazan; reintento exacto idempotente; tras reabrir la BD el estado y la auditoría permanecen y la respuesta incierta se reconcilia con GET.",
-            "checks": [
-              "scope",
-              "test",
-              "lint",
-              "build",
-              "secrets"
-            ],
+            "id": "AC-PIN-MCP-OPTIN",
+            "expected": "Pruebas con cliente SDK MCP real por stdio verifican desactivado sin config, rechazo de origen no loopback o con ruta/usuario/query/fragmento, ruta relativa, dentro del repo, permisos públicos, enlaces o credencial writer/inválida, y que otras herramientas existentes siguen intactas.",
+            "checks": ["scope", "test", "lint", "build", "secrets"],
             "paths": [
               ".github/di-change-scope.json",
-              "apps/api/src/delivery/pin-node.ts",
-              "apps/api/src/delivery-pin-node.test.ts"
+              "apps/api/src/mcp/server.ts",
+              "apps/api/src/mcp/pin-node.ts",
+              "apps/api/src/mcp-pin-node.test.ts"
             ]
           }
         ]
       },
       {
-        "id": "REQ-OPERATOR-AUTH",
-        "statement": "CLI local de operador sin API de administración para alta y revocación individual por instalación: credencial aleatoria independiente por instalación entregada solo en archivo privado 0600, digest SHA-256 no secreto en la BD, roles reader/writer, ACL por identidad sin acceso cruzado y revocación efectiva en la petición siguiente.",
+        "id": "REQ-PIN-MCP-READONLY",
+        "statement": "La herramienta autoriza únicamente lectura privada de credencial reader y HTTP GET literal al loopback mediante el nuevo cliente acotado, sin redirect/proxy/fallback, sin args del modelo, sin revelar token, URL, ruta, id, hash ni cuerpo crudo, revalidando el fichero al consultar y fallando cerrado sin caché.",
         "criteria": [
           {
-            "id": "AC-AUTH-CLI",
-            "expected": "CLI enroll/revoke funciona sobre directorio privado, nunca imprime ni acepta la credencial por argumentos, la BD solo guarda el digest, reader no puede CAS, credencial inválida/ausente da 401, revocada da 403, ID ajeno da 403 sin filtrar datos, y el archivo de credencial es regular 0600 exclusivo.",
-            "checks": [
-              "scope",
-              "test",
-              "lint",
-              "build",
-              "secrets"
-            ],
+            "id": "AC-PIN-MCP-READONLY",
+            "expected": "Pruebas TDD levantan nodo SQLite descartable en loopback: leen pin y secuencia propios, rechazan argumentos, no viran ni alteran SQLite/auditoría/credencial, detectan revocación y nodo caído, no siguen 302, y la salida saneada solo incluye estado verificado y secuencia.",
+            "checks": ["scope", "test", "lint", "build", "secrets"],
             "paths": [
-              "apps/api/package.json",
-              "package.json",
-              "apps/api/src/pin-node-cli.ts",
-              "apps/api/src/delivery/pin-node.ts",
-              "apps/api/src/delivery-pin-node.test.ts"
+              ".github/di-change-scope.json",
+              "apps/api/src/mcp/server.ts",
+              "apps/api/src/mcp/pin-node.ts",
+              "apps/api/src/mcp-pin-node.test.ts"
             ]
           }
         ]
       },
       {
-        "id": "REQ-LOCAL-SECURITY",
-        "statement": "Nodo local sin autoarranque ni exposición pública: bind solo loopback, HTTP mínimo sin shell/terminal/datos DI/buzones, validación estricta de rutas/métodos/cuerpos, respuestas y errores saneados sin credenciales ni rutas; documentación de instalación por HOME/XDG, archivo privado, túnel privado o TLS autenticado operado, DB no expuesta y límites de antirrollback y activación no demostrada.",
+        "id": "REQ-PIN-MCP-DOCS-LIMITS",
+        "statement": "La documentación describe configuración genérica HOME/XDG, origen loopback y túnel privado del operador si es otro PC, alta/revocación solo en la CLI fuera del MCP, salida saneada, y límites honestos sin antirrollback ni autoridad de activación/O CAS por MCP.",
         "criteria": [
           {
-            "id": "AC-LOCAL-DOCS",
-            "expected": "El servidor rechaza bind no loopback, solo atiende rutas de pin propias, devuelve JSON acotado sin secretos ni trazas, no expone admin/shell/DI/mailboxes; docs/pin-node.md usa rutas HOME/XDG, valores ficticios, túnel/TLS operador y declara límites sin afirmar activación real ni #241/#250.",
-            "checks": [
-              "scope",
-              "test",
-              "lint",
-              "build",
-              "secrets"
-            ],
+            "id": "AC-PIN-MCP-DOCS-LIMITS",
+            "expected": "docs/mcp.md y docs/pin-node.md documentan variables DI_MCP_PIN_NODE_ORIGIN y DI_MCP_PIN_NODE_CREDENTIAL_FILE, rol reader, alta/revocación con pnpm pin:node, ausencia de escritura/CAS/shell, sin secretos, rutas personales ni promesas de antirrollback o activación.",
+            "checks": ["scope", "test", "lint", "build", "secrets"],
             "paths": [
-              "docs/pin-node.md",
-              "apps/api/src/delivery/pin-node.ts",
-              "apps/api/src/pin-node-cli.ts",
-              "apps/api/src/delivery-pin-node.test.ts"
+              ".github/di-change-scope.json",
+              "docs/mcp.md",
+              "docs/pin-node.md"
             ]
           }
         ]
