@@ -1,6 +1,6 @@
 import { createPrivateKey, sign } from 'node:crypto';
 import { z } from 'zod';
-import { decodeDeliveryJson, deliveryDigest } from './snapshots';
+import { deliveryDigest } from './snapshots';
 import { parseRelayBinding, parseRelayEnvelope, receiveRelayFixture, startRelayFixture } from './relay';
 
 // The only production origin. No arbitrary URLs, redirects, shell, or retry
@@ -118,9 +118,28 @@ function parseLink(header:string|null):{present:boolean;hasNext:boolean}{
   return{present:true,hasNext};
 }
 const commentsPath=/^\/repos\/[^/?#]+\/[^/?#]+\/issues\/[1-9][0-9]{0,20}\/comments(?:\?|$)/;
-function plainJson(value:unknown):unknown{
-  if(Array.isArray(value))return value.map(plainJson);
-  if(value!==null&&typeof value==='object')return Object.fromEntries(Object.entries(value).map(([k,v])=>[k,plainJson(v)]));
+const forbiddenKeys=new Set(['__proto__','constructor','prototype']);
+function parseRelayTransportJson(bytes:Uint8Array):unknown{
+  if(bytes.byteLength===0||bytes.byteLength>maxResponse)return invalid();
+  let text:string;
+  try{text=new TextDecoder('utf-8',{fatal:true}).decode(bytes);}
+  catch{return invalid();}
+  let value:unknown;
+  try{value=JSON.parse(text) as unknown;}catch{return invalid();}
+  const tokens=text.match(/"(?:[^"\\]|\\.)*"|[{}[\]:,]|true|false|null|-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?/g)??[];
+  const stack:Array<Set<string>|null>=[];
+  for(let i=0;i<tokens.length;i++){
+    const token=tokens[i];
+    if(token==='{')stack.push(new Set());
+    else if(token==='[')stack.push(null);
+    else if(token==='}'||token===']')stack.pop();
+    else if(token.startsWith('"')&&tokens[i+1]===':'){
+      const keys=stack.at(-1),key=JSON.parse(token) as string;
+      if(!keys||keys.has(key)||forbiddenKeys.has(key))return invalid();
+      keys.add(key);
+    }
+  }
+  if(stack.length!==0)return invalid();
   return value;
 }
 export async function fetchGitHubRelayJson(input:WireRequest):Promise<WireResponse>{
@@ -150,9 +169,7 @@ export async function fetchGitHubRelayJson(input:WireRequest):Promise<WireRespon
     while(true){const x=await reader.read();if(x.done)break;total+=x.value.length;
       if(total>maxResponse){await reader.cancel();return invalid();}chunks.push(x.value);}
   }finally{reader.releaseLock();}
-  let body:unknown;
-  try{body=plainJson(decodeDeliveryJson(Buffer.concat(chunks)));}
-  catch{return invalid();}
+  const body=parseRelayTransportJson(Buffer.concat(chunks));
   return {body,hasMore:isComments?link.present:link.hasNext};
 }
 export function signRelayAppJwt(appId:string,pem:Uint8Array,now:Date):string{

@@ -193,6 +193,74 @@ test('HTTP JSON boundary rejects duplicate contradictory keys and invalid UTF-8 
  }finally{globalThis.fetch=original;}
 });
 
+test('HTTP JSON boundary preserves the 512 KiB wire limit and ignored JSON fields while rejecting larger bodies',async()=>{
+ const original=globalThis.fetch;
+ const commentsReq={path:'/repos/fixture/private-mailbox/issues/2/comments?per_page=100&page=1',auth:'synthetic-fixture',method:'GET' as const};
+ const appReq={path:'/app',auth:'synthetic-fixture',method:'GET' as const};
+ const comments=Array.from({length:70},(_,i)=>({id:i+1,user:{id:11},created_at:now,updated_at:now,body:'a'.repeat(4096),score:1.5,ignored:{decimal:0.5,exponent:1e2}}));
+ const raw=JSON.stringify(comments);
+ assert(Buffer.byteLength(raw)>256*1024&&Buffer.byteLength(raw)<512*1024);
+ try{
+  globalThis.fetch=async()=>new Response(raw,{status:200,headers:{'content-type':'application/json'}});
+  const parsed=await fetchGitHubRelayJson(commentsReq);
+  assert(Array.isArray(parsed.body));
+  const rows=parsed.body as Array<{body:string;score:number}>;
+  assert.equal(rows.length,70);assert.equal(rows[0].body.length,4096);assert.equal(rows[0].score,1.5);
+  const edge='"'+'x'.repeat(512*1024-2)+'"';
+  assert.equal(Buffer.byteLength(edge),512*1024);
+  globalThis.fetch=async()=>new Response(edge,{status:200});
+  assert.equal((await fetchGitHubRelayJson(appReq)).body,'x'.repeat(512*1024-2));
+  const over='"'+'x'.repeat(512*1024-1)+'"';
+  assert.equal(Buffer.byteLength(over),512*1024+1);
+  globalThis.fetch=async()=>new Response(over,{status:200});
+  await assert.rejects(fetchGitHubRelayJson(appReq),/invalid/);
+ }finally{globalThis.fetch=original;}
+});
+
+test('70 valid 4096-byte comments between 256 and 512 KiB still reach POST under the 100-comment limit',async()=>{
+ const original=globalThis.fetch;
+ const pad=(value:unknown)=>{const raw=JSON.stringify(value);return raw+' '.repeat(4096-Buffer.byteLength(raw,'utf8'));};
+ const question=pad(q);
+ const comments=[
+  {id:1,user:{id:11},created_at:now,updated_at:now,body:question,score:1.5},
+  ...Array.from({length:69},(_,i)=>({id:i+2,user:{id:11},created_at:now,updated_at:now,
+   body:pad({...base,kind:'heartbeat',messageId:`MSG-H${i+1}`,sender:'dot',receiver:'agent'}),score:1.5})),
+ ];
+ const commentsRaw=JSON.stringify(comments);
+ assert(Buffer.byteLength(commentsRaw)>256*1024&&Buffer.byteLength(commentsRaw)<512*1024);
+ const repo={id:101,private:true,visibility:'private',full_name:'fixture/private-mailbox'};
+ const pr={number:2,state:'open',merged:false,draft:true,base:{repo,ref:'relay/base'},head:{repo,ref:'relay/head'}};
+ const json=(value:unknown,status=200)=>new Response(JSON.stringify(value),{status,headers:{'content-type':'application/json'}});
+ const calls:string[]=[];let posts=0;
+ try{
+  globalThis.fetch=async(input,init)=>{
+   const url=new URL(String(input)),method=init?.method??'GET';
+   calls.push(`${method} ${url.pathname}${url.search}`);
+   if(method==='GET'&&url.pathname==='/app')return json({id:55,slug:'fixture-agent'});
+   if(method==='POST'&&url.pathname==='/app/installations/77/access_tokens'){
+    return json({token:['synthetic','installation','credential'].join('-'),expires_at:expires,permissions:{pull_requests:'write',metadata:'read'}},201);
+   }
+   if(method==='GET'&&url.pathname==='/installation/repositories')return json({total_count:1,repositories:[repo]});
+   if(method==='GET'&&url.pathname==='/users/fixture-agent%5Bbot%5D')return json({id:22,type:'Bot',login:'fixture-agent[bot]'});
+   if(method==='GET'&&url.pathname==='/repos/fixture/private-mailbox')return json(repo);
+   if(method==='GET'&&url.pathname==='/repos/fixture/private-mailbox/pulls/2')return json(pr);
+   if(method==='GET'&&url.pathname==='/repos/fixture/private-mailbox/issues/2/comments'){
+    return new Response(commentsRaw,{status:200,headers:{'content-type':'application/json'}});
+   }
+   if(method==='POST'&&url.pathname==='/repos/fixture/private-mailbox/issues/2/comments'){
+    posts++;const payload=JSON.parse(String(init?.body)) as {body:string};
+    return json({id:100+posts,user:{id:22},created_at:now,updated_at:now,body:payload.body},201);
+   }
+   throw new Error('unexpected synthetic HTTP fixture request');
+  };
+  const body=JSON.stringify(a),confirmation=relayEnvelopeConfirmation(body);
+  const sent=await createGitHubRelayTransport(cfg,pem,{clock}).send(body,confirmation);
+  assert.equal(sent.outcome,'posted-awaiting-ack');assert.equal(posts,1);
+  assert(calls.includes('GET /repos/fixture/private-mailbox/issues/2/comments?per_page=100&page=1'));
+  assert.equal(calls.filter(c=>c.startsWith('POST /repos/')).length,1);
+ }finally{globalThis.fetch=original;}
+});
+
 test('capacity includes every provider comment, including ignored ones, and full mailbox rejects send',async()=>{
  const h=harness();
  for(let i=2;i<=100;i++)h.comments.push({id:i,user:{id:11},created_at:now,updated_at:now,body:'legacy fixture'});
