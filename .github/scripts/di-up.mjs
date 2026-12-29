@@ -702,7 +702,7 @@ function startController(paths) {
 
   function startProvisionalHealth(provisional) {
     if (provisionalHealth?.provisional === provisional) return provisionalHealth;
-    const entry = { provisional, state: 'pending', result: null, promise: null };
+    const entry = { provisional, state: 'pending', result: null, promise: null, finalizing: null };
     entry.promise = settleProvisionalOpenCode({
       provisional,
       current: children.get('opencode'),
@@ -737,32 +737,36 @@ function startController(paths) {
 
   async function finalizeProvisionalReadiness(provisional, lease) {
     const entry = startProvisionalHealth(provisional);
-    const settled = await entry.promise;
-    if (!settled.ready) {
-      if (provisionalOpencode === provisional && settled.cleaned) provisionalOpencode = null;
+    if (entry.finalizing) return entry.finalizing;
+    entry.finalizing = (async () => {
+      const settled = await entry.promise;
+      if (!settled.ready) {
+        if (provisionalOpencode === provisional && settled.cleaned) provisionalOpencode = null;
+        return settled;
+      }
+      const fresh = await openCodeHealth();
+      if (fresh?.state !== 'healthy' || children.get('opencode') !== provisional) {
+        const cleaned = await cleanupProvisionalOpencode();
+        if (!cleaned) {
+          provisionalCleanupFailed = true;
+          recordStopUnconfirmed('opencode');
+        }
+        return { ready: false, cleaned, stopUnconfirmed: !cleaned, reason: cleaned ? 'opencode-health-unverified' : 'stop-unconfirmed' };
+      }
+      const checked = leaseDecisionFor(lease);
+      if (checked.state !== 'clear') {
+        const cleaned = await cleanupProvisionalOpencode();
+        if (!cleaned) {
+          provisionalCleanupFailed = true;
+          recordStopUnconfirmed('opencode');
+        }
+        return { ready: false, cleaned, stopUnconfirmed: !cleaned, reason: cleaned ? 'rotation-startup-guard' : 'stop-unconfirmed' };
+      }
+      if (provisionalOpencode === provisional) provisionalOpencode = null;
+      if (provisionalHealth?.provisional === provisional) provisionalHealth = null;
       return settled;
-    }
-    const fresh = await openCodeHealth();
-    if (fresh?.state !== 'healthy' || children.get('opencode') !== provisional) {
-      const cleaned = await cleanupProvisionalOpencode();
-      if (!cleaned) {
-        provisionalCleanupFailed = true;
-        recordStopUnconfirmed('opencode');
-      }
-      return { ready: false, cleaned, stopUnconfirmed: !cleaned, reason: cleaned ? 'opencode-health-unverified' : 'stop-unconfirmed' };
-    }
-    const checked = leaseDecisionFor(lease);
-    if (checked.state !== 'clear') {
-      const cleaned = await cleanupProvisionalOpencode();
-      if (!cleaned) {
-        provisionalCleanupFailed = true;
-        recordStopUnconfirmed('opencode');
-      }
-      return { ready: false, cleaned, stopUnconfirmed: !cleaned, reason: cleaned ? 'rotation-startup-guard' : 'stop-unconfirmed' };
-    }
-    if (provisionalOpencode === provisional) provisionalOpencode = null;
-    if (provisionalHealth?.provisional === provisional) provisionalHealth = null;
-    return settled;
+    })();
+    return entry.finalizing;
   }
 
   async function stopOwned(name) {
@@ -1385,13 +1389,15 @@ function startController(paths) {
       const sameChild = children.get('opencode') === provisionalOpencode;
       const childAlive = sameChild && alive('opencode');
       const confirmedReady = provisionalHealth?.provisional === provisionalOpencode && provisionalHealth.state === 'ready';
-      if (!childAlive || (confirmedReady && oc.state !== 'healthy')) {
+      if (!childAlive) {
         observedOpenCode = status('degraded','opencode-health-unverified');
         if (!provisionalCleanupPromise) {
           void cleanupProvisionalOpencode().then(cleaned => {
             outcomes.set('opencode', status('blocked', cleaned ? 'opencode-health-unverified' : 'stop-unconfirmed'));
           });
         }
+      } else if (confirmedReady && oc.state !== 'healthy') {
+        observedOpenCode = status('degraded','opencode-health-unverified');
       } else {
         observedOpenCode = status('degraded', confirmedReady ? 'opencode-provisional-ready' : 'opencode-provisional-pending');
       }

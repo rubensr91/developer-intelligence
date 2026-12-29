@@ -799,9 +799,16 @@ int main(int argc, char **argv) {
     int c = accept(s, 0, 0);
     if (c < 0) continue;
     char buf[4096];
-    ssize_t n = read(c, buf, sizeof(buf) - 1);
-    if (n < 0) n = 0;
-    buf[n] = 0;
+    size_t used = 0;
+    int complete = 0;
+    while (used < sizeof(buf) - 1 && !complete) {
+      ssize_t n = read(c, buf + used, sizeof(buf) - 1 - used);
+      if (n <= 0) break;
+      used += (size_t)n;
+      buf[used] = 0;
+      if (strstr(buf, "\\r\\n\\r\\n")) complete = 1;
+    }
+    buf[used] = 0;
     int auth = strstr(buf, "Authorization:") != 0 || strstr(buf, "authorization:") != 0;
     const char *body = auth ? "{\\"version\\":\\"2.6.6\\"}" : "{\\"error\\":\\"auth\\"}";
     int len = (int)strlen(body);
