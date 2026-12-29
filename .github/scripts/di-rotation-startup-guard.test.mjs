@@ -750,3 +750,23 @@ test('epoch handoff guard blocks parity regressions, extra markers and untrusted
     assert.deepEqual(snapshot(f.parent), before, `${label} mutated files`);
   }
 });
+
+test('handoff accepts source and destination configs sharing one directory', t => {
+  const f = createHandoffFixture(t, { sameConfigDir: true });
+  assert.equal(f.sourceConfig.slice(0, f.sourceConfig.lastIndexOf('/')),
+    f.destinationConfig.slice(0, f.destinationConfig.lastIndexOf('/')));
+  const before = snapshot(f.parent);
+  const input = f.guardInput();
+  const result = rotationStartupGuard(input);
+  assert.equal(result.state, 'handoff');
+  assert.equal(result.reason, 'verified-diagnostic-handoff');
+  assert.equal(result.handoffVerified, true);
+  assert.equal(result.legacyCompatible, false);
+  assert.equal(result.blockLaunch, false);
+  assert.equal(probeRotationStartupGuard(input).state, 'handoff');
+  const gate = beginRotationStartupGuard(input);
+  assert.equal(gate.decision.state, 'handoff');
+  assert.equal(gate.recheck().state, 'handoff');
+  gate.release();
+  assert.deepEqual(snapshot(f.parent), before);
+});

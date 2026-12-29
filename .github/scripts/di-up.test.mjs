@@ -1582,3 +1582,19 @@ setInterval(() => {}, 1000);
   await chmod(handoff.state, 0o700);
   await chmod(handoff.prior, 0o700);
 });
+
+test('di-up handoff regression accepts shared config directory and honors local-head release dir', t => {
+  const shared = createHandoffFixture(t, { sameConfigDir: true });
+  assert.equal(diUpRotationGuard(shared.paths, {}).state, 'handoff');
+  assert.equal(diUpPreflightRotation(shared.paths, {}).state, 'handoff');
+  assert.equal(diUpWatcherRotationGuard(shared.paths, {}).allowed, false);
+
+  const local = createHandoffFixture(t);
+  writeFileSync(join(local.localRelease, 'di-relay-diagnostic-retired.json'),
+    canonicalJson({ extra: true }) + '\n', { mode: 0o600 });
+  assert.equal(diUpRotationGuard(local.paths, {}).state, 'handoff');
+  assert.equal(diUpRotationGuard(local.paths, { releaseMode: 'local-head' }).state, 'blocked');
+  assert.equal(diUpRotationGuard(local.paths, { releaseMode: 'local-head' }).reason,
+    'rotation-handoff-unverified');
+  assert.equal(diUpPreflightRotation(local.paths, { releaseMode: 'local-head' }).state, 'blocked');
+});

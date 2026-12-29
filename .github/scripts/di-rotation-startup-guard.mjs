@@ -588,30 +588,31 @@ const HANDOFF_FINDINGS = new Set(['retired', 'epoch', 'transition', 'config', 'l
 function allowedHandoffFinding(entry, verified) {
   if (!entry || typeof entry.directory !== 'string' || typeof entry.name !== 'string') return false;
   const { directory, name, key } = entry;
+  let allowed = false;
   if (directory === verified.sourceStateDir || directory === verified.sourceJournalDir) {
-    return (name === RETIRED && key === 'retired') ||
+    allowed = allowed || (name === RETIRED && key === 'retired') ||
       (name === LEGACY_JOURNAL_LOCK && key === 'legacyLock');
   }
   if (directory === verified.destinationStateDir) {
-    return (name === EPOCH && key === 'epoch') ||
+    allowed = allowed || (name === EPOCH && key === 'epoch') ||
       (name === TRANSITION && key === 'transition') ||
       (name === JOURNAL && key === 'journal');
   }
   if (directory === dirname(verified.sourceConfig)) {
     const base = basename(verified.sourceConfig);
-    return (name === `${base}.rotation-pending.json` && key === 'config') ||
+    allowed = allowed || (name === `${base}.rotation-pending.json` && key === 'config') ||
       (name === `${base}.send.lock` && key === 'legacyLock');
   }
   if (directory === dirname(verified.destinationConfig)) {
     const base = basename(verified.destinationConfig);
-    return (name === `${base}.rotation-pending.json` && key === 'config') ||
+    allowed = allowed || (name === `${base}.rotation-pending.json` && key === 'config') ||
       (name === `${base}.rotation-completed.json` && key === 'config');
   }
   if (directory === verified.supervisorDir) {
-    return (name === SELECTION || /^start-\d{4}\.json$/.test(name) || /^stop-\d{4}\.json$/.test(name)) &&
-      key === 'selection';
+    allowed = allowed || ((name === SELECTION || /^start-\d{4}\.json$/.test(name) ||
+      /^stop-\d{4}\.json$/.test(name)) && key === 'selection');
   }
-  return false;
+  return allowed;
 }
 function decisionFromFindings(findings, info) {
   if (!info.epochPointer) {
@@ -622,7 +623,7 @@ function decisionFromFindings(findings, info) {
   try {
     const verified = epochPointerCore.verifyDiagnosticEpochPointer(info.epochPointer, info.root);
     if (!verified || verified.status !== 'verified' || verified.handoffVerified !== true ||
-      verified.root !== info.root ||
+      verified.root !== realpathSync(info.root) ||
       verified.sourceConfig !== info.relayConfig ||
       (verified.sourceStateDir !== info.diagnosticDir && verified.sourceJournalDir !== info.diagnosticDir)) {
       throw blockedError();

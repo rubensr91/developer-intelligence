@@ -210,6 +210,11 @@ function canonicalPath(path) {
     !isAbsolute(path) || resolve(path) !== path || realpathSync(path) !== path) return invalid();
   return path;
 }
+function normalizeTrustedRoot(trustedRoot) {
+  if (typeof trustedRoot !== 'string' || trustedRoot.length === 0 || trustedRoot.length > 4096 ||
+    hasControl(trustedRoot) || !isAbsolute(trustedRoot)) return invalid();
+  return canonicalPath(realpathSync(trustedRoot));
+}
 const inside = (root, path) => {
   const rel = relative(root, path);
   return rel === '' || (!rel.startsWith('../') && rel !== '..' && !isAbsolute(rel));
@@ -972,7 +977,7 @@ function verifySelectionAndLifecycle(pointer, destination, evidencePin) {
 function verifyPointerDocument(pointerPath, trustedRoot) {
   canonicalPath(pointerPath);
   parentPrivate0700(pointerPath);
-  const trusted = canonicalPath(trustedRoot);
+  const trusted = normalizeTrustedRoot(trustedRoot);
   if (!lstatSync(trusted).isDirectory()) return invalid();
   const parsed = readJsonFile(pointerPath, MAX_POINTER);
   const value = parsed.value;

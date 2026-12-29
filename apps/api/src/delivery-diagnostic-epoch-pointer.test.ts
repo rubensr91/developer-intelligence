@@ -152,6 +152,11 @@ test('verified epoch pointer proves complete B.4 handoff, evidence and superviso
   assert.equal(result.automaticReplay, false);
   assert.equal(result.externalNetworkUsed, false);
   assert.equal(readFileSync(f.pointerPath).compare(beforePointer), 0);
+  const rootLink = join(f.parent, 'trusted-root-link');
+  symlinkSync(f.root, rootLink);
+  const normalized = verifyDiagnosticEpochPointer(f.pointerPath, rootLink);
+  assert.equal(normalized.root, f.root);
+  assert.equal(normalized.status, 'verified');
 });
 
 test('epoch pointer rejects missing or mismatched destination markers and journal lineage', t => {

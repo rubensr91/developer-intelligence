@@ -59,7 +59,8 @@ export function createHandoffFixture(t, options = {}) {
   const rotationAnchor = join(base, 'di-rotation-anchor');
   writeFileSync(rotationAnchor, '', { mode: 0o600 });
   const sourceConfig = join(dirs.relay, 'relay.json');
-  const destinationConfig = join(dirs.control, 'next.json');
+  const destinationConfig = options.sameConfigDir
+    ? join(dirs.relay, 'next.json') : join(dirs.control, 'next.json');
   const privateKeyPath = join(dirs.control, 'not-opened.pem');
   writeFileSync(privateKeyPath, 'fixture-private-key-material\n', { mode: 0o600 });
   const provider = {
