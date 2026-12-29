@@ -9,7 +9,7 @@ Desactivado por defecto. El operador de una instalación dedicada debe lanzar el
 - `DI_MCP_REPORT_DIR`: raíz privada de estado del scheduler #10 (misma raíz que `REPORT_STATE_DIR`), con subdirectorio existente `di-scheduler-v1`. Solo concede `radar_report`.
 - `DI_MCP_PLAN_DIR`: directorio privado dedicado que contiene, si se preparó, `learning-plan.json`. Solo concede `learning_plan`.
 - `DI_MCP_AGENT_REGISTRY_DIR`: directorio privado del registro de sesiones ya preparado por el operador (misma raíz que `DI_AGENT_REGISTRY_DIR`, pero **no se hereda**). Solo concede `agent_observations`.
-- `DI_MCP_PIN_NODE_ORIGIN` y `DI_MCP_PIN_NODE_CREDENTIAL_FILE`: concesión opt-in para `pin_node_status`. La primera es un origen literal loopback (`127.0.0.1` o `::1`) con puerto explícito; la segunda es la ruta absoluta privada fuera del repositorio a una credencial `reader` creada por la CLI del nodo. Ambas son obligatorias y no se heredan de otros componentes. Solo conceden `pin_node_status`.
+- `DI_MCP_PIN_NODE_ORIGIN` y `DI_MCP_PIN_NODE_CREDENTIAL_FILE`: concesión opt-in para `pin_node_status`. La primera es un origen literal loopback (`127.0.0.1` o `::1`) con puerto explícito; la segunda es la ruta absoluta privada fuera del repositorio a una credencial `reader` creada por la CLI del nodo (`enroll --role reader` o, preferiblemente, un grant `grant-reader` sobre una instalación writer). Ambas son obligatorias y no se heredan de otros componentes. Solo conceden `pin_node_status`.
 
 No se toma ninguna de estas rutas automáticamente de otros componentes. El cliente no puede enviar rutas, URLs, comandos, credenciales u otros selectores de almacenamiento. Cada concesión registra solo su herramienta; omitirla no concede acceso por defecto. La autorización se realiza por el propietario del proceso y el usuario POSIX que puede leer los directorios, no por una API key ficticia o por anotaciones MCP; el servidor no implementa autenticación remota ni multiusuario. Exige rutas absolutas canónicas, existentes, fuera del repositorio, directorios de propietario actual sin permisos de grupo/otros (p. ej. 700), y ficheros regulares privados (600) con un único enlace, sin symlinks. Solo soporta un host POSIX confiable; no protege frente a un atacante del mismo usuario que pueda manipular concurrentemente el filesystem o ejecutar sus propios programas. Nunca conectar mediante un proxy remoto ni habilitar en un cliente no confiable. **El IDE/cliente puede enviar el resultado a un proveedor de IA o almacenarlo**: activar cada herramienta solo si se acepta ese tratamiento, en especial las recomendaciones de aprendizaje derivadas del perfil. Desactivar la configuración del cliente para revocar acceso futuro.
 
@@ -134,8 +134,12 @@ herramientas y una configuración parcial o inválida impide arrancar el MCP.
   credencial nunca va inline en la configuración, argumentos, logs ni salida.
 
 Alta y revocación siguen siendo exclusivamente de la CLI del operador (no hay
-alta, revocación, CAS, shell ni API de administración en MCP). Ejemplo genérico
-con `HOME`/`XDG_STATE_HOME` y credencial `reader` para MCP:
+alta, revocación, CAS, shell ni API de administración en MCP). Para observar el
+pin de una instalación que realmente escribe, el operador debe crear una
+credencial `writer` para la instalación y un grant `reader` delegado sobre ella
+con la CLI; ambas credenciales apuntan al mismo pin y la instalación conserva su
+identidad. El grant `reader` se crea en un archivo privado exclusivo y nunca se
+imprime en la salida. Ejemplo genérico con `HOME`/`XDG_STATE_HOME`:
 
 ```bash
 umask 077
@@ -143,11 +147,27 @@ STATE="${XDG_STATE_HOME:-$HOME/.local/state}/di-pin-node"
 CREDS="$HOME/.local/state/di-pin-operator-credentials"
 mkdir -p -m 700 "$CREDS" "${XDG_STATE_HOME:-$HOME/.local/state}"
 pnpm --silent pin:node enroll \
-  --id INST-FICTICIA-READ --role reader \
+  --id INST-FICTICIA-WRITER --role writer \
   --selection-digest aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa \
-  --credential-file "$CREDS/inst-ficticia-read.json"
+  --credential-file "$CREDS/inst-ficticia-writer.json"
+pnpm --silent pin:node grant-reader \
+  --id INST-FICTICIA-WRITER \
+  --credential-file "$CREDS/inst-ficticia-reader.json"
 pnpm --silent pin:node serve
+
+# Revocar solo el acceso reader del MCP; el writer sigue operativo.
+pnpm --silent pin:node revoke-reader \
+  --id INST-FICTICIA-WRITER \
+  --credential-file "$CREDS/inst-ficticia-reader.json"
+
+# Revocar la instalación invalida tanto el writer como todos sus grants reader.
+pnpm --silent pin:node revoke --id INST-FICTICIA-WRITER
 ```
+
+La credencial `writer` nunca se entrega a MCP: solo se usa en la CLI y en el
+CAS HTTP del nodo bajo control del operador. El cliente MCP solo acepta
+credenciales con rol efectivo `reader` (incluidos los grants) y rechaza
+`writer`.
 
 Configuración MCP resultante (rutas ficticias; usar las propias, no versionar
 credenciales ni archivos de cliente):
@@ -157,7 +177,7 @@ credenciales ni archivos de cliente):
   "env": {
     "DI_MCP_ENABLED": "true",
     "DI_MCP_PIN_NODE_ORIGIN": "http://127.0.0.1:8787",
-    "DI_MCP_PIN_NODE_CREDENTIAL_FILE": "/example/private/pin-credentials/inst-ficticia-read.json"
+    "DI_MCP_PIN_NODE_CREDENTIAL_FILE": "/example/private/pin-credentials/inst-ficticia-reader.json"
   }
 }
 ```
@@ -170,12 +190,17 @@ argumentos: el esquema estricto vacío rechaza cualquier ruta, ID, token o
 selector que envíe el modelo. En cada llamada relee y revalida la credencial
 privada, hace un solo `GET /v1/installations/<id>/pin` al nodo configurado y
 proyecta solo `{"status":"verified","sequence":N}` si la respuesta valida
-forma, instalación y rol `reader`. Nunca devuelve el cuerpo crudo, bearer, URL,
-rutas, IDs, digests, `head` ni ningún otro campo; errores de credencial,
-revocación (`status: revoked`), nodo caído, timeout, redirección, estado no 200
-o respuesta sobredimensionada fallan cerrados (`isError` con `status:
-unavailable` o `revoked`) y no conservan snapshot cacheado. Límites de tiempo y
-tamaño de credencial/respuesta están acotados en el cliente.
+forma, instalación y rol efectivo `reader`. El GET del nodo devuelve el rol
+efectivo (`writer` para la credencial de instalación; `reader` para el grant
+delegado) y el pin compartido de la instalación. Nunca devuelve el cuerpo
+crudo, bearer, URL, rutas, IDs, digests, `head` ni ningún otro campo; errores de
+credencial, revocación del grant o de la instalación (`status: revoked`), nodo
+caído, timeout, redirección, estado no 200 o respuesta sobredimensionada fallan
+cerrados (`isError` con `status: unavailable` o `revoked`) y no conservan
+snapshot cacheado. Límites de tiempo y tamaño de credencial/respuesta están
+acotados en el cliente. La base SQLite de #286 sin tabla de grants se abre y
+migra de forma aditiva al arrancar el nodo; los grants existentes sobreviven
+reapertura y nunca permiten leer otro pin ni ejecutar CAS.
 
 Esta lectura no escribe SQLite (no hay CAS, alta, revocación ni shell), no
 modifica la autoridad del nodo y no debe interpretarse como prueba

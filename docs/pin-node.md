@@ -65,6 +65,35 @@ logs ni URL), y guarda en SQLite solo su digest SHA-256 no secreto junto al
 archivo de credencial no debe compartirse ni reutilizarse entre instalaciones.
 Repetir el alta de un ID existente (incluso revocado) se rechaza.
 
+### Grant reader delegado (#169)
+
+Una instalación con rol `writer` puede delegar lectura sobre **su mismo pin**
+con un grant `reader` revocable; no se crea otra instalación ni otro pin:
+
+```bash
+pnpm --silent pin:node grant-reader \
+  --id INST-FICTICIA-A \
+  --credential-file "$CREDS/inst-ficticia-a-reader.json"
+pnpm --silent pin:node revoke-reader \
+  --id INST-FICTICIA-A \
+  --credential-file "$CREDS/inst-ficticia-a-reader.json"
+```
+
+`grant-reader` solo acepta una instalación `writer` existente y no revocada,
+genera una credencial aleatoria independiente, la escribe en un archivo nuevo
+exclusivo `0600` sin imprimir el token en la salida y guarda solo su digest en
+la tabla aditiva `credential_grants` (rol forzado `reader`) junto a auditoría
+`grant_audit`. Repetir el alta sobre un ID inexistente, no writer o revocado se
+rechaza sin dejar archivo. La credencial del writer sigue siendo la única que
+permite `POST .../pin/cas`; el grant nunca puede CAS ni consultar otro pin.
+`revoke-reader` lee la credencial privada del archivo indicado, revoca solo ese
+grant (`alreadyRevoked` idempotente) y no altera ni revoca al writer. Si se
+revoca la instalación con `revoke`, tanto su credencial `writer` como todos
+sus grants `reader` quedan inválidos (`403 revoked`). La tabla
+`credential_grants` y `grant_audit` se crean de forma aditiva al abrir una base
+de #286 existente: instalaciones, pines, auditoría y credenciales previas se
+conservan, y los grants persisten al cerrar y reabrir el nodo.
+
 `revoke` marca la instalación como revocada en la BD y añade auditoría; no hay
 API remota de revocación. La revocación se comprueba en cada petición HTTP y se
 revalida dentro de la transacción CAS, por lo que una petición posterior (o en
@@ -102,9 +131,12 @@ autoarranque. Solo expone dos rutas autenticadas por `Authorization: Bearer`
 con la credencial de una instalación:
 
 - `GET /v1/installations/:id/pin`: lectura del pin propio
-  `{selectionDigest, sequence, head}` con rol `reader` o `writer`.
+  `{selectionDigest, sequence, head}` con rol efectivo de la credencial
+  (`writer` para la credencial de instalación o `reader` para un grant
+  delegado); ambos ven el mismo pin de la instalación y nunca el de otra.
 - `POST /v1/installations/:id/pin/cas`: actualización CAS del pin propio, solo
-  rol `writer`.
+  con la credencial `writer` de la instalación; ningún grant `reader` puede
+  CAS.
 
 La identidad y el rol se derivan de la credencial. Un ID ajeno, aunque exista,
 devuelve `403` sin exponer datos; credencial ausente/inválida devuelve `401`;
@@ -171,14 +203,19 @@ pnpm --silent pin:node serve
 Un cliente ficticio lee su credencial de su archivo privado (nunca de
 argumentos ni URL) y la envía como `Authorization: Bearer` solo a
 `127.0.0.1`; lo mismo aplica a un segundo cliente con su propia credencial.
-Las pruebas de `apps/api/src/delivery-pin-node.test.ts` levantan un servidor
-loopback efímero con fixtures temporales y cubren alta/revocación por rol,
-dos instalaciones, ACL cruzada, CAS concurrente, conflictos, idempotencia
-mientras el head sigue vigente, `409 stale-history` tras reapertura,
-persistencia, reconciliación por lectura, autorización previa al cuerpo,
-revalidación de revocación, sustitución en caliente de la BD, `SQLITE_BUSY`
-acotado, apertura fría concurrente con un único ganador, ancestros/symlinks y
-rechazo de entradas inválidas/no autenticadas. La CLI se ejecuta con el
+Para delegar lectura sobre el pin de `INST-FICTICIA-A` se usa
+`grant-reader` con un archivo nuevo y `revoke-reader` para retirar solo ese
+acceso; el writer de `INST-FICTICIA-A` sigue operando. Las pruebas de
+`apps/api/src/delivery-pin-node.test.ts` levantan un servidor loopback efímero
+con fixtures temporales y cubren alta/revocación por rol, grant reader
+delegado con pin compartido y rol efectivo, revocación separada de grant e
+instalación, aislamiento entre tenants, migración aditiva desde esquema #286
+y persistencia de grants, dos instalaciones, ACL cruzada, CAS concurrente,
+conflictos, idempotencia mientras el head sigue vigente, `409 stale-history`
+tras reapertura, persistencia, reconciliación por lectura, autorización previa
+al cuerpo, revalidación de revocación, sustitución en caliente de la BD,
+`SQLITE_BUSY` acotado, apertura fría concurrente con un único ganador,
+ancestros/symlinks y rechazo de entradas inválidas/no autenticadas. La CLI se ejecuta con el
 launcher real (`pnpm --silent pin:node`) que incluye
 `--disable-warning=ExperimentalWarning` para que Node 22 no contamine la salida
 JSON con el aviso experimental de `node:sqlite`.

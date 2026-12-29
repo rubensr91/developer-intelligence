@@ -63,11 +63,12 @@ function fixture(t: TestContext) {
   };
 }
 
-function enroll(f: ReturnType<typeof fixture>, id: string, role: 'reader' | 'writer') {
+function enroll(f: ReturnType<typeof fixture>, id: string, role: 'reader' | 'writer',
+  selection = role === 'reader' ? selectionA : selectionB) {
   const credentialFile = f.credentialPath(id);
   const output = runPinCli([
     'enroll', '--id', id, '--role', role,
-    '--selection-digest', role === 'reader' ? selectionA : selectionB,
+    '--selection-digest', selection,
     '--credential-file', credentialFile,
   ], f.env);
   assert.equal(output.status, 'enrolled');
@@ -75,6 +76,34 @@ function enroll(f: ReturnType<typeof fixture>, id: string, role: 'reader' | 'wri
     schemaVersion: number; installationId: string; role: string; credential: string;
   };
   return { credentialFile, credential, credentialBytes: readFileSync(credentialFile) };
+}
+
+function grantReaderCli(f: ReturnType<typeof fixture>, installationId: string, name: string) {
+  const credentialFile = join(f.credentials, name);
+  const output = runPinCli([
+    'grant-reader', '--id', installationId, '--credential-file', credentialFile,
+  ], f.env);
+  const credentialBytes = readFileSync(credentialFile);
+  const credential = JSON.parse(credentialBytes.toString('utf8')) as {
+    schemaVersion: number; installationId: string; role: string; credential: string;
+  };
+  return { credentialFile, credential, credentialBytes, output };
+}
+
+async function httpPin(origin: string, installationId: string, method: 'GET' | 'POST',
+  credential: string, body?: unknown) {
+  const response = await fetch(`${origin}/v1/installations/${installationId}/pin${method === 'POST' ? '/cas' : ''}`, {
+    method,
+    headers: {
+      authorization: `Bearer ${credential}`,
+      ...(body === undefined ? {} : { 'content-type': 'application/json' }),
+    },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
+  const text = await response.text();
+  let json: Record<string, unknown> = {};
+  try { json = JSON.parse(text) as Record<string, unknown>; } catch { /* asserted by callers */ }
+  return { status: response.status, json, text };
 }
 
 async function startNode(t: TestContext, stateDir: string) {
@@ -244,31 +273,53 @@ test('MCP pin tool disabled without config and rejects invalid private configura
   } finally { await planClient.close(); }
 });
 
-test('real MCP stdio pin_node_status reads verified sequence, rejects args, revalidates credential and never mutates SQLite', { timeout: 40000 }, async t => {
+test('real MCP stdio pin_node_status follows delegated reader grant and writer CAS sequence without mutating SQLite', { timeout: 45000 }, async t => {
   const f = fixture(t);
-  const { credentialFile, credential, credentialBytes } = enroll(f, 'INST-READER-MAIN', 'reader');
+  const writer = enroll(f, 'INST-WRITER-MAIN', 'writer', selectionA);
+  const grant = grantReaderCli(f, 'INST-WRITER-MAIN', 'INST-READER-MAIN.json');
+  const otherGrant = grantReaderCli(f, 'INST-WRITER-MAIN', 'INST-READER-OTHER.json');
+  assert.deepEqual(grant.output, {
+    status: 'granted', installationId: 'INST-WRITER-MAIN', role: 'reader',
+    pin: { selectionDigest: selectionA, sequence: 0, head: null },
+    credentialFileWritten: true,
+  });
+  assert.equal(JSON.stringify(grant.output).includes(grant.credential.credential), false);
+  assert.equal(grant.credential.installationId, 'INST-WRITER-MAIN');
+  assert.equal(grant.credential.role, 'reader');
+  assert.equal(otherGrant.credential.role, 'reader');
+  assert.notEqual(grant.credential.credential, otherGrant.credential.credential);
+
   const dbPath = join(f.stateDir, 'pin-node.sqlite3');
-  const db = new DatabaseSync(dbPath);
-  try {
-    db.prepare('UPDATE pins SET sequence = ?, head = ?, updated_at = ? WHERE installation_id = ?')
-      .run(2, head, new Date().toISOString(), 'INST-READER-MAIN');
-  } finally { db.close(); }
   const node = await startNode(t, f.stateDir);
-  const dbBytesBefore = readFileSync(dbPath);
+  const firstCas = {
+    schemaVersion: 1,
+    expected: { sequence: 0, head: null },
+    selectionDigest: selectionA,
+    next: { sequence: 1, head: createHash('sha256').update('main-one').digest('hex') },
+  };
+  const appliedFirst = await httpPin(node.origin, 'INST-WRITER-MAIN', 'POST', writer.credential.credential, firstCas);
+  assert.equal(appliedFirst.status, 200);
+  assert.equal(appliedFirst.json.applied, true);
+  assert.deepEqual(appliedFirst.json.pin, {
+    selectionDigest: selectionA, sequence: 1, head: firstCas.next.head,
+  });
+
   const dirBefore = readdirSync(f.stateDir).sort();
-  const auditCount = () => {
+  const auditCounts = () => {
     const reader = new DatabaseSync(dbPath, { readOnly: true });
     try {
-      return (reader.prepare('SELECT COUNT(*) AS count FROM audit').get() as { count: number }).count;
+      return {
+        audit: (reader.prepare('SELECT COUNT(*) AS count FROM audit').get() as { count: number }).count,
+        grants: (reader.prepare('SELECT COUNT(*) AS count FROM grant_audit').get() as { count: number }).count,
+      };
     } finally { reader.close(); }
   };
-  const auditBefore = auditCount();
   const planFile = join(f.plan, 'learning-plan.json');
   const planContent = JSON.stringify(prepareLearningPlan({ status: 'not-configured', items: [] }));
   writeFileSync(planFile, planContent, { mode: 0o600 });
 
   const client = await openClient({
-    ...pinEnv(node.origin, credentialFile),
+    ...pinEnv(node.origin, grant.credentialFile),
     DI_MCP_PLAN_DIR: f.plan,
   });
   try {
@@ -282,12 +333,25 @@ test('real MCP stdio pin_node_status reads verified sequence, rejects args, reva
     const schema = pinTool.inputSchema as { properties?: Record<string, unknown>; additionalProperties?: boolean };
     assert.deepEqual(schema.properties ?? {}, {});
     assert.equal(schema.additionalProperties, false);
-    assert.equal(JSON.stringify(tools).includes(credential.credential), false);
-    assert.equal(JSON.stringify(tools).includes(credentialFile), false);
-    assert.equal(JSON.stringify(tools).includes(node.origin), false);
+    for (const secret of [grant.credential.credential, writer.credential.credential, grant.credentialFile, node.origin]) {
+      assert.equal(JSON.stringify(tools).includes(secret), false);
+    }
 
-    const planBefore = await client.callTool({ name: 'learning_plan', arguments: { limit: 1 } });
-    assert.equal(planBefore.isError, undefined);
+    const verifiedFirst = await callPin(client);
+    assert.equal(verifiedFirst.isError, undefined);
+    assert.deepEqual(verifiedFirst.structuredContent, { status: 'verified', sequence: 1 });
+    assert.equal((verifiedFirst.content as Array<{ type: string; text: string }>)[0].text,
+      '{"status":"verified","sequence":1}');
+
+    const secondCas = {
+      schemaVersion: 1,
+      expected: { sequence: 1, head: firstCas.next.head },
+      selectionDigest: selectionA,
+      next: { sequence: 2, head: createHash('sha256').update('main-two').digest('hex') },
+    };
+    const appliedSecond = await httpPin(node.origin, 'INST-WRITER-MAIN', 'POST', writer.credential.credential, secondCas);
+    assert.equal(appliedSecond.status, 200);
+    assert.equal(appliedSecond.json.applied, true);
 
     const verified = await callPin(client);
     assert.equal(verified.isError, undefined);
@@ -295,15 +359,22 @@ test('real MCP stdio pin_node_status reads verified sequence, rejects args, reva
     const text = (verified.content as Array<{ type: string; text: string }>)[0].text;
     assert.equal(text, '{"status":"verified","sequence":2}');
     const serialized = JSON.stringify(verified);
-    for (const secret of [credential.credential, credential.installationId, selectionA, head, node.origin, credentialFile, f.stateDir]) {
-      assert.equal(serialized.includes(secret), false);
-    }
+    for (const secret of [
+      grant.credential.credential, writer.credential.credential, grant.credential.installationId,
+      selectionA, secondCas.next.head, node.origin, grant.credentialFile, f.stateDir,
+    ]) assert.equal(serialized.includes(secret), false);
     assert.doesNotMatch(serialized, /[a-f0-9]{64}/);
+
+    const dbBytesBefore = readFileSync(dbPath);
+    const auditBefore = auditCounts();
+
+    const planBefore = await client.callTool({ name: 'learning_plan', arguments: { limit: 1 } });
+    assert.equal(planBefore.isError, undefined);
 
     for (const invalidArgs of [
       { path: '/etc/passwd' },
-      { credential: credential.credential },
-      { installationId: credential.installationId },
+      { credential: grant.credential.credential },
+      { installationId: grant.credential.installationId },
       { sequence: 0 },
     ]) {
       const rejected = await callPin(client, invalidArgs).catch(() => ({ isError: true }));
@@ -315,43 +386,82 @@ test('real MCP stdio pin_node_status reads verified sequence, rejects args, reva
     assert.deepEqual(planAfter.structuredContent, planBefore.structuredContent);
     assert.equal(readFileSync(planFile, 'utf8'), planContent);
 
-    writeFileSync(credentialFile, `${JSON.stringify({
+    writeFileSync(grant.credentialFile, `${JSON.stringify({
       schemaVersion: 1,
-      installationId: credential.installationId,
+      installationId: grant.credential.installationId,
       role: 'writer',
-      credential: credential.credential,
+      credential: grant.credential.credential,
     })}\n`);
     const writerRole = await callPin(client);
     assert.equal(writerRole.isError, true);
     assert.deepEqual(writerRole.structuredContent, { status: 'unavailable' });
     assert.equal(JSON.stringify(writerRole).includes('sequence'), false);
 
-    writeFileSync(credentialFile, credentialBytes);
-    chmodSync(credentialFile, 0o644);
+    writeFileSync(grant.credentialFile, grant.credentialBytes);
+    chmodSync(grant.credentialFile, 0o644);
     const publicMode = await callPin(client);
     assert.equal(publicMode.isError, true);
     assert.deepEqual(publicMode.structuredContent, { status: 'unavailable' });
 
-    chmodSync(credentialFile, 0o600);
+    chmodSync(grant.credentialFile, 0o600);
     const restored = await callPin(client);
     assert.equal(restored.isError, undefined);
     assert.deepEqual(restored.structuredContent, { status: 'verified', sequence: 2 });
 
-    unlinkSync(credentialFile);
+    unlinkSync(grant.credentialFile);
     const missing = await callPin(client);
     assert.equal(missing.isError, true);
     assert.deepEqual(missing.structuredContent, { status: 'unavailable' });
     assert.equal(JSON.stringify(missing).includes('sequence'), false);
 
-    writeFileSync(credentialFile, credentialBytes, { mode: 0o600 });
-    assert.equal(readFileSync(credentialFile).equals(credentialBytes), true);
+    writeFileSync(grant.credentialFile, grant.credentialBytes, { mode: 0o600 });
+    assert.equal(readFileSync(grant.credentialFile).equals(grant.credentialBytes), true);
     assert.equal(readFileSync(dbPath).equals(dbBytesBefore), true);
     assert.deepEqual(readdirSync(f.stateDir).sort(), dirBefore);
-    assert.equal(auditCount(), auditBefore);
+    assert.deepEqual(auditCounts(), auditBefore);
+
+    const revokeOutput = runPinCli([
+      'revoke-reader', '--id', 'INST-WRITER-MAIN', '--credential-file', grant.credentialFile,
+    ], f.env);
+    assert.deepEqual(revokeOutput, {
+      status: 'reader-grant-revoked', installationId: 'INST-WRITER-MAIN', alreadyRevoked: false,
+    });
+    assert.equal(JSON.stringify(revokeOutput).includes(grant.credential.credential), false);
+
+    const revoked = await callPin(client);
+    assert.equal(revoked.isError, true);
+    assert.deepEqual(revoked.structuredContent, { status: 'revoked' });
+    const revokedText = JSON.stringify(revoked);
+    assert.equal(revokedText.includes('sequence'), false);
+    assert.equal(revokedText.includes(grant.credential.credential), false);
+    assert.equal(revokedText.includes('INST-WRITER-MAIN'), false);
+
+    const grantHttp = await httpPin(node.origin, 'INST-WRITER-MAIN', 'GET', grant.credential.credential);
+    assert.equal(grantHttp.status, 403);
+    assert.deepEqual(grantHttp.json, { error: 'revoked' });
+    const writerRead = await httpPin(node.origin, 'INST-WRITER-MAIN', 'GET', writer.credential.credential);
+    assert.equal(writerRead.status, 200);
+    assert.equal(writerRead.json.role, 'writer');
+    assert.deepEqual(writerRead.json.pin, {
+      selectionDigest: selectionA, sequence: 2, head: secondCas.next.head,
+    });
+    const thirdCas = {
+      schemaVersion: 1,
+      expected: { sequence: 2, head: secondCas.next.head },
+      selectionDigest: selectionA,
+      next: { sequence: 3, head: createHash('sha256').update('main-three').digest('hex') },
+    };
+    const writerCas = await httpPin(node.origin, 'INST-WRITER-MAIN', 'POST', writer.credential.credential, thirdCas);
+    assert.equal(writerCas.status, 200);
+    assert.equal(writerCas.json.applied, true);
+    const writerAfter = await httpPin(node.origin, 'INST-WRITER-MAIN', 'GET', writer.credential.credential);
+    assert.deepEqual(writerAfter.json.pin, {
+      selectionDigest: selectionA, sequence: 3, head: thirdCas.next.head,
+    });
   } finally { await client.close(); }
 
   await node.close();
-  const downClient = await openClient(pinEnv(node.origin, credentialFile));
+  const downClient = await openClient(pinEnv(node.origin, otherGrant.credentialFile));
   try {
     const down = await callPin(downClient);
     assert.equal(down.isError, true);
