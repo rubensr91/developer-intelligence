@@ -1,122 +1,135 @@
 {
   "schemaVersion": 1,
-  "taskId": "TASK-DI-276",
+  "taskId": "TASK-DI-169",
   "base": {
     "algorithm": "sha1",
-    "hash": "ae24113445dd2db96e3ddc54efe6aaaee101133d"
+    "hash": "2554d60b81ee2e0c1d66aa5da4537eff4e9c026a"
   },
   "allowedPrefixes": [
     ".github/di-change-scope.json",
-    "apps/api/src/delivery/opencode-session-key.ts",
-    "apps/api/src/delivery/mcp-usage-evidence.ts",
-    "apps/api/src/delivery/opencode-observer.ts",
-    "apps/api/src/mcp/server.ts",
-    "apps/api/src/app.ts",
-    "apps/api/src/delivery-mcp-usage-evidence.test.ts",
-    "apps/api/src/mcp-usage-evidence.test.ts",
-    "apps/web/src/agent-console.component.ts",
-    "apps/web/src/agent-console.component.html",
-    "apps/web/src/agent-console.component.css",
-    "apps/web/e2e/agent-console.spec.ts",
-    "docs/agent-console.md",
-    "docs/mcp.md"
+    ".github/scripts/di-diagnostic-rotation-operator.mjs",
+    ".github/scripts/di-diagnostic-rotation-operator.test.mjs",
+    ".github/scripts/di-up.mjs",
+    ".github/workflows/ci.yml",
+    "docs/diagnostic-rotation.md"
   ],
   "sensitivePrefixes": [
     ".github",
-    "apps/api/src/delivery/opencode-session-key.ts",
-    "apps/api/src/delivery/mcp-usage-evidence.ts",
-    "apps/api/src/delivery/opencode-observer.ts",
-    "apps/api/src/mcp/server.ts",
-    "apps/api/src/app.ts",
-    "apps/api/src/delivery-mcp-usage-evidence.test.ts",
-    "apps/api/src/mcp-usage-evidence.test.ts",
-    "apps/web/src/agent-console.component.ts",
-    "apps/web/src/agent-console.component.html",
-    "apps/web/src/agent-console.component.css",
-    "apps/web/e2e/agent-console.spec.ts"
+    ".github/scripts/di-diagnostic-rotation-operator.mjs",
+    ".github/scripts/di-diagnostic-rotation-operator.test.mjs",
+    ".github/scripts/di-up.mjs",
+    ".github/workflows/ci.yml"
   ],
   "trace": {
     "revision": 1,
-    "objective": "Add opt-in local OpenCode-to-DI MCP usage evidence: exact opaque session correlation, bounded fresh local overlay, local-only API boolean, console labels and docs; no connectivity, multi-CLI, work, auth, health, MCP tool or relay expansion.",
+    "objective": "CLI operadora mínima #169 para rotación diagnóstica offline: preflight read-only sin fugas, activate/reconcile B.4 con digests explícitos, evidencia B.3 y previews sin efectos; pruebas sin red real ni activación operativa.",
     "requirements": [
       {
-        "id": "REQ-MCP-USAGE-EVIDENCE",
-        "statement": "Opt-in local overlay captures declared OpenCode session metadata only in existing DI MCP tool handlers, correlates the exact opaque auto session key with an authorized external live OpenCode source, isolates sessions, expires evidence and never blocks tools or logs raw IDs.",
+        "id": "REQ-OPERATOR-ARGS",
+        "statement": "CLI estricta por subcomando: flags únicas, sin valores --, sin --verbose; sin --execute solo preview sin efectos; salida JSON de una línea y errores saneados sin rutas, claves, repo, mailboxId, IDs proveedor ni digests de consentimiento innecesarios.",
         "criteria": [
           {
-            "id": "AC-EVIDENCE-CAPTURE",
-            "expected": "Real stdio SDK fixture covers valid/invalid _meta, two isolated sessions on one transport, local instance config, unavailable/expired overlay and unchanged tool results, no raw IDs/titles/args in overlay, no new tools, HTTP, health or relay fields, failures never block tools.",
-            "checks": ["scope", "secrets", "lint", "test", "build"],
+            "id": "AC-OPERATOR-ARGS",
+            "expected": "Tests de parseo/args/preview para preflight, activate, reconcile, evidence-init/append y select-epoch si existe; flags desconocidos, duplicados, ausentes o execute inválido rechazan sin red ni mutación; salida y errores no filtran secretos ni rutas.",
+            "checks": [
+              "scope",
+              "test",
+              "lint",
+              "build",
+              "secrets"
+            ],
             "paths": [
               ".github/di-change-scope.json",
-              "apps/api/src/delivery/mcp-usage-evidence.ts",
-              "apps/api/src/mcp/server.ts",
-              "apps/api/src/delivery-mcp-usage-evidence.test.ts",
-              "apps/api/src/mcp-usage-evidence.test.ts"
-            ]
-          },
-          {
-            "id": "AC-EVIDENCE-KEY",
-            "expected": "Shared session-key helper derives the same opaque autoSessionKey as the live OpenCode observer, rejects arbitrary IDs, never trusts clientInfo or payload instanceId, and validates private config and external live selection without modifying observer snapshots.",
-            "checks": ["scope", "secrets", "lint", "test", "build"],
-            "paths": [
-              ".github/di-change-scope.json",
-              "apps/api/src/delivery/opencode-session-key.ts",
-              "apps/api/src/delivery/opencode-observer.ts",
-              "apps/api/src/delivery-mcp-usage-evidence.test.ts"
+              ".github/scripts/di-diagnostic-rotation-operator.mjs",
+              ".github/scripts/di-diagnostic-rotation-operator.test.mjs"
             ]
           }
         ]
       },
       {
-        "id": "REQ-LOCAL-API-PROJECTION",
-        "statement": "GET /api/agents exposes only a fresh boolean usage marker in local mode for the exact correlated OpenCode session, omits it when remote HTTPS origin is configured or opt-in config is invalid, and leaves health, MCP and relay contracts unchanged.",
+        "id": "REQ-OPERATOR-PREFLIGHT",
+        "statement": "Preflight reutiliza createRelayDestinationPreflight, lee privateKeyPath sin imprimirla, solo ejecuta red con --execute y devuelve proyección limitada de identidad/capacidad; no crea workers ni autoriza escritura o activación.",
         "criteria": [
           {
-            "id": "AC-API-LOCAL-MARK",
-            "expected": "Authenticated/loopback tests assert true only for fresh exact evidence and false without evidence, expired/invalid/unavailable overlay, remote HTTPS omission, invalid config disabled, existing authentication preserved, and health/MCP/relay unchanged.",
-            "checks": ["scope", "secrets", "lint", "test", "build"],
+            "id": "AC-OPERATOR-PREFLIGHT",
+            "expected": "Fixture HTTP sintética positiva identidad/capacidad y negativos no draft, repo no privado, used>0, hasMore, permisos ampliados y token ausente; sin POST de mensajes, sin GitHub real, salida sin claves/rutas/repo/mailbox/IDs crudos/tokens.",
+            "checks": [
+              "scope",
+              "test",
+              "lint",
+              "build",
+              "secrets"
+            ],
             "paths": [
-              ".github/di-change-scope.json",
-              "apps/api/src/delivery/mcp-usage-evidence.ts",
-              "apps/api/src/app.ts",
-              "apps/api/src/delivery-mcp-usage-evidence.test.ts",
-              "apps/api/src/mcp-usage-evidence.test.ts"
+              ".github/scripts/di-diagnostic-rotation-operator.mjs",
+              ".github/scripts/di-diagnostic-rotation-operator.test.mjs"
             ]
           }
         ]
       },
       {
-        "id": "REQ-CONSOLE-LABELS",
-        "statement": "The Angular local console renders Uso de DI observado only for a true API marker and No verificado for false, only when the local feature marker is present, without altering existing tiles, states, layout or accessibility.",
+        "id": "REQ-OPERATOR-TRANSITION",
+        "statement": "activate/reconcile B.4 exigen --plan-digest y --consent-digest explícitos hex, nunca derivados; preview valida sin mutar; ejecución solo con --execute; reconciliación limits prefijos exactos y rechaza estados ambiguos sin mutación.",
         "criteria": [
           {
-            "id": "AC-UI-LABELS",
-            "expected": "Playwright fixture verifies both Spanish labels, multiple rows and session isolation, absence when field omitted, existing state tiles and controls regressions, keyboard and axe checks, and no external requests.",
-            "checks": ["scope", "secrets", "lint", "test", "build", "browser"],
+            "id": "AC-OPERATOR-TRANSITION",
+            "expected": "Fixtures privadas temporales prueban preview sin cambios, activate y reconcile exactos, negativos de digest ausente/inválido/no coincidente, prefijos de caída y estado ajeno sin mutación; salida saneada y flags executionAuthorized/providerVerified/automaticReplay en false.",
+            "checks": [
+              "scope",
+              "test",
+              "lint",
+              "build",
+              "secrets"
+            ],
             "paths": [
-              ".github/di-change-scope.json",
-              "apps/web/src/agent-console.component.ts",
-              "apps/web/src/agent-console.component.html",
-              "apps/web/src/agent-console.component.css",
-              "apps/web/e2e/agent-console.spec.ts",
-              "docs/agent-console.md"
+              ".github/scripts/di-diagnostic-rotation-operator.mjs",
+              ".github/scripts/di-diagnostic-rotation-operator.test.mjs",
+              "docs/diagnostic-rotation.md"
             ]
           }
         ]
       },
       {
-        "id": "REQ-DOCS-LOCAL-LIMITS",
-        "statement": "Documentation describes local-only opt-in setup for both ends, the private overlay and config permissions, freshness bounds, and the explicit non-claims about declared metadata, authentication, connectivity, multi-CLI coverage and work evidence.",
+        "id": "REQ-OPERATOR-EVIDENCE-DOCS",
+        "statement": "Evidencia B.3 init/append y selección supervisor si procede reutilizan APIs existentes con pin/evidencia privados sin imprimir contenido sensible; docs y CI actualizados solo si aplica; sin automatización, red externa adicional ni cambios #250.",
         "criteria": [
           {
-            "id": "AC-DOCS-LIMITS",
-            "expected": "Docs describe local-only enabling without touching a real host, private dir/config setup, exact env/config contract, TTL and bounded loading, no raw IDs/titles/args/logs, HTTPS omission and explicit limits; no claim of connected state, OpenCode authentication, work evidence or multi-CLI coverage.",
-            "checks": ["scope", "secrets", "lint", "build"],
+            "id": "AC-OPERATOR-EVIDENCE-DOCS",
+            "expected": "Tests offline de store B.3 o limitación documentada; CI incluye tests del operador; docs explican subcomandos, previews, digests obligatorios, salida sanitizada y límites explícitos sin prometer activación real.",
+            "checks": [
+              "scope",
+              "test",
+              "lint",
+              "build",
+              "secrets"
+            ],
             "paths": [
               ".github/di-change-scope.json",
-              "docs/agent-console.md",
-              "docs/mcp.md"
+              ".github/scripts/di-diagnostic-rotation-operator.mjs",
+              ".github/scripts/di-diagnostic-rotation-operator.test.mjs",
+              ".github/workflows/ci.yml",
+              "docs/diagnostic-rotation.md"
+            ]
+          }
+        ]
+      },
+      {
+        "id": "REQ-DIUP-PROVISIONAL-IDENTITY",
+        "statement": "El controlador no consolida un OpenCode provisional si la identidad persistida de servidor falta, no es privada o no coincide con el proceso provisional; ante la carrera de tamper debe limpiar el provisional y devolver blocked.",
+        "criteria": [
+          {
+            "id": "AC-DIUP-PROVISIONAL-IDENTITY",
+            "expected": "Test real controller update failure pasa de forma determinista en Node 22/24/26: la revalidación de identidad persistida antes de readiness impide consolidar un provisional con identidad 0644 y mantiene limpieza y estado blocked sin relajar aserciones.",
+            "checks": [
+              "scope",
+              "test",
+              "lint",
+              "build",
+              "secrets"
+            ],
+            "paths": [
+              ".github/scripts/di-up.mjs",
+              ".github/di-change-scope.json"
             ]
           }
         ]

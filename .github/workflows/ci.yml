@@ -98,6 +98,8 @@ jobs:
         run: pnpm install --frozen-lockfile
       - name: DI diagnostic relay synthetic tests
         run: pnpm --filter @di/api exec node --import tsx --test ../../.github/scripts/di-diagnostic-relay.test.mjs ../../.github/scripts/di-remote-agent-pilot.test.mjs
+      - name: DI diagnostic rotation operator synthetic tests
+        run: pnpm --filter @di/api exec node --import tsx --test ../../.github/scripts/di-diagnostic-rotation-operator.test.mjs
       - name: DI dogfood evidence tests
         run: node --test .github/scripts/dogfood-evidence.test.mjs
       - name: DI self-check on exact materialized revision
