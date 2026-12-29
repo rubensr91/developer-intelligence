@@ -343,6 +343,165 @@ exacto; `Recovery` expone `priorJournalVersion`, `nextJournalVersion` y
   auditoría independiente ni aceptación funcional de Dot; no autoriza
   ejecución, gasto, envío, ampliación de límites ni borrado de diarios/locks.
 
+## Integración offline del supervisor — selección durable de época y reinicio
+
+`apps/api/src/delivery/diagnostic-rotation-supervisor.ts` define el contrato
+**offline** que un supervisor futuro deberá cumplir antes de arrancar el
+worker de una época rotada. No modifica `di-up`, `di-release-supervisor.mjs`,
+el worker, la configuración de ejecución ni `#250`; no lanza ni detiene
+procesos, no crea directorios, no lee la clave de firma, no contacta con
+GitHub. Los flags `moduleInferenceUsed:false` y
+`moduleExternalNetworkUsed:false` son **sólo del módulo**: no afirman ausencia
+global de efectos en el entorno del llamador ni garantizan nada sobre objetos
+JavaScript ajenos; no se afirma `callerInputsExecuted:false` porque otros
+inputs internos (`paths`, `pins`, `now`, registros/eventos de B.2) siguen siendo
+valores JS del llamador y no se garantiza su no ejecución. La evidencia de
+proveedor y la evidencia de persistencia tienen una frontera de confianza
+explícita: se aceptan exclusivamente como **texto JSON primitivo**
+(`typeof === 'string'`, sin coerción), con límite de 4096 bytes comprobado antes
+de decodificar y el parser JSON acotado de `decodeDeliveryJson` (profundidad,
+nodos, entradas, enteros seguros y claves duplicadas) antes de validar el
+esquema. `Buffer`, objetos, funciones, números, getters y Proxy se rechazan
+comparando `typeof`, sin acceder a propiedades ni invocar callbacks, traps o
+coerción. La activación real
+permanece **explícitamente bloqueada**
+(`assertRealDiagnosticSupervisorActivationBlocked` lanza error y todos los
+resultados devuelven `realActivationBlocked:true`, `workerLaunchPermitted:false`,
+`externalAntiRollbackPinStore:false`, `executionAuthorized:false`,
+`providerVerified:false`, `automaticActivation:false`, `automaticReplay:false`,
+`globalWriterExclusion:false`). La única salida `offline-ready` describe una
+simulación local; no autoriza un arranque productivo.
+
+### Selección, inicio y parada durables
+
+El directorio privado 0700 elegido por el operador para el supervisor
+(`supervisorDir`) contiene únicamente artefactos inmutables creados con
+exclusión `O_EXCL`, comprobación de identidad, fsync de archivo y directorio:
+
+- `diagnostic-epoch-selection.json`: selección única de época `next` con la
+  identidad del directorio, `transitionId`, `planDigest`, `consentDigest`,
+  `activationDigest`, hash del config destino y pin externo exacto del almacén
+  de evidencia B.3. No guarda rutas ni IDs de reservas. Una segunda selección
+  o un directorio no vacío/ajeno se rechazan; no se renombra ni migra.
+- `start-NNNN.json`: intención durable escrita **antes** de lanzar el worker,
+  encadenada al stop anterior y al digest de selección. `record...Start`
+  revalida todas las compuertas bajo locks de directorio y se niega si existe
+  un intento sin parada confirmada.
+- `stop-NNNN.json`: confirmación de parada emitida sólo tras verificar la
+  parada real por el supervisor; enlaza el digest del start exacto. No exige
+  evidencia de proveedor fresca para poder detener, pero no inicia nada.
+- `lifecyclePin`: **head externo obligatorio** devuelto por selección/start/stop
+  y conservado fuera de `supervisorDir` en un **almacén externo independiente,
+  durable y con anti-rollback/monotonicidad** (por ejemplo ledger/WORM o
+  versión monotónica que no pueda retroceder junto con `supervisorDir`), con
+  `{selectionDigest, sequence, head}` donde `sequence` cuenta todos los
+  registros start/stop y `head` es el digest exacto del último. Evaluación,
+  start y stop exigen el pin exacto: ausencia (`lifecycle-pin-required`),
+  prefijo restaurado, último start perdido, rollback parcial, crash sin pin
+  actualizado o mismatch bloquean con `lifecycle-pin-mismatch` sin escribir ni
+  reintentar. Un start sin stop con pin exacto se informa `crash-ambiguous`; no
+  se adopta ni se completa solo. **Dependencia explícita:** si los registros de
+  `supervisorDir` y el pin externo se revierten **conjuntamente**, el módulo no
+  puede detectarlo: verá un prefijo coherente y lo aceptará como estado
+  offline-ready; esa detección depende íntegramente de que el almacén externo
+  sea independiente y antirrollback. El test de rollback conjunto documenta
+  este límite como no detectado, no como bloqueo. La persistencia del pin
+  start en ese almacén externo debe confirmarse **antes de cualquier permiso
+  de lanzar el worker**; `evaluateDiagnosticSupervisorWorkerLaunch` exige
+  texto JSON primitivo de evidencia de persistencia del pin start exacto,
+  bloquea si faltan/están inválidos/no coinciden y, aun coincidiendo, los marca como
+  declarados no verificados y falla cerrado
+  (`external-pin-persistence-unverified`, `workerLaunchPermitted:false`):
+  como el runtime sigue bloqueado, el módulo no garantiza esa persistencia
+  externa ni emite permiso de lanzamiento.
+
+Un estado sin selección y con retiro presente bloquea; nunca se deduce la
+época origen. Cualquier prefijo ambiguo (start sin stop, stop huérfano,
+archivo parcial, digest/encadenado incorrecto o archivo inesperado) bloquea el
+reinicio, no escribe intentos nuevos y no envía/reintenta: la etapa de envío
+no se alcanza y el diario destino permanece byte a byte. Sólo tras una parada
+confirmada explícita puede registrarse un nuevo intento, y siempre con la
+misma selección y compuertas revalidadas. Un estado limpio sin marcadores de
+rotación se informa como `unmanaged-legacy` sin selección; no toca la ruta
+legacy existente. Si se presenta un `lifecyclePin` vigente sin selección,
+incluso tras restaurar localmente el estado a un estado limpio sin marcadores
+(conservando el pin externo), se bloquea con `lifecycle-pin-without-selection`
+y nunca se devuelve `unmanaged-legacy`.
+
+### Compuertas y límites honestos
+
+Antes de seleccionar o iniciar se exige todo esto, releyendo configuración,
+diario y marcadores:
+
+- retiro durable e inmutable en **ambos** directorios fuente, modo 0500,
+  locks de transición retenidos, pendiente origen sin completar y diario
+  previo intacto; el retorno a la config origen es imposible por el esquema y
+  por el retiro;
+- handoff completo del destino: directorio con sólo diario/transición/época,
+  marcador pendiente+completado de la config destino,
+  `verifyDiagnosticRuntimeActivation` sobre el diario `schemaVersion:2` y
+  exigencia de que ese diario destino sellado B.2 conserve los **bytes
+  iniciales** del destino preparado (`posts:0`, sin reservas nuevas): el
+  contrato offline no tiene worker, aunque el verificador local de activación
+  sea permisivo con `posts>0`;
+- pins externos exactos (`planDigest`, `consentDigest`, `transitionId`,
+  `activationDigest`, pin B.3) más el head externo de la cadena start/stop y
+  correlación con el último intent B.3 (`latestIntent`: plan, consentimiento,
+  **identidad exacta repository/App/instalación**, hashes de configs, bindings,
+  diario previo y `nextJournalSha256` reconciliado), exigiendo que ese hash
+  coincida con el diario destino sellado en disco; todos expuestos sin
+  relajar B.2/B.3; el estado B.3 debe estar `reconciliation-declared` con
+  garantía ancestral `activated-v2-exact`;
+- evidencia de proveedor: el módulo no invoca callbacks ni verifica al
+  proveedor. Acepta únicamente **texto JSON primitivo** (`typeof === 'string'`,
+  sin coerción) de hasta 4096 bytes con esquema estricto
+  (`mode: "declared-provider-mailbox-evidence"`) decodificado con el parser JSON
+  acotado; `Buffer`, objetos, funciones, números, getters o Proxy se rechazan
+  por `typeof` sin acceder a propiedades ni invocar traps/callbacks. Esta
+  garantía se limita a los argumentos de evidencia, no a otros inputs internos
+  del contrato. Los datos
+  deben coincidir en repo/App/instalación/PR/mailbox y ser frescos (≤120 s);
+  aun coincidiendo se marcan `providerEvidenceGate:
+  "declared-unverified-data-matching"` y `providerVerified:false`. Datos
+  ausentes, inválidos, desajustados o caducados bloquean;
+- binding/PR/mailbox y proveedor de ambas configs no pueden cambiar; el
+  almacén B.3 se inspecciona con su pin externo exacto, sin escrituras ni
+  reparación.
+
+### Grants V3 y no interferencia
+
+En esta fase **V3 queda explícitamente bloqueado/no verificado**
+(`v3-grant-unverified`, `v3Grant:"blocked-unverified"`): el módulo no dispone
+de fuente confiable para contrastar el grant completo ni sus revocaciones, así
+que no acepta `stateDigest` aislado ni afirma `pinsVerified` por un grant. La
+selección fija `v3GrantDigest:null`; si se presenta cualquier grant en
+evaluación, selección o reinicio se bloquea sin migrarlo, copiarlo, revocarlo
+ni reescribir marcadores o archivos del registro. No se inventa una garantía
+de grant verificado; obtener una concesión y verificarla sigue fuera de este
+contrato offline. Los pilotos V4 de `#250` no se leen ni modifican y quedan
+fuera de esta garantía.
+
+Selección e inicio usan `flock` no bloqueante sobre los inodos de los
+directorios seleccionados (origen, destino, padres de configs, evidencia y
+supervisor). Si otro proceso mantiene el lock, la operación falla sin escribir
+nada; no se espera, no se señala ni se elimina ningún lock o archivo ajeno.
+Sigue sin haber exclusión global frente a procesos del mismo UID, copias de
+config, revisiones antiguas o NFS: `globalWriterExclusion:false` y
+`sharedExternalGuarantees:false`. Por eso la activación real y la conexión con
+`di-up` continúan pendientes y bloqueadas; esta fase no cierra #169, no autoriza
+producción ni sustituye la verificación real de retiro/identidad/capacidad con
+el transporte autenticado. Las pruebas usan fixtures privados temporales,
+procesos hijo para caídas/parciales y un supervisor simulado; el módulo y sus
+tests no usan red ni modelos, sin afirmar ausencia global de efectos en el
+entorno del llamador. También se documenta y prueba el límite de rollback
+conjunto de registros+pin externo, la obligatoriedad de evidencia de
+persistencia previa al lanzamiento, incluyendo `Buffer`/objetos/funciones/
+getters/Proxy y JSON sobredimensionado o malformado rechazados al aceptar sólo
+texto JSON primitivo con `typeof` y límites previos al parseo, y las pruebas
+negativas con evidencias válidas por separado pero incompatibles (diario
+evolucionado `posts>0` o diario reconciliado B.3 con bytes distintos al sellado
+B.2) y de pin conservado tras restauración local total.
+
 ## Guardia defensiva de arranque de supervisor/di-up (#169 etapa 3)
 
 `.github/scripts/di-rotation-startup-guard.mjs` añade una comprobación

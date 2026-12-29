@@ -65,11 +65,21 @@ test('recovery matrix: every pinned crash prefix blocks automatic execution and 
       assert.equal(checkDiagnosticRotationTransactionRequest(chain.records,chain.head,request(2,'MSG-FRESH')).state,
         n===4?'unverified-candidate':'blocked-unreconciled');}
   }
-  check(0);const i=add(chain,f.intent);check(1);
+  check(0);assert.equal(inspectDiagnosticRotationTransaction(chain.records,chain.head).latestIntent,null);
+  const i=add(chain,f.intent);check(1);
   assert.ok(i.recordJson.includes('priorJournalRaw'));assert.equal(i.recovery.evidence,'caller-declared-unverified');
   add(chain,f.retirement(i.recordDigest));check(2);
   add(chain,f.destination(i.recordDigest));check(3);
   add(chain,f.reconcile(i.recordDigest));check(4);
+  const bound=inspectDiagnosticRotationTransaction(chain.records,chain.head);
+  assert.deepEqual(bound.latestIntent,{
+    planDigest:f.intent.plan.planDigest,operatorConsentDigest:f.intent.operatorConsentDigest,
+    provider:f.intent.provider,
+    priorConfigSha256:f.intent.plan.priorConfigSha256,nextConfigSha256:f.intent.plan.nextConfigSha256,
+    priorBindingDigest:f.intent.plan.priorBindingDigest,nextBindingDigest:f.intent.plan.nextBindingDigest,
+    priorJournalSha256:f.intent.plan.priorJournalSha256,
+    nextJournalSha256:hash(f.destination(i.recordDigest).nextJournalRaw),
+  });
   // Round-trip durable record representation without recomputing expected head.
   const restored=JSON.parse(JSON.stringify(chain.records));
   assert.deepEqual(inspectDiagnosticRotationTransaction(restored,chain.head),inspectDiagnosticRotationTransaction(chain.records,chain.head));

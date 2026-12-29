@@ -7,35 +7,32 @@
   },
   "allowedPrefixes": [
     ".github/di-change-scope.json",
-    ".github/scripts/di-rotation-startup-guard.mjs",
-    ".github/scripts/di-rotation-startup-guard.test.mjs",
-    ".github/scripts/di-release-supervisor.mjs",
-    ".github/scripts/di-release-supervisor.test.mjs",
-    ".github/scripts/di-up.mjs",
-    ".github/scripts/di-up.test.mjs",
+    "apps/api/src/delivery/diagnostic-rotation-supervisor.ts",
+    "apps/api/src/delivery-diagnostic-rotation-supervisor.test.ts",
+    "apps/api/src/delivery/diagnostic-rotation-transaction.ts",
+    "apps/api/src/delivery-diagnostic-rotation-transaction.test.ts",
     "docs/diagnostic-rotation.md",
+    "docs/diagnostic-rotation-store.md",
     "docs/diagnostics.md"
   ],
   "sensitivePrefixes": [
     ".github",
-    ".github/scripts/di-rotation-startup-guard.mjs",
-    ".github/scripts/di-rotation-startup-guard.test.mjs",
-    ".github/scripts/di-release-supervisor.mjs",
-    ".github/scripts/di-release-supervisor.test.mjs",
-    ".github/scripts/di-up.mjs",
-    ".github/scripts/di-up.test.mjs"
+    "apps/api/src/delivery/diagnostic-rotation-supervisor.ts",
+    "apps/api/src/delivery-diagnostic-rotation-supervisor.test.ts",
+    "apps/api/src/delivery/diagnostic-rotation-transaction.ts",
+    "apps/api/src/delivery-diagnostic-rotation-transaction.test.ts"
   ],
   "trace": {
     "revision": 1,
-    "objective": "Última ronda 2/2 #169 offline: gate atado a descriptor/inodo retenido con bloqueo pre-spawn; supervisor difiere switch BUSY sin parar y usa estado recuperable; di-up inicia OpenCode tras gate y falla cerrado sin flags; docs corrigen promesa/status exit 1.",
+    "objective": "Integración offline segura del supervisor #169: cadena start/stop con head externo y almacén antirrollback documentado, persistencia previa al lanzamiento, rollback conjunto como límite, correlación diario destino B.2/B.3 con bytes iniciales, pin sin selección bloqueado, evidencia JSON primitiva con límites, V3 bloqueado y activación real bloqueada.",
     "requirements": [
       {
-        "id": "REQ-SUPERVISOR-BUSY-RECOVER",
-        "statement": "Supervisor comprueba gate antes de parar par sano; BUSY previo difiere switch sin parar ni mutar diario. Si tras parada confirmada y sin hijo nuevo el spawn queda BUSY, el diario (stopping/rollback) pasa a stopped/candidate-failed recuperable y permite reintento tras liberar; nunca elude gate.",
+        "id": "REQ-DURABLE-SUPERVISOR",
+        "statement": "Head externo exacto start/stop en almacén durable antirrollback; sin él, retiro, prefijo perdido, crash o mismatch bloquean sin envío. Pin lifecycle sin selección bloquea, nunca unmanaged-legacy, incluso tras restaurar localmente limpio conservando pin. Persistencia previa del pin start obligatoria como texto JSON primitivo; rollback conjunto es límite no detectable.",
         "criteria": [
           {
-            "id": "AC-SUPERVISOR-BUSY-RECOVER",
-            "expected": "Tests: switchGatePreflight con flock real BUSY→liberar→reintento y spawn posterior; journal stopping/rollback con markRecoverableStop termina stopped/candidate-failed y reabre para starting; BUSY previo no para ni lanza; rollback/marcador siguen bloqueando.",
+            "id": "AC-DURABLE-SUPERVISOR",
+            "expected": "Pruebas con supervisor simulado, procesos hijo y fallos demuestran pin externo obligatorio, rechazo de prefijo/último start perdido/crash, rollback conjunto como límite no detectado, lanzamiento bloqueado sin persistencia previa/mismatch, rechazo de Buffer/objetos/callbacks/Proxy/oversize/malformado sin invocar traps ni coerción, aun texto válido no verificado; locks y archivos ajenos preservados.",
             "checks": [
               "scope",
               "test",
@@ -45,21 +42,19 @@
             ],
             "paths": [
               ".github/di-change-scope.json",
-              ".github/scripts/di-release-supervisor.mjs",
-              ".github/scripts/di-release-supervisor.test.mjs",
-              ".github/scripts/di-rotation-startup-guard.mjs",
-              ".github/scripts/di-rotation-startup-guard.test.mjs"
+              "apps/api/src/delivery/diagnostic-rotation-supervisor.ts",
+              "apps/api/src/delivery-diagnostic-rotation-supervisor.test.ts"
             ]
           }
         ]
       },
       {
-        "id": "REQ-GATE-FD-IDENTITY",
-        "statement": "Gate abre y retiene descriptor por directorio y escanea entradas del objeto retenido, verificando identidad/ausencia de ENOENT antes del spawn y en recheck; reemplazo o ausencia bajo gate bloquea sin lanzar y release también valida. Gate exige stateDir, diagnosticDir, controlDir y relayConfig completos; CLI sin ellos falla cerrado.",
+        "id": "REQ-SUPERVISOR-GATES",
+        "statement": "Destino exige handoff, pins, B.3 con identidad exacta repo/App/instalación y binding/config iguales, y correlación del hash reconciliado B.3 con el diario sellado B.2 exigiendo bytes iniciales (posts 0, sin reservas) offline sin worker. Pin sin selección bloquea aunque no queden marcadores. Evidencia de proveedor sólo texto JSON primitivo typeof con límites; V3 y activación real bloqueados.",
         "criteria": [
           {
-            "id": "AC-GATE-FD-IDENTITY",
-            "expected": "Tests: begin/recheck/assertCurrent/release detectan reemplazo y ENOENT de directorio bajo gate antes de spawn; missing parent bloquea; supervisor/di-up sin controlDir o relayConfig devuelven rotation-state-unverified; gate libera descriptores.",
+            "id": "AC-SUPERVISOR-GATES",
+            "expected": "Pruebas negativas por handoff/journal/pin/evidencia, proveedor B.3 distinto, V3 bloqueado/omitido/fijado sin verificación, Buffer/objetos/funciones/getters/Proxy rechazados por typeof string sin invocar traps/callbacks ni coerción, JSON oversize/malformado rechazado, texto válido declarado no verificado, sin callerInputsExecuted, compuertas simuladas con banderas reales false sin tocar grants.",
             "checks": [
               "scope",
               "test",
@@ -68,24 +63,15 @@
               "secrets"
             ],
             "paths": [
-              ".github/di-change-scope.json",
-              ".github/scripts/di-rotation-startup-guard.mjs",
-              ".github/scripts/di-rotation-startup-guard.test.mjs",
-              ".github/scripts/di-release-supervisor.mjs",
-              ".github/scripts/di-release-supervisor.test.mjs",
-              ".github/scripts/di-up.mjs",
-              ".github/scripts/di-up.test.mjs"
+              "apps/api/src/delivery/diagnostic-rotation-supervisor.ts",
+              "apps/api/src/delivery-diagnostic-rotation-supervisor.test.ts",
+              "apps/api/src/delivery/diagnostic-rotation-transaction.ts",
+              "apps/api/src/delivery-diagnostic-rotation-transaction.test.ts"
             ]
-          }
-        ]
-      },
-      {
-        "id": "REQ-DIUP-OPENCODE-DOCS",
-        "statement": "di-up adquiere gate antes de OpenCode dedicado y revalida bajo gate antes de lanzar supervisor; watcher diagnóstico sigue fail-closed sin señales/proc. Docs actualizan promesa de update diag, status agregado exit 1 con diagnostics blocked y límites.",
-        "criteria": [
+          },
           {
-            "id": "AC-DIUP-OPENCODE-DOCS",
-            "expected": "Tests: withDiUpRotationGate bloquea antes de prepare/OpenCode en BUSY y sostiene gate durante prepare/action; di-up falta de release bloquea; docs/diagnostics corrige promesa update/worker y documenta status exit 1; docs/diagnostic-rotation refleja gate fd, BUSY diferido y estado recuperable.",
+            "id": "AC-OFFLINE-JOURNAL-CORRELATION-PIN",
+            "expected": "Negativas con evidencias válidas por separado e incompatibles (diario destino posts>0 aceptado por verificador local permisivo; diario reconciliado B.3 inicial válido con bytes distintos al sellado B.2) bloquean por bytes iniciales/correlación; latestIntent expone nextJournalSha256; lifecyclePin vigente sin selección tras restauración local total bloquea sin unmanaged-legacy ni escritura.",
             "checks": [
               "scope",
               "test",
@@ -94,10 +80,34 @@
               "secrets"
             ],
             "paths": [
-              ".github/di-change-scope.json",
-              ".github/scripts/di-up.mjs",
-              ".github/scripts/di-up.test.mjs",
+              "apps/api/src/delivery/diagnostic-rotation-supervisor.ts",
+              "apps/api/src/delivery-diagnostic-rotation-supervisor.test.ts",
+              "apps/api/src/delivery/diagnostic-rotation-transaction.ts",
+              "apps/api/src/delivery-diagnostic-rotation-transaction.test.ts",
               "docs/diagnostic-rotation.md",
+              "docs/diagnostic-rotation-store.md",
+              "docs/diagnostics.md"
+            ]
+          }
+        ]
+      },
+      {
+        "id": "REQ-LIMITS-DOCS",
+        "statement": "La documentación describe dependencia de almacén durable antirrollback independiente, límite de rollback conjunto, persistencia previa no garantizada, evidencia como texto JSON primitivo con typeof y límites, V3 bloqueado, que di-up/activación no se habilitan ni se toca #250, correlación B.2/B.3 con bytes iniciales y bloqueo de pin sin selección tras restauración local total.",
+        "criteria": [
+          {
+            "id": "AC-LIMITS-DOCS",
+            "expected": "docs precisan dependencia externa antirrollback, rollback conjunto no detectado, persistencia obligatoria no garantizada, frontera de evidencia por texto JSON primitivo con límites y sin garantías sobre demás inputs internos, V3 bloqueado, flags sólo de módulo y límites; tests sin red/modelos y alcance sin archivos piloto #250.",
+            "checks": [
+              "scope",
+              "test",
+              "lint",
+              "build",
+              "secrets"
+            ],
+            "paths": [
+              "docs/diagnostic-rotation.md",
+              "docs/diagnostic-rotation-store.md",
               "docs/diagnostics.md"
             ]
           }

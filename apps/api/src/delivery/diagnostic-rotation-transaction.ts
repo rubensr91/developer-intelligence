@@ -82,16 +82,27 @@ function samePrincipal(a:RelayBindingV1,b:RelayBindingV1){
 type State='empty'|'intent-recorded'|'retirement-declared'|'destination-declared'|'reconciliation-declared';
 interface Epoch{intent:Intent;digest:string;prior:Journal;nextJournalSha256:string|null;nextJournalVersion:1|2|null;state:State;}
 type AncestralGuarantee='none'|'legacy-v1-unspecified'|'activated-v2-exact';
+interface LatestIntentProvider{
+  repository:string;appId:string;appSlug:string;installationId:string;
+}
+interface LatestIntentBinding{
+  planDigest:string;operatorConsentDigest:string;provider:LatestIntentProvider;
+  priorConfigSha256:string;nextConfigSha256:string;
+  priorBindingDigest:string;nextBindingDigest:string;priorJournalSha256:string;
+  nextJournalSha256:string|null;
+}
 interface Recovery{
   schemaVersion:1;state:State;head:string|null;epochs:number;retainedRequests:number;lastPriorPostAt:string|null;
   priorJournalVersion:1|2|null;nextJournalVersion:1|2|null;ancestralGuarantee:AncestralGuarantee;
+  latestIntent:LatestIntentBinding|null;
   requiredReview:'explicit-intent'|'verify-source-retirement'|'verify-destination-staging'|'reconcile-retained-evidence'|'independent-activation-gates';
   evidence:'caller-declared-unverified';providerVerified:false;retirementVerified:false;executionAuthorized:false;
   automaticReplay:false;automaticActivation:false;
 }
 function derive(records:readonly unknown[],pinnedHead:unknown){
   if(!Array.isArray(records)||records.length>MAX_RECORDS)return invalid();
-  // Enforce bounded, non-executable JSON as a whole; no getters or aliases.
+  // Re-copy through bounded canonical JSON: rejects accessors/aliases without
+  // reading getters. Other caller-owned JS inputs are outside the text boundary.
   const list=z.array(recordSchema).max(MAX_RECORDS).parse(copy(records));
   const expected=hash.nullable().parse(pinnedHead);
   let head:string|null=null,previousTime:string|null=null;
@@ -158,9 +169,17 @@ function derive(records:readonly unknown[],pinnedHead:unknown){
   const nextJournalVersion=epoch?.nextJournalVersion??null;
   const ancestralGuarantee:AncestralGuarantee=nextJournalVersion===2?'activated-v2-exact':
     nextJournalVersion===1?'legacy-v1-unspecified':'none';
+  const latestIntent:LatestIntentBinding|null=epoch?{
+    planDigest:epoch.intent.plan.planDigest,operatorConsentDigest:epoch.intent.operatorConsentDigest,
+    provider:Object.freeze({...epoch.intent.provider}),
+    priorConfigSha256:epoch.intent.plan.priorConfigSha256,nextConfigSha256:epoch.intent.plan.nextConfigSha256,
+    priorBindingDigest:epoch.intent.plan.priorBindingDigest,nextBindingDigest:epoch.intent.plan.nextBindingDigest,
+    priorJournalSha256:epoch.intent.plan.priorJournalSha256,nextJournalSha256:epoch.nextJournalSha256,
+  }:null;
   const recovery:Recovery={schemaVersion:1,state,head,epochs:epochs.length,retainedRequests:requestIds.size,
     lastPriorPostAt:epoch?.prior.lastPostAt??null,priorJournalVersion:epoch?.prior.schemaVersion??null,
-    nextJournalVersion,ancestralGuarantee,requiredReview:review[state],evidence:'caller-declared-unverified',
+    nextJournalVersion,ancestralGuarantee,...(latestIntent?{latestIntent:Object.freeze(latestIntent)}:{latestIntent:null}),
+    requiredReview:review[state],evidence:'caller-declared-unverified',
     providerVerified:false,retirementVerified:false,executionAuthorized:false,automaticReplay:false,automaticActivation:false};
   return {list,recovery,requestIds,epoch};
 }
