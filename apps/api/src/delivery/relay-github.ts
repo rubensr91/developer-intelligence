@@ -1,6 +1,6 @@
 import { createPrivateKey, sign } from 'node:crypto';
 import { z } from 'zod';
-import { deliveryDigest } from './snapshots';
+import { decodeDeliveryJson, deliveryDigest } from './snapshots';
 import { parseRelayBinding, parseRelayEnvelope, receiveRelayFixture, startRelayFixture } from './relay';
 
 // The only production origin. No arbitrary URLs, redirects, shell, or retry
@@ -118,6 +118,11 @@ function parseLink(header:string|null):{present:boolean;hasNext:boolean}{
   return{present:true,hasNext};
 }
 const commentsPath=/^\/repos\/[^/?#]+\/[^/?#]+\/issues\/[1-9][0-9]{0,20}\/comments(?:\?|$)/;
+function plainJson(value:unknown):unknown{
+  if(Array.isArray(value))return value.map(plainJson);
+  if(value!==null&&typeof value==='object')return Object.fromEntries(Object.entries(value).map(([k,v])=>[k,plainJson(v)]));
+  return value;
+}
 export async function fetchGitHubRelayJson(input:WireRequest):Promise<WireResponse>{
   if(!input.path.startsWith('/')||input.path.includes('\\')||input.path.startsWith('//'))return invalid();
   const url=new URL(input.path,origin);if(url.origin!==origin||url.username||url.password||url.hash)return invalid();
@@ -145,8 +150,10 @@ export async function fetchGitHubRelayJson(input:WireRequest):Promise<WireRespon
     while(true){const x=await reader.read();if(x.done)break;total+=x.value.length;
       if(total>maxResponse){await reader.cancel();return invalid();}chunks.push(x.value);}
   }finally{reader.releaseLock();}
-  const raw=new TextDecoder('utf-8',{fatal:true}).decode(Buffer.concat(chunks));
-  return {body:JSON.parse(raw) as unknown,hasMore:isComments?link.present:link.hasNext};
+  let body:unknown;
+  try{body=plainJson(decodeDeliveryJson(Buffer.concat(chunks)));}
+  catch{return invalid();}
+  return {body,hasMore:isComments?link.present:link.hasNext};
 }
 export function signRelayAppJwt(appId:string,pem:Uint8Array,now:Date):string{
   providerId.parse(appId);if(!Number.isFinite(now.getTime())||pem.length>32768)return invalid();

@@ -29,7 +29,7 @@
         "criteria": [
           {
             "id": "AC-PREFLIGHT-TRANSPORT",
-            "expected": "HTTP boundary fixtures classify 429/5xx transient errors with Retry-After before pagination validation, keep 206 and malformed or ambiguous Link closed on success, and cover exact 200 comments status, empty destination identities, refs, draft/privacy, capacity and broader credentials; only POST is token auth and output states writeCapabilityVerified:false.",
+            "expected": "HTTP fixtures classify 429/5xx Retry-After before pagination, reject duplicate contradictory permission keys in synthetic HTTP JSON fail-closed before checks, keep 206/malformed or ambiguous Link closed, and cover exact 200 comments, empty destination identity/refs/draft/privacy/capacity/broader credentials; only POST is token auth, no message POST, writeCapabilityVerified:false.",
             "checks": [
               "scope",
               "test",
@@ -47,7 +47,7 @@
           },
           {
             "id": "AC-PREFLIGHT-DOCS",
-            "expected": "Documentation distinguishes installation token from installation scope, explains exact post-read revalidation, requires no write credential for read-only preflight, and records fixture-only verification, no write-capability or automatic-activation claim, and pending real activation.",
+            "expected": "Documentation distinguishes installation token from installation scope, explains exact post-read revalidation, strict duplicate-key JSON decoding fail-closed boundary, requires no write credential for read-only preflight, and records fixture-only verification, no write-capability or automatic-activation claim, and pending real activation.",
             "checks": [
               "scope",
               "lint",

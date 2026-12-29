@@ -19,6 +19,10 @@ no arranca workers.
   capacidad. El preflight read-only no requiere credencial de escritura.
 - Repositorio, privacidad y alcance de instalación: un único repositorio privado
   con ID y `full_name` exactos, y lista de repositorios de una sola entrada.
+- Decodificación estricta de respuestas JSON: UTF-8 válido y sin claves
+  duplicadas (incluidas claves escapadas) ni respuestas ambiguas. Una clave de
+  permiso duplicada contradictoria falla cerrada antes de comprobar identidad o
+  permisos y nunca publica.
 - Identidad del principal bot de la App (ID, login y tipo `Bot`).
 - PR abierta, no fusionada, en borrador y con repositorio base/head privado
   correcto; base y head deben coincidir exactamente con las refs elegidas y ser
@@ -54,7 +58,8 @@ La verificación de esta etapa es offline con fixtures HTTP de transporte
 sintéticos y clave RSA de prueba: cubre la frontera HTTP (estado 200 exacto de
 comentarios, rango parcial, `Link` malformado/ambiguo y paginación), identidad
 App/instalación/repositorio/PR, refs, borrador, privacidad, capacidad,
-credenciales más amplias o malformadas, cambio de privacidad y fallo de
+credenciales más amplias o malformadas, claves de permiso duplicadas
+contradictorias en JSON HTTP sintético, cambio de privacidad y fallo de
 transporte, siempre sin POST de mensajes. No se ha consultado GitHub real, no
 se han usado credenciales ni se ha tocado runtime, claves, buzones o PRs
 privadas. Cualquier preflight real o activación operativa requiere

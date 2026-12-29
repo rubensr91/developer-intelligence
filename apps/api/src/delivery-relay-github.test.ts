@@ -174,6 +174,25 @@ test('transient HTTP errors are classified before pagination headers and preserv
  }finally{globalThis.fetch=original;}
 });
 
+test('HTTP JSON boundary rejects duplicate contradictory keys and invalid UTF-8 before callers see permissions',async()=>{
+ const original=globalThis.fetch;
+ const tokenReq={path:'/app/installations/77/access_tokens',auth:'synthetic-fixture',method:'POST' as const,body:{}};
+ const token=`{"token":"synthetic-fixture","expires_at":"2026-01-01T11:00:00.000Z","permissions":`;
+ try{
+  for(const raw of [
+   `${token}{"pull_requests":"write","pull_requests":"read"}}`,
+   `${token}{"pull_requests":"read","pull_requests":"write"}}`,
+   `${token}{"pull_requests":"read"},"permissions":{"pull_requests":"write"}}`,
+   `{"token":"synthetic-fixture","expires_at":"2026-01-01T11:00:00.000Z","\\u0070ermissions":{"pull_requests":"read"},"permissions":{"pull_requests":"write"}}`,
+  ]){
+   globalThis.fetch=async()=>new Response(raw,{status:201,headers:{'content-type':'application/json'}});
+   await assert.rejects(fetchGitHubRelayJson(tokenReq),/invalid/);
+  }
+  globalThis.fetch=async()=>new Response(Uint8Array.from([0x7b,0x22,0xc3,0x28,0x22,0x7d]),{status:200});
+  await assert.rejects(fetchGitHubRelayJson({path:'/app',auth:'synthetic-fixture',method:'GET'}),/invalid/);
+ }finally{globalThis.fetch=original;}
+});
+
 test('capacity includes every provider comment, including ignored ones, and full mailbox rejects send',async()=>{
  const h=harness();
  for(let i=2;i<=100;i++)h.comments.push({id:i,user:{id:11},created_at:now,updated_at:now,body:'legacy fixture'});

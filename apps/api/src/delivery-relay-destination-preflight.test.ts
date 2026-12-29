@@ -293,3 +293,43 @@ test('destination preflight uses the real synthetic HTTP boundary for comments s
     globalThis.fetch = original;
   }
 });
+
+test('synthetic HTTP duplicate permission keys fail closed before identity checks and never publish', async () => {
+  const original = globalThis.fetch;
+  const repo = { id: 101, private: true, visibility: 'private', full_name: repoSchemaName };
+  const bot = { id: 22, login: 'fixture-agent[bot]', type: 'Bot' };
+  const pr = {
+    number: 2, state: 'open', merged: false, draft: true,
+    base: { repo, ref: refs.baseRef }, head: { repo, ref: refs.headRef },
+  };
+  const json = (body: unknown, status = 200) =>
+    new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
+  const calls: string[] = [];
+  try {
+    globalThis.fetch = async (input, init) => {
+      const url = new URL(String(input));
+      const method = init?.method ?? 'GET';
+      calls.push(`${method} ${url.pathname}${url.search}`);
+      if (method === 'GET' && url.pathname === '/app') return json({ id: 55, slug: 'fixture-agent' });
+      if (method === 'POST' && url.pathname === '/app/installations/77/access_tokens') {
+        return new Response(
+          `{"token":"synthetic-http-fixture","expires_at":"${expires}","permissions":{"pull_requests":"write","pull_requests":"read"}}`,
+          { status: 201, headers: { 'content-type': 'application/json' } },
+        );
+      }
+      if (method === 'GET' && url.pathname === '/installation/repositories') {
+        return json({ total_count: 1, repositories: [repo] });
+      }
+      if (method === 'GET' && url.pathname === '/users/fixture-agent%5Bbot%5D') return json(bot);
+      if (method === 'GET' && url.pathname === '/repos/fixture/private-destination') return json(repo);
+      if (method === 'GET' && url.pathname === '/repos/fixture/private-destination/pulls/2') return json(pr);
+      if (method === 'GET' && url.pathname === '/repos/fixture/private-destination/issues/2/comments') return json([]);
+      throw new Error('unexpected synthetic HTTP fixture request');
+    };
+    await assert.rejects(createRelayDestinationPreflight(cfg, refs, pem, { clock }).run(), /unverified|invalid/i);
+    assert.deepEqual(calls, ['GET /app', 'POST /app/installations/77/access_tokens']);
+    assert(calls.every(c => !c.startsWith('POST /repos/')));
+  } finally {
+    globalThis.fetch = original;
+  }
+});
