@@ -3,81 +3,94 @@
   "taskId": "TASK-DI-169",
   "base": {
     "algorithm": "sha1",
-    "hash": "4d8fcdbfc4bc02c61b94ab9eaccb86e923dd4d08"
+    "hash": "57e9d0a1f7ca04a49cef066d33ccb45a5cfb6b93"
   },
   "allowedPrefixes": [
     ".github/di-change-scope.json",
-    ".github/scripts/di-diagnostic-rotation-operator.mjs",
-    ".github/scripts/di-diagnostic-rotation-operator.test.mjs",
-    ".github/scripts/di-up.mjs",
-    ".github/scripts/di-up.test.mjs",
-    "apps/api/src/delivery-diagnostic-epoch-pointer.test.ts",
-    "apps/api/src/delivery/diagnostic-epoch-pointer-core.js",
-    "apps/api/src/delivery/diagnostic-epoch-pointer.ts",
-    "docs/diagnostic-rotation.md",
-    "docs/diagnostics.md",
-    "docs/reconcile.md"
+    "apps/api/package.json",
+    "package.json",
+    "apps/api/src/delivery/pin-node.ts",
+    "apps/api/src/pin-node-cli.ts",
+    "apps/api/src/delivery-pin-node.test.ts",
+    "docs/pin-node.md"
   ],
   "sensitivePrefixes": [
     ".github",
-    ".github/scripts/di-diagnostic-rotation-operator.mjs",
-    ".github/scripts/di-diagnostic-rotation-operator.test.mjs",
-    ".github/scripts/di-up.mjs",
-    ".github/scripts/di-up.test.mjs",
-    "apps/api/src/delivery-diagnostic-epoch-pointer.test.ts",
-    "apps/api/src/delivery/diagnostic-epoch-pointer-core.js",
-    "apps/api/src/delivery/diagnostic-epoch-pointer.ts"
+    "apps/api/package.json",
+    "package.json",
+    "apps/api/src/delivery/pin-node.ts",
+    "apps/api/src/pin-node-cli.ts",
+    "apps/api/src/delivery-pin-node.test.ts"
   ],
   "trace": {
     "revision": 1,
-    "objective": "Retrabajo 3/2 #169: separar evidencia sellada inmutable de transición del diario operativo posterior para que una primera reserva durable legal no invalide la verificación offline del puntero de arranque, conservando fail-closed, read-only y límites sin antirollback del journal.",
+    "objective": "Nodo local SQLite de pins por instalación con CLI de operador para alta/revocación, API loopback reducida de lectura y CAS transaccional, auditoría, aislamiento, reinicio y documentación de instalación segura.",
     "requirements": [
       {
-        "id": "REQ-SEALED-JOURNAL-SEPARATION",
-        "statement": "El verificador canónico separa evidencia sellada (época, transición y almacén B.3 con hash del diario inicial vacío) del diario vivo: admite continuación legal schemaVersion 2 con binding/ancestros exactos y cooldown posterior tras posts>0, exige bytes exactos con posts=0, y no escribe/restaura diarios ni afirma antirollback sin pin.",
+        "id": "REQ-PIN-NODE",
+        "statement": "Almacén SQLite privado por instalación con pin {selectionDigest inmutable, sequence, head}, CAS transaccional sobre el par secuencia/head previo, registro de auditoría append-only, rechazo de saltos/retrocesos/duplicados conflictivos, repetición exacta idempotente, persistencia tras reinicio y reconciliación por lectura.",
         "criteria": [
           {
-            "id": "AC-SEALED-JOURNAL-SEPARATION",
-            "expected": "Pruebas offline: primera reserva durable legal (posts>0, cooldown avanzado, requests válidas sin ancestros) mantiene verify/status y no muta bytes; negativos rechazan binding, ancestros, cooldown retrocedido, evidencia/registros B.3 alterados, posts=0 no canónico, solicitudes duplicadas/ancestrales/inválidas o posts excesivos; docs admiten que rollback del journal no se detecta sin pin externo.",
-            "checks": ["scope", "test", "lint", "build", "secrets"],
+            "id": "AC-PIN-CAS",
+            "expected": "Dos instalaciones con pines independientes; CAS concurrente con mismo previo solo aplica uno; salto, retroceso, cambio de selectionDigest, head divergente y duplicado conflictivo se rechazan; reintento exacto idempotente; tras reabrir la BD el estado y la auditoría permanecen y la respuesta incierta se reconcilia con GET.",
+            "checks": [
+              "scope",
+              "test",
+              "lint",
+              "build",
+              "secrets"
+            ],
             "paths": [
               ".github/di-change-scope.json",
-              "apps/api/src/delivery/diagnostic-epoch-pointer-core.js",
-              "apps/api/src/delivery/diagnostic-epoch-pointer.ts",
-              "apps/api/src/delivery-diagnostic-epoch-pointer.test.ts"
+              "apps/api/src/delivery/pin-node.ts",
+              "apps/api/src/delivery-pin-node.test.ts"
             ]
           }
         ]
       },
       {
-        "id": "REQ-READONLY-SURFACES",
-        "statement": "La CLI y di-up mantienen retirada la escritura ejecutable del puntero, owner/worker real y parada inferida; verify/preview y diagnosticsEpoch siguen read-only, saneados y sin autoridad tras la reserva, compartiendo el mismo núcleo canónico.",
+        "id": "REQ-OPERATOR-AUTH",
+        "statement": "CLI local de operador sin API de administración para alta y revocación individual por instalación: credencial aleatoria independiente por instalación entregada solo en archivo privado 0600, digest SHA-256 no secreto en la BD, roles reader/writer, ACL por identidad sin acceso cruzado y revocación efectiva en la petición siguiente.",
         "criteria": [
           {
-            "id": "AC-READONLY-SURFACES",
-            "expected": "Tests de operador y di-up verifican que tras la reserva legal epoch-pointer verify/preview funcionan sin efectos, write --execute requiere pin verificado y sigue retirado, worker/owner ausentes, status conservador sin running/stopped/alreadyStopped y sin filtrar rutas, digests ni identificadores privados.",
-            "checks": ["scope", "test", "lint", "build", "secrets"],
+            "id": "AC-AUTH-CLI",
+            "expected": "CLI enroll/revoke funciona sobre directorio privado, nunca imprime ni acepta la credencial por argumentos, la BD solo guarda el digest, reader no puede CAS, credencial inválida/ausente da 401, revocada da 403, ID ajeno da 403 sin filtrar datos, y el archivo de credencial es regular 0600 exclusivo.",
+            "checks": [
+              "scope",
+              "test",
+              "lint",
+              "build",
+              "secrets"
+            ],
             "paths": [
-              ".github/scripts/di-diagnostic-rotation-operator.mjs",
-              ".github/scripts/di-diagnostic-rotation-operator.test.mjs",
-              ".github/scripts/di-up.mjs",
-              ".github/scripts/di-up.test.mjs"
+              "apps/api/package.json",
+              "package.json",
+              "apps/api/src/pin-node-cli.ts",
+              "apps/api/src/delivery/pin-node.ts",
+              "apps/api/src/delivery-pin-node.test.ts"
             ]
           }
         ]
       },
       {
-        "id": "REQ-DOCS-LIMITS",
-        "statement": "La documentación registra el corte online-offline de separación evidencia sellada/diario vivo, sus negativos, el límite honesto de no detectar rollback del journal sin pin externo y la persistencia de los bloqueos de escritura, worker, owner, rotación y fases posteriores.",
+        "id": "REQ-LOCAL-SECURITY",
+        "statement": "Nodo local sin autoarranque ni exposición pública: bind solo loopback, HTTP mínimo sin shell/terminal/datos DI/buzones, validación estricta de rutas/métodos/cuerpos, respuestas y errores saneados sin credenciales ni rutas; documentación de instalación por HOME/XDG, archivo privado, túnel privado o TLS autenticado operado, DB no expuesta y límites de antirrollback y activación no demostrada.",
         "criteria": [
           {
-            "id": "AC-DOCS-LIMITS",
-            "expected": "docs/diagnostic-rotation.md, docs/diagnostics.md y docs/reconcile.md describen la verificación read-only de la primera reserva durable sintética, límites (sin pin antirrollback del journal, sin parada probada, sin worker real/rotación/Fase 2/3) sin secretos, rutas personales ni datos privados.",
-            "checks": ["scope", "test", "lint", "build", "secrets"],
+            "id": "AC-LOCAL-DOCS",
+            "expected": "El servidor rechaza bind no loopback, solo atiende rutas de pin propias, devuelve JSON acotado sin secretos ni trazas, no expone admin/shell/DI/mailboxes; docs/pin-node.md usa rutas HOME/XDG, valores ficticios, túnel/TLS operador y declara límites sin afirmar activación real ni #241/#250.",
+            "checks": [
+              "scope",
+              "test",
+              "lint",
+              "build",
+              "secrets"
+            ],
             "paths": [
-              "docs/diagnostic-rotation.md",
-              "docs/diagnostics.md",
-              "docs/reconcile.md"
+              "docs/pin-node.md",
+              "apps/api/src/delivery/pin-node.ts",
+              "apps/api/src/pin-node-cli.ts",
+              "apps/api/src/delivery-pin-node.test.ts"
             ]
           }
         ]
