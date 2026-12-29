@@ -1,97 +1,83 @@
 {
   "schemaVersion": 1,
-  "taskId": "TASK-DI-267",
+  "taskId": "TASK-DI-169",
   "base": {
     "algorithm": "sha1",
-    "hash": "a519794c1a4d5ff6f058ffd43a861e0935f63361"
+    "hash": "4d8fcdbfc4bc02c61b94ab9eaccb86e923dd4d08"
   },
   "allowedPrefixes": [
     ".github/di-change-scope.json",
-    "apps/api/src/delivery/context-gateway-ast.ts",
-    "apps/api/src/delivery/context-gateway-reader.ts",
-    "apps/api/src/delivery/context-gateway.ts",
-    "apps/api/src/delivery-context-gateway-ast.test.ts",
-    "apps/api/src/delivery-context-gateway-security.test.ts",
-    "apps/api/src/delivery-context-gateway.test.ts",
-    "docs/context-gateway.md"
+    ".github/scripts/di-diagnostic-rotation-operator.mjs",
+    ".github/scripts/di-diagnostic-rotation-operator.test.mjs",
+    ".github/scripts/di-up.mjs",
+    ".github/scripts/di-up.test.mjs",
+    "apps/api/src/delivery-diagnostic-epoch-pointer.test.ts",
+    "apps/api/src/delivery/diagnostic-epoch-pointer-core.js",
+    "apps/api/src/delivery/diagnostic-epoch-pointer.ts",
+    "docs/diagnostic-rotation.md",
+    "docs/diagnostics.md",
+    "docs/reconcile.md"
   ],
   "sensitivePrefixes": [
     ".github",
-    "apps/api/src/delivery/context-gateway-ast.ts",
-    "apps/api/src/delivery/context-gateway-reader.ts",
-    "apps/api/src/delivery/context-gateway.ts",
-    "apps/api/src/delivery-context-gateway-ast.test.ts",
-    "apps/api/src/delivery-context-gateway-security.test.ts",
-    "apps/api/src/delivery-context-gateway.test.ts"
+    ".github/scripts/di-diagnostic-rotation-operator.mjs",
+    ".github/scripts/di-diagnostic-rotation-operator.test.mjs",
+    ".github/scripts/di-up.mjs",
+    ".github/scripts/di-up.test.mjs",
+    "apps/api/src/delivery-diagnostic-epoch-pointer.test.ts",
+    "apps/api/src/delivery/diagnostic-epoch-pointer-core.js",
+    "apps/api/src/delivery/diagnostic-epoch-pointer.ts"
   ],
   "trace": {
     "revision": 1,
-    "objective": "GW.2 #267: esqueletos sintácticos con AST oficial de TypeScript/Angular/Nest y ampliación exacta por slices sobre el contrato y lector GW.1, sin ejecución, resolución, red, modelos ni lectura implícita de plantillas.",
+    "objective": "Retrabajo 3/2 #169: separar evidencia sellada inmutable de transición del diario operativo posterior para que una primera reserva durable legal no invalide la verificación offline del puntero de arranque, conservando fail-closed, read-only y límites sin antirollback del journal.",
     "requirements": [
       {
-        "id": "REQ-AST",
-        "statement": "Extracción sintáctica con el parser oficial de TypeScript, sin ejecutar ni resolver código/configuraciones del snapshot, de imports/exports, tipos, interfaces, clases, propiedades, decoradores estructurales, firmas/overloads y rangos verificables de Angular/Nest/TS, con omisiones explícitas, parse errors y formatos no soportados cerrados, y plantilla externa referenciada sin lectura implícita.",
+        "id": "REQ-SEALED-JOURNAL-SEPARATION",
+        "statement": "El verificador canónico separa evidencia sellada (época, transición y almacén B.3 con hash del diario inicial vacío) del diario vivo: admite continuación legal schemaVersion 2 con binding/ancestros exactos y cooldown posterior tras posts>0, exige bytes exactos con posts=0, y no escribe/restaura diarios ni afirma antirollback sin pin.",
         "criteria": [
           {
-            "id": "AC-AST",
-            "expected": "Fixtures Angular/Nest/TS producen símbolos con líneas y offsets UTF-8 reales, firmas exactas sin reformatear, cuerpos omitidos explícitos y recuperables; parse errors devuelven blocked/parse-error sin inventar esqueleto; extensiones no soportadas devuelven unavailable/unsupported-language; templateUrl conserva la referencia y el fallback exacto sólo se lee mediante slice explícito autorizado.",
+            "id": "AC-SEALED-JOURNAL-SEPARATION",
+            "expected": "Pruebas offline: primera reserva durable legal (posts>0, cooldown avanzado, requests válidas sin ancestros) mantiene verify/status y no muta bytes; negativos rechazan binding, ancestros, cooldown retrocedido, evidencia/registros B.3 alterados, posts=0 no canónico, solicitudes duplicadas/ancestrales/inválidas o posts excesivos; docs admiten que rollback del journal no se detecta sin pin externo.",
             "checks": ["scope", "test", "lint", "build", "secrets"],
             "paths": [
               ".github/di-change-scope.json",
-              "apps/api/src/delivery/context-gateway-ast.ts",
-              "apps/api/src/delivery/context-gateway-reader.ts",
-              "apps/api/src/delivery/context-gateway.ts",
-              "apps/api/src/delivery-context-gateway-ast.test.ts",
-              "apps/api/src/delivery-context-gateway.test.ts"
+              "apps/api/src/delivery/diagnostic-epoch-pointer-core.js",
+              "apps/api/src/delivery/diagnostic-epoch-pointer.ts",
+              "apps/api/src/delivery-diagnostic-epoch-pointer.test.ts"
             ]
           }
         ]
       },
       {
-        "id": "REQ-RECOVERY",
-        "statement": "La evidencia del esqueleto es recuperable byte-exactamente vía slice con fileDigest/sourceDigest, revisión y digest del snapshot, preservando espacios, comentarios con invariantes, Unicode y CRLF; fuente stale se detecta sin servir evidencia vieja; el presupuesto y los cursores ligados acotan y paginan la ampliación sin declarar completo lo parcial.",
+        "id": "REQ-READONLY-SURFACES",
+        "statement": "La CLI y di-up mantienen retirada la escritura ejecutable del puntero, owner/worker real y parada inferida; verify/preview y diagnosticsEpoch siguen read-only, saneados y sin autoridad tras la reserva, compartiendo el mismo núcleo canónico.",
         "criteria": [
           {
-            "id": "AC-RECOVERY",
-            "expected": "Cada rango de símbolo emitido se recupera con slice exacto y digest coincidente; whitespace, Unicode, CRLF, strings y comentarios invariantes se conservan; cambio de fuente/manifiesto devuelve stale-source; presupuesto insuficiente pagina con cursor ligado o bloquea budget-too-small; cursor ajeno/alterado falla; nunca se declara complete si quedan símbolos omitidos.",
+            "id": "AC-READONLY-SURFACES",
+            "expected": "Tests de operador y di-up verifican que tras la reserva legal epoch-pointer verify/preview funcionan sin efectos, write --execute requiere pin verificado y sigue retirado, worker/owner ausentes, status conservador sin running/stopped/alreadyStopped y sin filtrar rutas, digests ni identificadores privados.",
             "checks": ["scope", "test", "lint", "build", "secrets"],
             "paths": [
-              "apps/api/src/delivery/context-gateway-ast.ts",
-              "apps/api/src/delivery/context-gateway-reader.ts",
-              "apps/api/src/delivery/context-gateway.ts",
-              "apps/api/src/delivery-context-gateway-ast.test.ts",
-              "apps/api/src/delivery-context-gateway.test.ts"
+              ".github/scripts/di-diagnostic-rotation-operator.mjs",
+              ".github/scripts/di-diagnostic-rotation-operator.test.mjs",
+              ".github/scripts/di-up.mjs",
+              ".github/scripts/di-up.test.mjs"
             ]
           }
         ]
       },
       {
-        "id": "REQ-SECURITY",
-        "statement": "El esqueleto reutiliza el contrato, lector exacto, validaciones de ruta, snapshot sellado, política de texto no confiable, límites y errores seguros de GW.1 sin duplicar lector ni rebajar controles; no usa shell, red, modelos, MCP, Repomix, evaluadores ni inferencia, ni ejecución de código del snapshot.",
+        "id": "REQ-DOCS-LIMITS",
+        "statement": "La documentación registra el corte online-offline de separación evidencia sellada/diario vivo, sus negativos, el límite honesto de no detectar rollback del journal sin pin externo y la persistencia de los bloqueos de escritura, worker, owner, rotación y fases posteriores.",
         "criteria": [
           {
-            "id": "AC-SECURITY",
-            "expected": "Sólo el lector autorizado abre el snapshot; rutas sensibles/traversal/symlinks/cambios siguen fallando cerrado; el módulo AST es sintáctico y offline; errores no filtran rutas privadas, stack ni contenido denegado; pruebas estáticas y negativas cubren ausencia de shell/red/MCP/Repomix/ejecución.",
+            "id": "AC-DOCS-LIMITS",
+            "expected": "docs/diagnostic-rotation.md, docs/diagnostics.md y docs/reconcile.md describen la verificación read-only de la primera reserva durable sintética, límites (sin pin antirrollback del journal, sin parada probada, sin worker real/rotación/Fase 2/3) sin secretos, rutas personales ni datos privados.",
             "checks": ["scope", "test", "lint", "build", "secrets"],
             "paths": [
-              "apps/api/src/delivery/context-gateway-ast.ts",
-              "apps/api/src/delivery/context-gateway-reader.ts",
-              "apps/api/src/delivery/context-gateway.ts",
-              "apps/api/src/delivery-context-gateway-security.test.ts"
-            ]
-          }
-        ]
-      },
-      {
-        "id": "REQ-DOCS",
-        "statement": "Documentación en español del esqueleto AST TypeScript/Angular/Nest, slice exacto, límites, referencias de plantilla, manejo de errores, seguridad y fuera de alcance.",
-        "criteria": [
-          {
-            "id": "AC-DOCS",
-            "expected": "docs/context-gateway.md describe operación skeleton, códigos parse-error/unsupported-language, paginación/ampliación, recuperación exacta por slice, plantilla externa no leída implícitamente y límites sin prometer MCP, red, modelos, ejecución ni costes.",
-            "checks": ["scope", "test", "lint", "build", "secrets"],
-            "paths": [
-              "docs/context-gateway.md"
+              "docs/diagnostic-rotation.md",
+              "docs/diagnostics.md",
+              "docs/reconcile.md"
             ]
           }
         ]
