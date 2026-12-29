@@ -184,6 +184,7 @@ test('HTTP JSON boundary rejects duplicate contradictory keys and invalid UTF-8 
    `${token}{"pull_requests":"read","pull_requests":"write"}}`,
    `${token}{"pull_requests":"read"},"permissions":{"pull_requests":"write"}}`,
    `{"token":"synthetic-fixture","expires_at":"2026-01-01T11:00:00.000Z","\\u0070ermissions":{"pull_requests":"read"},"permissions":{"pull_requests":"write"}}`,
+   '{"id":55,"slug":"fixture-agent","ignored":{"\\u005f\\u005fproto__":1,"__proto__":2}}',
   ]){
    globalThis.fetch=async()=>new Response(raw,{status:201,headers:{'content-type':'application/json'}});
    await assert.rejects(fetchGitHubRelayJson(tokenReq),/invalid/);
@@ -214,6 +215,23 @@ test('HTTP JSON boundary preserves the 512 KiB wire limit and ignored JSON field
   assert.equal(Buffer.byteLength(over),512*1024+1);
   globalThis.fetch=async()=>new Response(over,{status:200});
   await assert.rejects(fetchGitHubRelayJson(appReq),/invalid/);
+ }finally{globalThis.fetch=original;}
+});
+
+test('HTTP JSON boundary accepts unique constructor/prototype/__proto__ keys in ignored fields without prototype mutation',async()=>{
+ const original=globalThis.fetch;
+ try{
+  globalThis.fetch=async()=>new Response('{"id":55,"slug":"fixture-agent","ignored":{"constructor":3,"prototype":4,"__proto__":{"polluted":true}}}',{status:200,headers:{'content-type':'application/json'}});
+  const parsed=await fetchGitHubRelayJson({path:'/app',auth:'synthetic-fixture',method:'GET'});
+  const body=parsed.body as {id:number;slug:string;ignored:Record<string,unknown>};
+  assert.equal(body.id,55);assert.equal(body.slug,'fixture-agent');
+  assert.equal(Object.hasOwn(body.ignored,'constructor'),true);assert.equal(body.ignored['constructor'],3);
+  assert.equal(Object.hasOwn(body.ignored,'prototype'),true);assert.equal(body.ignored['prototype'],4);
+  assert.equal(Object.hasOwn(body.ignored,'__proto__'),true);
+  assert.deepEqual(body.ignored['__proto__'],{polluted:true});
+  assert.equal(Object.getPrototypeOf(body.ignored),Object.prototype);
+  assert.equal(Object.hasOwn(Object.prototype,'polluted'),false);
+  assert.equal(({} as {polluted?:unknown}).polluted,undefined);
  }finally{globalThis.fetch=original;}
 });
 

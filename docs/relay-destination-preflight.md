@@ -20,10 +20,11 @@ no arranca workers.
 - Repositorio, privacidad y alcance de instalación: un único repositorio privado
   con ID y `full_name` exactos, y lista de repositorios de una sola entrada.
 - Decodificación estricta de respuestas JSON: UTF-8 válido, frontera HTTP
-  exacta de 512 KiB y compatibilidad con JSON previo para campos ignorados,
-  rechazando claves duplicadas (incluidas claves escapadas) y respuestas
-  ambiguas. Una clave de permiso duplicada contradictoria falla cerrada antes de
-  comprobar identidad o permisos y nunca publica.
+  exacta de 512 KiB y compatibilidad con JSON previo para campos ignorados
+  (incluidas claves únicas `constructor`, `prototype` o `__proto__` sin mutar
+  prototipos), rechazando claves duplicadas (incluidas claves escapadas) y
+  respuestas ambiguas. Una clave de permiso duplicada contradictoria falla
+  cerrada antes de comprobar identidad o permisos y nunca publica.
 - Identidad del principal bot de la App (ID, login y tipo `Bot`).
 - PR abierta, no fusionada, en borrador y con repositorio base/head privado
   correcto; base y head deben coincidir exactamente con las refs elegidas y ser

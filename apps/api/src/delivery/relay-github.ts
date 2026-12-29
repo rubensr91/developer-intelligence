@@ -118,7 +118,6 @@ function parseLink(header:string|null):{present:boolean;hasNext:boolean}{
   return{present:true,hasNext};
 }
 const commentsPath=/^\/repos\/[^/?#]+\/[^/?#]+\/issues\/[1-9][0-9]{0,20}\/comments(?:\?|$)/;
-const forbiddenKeys=new Set(['__proto__','constructor','prototype']);
 function parseRelayTransportJson(bytes:Uint8Array):unknown{
   if(bytes.byteLength===0||bytes.byteLength>maxResponse)return invalid();
   let text:string;
@@ -135,7 +134,7 @@ function parseRelayTransportJson(bytes:Uint8Array):unknown{
     else if(token==='}'||token===']')stack.pop();
     else if(token.startsWith('"')&&tokens[i+1]===':'){
       const keys=stack.at(-1),key=JSON.parse(token) as string;
-      if(!keys||keys.has(key)||forbiddenKeys.has(key))return invalid();
+      if(!keys||keys.has(key))return invalid();
       keys.add(key);
     }
   }

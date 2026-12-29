@@ -29,7 +29,7 @@
         "criteria": [
           {
             "id": "AC-PREFLIGHT-TRANSPORT",
-            "expected": "HTTP fixtures preserve the 512 KiB transport JSON boundary and ignored-field compatibility, reject duplicate/escaped keys, invalid UTF-8 and >512 KiB fail-closed, classify 429/5xx Retry-After before pagination, keep 206/malformed Link closed, cover exact 200 comments, identity/refs/draft/privacy/capacity/credentials; only token auth POST, no message POST, writeCapabilityVerified:false.",
+            "expected": "HTTP fixtures preserve 512 KiB JSON boundary and ignored fields, allow unique constructor/prototype/__proto__ keys without prototype mutation, reject duplicate/escaped keys, bad UTF-8 and >512 KiB, classify 429/5xx Retry-After first, keep 206/malformed Link closed, cover 200 comments/identity/refs/privacy/capacity/credentials; only token POST, no message POST, writeCapabilityVerified:false.",
             "checks": [
               "scope",
               "test",
@@ -47,7 +47,7 @@
           },
           {
             "id": "AC-PREFLIGHT-DOCS",
-            "expected": "Documentation distinguishes installation token from installation scope, exact post-read revalidation, 512 KiB transport JSON boundary rejecting duplicate keys/UTF-8 fail-closed, no write credential for preflight, fixture-only verification, no write-capability/automatic-activation claim, and pending real activation.",
+            "expected": "Documentation distinguishes installation token from installation scope, exact post-read revalidation, 512 KiB JSON boundary rejecting duplicate keys/UTF-8, accepted unique ignored keys without prototype mutation, no write credential for preflight, fixture-only verification, no write-capability/automatic-activation claim, and pending real activation.",
             "checks": [
               "scope",
               "lint",
