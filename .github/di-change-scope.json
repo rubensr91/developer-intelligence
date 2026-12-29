@@ -3,49 +3,36 @@
   "taskId": "TASK-DI-169",
   "base": {
     "algorithm": "sha1",
-    "hash": "753fab4b707cf323443e5c21b71f7bd0adcdb5dd"
+    "hash": "8e285971e8cc97b809eb61e698d4ef2b777a672b"
   },
   "allowedPrefixes": [
     ".github/di-change-scope.json",
-    ".github/scripts/di-agent-observation-grant.mjs",
-    ".github/scripts/di-diagnostic-relay.mjs",
-    ".github/scripts/di-diagnostic-relay.test.mjs",
-    ".github/scripts/di-diagnostic-rotation.mjs",
-    "apps/api/tsconfig.json",
-    "apps/api/src/delivery/directory-lock.js",
-    "apps/api/src/delivery/diagnostic-rotation-activation.ts",
-    "apps/api/src/delivery/diagnostic-rotation-markers.ts",
+    "apps/api/src/delivery/diagnostic-rotation-supervisor.ts",
+    "apps/api/src/delivery-diagnostic-rotation-supervisor.test.ts",
     "apps/api/src/delivery/diagnostic-rotation-transaction.ts",
-    "apps/api/src/delivery/relay-local-config.ts",
-    "apps/api/src/delivery-diagnostic-rotation-activation.test.ts",
     "apps/api/src/delivery-diagnostic-rotation-transaction.test.ts",
     "docs/diagnostic-rotation.md",
+    "docs/diagnostic-rotation-store.md",
     "docs/diagnostics.md"
   ],
   "sensitivePrefixes": [
     ".github",
-    ".github/scripts/di-agent-observation-grant.mjs",
-    ".github/scripts/di-diagnostic-relay.mjs",
-    ".github/scripts/di-diagnostic-relay.test.mjs",
-    ".github/scripts/di-diagnostic-rotation.mjs",
-    "apps/api/src/delivery/directory-lock.js",
-    "apps/api/src/delivery/diagnostic-rotation-activation.ts",
-    "apps/api/src/delivery/diagnostic-rotation-markers.ts",
-    "apps/api/src/delivery/relay-local-config.ts",
-    "apps/api/src/delivery-diagnostic-rotation-activation.test.ts",
+    "apps/api/src/delivery/diagnostic-rotation-supervisor.ts",
+    "apps/api/src/delivery-diagnostic-rotation-supervisor.test.ts",
+    "apps/api/src/delivery/diagnostic-rotation-transaction.ts",
     "apps/api/src/delivery-diagnostic-rotation-transaction.test.ts"
   ],
   "trace": {
     "revision": 1,
-    "objective": "Rediseño #169: locks OS exclusivos estables, handoff exacto antes de diario/transporte, reutilización de gate same-dir, gate cooperativo previo a reserva durable de diagnóstico/V3 hasta completar POST sin replay, planner B.1 y contrato B.4 alineados en layout de configs, pilotos fuera de garantía y límites explícitos.",
+    "objective": "Integración offline segura del supervisor #169: cadena start/stop con head externo y almacén antirrollback documentado, persistencia previa al lanzamiento, rollback conjunto como límite, correlación diario destino B.2/B.3 con bytes iniciales, pin sin selección bloqueado, evidencia JSON primitiva con límites, V3 bloqueado y activación real bloqueada.",
     "requirements": [
       {
-        "id": "REQ-OS-EXCLUSION",
-        "statement": "Activación y reconciliación comparten un lock exclusivo del sistema operativo sobre inodos existentes que nunca se eliminan ni se liberan por nombre; el kernel lo libera al terminar el proceso, una transición viva nunca es adoptada y la falta de la primitiva bloquea antes de mutar.",
+        "id": "REQ-DURABLE-SUPERVISOR",
+        "statement": "Head externo exacto start/stop en almacén durable antirrollback; sin él, retiro, prefijo perdido, crash o mismatch bloquean sin envío. Pin lifecycle sin selección bloquea, nunca unmanaged-legacy, incluso tras restaurar localmente limpio conservando pin. Persistencia previa del pin start obligatoria como texto JSON primitivo; rollback conjunto es límite no detectable.",
         "criteria": [
           {
-            "id": "AC-OS-EXCLUSION",
-            "expected": "Pruebas offline: serialización de dos transiciones, activación y reconciliación excluyentes con transición viva rechazada sin cambios, terminación abrupta que libera el lock y permite recuperación legítima, fail-closed sin mutación si la primitiva falta o no acredita exclusión, locks no eliminados y preservación de ajeno.",
+            "id": "AC-DURABLE-SUPERVISOR",
+            "expected": "Pruebas con supervisor simulado, procesos hijo y fallos demuestran pin externo obligatorio, rechazo de prefijo/último start perdido/crash, rollback conjunto como límite no detectado, lanzamiento bloqueado sin persistencia previa/mismatch, rechazo de Buffer/objetos/callbacks/Proxy/oversize/malformado sin invocar traps ni coerción, aun texto válido no verificado; locks y archivos ajenos preservados.",
             "checks": [
               "scope",
               "test",
@@ -55,21 +42,19 @@
             ],
             "paths": [
               ".github/di-change-scope.json",
-              "apps/api/src/delivery/directory-lock.js",
-              "apps/api/src/delivery/diagnostic-rotation-activation.ts",
-              "apps/api/src/delivery-diagnostic-rotation-activation.test.ts",
-              "apps/api/tsconfig.json"
+              "apps/api/src/delivery/diagnostic-rotation-supervisor.ts",
+              "apps/api/src/delivery-diagnostic-rotation-supervisor.test.ts"
             ]
           }
         ]
       },
       {
-        "id": "REQ-HANDOFF-MARKERS",
-        "statement": "Trabajadores y remitentes validan handoff exacto bajo exclusión; el worker de diagnóstico/V3 adquiere el gate cooperativo de config antes de la reserva durable y lo mantiene hasta completar el POST, reutilizando gate del mismo directorio sin segundo flock. Contención devuelve busy sin reservar ni POST; reserva previa a POST y sin replay se preservan; pilotos quedan fuera de esta garantía.",
+        "id": "REQ-SUPERVISOR-GATES",
+        "statement": "Destino exige handoff, pins, B.3 con identidad exacta repo/App/instalación y binding/config iguales, y correlación del hash reconciliado B.3 con el diario sellado B.2 exigiendo bytes iniciales (posts 0, sin reservas) offline sin worker. Pin sin selección bloquea aunque no queden marcadores. Evidencia de proveedor sólo texto JSON primitivo typeof con límites; V3 y activación real bloqueados.",
         "criteria": [
           {
-            "id": "AC-HANDOFF-MARKERS",
-            "expected": "Pruebas offline: bloqueo antes de diario/transporte tras caída entre época y completado sin tocar bytes y reconciliación posterior posible, reutilización segura same-dir, contención entre configs del mismo padre sin reserva ni POST y reserva intacta, orden reserva antes de POST sin replay, rechazo de locks/marcadores legacy, y planner B.1 y contrato B.4 coinciden en layout de configs.",
+            "id": "AC-SUPERVISOR-GATES",
+            "expected": "Pruebas negativas por handoff/journal/pin/evidencia, proveedor B.3 distinto, V3 bloqueado/omitido/fijado sin verificación, Buffer/objetos/funciones/getters/Proxy rechazados por typeof string sin invocar traps/callbacks ni coerción, JSON oversize/malformado rechazado, texto válido declarado no verificado, sin callerInputsExecuted, compuertas simuladas con banderas reales false sin tocar grants.",
             "checks": [
               "scope",
               "test",
@@ -78,28 +63,15 @@
               "secrets"
             ],
             "paths": [
-              ".github/di-change-scope.json",
-              ".github/scripts/di-agent-observation-grant.mjs",
-              ".github/scripts/di-diagnostic-relay.mjs",
-              ".github/scripts/di-diagnostic-relay.test.mjs",
-              ".github/scripts/di-diagnostic-rotation.mjs",
-              "apps/api/src/delivery/diagnostic-rotation-activation.ts",
-              "apps/api/src/delivery/diagnostic-rotation-markers.ts",
+              "apps/api/src/delivery/diagnostic-rotation-supervisor.ts",
+              "apps/api/src/delivery-diagnostic-rotation-supervisor.test.ts",
               "apps/api/src/delivery/diagnostic-rotation-transaction.ts",
-              "apps/api/src/delivery/relay-local-config.ts",
-              "apps/api/src/delivery-diagnostic-rotation-activation.test.ts",
               "apps/api/src/delivery-diagnostic-rotation-transaction.test.ts"
             ]
-          }
-        ]
-      },
-      {
-        "id": "REQ-OFFLINE-LIMITS",
-        "statement": "La documentación declara límites sin autorizar producción: estados v2 del borrador c3ff6e0 incompatibles conservados y bloqueados sin migración automática; armado/revocación piloto no cooperan y pilotos quedan fuera de la garantía de gate previo a reserva; layout de configs alineado B.1/B.4; activación real bloqueada y gates de proveedor/supervisor/época/Dot pendientes.",
-        "criteria": [
+          },
           {
-            "id": "AC-OFFLINE-LIMITS",
-            "expected": "Documentos describen primitiva OS, fail-closed, handoff, reutilización y pre-reserva/post gate, pilotos fuera de garantía, incompatibilidad c3ff6e0 sin migración, layout de configs B.1/B.4 y todos los gates pendientes, manteniendo flags false y sin afirmar aprobación ni activación.",
+            "id": "AC-OFFLINE-JOURNAL-CORRELATION-PIN",
+            "expected": "Negativas con evidencias válidas por separado e incompatibles (diario destino posts>0 aceptado por verificador local permisivo; diario reconciliado B.3 inicial válido con bytes distintos al sellado B.2) bloquean por bytes iniciales/correlación; latestIntent expone nextJournalSha256; lifecyclePin vigente sin selección tras restauración local total bloquea sin unmanaged-legacy ni escritura.",
             "checks": [
               "scope",
               "test",
@@ -108,8 +80,34 @@
               "secrets"
             ],
             "paths": [
-              ".github/di-change-scope.json",
+              "apps/api/src/delivery/diagnostic-rotation-supervisor.ts",
+              "apps/api/src/delivery-diagnostic-rotation-supervisor.test.ts",
+              "apps/api/src/delivery/diagnostic-rotation-transaction.ts",
+              "apps/api/src/delivery-diagnostic-rotation-transaction.test.ts",
               "docs/diagnostic-rotation.md",
+              "docs/diagnostic-rotation-store.md",
+              "docs/diagnostics.md"
+            ]
+          }
+        ]
+      },
+      {
+        "id": "REQ-LIMITS-DOCS",
+        "statement": "La documentación describe dependencia de almacén durable antirrollback independiente, límite de rollback conjunto, persistencia previa no garantizada, evidencia como texto JSON primitivo con typeof y límites, V3 bloqueado, que di-up/activación no se habilitan ni se toca #250, correlación B.2/B.3 con bytes iniciales y bloqueo de pin sin selección tras restauración local total.",
+        "criteria": [
+          {
+            "id": "AC-LIMITS-DOCS",
+            "expected": "docs precisan dependencia externa antirrollback, rollback conjunto no detectado, persistencia obligatoria no garantizada, frontera de evidencia por texto JSON primitivo con límites y sin garantías sobre demás inputs internos, V3 bloqueado, flags sólo de módulo y límites; tests sin red/modelos y alcance sin archivos piloto #250.",
+            "checks": [
+              "scope",
+              "test",
+              "lint",
+              "build",
+              "secrets"
+            ],
+            "paths": [
+              "docs/diagnostic-rotation.md",
+              "docs/diagnostic-rotation-store.md",
               "docs/diagnostics.md"
             ]
           }
