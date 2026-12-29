@@ -30,7 +30,7 @@ const serverCredentialKey = 'OPENCODE_SERVER_PASSWORD';
 const interval = 5000;
 const PROVISIONAL_OPENCODE_TIMEOUT_MS = 15000;
 const STOP_OWNED_TIMEOUT_MS = 18000;
-const CONTROL_REQUEST_TIMEOUT_MS = STOP_OWNED_TIMEOUT_MS + 10000;
+const CONTROL_REQUEST_TIMEOUT_MS = STOP_OWNED_TIMEOUT_MS * 2 + PROVISIONAL_OPENCODE_TIMEOUT_MS + 10000;
 const snapshotLimit = 256 * 1024;
 const commands = ['start', 'update', 'status', 'stop', 'logs'];
 const processNames = ['supervisor', 'opencode', 'observer', 'history', 'inbox', 'diagnostics'];
@@ -1378,12 +1378,26 @@ function startController(paths) {
       usage.value.status === 'ok' && Number.isSafeInteger(totalTasks) && totalTasks >= 0 ?
         status('healthy', 'local-task-snapshot-readable', { tasks: totalTasks }) : status('degraded', 'task-metrics-unverified');
     const provenance = config.releaseMode === 'local-head' ? { provenance: 'local-head' } : {};
-    const observedOpenCode = stopUnconfirmedBlock?.component === 'opencode'
-      ? outcomes.get('opencode') ?? status('blocked','stop-unconfirmed')
-      : provisionalOpencode
-        ? status('degraded', provisionalHealth?.provisional === provisionalOpencode && provisionalHealth.state === 'ready'
-          ? 'opencode-provisional-ready' : 'opencode-provisional-pending')
-        : oc;
+    let observedOpenCode;
+    if (stopUnconfirmedBlock?.component === 'opencode') {
+      observedOpenCode = outcomes.get('opencode') ?? status('blocked','stop-unconfirmed');
+    } else if (provisionalOpencode) {
+      const sameChild = children.get('opencode') === provisionalOpencode;
+      const childAlive = sameChild && alive('opencode');
+      const confirmedReady = provisionalHealth?.provisional === provisionalOpencode && provisionalHealth.state === 'ready';
+      if (!childAlive || (confirmedReady && oc.state !== 'healthy')) {
+        observedOpenCode = status('degraded','opencode-health-unverified');
+        if (!provisionalCleanupPromise) {
+          void cleanupProvisionalOpencode().then(cleaned => {
+            outcomes.set('opencode', status('blocked', cleaned ? 'opencode-health-unverified' : 'stop-unconfirmed'));
+          });
+        }
+      } else {
+        observedOpenCode = status('degraded', confirmedReady ? 'opencode-provisional-ready' : 'opencode-provisional-pending');
+      }
+    } else {
+      observedOpenCode = oc;
+    }
     return { enabled, updatePending, release: { ...releaseState, sha: active, ...provenance }, ui, opencode: observedOpenCode,
       observer: {...observer,source:config.observerSource??'dedicated'}, history, inbox,
       diagnostics, agentObservation:observation, relay: inbox.state === 'not-configured' ? inbox : relay, metrics,
@@ -1458,10 +1472,12 @@ function startController(paths) {
       } else if (!priorMarker && block && sameController) {
         // Explicit operator reconciliation: marker absent after verification;
         // revalidate that all owned handles are closed and no DI service ports remain.
-        const noOwnedChildren = [...children.values()].every(owned =>
-          owned.child.exitCode !== null || owned.child.signalCode !== null);
+        const noUncertainChildren = [...children.entries()].every(([name, owned]) => {
+          if (name === 'opencode' && !provisionalOpencode && !provisionalCleanupFailed && !provisionalCleanupPromise) return true;
+          return owned.child.exitCode !== null || owned.child.signalCode !== null;
+        });
         const portsVerified = block.component !== 'supervisor' || await portsFree([3000, 4200]);
-        if (!noOwnedChildren || !portsVerified || provisionalOpencode || provisionalCleanupFailed || provisionalCleanupPromise) {
+        if (!noUncertainChildren || !portsVerified || provisionalOpencode || provisionalCleanupFailed || provisionalCleanupPromise) {
           releaseState = status('blocked', 'stop-unconfirmed');
           return status('blocked', 'stop-unconfirmed');
         }
@@ -1494,7 +1510,15 @@ function startController(paths) {
   });
   server.on('error', () => { process.exitCode = 1; });
   server.listen(paths.socket);
-  const timer = setInterval(() => { void reconcile().catch(() => {}); }, interval);
+  const timer = setInterval(() => {
+    if (provisionalOpencode && !provisionalCleanupPromise &&
+        (!alive('opencode') || children.get('opencode') !== provisionalOpencode)) {
+      void cleanupProvisionalOpencode().then(cleaned => {
+        outcomes.set('opencode', status('blocked', cleaned ? 'opencode-health-unverified' : 'stop-unconfirmed'));
+      });
+    }
+    void reconcile().catch(() => {});
+  }, interval);
   server.once('error', () => clearInterval(timer));
 }
 

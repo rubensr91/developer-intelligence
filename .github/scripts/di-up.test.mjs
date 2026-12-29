@@ -602,7 +602,7 @@ async function controlPost(dir, command) {
       res.on('error', reject);
     });
     req.on('error', reject);
-    req.setTimeout(40000, () => req.destroy(new Error('control timeout')));
+    req.setTimeout(75000, () => req.destroy(new Error('control timeout')));
     req.end();
   });
 }
@@ -766,6 +766,7 @@ const fakeOpenCodeSource = `#include <arpa/inet.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <signal.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <unistd.h>
@@ -778,6 +779,7 @@ int main(int argc, char **argv) {
   }
   const char *password = getenv("OPENCODE_SERVER_PASSWORD");
   if (password && strstr(password, "tamper")) { chmod("../di-up-server.json", 0644); }
+  if (password && strstr(password, "stubborn")) signal(SIGTERM, SIG_IGN);
   if (password && strstr(password, "silent")) { for (;;) sleep(1); }
   if (password && strstr(password, "vanish")) { sleep(1); return 0; }
   int port = 49166;
@@ -1230,27 +1232,87 @@ test('real controller revalidates provisional OpenCode health before late readin
   await waitChildExit(child);
 });
 
-test('real controller slow stop reaches server timeout and persists stop-unconfirmed before client timeout', async t => {
+test('real controller accumulated slow stop succeeds under real controlRequest timeout with stop-unconfirmed', async t => {
   if (!await portsFree([3000, 4200, 49166])) return t.skip('requires unused DI ports');
-  const f = await controllerFixture(t);
-  await f.configureSupervisor({ startDelay: 20, startState: 'running', ignoreTerm: true });
+  let compiled = true;
+  try { await run('cc', ['--version']); } catch { compiled = false; }
+  if (!compiled) return t.skip('requires C compiler for private fake OpenCode fixture');
+  const f = await controllerFixture(t, { dedicated: true });
+  await buildFakeOpenCode(f);
+  t.after(() => killFixtureOpenCode(f));
+  await writeFile(join(f.base, 'di-opencode-observer', 'password'), 'fixture-stubborn\n', { mode: 0o600 });
+  await f.configureSupervisor({ startState: false, ignoreTerm: true, exitCode: 0 });
+  const script = join(f.repo, '.github', 'scripts', 'di-up.mjs');
+  const child = await spawnController(t, f.base, { script, env: f.env });
+  assert.equal((await controlPost(f.base, 'start')).state, 'degraded');
+  assert.equal(await waitFor(async () => (await controlPost(f.base, 'status')).opencode.reason === 'opencode-provisional-ready'), true);
+  const started = Date.now();
+  const stopped = spawnSync(process.execPath, [script, 'stop'], {
+    env: { ...process.env, ...f.env, XDG_STATE_HOME: f.base }, encoding: 'utf8', timeout: 75000
+  });
+  const elapsed = Date.now() - started;
+  assert.equal(stopped.status, 1);
+  const result = JSON.parse(stopped.stdout.trim().split('\n').at(-1));
+  assert.deepEqual(result, { state: 'blocked', reason: 'stop-unconfirmed' });
+  assert.equal(elapsed >= 35000 && elapsed < 70000, true, `accumulated stop elapsed ${elapsed}ms`);
+  const marker = JSON.parse(await readFile(join(f.control, 'stop-unconfirmed.json'), 'utf8'));
+  assert.equal(marker.component, 'opencode');
+  assert.deepEqual(await controlPost(f.base, 'start'), { state: 'blocked', reason: 'stop-unconfirmed' });
+  child.kill('SIGKILL');
+});
+
+test('real controller reconciles supervisor stop uncertainty with retained dedicated OpenCode in one stop', async t => {
+  if (!await portsFree([3000, 4200, 49166])) return t.skip('requires unused DI ports');
+  let compiled = true;
+  try { await run('cc', ['--version']); } catch { compiled = false; }
+  if (!compiled) return t.skip('requires C compiler for private fake OpenCode fixture');
+  const f = await controllerFixture(t, { dedicated: true });
+  await buildFakeOpenCode(f);
+  t.after(() => killFixtureOpenCode(f));
+  await f.configureSupervisor({ startDelay: 20, startState: 'running', exitCode: 1 });
   const script = join(f.repo, '.github', 'scripts', 'di-up.mjs');
   const child = await spawnController(t, f.base, { script, env: f.env });
   assert.equal((await controlPost(f.base, 'start')).state, 'degraded');
   assert.equal(await waitFor(async () => {
-    try { return (await readFile(join(f.control, 'fake-supervisor-events.log'), 'utf8')).includes('"type":"running"'); }
-    catch { return false; }
+    const value = await controlPost(f.base, 'status');
+    return value.opencode.state === 'healthy' && value.opencode.reason === 'authenticated-loopback';
   }), true);
-  const started = Date.now();
-  const stopped = await controlPost(f.base, 'stop');
-  const elapsed = Date.now() - started;
-  assert.deepEqual(stopped, { state: 'blocked', reason: 'stop-unconfirmed' });
-  assert.equal(elapsed >= 17000 && elapsed < 39000, true, `stop elapsed ${elapsed}ms`);
-  const marker = JSON.parse(await readFile(join(f.control, 'stop-unconfirmed.json'), 'utf8'));
-  assert.equal(marker.component, 'supervisor');
-  assert.deepEqual(await controlPost(f.base, 'start'), { state: 'blocked', reason: 'stop-unconfirmed' });
-  child.kill('SIGKILL');
+  assert.deepEqual(await controlPost(f.base, 'stop'), { state: 'blocked', reason: 'stop-unconfirmed' });
+  const markerPath = join(f.control, 'stop-unconfirmed.json');
+  assert.equal(JSON.parse(await readFile(markerPath, 'utf8')).component, 'supervisor');
+  assert.equal(await portsFree([49166]), false, 'dedicated OpenCode retained across stop');
+  await unlink(markerPath);
+  const reconciled = await controlPost(f.base, 'stop');
+  assert.deepEqual(reconciled, { state: 'healthy', reason: 'di-stopped-opencode-retained' });
+  assert.equal(await portsFree([49166]), false, 'retained OpenCode untouched by reconciliation');
+  await waitChildExit(child);
 });
+
+test('real controller watchdog clears stale ready provisional when OpenCode dies without supervisor readiness', async t => {
+  if (!await portsFree([3000, 4200, 49166])) return t.skip('requires unused DI ports');
+  let compiled = true;
+  try { await run('cc', ['--version']); } catch { compiled = false; }
+  if (!compiled) return t.skip('requires C compiler for private fake OpenCode fixture');
+  const f = await controllerFixture(t, { dedicated: true });
+  await buildFakeOpenCode(f);
+  t.after(() => killFixtureOpenCode(f));
+  await f.configureSupervisor({ startState: false, exitCode: 0 });
+  const script = join(f.repo, '.github', 'scripts', 'di-up.mjs');
+  const child = await spawnController(t, f.base, { script, env: f.env });
+  assert.equal((await controlPost(f.base, 'start')).state, 'degraded');
+  assert.equal(await waitFor(async () => (await controlPost(f.base, 'status')).opencode.reason === 'opencode-provisional-ready'), true);
+  assert.equal(await portsFree([49166]), false);
+  await killFixtureOpenCode(f);
+  assert.equal(await waitFor(async () => {
+    const value = await controlPost(f.base, 'status');
+    return value.opencode.reason === 'opencode-health-unverified';
+  }, 5000), true, 'stale ready provisional is detected without readiness event');
+  assert.equal(await portsFree([49166]), true);
+  await assert.rejects(stat(join(f.control, 'stop-unconfirmed.json')), { code: 'ENOENT' });
+  assert.equal((await controlPost(f.base, 'stop')).state, 'healthy');
+  await waitChildExit(child);
+});
+
 
 test('real controller failed marker persistence blocks restart without adopting previous OpenCode', async t => {
   if (!await portsFree([3000, 4200, 49166])) return t.skip('requires unused DI ports');

@@ -609,9 +609,10 @@ creación del proceso y solo se limpia su propio handle en error, rechazo,
 salida o timeout, conservando OpenCode existente o compartido; si confirma
 salud dentro del plazo no se mata por un `running` tardío, pero revalida salud
 y proceso vivo además de la identidad del lease/directorios antes de consolidar;
-si el supervisor nunca emite readiness ni termina, el provisional sano puede
-quedar `opencode-provisional-ready` sin segundo límite de consolidación (límite
-explícito, no se promete limpieza automática). La señalización es solo sobre
+si el supervisor nunca emite readiness ni termina, el watchdog/estado
+comprueban liveness y salud y limpian si muere o se degrada; mientras siga vivo
+y sano puede quedar `opencode-provisional-ready` sin segundo límite de
+consolidación (límite explícito, no se promete limpieza automática). La señalización es solo sobre
 handles propios y cualquier parada no confirmada se reporta como
 `stop-unconfirmed`, persiste el marcador privado de parada incierta y bloquea
 el siguiente arranque/update/stop hasta reconciliación explícita (sin tocar

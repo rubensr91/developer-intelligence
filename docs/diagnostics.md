@@ -101,10 +101,12 @@ quedó confirmada dentro del plazo, conserva el proceso aunque el stage real o
 consolidar y no consolida un proceso muerto. Solo consolida tras readiness real
 y último recheck del lease/identidad de directorios, limpiando únicamente
 handles propios en rechazo/salida/timeout/error, conservando existentes o
-compartido; `stop` espera la limpieza o reporta `stop-unconfirmed`. Límite
-explícito: si el supervisor nunca emite readiness ni termina tras quedar sano
-el provisional, este puede permanecer `opencode-provisional-ready` sin segundo
-límite de consolidación; no se promete limpieza automática en ese caso.
+compartido; `stop` espera la limpieza o reporta `stop-unconfirmed`. El estado
+`opencode` y el watchdog comprueban liveness/salud del provisional incluso sin
+evento de readiness y limpian si muere o se degrada; límite explícito: si el
+supervisor nunca emite readiness ni termina y el provisional **sigue vivo y
+sano**, puede permanecer `opencode-provisional-ready` sin segundo límite de
+consolidación; no se promete limpieza automática en ese caso.
 
 Cualquier parada no confirmada persiste `$STATE/di-up/stop-unconfirmed.json`
 (0600) y bloquea el siguiente arranque/update/stop; si falla la escritura, el
@@ -116,11 +118,15 @@ marcador. Reconciliación explícita: con el operador habiendo verificado que no
 quedan procesos DI propios, retira el marcador si existe (sin borrar locks ni
 diarios ajenos) y ejecuta `di-up stop`; el controlador revalida handles propios
 cerrados, ausencia de provisional pendiente y, para fallo de supervisor,
-puertos 3000/4200 libres, y solo entonces limpia el bloque en memoria. Mientras
-el marcador siga presente o quede proceso/puerto incierto, `start`/`stop`
-siguen bloqueados. Un fallo verificado de limpieza del OpenCode provisional
-propio se reconcilia en un único `stop` posterior que confirme el cierre de ese
-handle. Un cambio/retiro de grant con supervisor vivo bloquea antes de efectos;
+puertos 3000/4200 libres, y solo entonces limpia el bloque en memoria. El
+OpenCode dedicado consolidado y retenido por `stop` no cuenta como handle
+incierto y se conserva intacto. Mientras el marcador siga presente o quede
+proceso/puerto incierto, `start`/`stop` siguen bloqueados. Un fallo verificado
+de limpieza del OpenCode provisional propio se reconcilia en un único `stop`
+posterior que confirme el cierre de ese handle. Los timeouts del cliente de
+control (61 s) superan el peor caso acumulado de parada/limpieza (36 s) y de
+actualización con provisional (33 s) con margen. Un cambio/retiro de grant con
+supervisor vivo bloquea antes de efectos;
 el siguiente arranque o update tras parada confirmada revoca la concesión
 previa. BUSY nunca es éxito.
 El watcher diagnóstico sigue **sin auto-arranque** (no valida

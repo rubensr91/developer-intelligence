@@ -84,9 +84,10 @@ mantiene tras `VALIDATED`; `di-up` valida el OpenCode provisional con un
 temporizador desde su creación independiente de readiness, revalida salud y
 proceso vivo y el lease antes de consolidar, conserva el proceso si la salud se
 confirmó en plazo aunque el `running` llegue tarde y limpia solo handles
-propios; si el supervisor nunca emite readiness ni termina, el provisional sano
-puede quedar `opencode-provisional-ready` sin segundo límite de consolidación
-(límite explícito). Cualquier parada incierta reporta `stop-unconfirmed`,
+propios; si el supervisor nunca emite readiness ni termina y el provisional
+sigue vivo y sano, puede quedar `opencode-provisional-ready` sin segundo límite
+de consolidación (límite explícito), mientras el watchdog limpia si muere o se
+degrada. Cualquier parada incierta reporta `stop-unconfirmed`,
 persiste el bloqueo local (o bloqueo en memoria y comprobación real de
 escritura atómica del control dir si falla la escritura) y evita el siguiente
 arranque/update/stop hasta reconciliación explícita: verificar ausencia de
