@@ -76,7 +76,9 @@ propios); mientras siga vivo los arranques/actualizaciones quedan bloqueados.
 El supervisor se lanza mediante el bootstrap de confianza: lease y FD de
 directorios necesarios heredados por stdio e IPC privado versionado
 `VALIDATED→GO→ACK` con nonce y deadline monotónico Linux común comprobado antes
-de GO/ACK; el hijo valida los FD contra ancla/layout,
+de GO/ACK; el plazo se fija al crear el proceso hijo y el padre lo mantiene
+también tras recibir `VALIDATED` antes de GO/ACK, sin contarlo desde readiness;
+el hijo valida los FD contra ancla/layout,
 posesión no mutante por `/proc/self/fdinfo`, apertura independiente BUSY y
 reescaneo de marcadores, sin servicios ni escrituras antes de GO; el padre
 revalida antes de GO y espera ACK; los FDs se conservan hasta la frontera de
@@ -86,11 +88,18 @@ sin readquirirlo; BUSY previo no toca par/journal; un readiness fallido con
 lease vigente registra el SHA fallido y revierte; `stopped/candidate-failed`
 recuperable solo aplica si el gate quedó inválido y no hay hijos tras parada
 probada, y parada incierta bloquea sin adopción ni replay. `di-up` sincroniza
-sin autobloquearse, registra el OpenCode dedicado provisional al spawn, lo
-conserva hasta confirmación autenticada de salud dentro de deadline (no con GO
-ni con `up-to-date`, también en actualización sin cambio de SHA) y limpia solo
-su handle en rechazo/salida/timeout, conservando existentes/compartido; `stop`
-espera la limpieza o reporta `stop-unconfirmed`. Un cambio/retiro de grant con
+sin autobloquearse, registra el OpenCode dedicado provisional en el momento de
+crearlo y lo conserva hasta confirmación autenticada de salud dentro del
+deadline contado desde esa creación (no desde readiness, ni con GO, ni con
+`up-to-date`; también en actualización sin cambio de SHA), revalidando por
+última vez el lease/identidad de directorios antes de consolidarlo y limpiando
+solo su handle en rechazo/salida/timeout/error, conservando existentes o
+compartido; `stop` espera la limpieza o reporta `stop-unconfirmed`. Cualquier
+parada no confirmada persiste `$STATE/di-up/stop-unconfirmed.json` (0600) y
+bloquea el siguiente arranque/update; el marcador no se retira automáticamente
+ni con un `stop` posterior, y requiere reconciliación explícita del operador
+tras verificar que no quedan procesos DI propios (sin borrar locks ni diarios
+ajenos ni señalizar procesos no propios). Un cambio/retiro de grant con
 supervisor vivo y lease bloquea antes de efectos hasta parada autenticada
 confirmada; BUSY nunca es éxito. El watcher diagnóstico sigue **sin auto-arranque** (no valida
 marcadores de `controlDir` y un piloto offline no lo activa), y un
@@ -270,14 +279,18 @@ existentes, y `diagnostics=blocked` hace que el estado agregado de
 `di-up.sh status` salga con código 1. No se fabrican nuevos permisos
 automáticamente.
 Para revocar de forma durable, elimina el campo completo
-`agentObservation` mientras el controlador compatible sigue ejecutándose y
-aplica `update`: tras confirmar la parada de su worker, DI marca esa
-concesión revocada bajo el lock de diagnóstico. Restaurar el objeto antiguo
-no la reactiva. Detener DI normalmente **no** revoca el permiso; editar el
-archivo con DI ya detenido solo desactiva V3 en el siguiente arranque, y
-volver a introducir un objeto no revocado es una nueva acción explícita del
-operador. Si la identidad del estado privado no coincide o el lock sigue
-ocupado, no se puede certificar la revocación ni iniciar otro worker.
+`agentObservation` y aplica `update` (o detén e inicia de nuevo si el
+controlador no estaba vivo): tras confirmar la parada de su worker, DI marca
+esa concesión revocada bajo el lock de diagnóstico. El controlador conserva
+en `$STATE/di-up/agent-observation-grant.json` (0600) la referencia de la
+última concesión aplicada, de modo que la retirada o cambio de configuración
+con DI detenido también produce revocación durable en el siguiente
+arranque/update; no depende del estado en memoria ni de que el controlador
+anterior siga vivo. Restaurar el objeto antiguo no la reactiva y el arranque
+queda bloqueado como `agent-observation-revoked`. Detener DI normalmente
+**no** revoca un permiso que siga configurado. Si la identidad del estado
+privado no coincide o el lock sigue ocupado, no se puede certificar la
+revocación, no se actualiza el contexto y se bloquea sin iniciar otro worker.
 
 Al arrancar desde cualquier release, DI exige soporte explícito al pin
 persistente. Una versión anterior usa solo V2. Con soporte, el worker

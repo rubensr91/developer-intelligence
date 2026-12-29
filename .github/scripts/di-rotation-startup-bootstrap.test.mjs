@@ -429,14 +429,15 @@ setInterval(()=>{},1000);
 });
 
 
-test('parent recheck consuming monotonic deadline prevents GO and child effects', async t => {
+test('parent deadline after real VALIDATED prevents GO and child effects', async t => {
   const f = fixture(t);
   const script = childScript(t, 'write');
   const started = join(f.base, 'started');
   const realGate = beginRotationStartupGuard(f.input);
   assert.equal(realGate.decision.state, 'clear');
-  let now = 1000;
+  let now = linuxMonotonicMs();
   let consume = false;
+  let validated = 0;
   const gate = {
     ...realGate,
     assertCurrent: () => realGate.assertCurrent(),
@@ -449,10 +450,12 @@ test('parent recheck consuming monotonic deadline prevents GO and child effects'
   const result = await spawnRotationBootstrapped({
     input: f.input, gate, args: [script], env: { ...process.env, CHILD_STARTED: started },
     timeoutMs: 500, monotonicMs: () => now,
-    onValidated: () => { consume = true; }
+    onValidated: () => { validated++; consume = true; }
   });
+  assert.equal(validated, 1, 'child reached VALIDATED before parent deadline');
   assert.equal(result.started, false);
   assert.equal(result.decision.state, 'blocked');
+  assert.equal(result.decision.reason, 'rotation-state-unverified');
   assert.equal(existsSync(started), false);
   assert.equal(result.stopUnconfirmed, false);
   realGate.release();

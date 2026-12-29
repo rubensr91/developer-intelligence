@@ -38,15 +38,15 @@
   ],
   "trace": {
     "revision": 1,
-    "objective": "Protocolo #169: ancla y FDs de directorios heredados por stdio; posesion no mutante fdinfo, IPC VALIDATED\u2192GO\u2192ACK, sin servicios antes GO; supervisor retiene lease y readiness fallido revierte; di-up conserva OpenCode provisional hasta readiness real; piloto/CI/docs actualizados.",
+    "objective": "Guardia #169: lease/FD heredados y exclusión en transición; blockers 4e56b3b: deadline bootstrap desde creación y tras VALIDATED, deadline OpenCode desde creación y consolidación tras último recheck, limpieza propia, revocación durable offline con retirada/cambio de config sin reactivar al reiniciar, parada incierta persistida bloquea arranque; pilotos/docs/pruebas de controlador real.",
     "requirements": [
       {
         "id": "REQ-ANCHOR-LEASE",
-        "statement": "Ancla Linux flock privada preprovisionada fuera del layout, sin crear/borrar en gate; identidad layout/ancla (dev,ino,UID,permisos) antes y despu\u00e9s, escaneo sobre objetos retenidos, BUSY previo sin tocar par/journal; inventario escritores DI y legacy no verificable bloquea; flock no protege renombres UID no cooperante.",
+        "statement": "Ancla Linux flock privada preprovisionada fuera del layout, sin crear/borrar en gate; identidad layout/ancla (dev,ino,UID,permisos) antes y después, escaneo sobre objetos retenidos, BUSY previo sin tocar par/journal; inventario escritores DI y legacy no verificable bloquea; flock no protege renombres UID no cooperante.",
         "criteria": [
           {
             "id": "AC-ANCHOR-LEASE",
-            "expected": "Tests: ancla faltante/no privada/sustituida bloquea sin crear/borrar; BUSY previo no muta journal/par; reemplazo/ausencia de layout o ancla bajo lease detectado antes de spawn; inventario de escritores y l\u00edmite de renombres no cooperantes documentado y probado.",
+            "expected": "Tests: ancla faltante/no privada/sustituida bloquea sin crear/borrar; BUSY previo no muta journal/par; reemplazo/ausencia de layout o ancla bajo lease detectado antes de spawn; inventario de escritores y límite de renombres no cooperantes documentado y probado; el lease se mantiene durante toda la transición.",
             "checks": [
               "scope",
               "test",
@@ -68,11 +68,11 @@
       },
       {
         "id": "REQ-BOOTSTRAP-IPC",
-        "statement": "Bootstrap antes del entrypoint: ChildProcess propio, lease y FDs de directorios heredados por stdio, IPC VALIDATED\u2192GO\u2192ACK con nonce/timeout; hijo valida FDs/ancla/layout y posesion no mutante fdinfo, apertura independiente BUSY, reescanea marcadores, sin servicios/escrituras antes GO; padre revalida y espera ACK, retiene handle incierto; copias sin LOCK_UN ni nietos.",
+        "statement": "Bootstrap antes del entrypoint: ChildProcess propio, lease y FDs de directorios por stdio, IPC VALIDATED→GO→ACK con nonce y deadline monotónico fijado al crear el proceso y comprobado tras VALIDATED antes de GO/ACK; hijo valida FDs/ancla/layout, fdinfo, BUSY y marcadores sin servicios ni escrituras antes de GO; padre revalida, espera ACK y retiene handle incierto; copias sin LOCK_UN ni nietos.",
         "criteria": [
           {
             "id": "AC-BOOTSTRAP-IPC",
-            "expected": "Tests Linux con barreras IPC: BUSY previo, escritor cooperante impedido, ausencia/sustitucion antes GO, FD ausente/separado/incorrecto/libre rechazado sin adquirir lock, manual no senalado, sin escrituras antes GO, FD no propagado ni directorios, directorios retenidos tras padre bloquean flock real, rechazo/exit/timeout/ACK, deadline monotono antes GO/ACK y handle retenido.",
+            "expected": "Tests Linux con barreras IPC: BUSY previo, escritor cooperante impedido, ausencia/sustitución antes GO, FD incorrecto/libre rechazado sin lock, manual no señalado, sin escrituras antes GO, FDs no propagados, directorios retenidos bloquean flock real, rechazo/exit/timeout/ACK, deadline desde creación y prueba explícita de deadline del padre tras VALIDATED sin GO, handle retenido.",
             "checks": [
               "scope",
               "test",
@@ -96,11 +96,11 @@
       },
       {
         "id": "REQ-SUPERVISOR-LEASE-DIUP",
-        "statement": "Supervisor retiene lease desde antes de journal.set(stopping,switch) hasta stop/preflight/spawn/readiness/rollback sin readquirir; readiness fallido con lease vigente registra failed SHA y revierte; stopped recuperable solo si gate invalido y sin hijos; di-up no autobloquea, OpenCode provisional consolida solo con readiness real y limpia solo su handle; CLI sin flags falla cerrado.",
+        "statement": "Supervisor retiene lease en stop/preflight/spawn/readiness/rollback; readiness fallido con lease vigente registra failed SHA y revierte; di-up no autobloquea; OpenCode provisional con deadline desde creación y consolidación tras salud y último recheck limpiando solo propio; revocación durable offline con retirada/cambio config sin reactivar; stop incierto persiste marker y bloquea arranque.",
         "criteria": [
           {
             "id": "AC-SUPERVISOR-LEASE-DIUP",
-            "expected": "Tests: BUSY previo no toca par/journal; spawn bajo lease; readiness fallido revierte con failed SHA; rollback y parada incierta; di-up no autobloquea, OpenCode provisional consolida solo con salud autenticada/deadline (mismo SHA), stop espera limpieza o stop-unconfirmed; grant con supervisor vivo bloquea revocacion; BUSY real no es exito; CLI sin flags falla cerrado.",
+            "expected": "Tests controlador real _controller/socket en state dirs temporales: rollback, BUSY lock, revocación durable offline con retirada config/reinicio/restauración, stop incierto persistido, deadline OpenCode desde creación, consolidación bloqueada por fallo último recheck, limpieza solo propia, transición sin ventana; settle por creación, grant supervisor vivo, BUSY no éxito.",
             "checks": [
               "scope",
               "test",
@@ -115,18 +115,20 @@
               ".github/scripts/di-up.mjs",
               ".github/scripts/di-up.test.mjs",
               ".github/scripts/di-rotation-startup-bootstrap.mjs",
-              ".github/scripts/di-rotation-startup-bootstrap.test.mjs"
+              ".github/scripts/di-rotation-startup-bootstrap.test.mjs",
+              ".github/scripts/di-rotation-startup-guard.mjs",
+              ".github/scripts/di-rotation-startup-guard.test.mjs"
             ]
           }
         ]
       },
       {
         "id": "REQ-PILOT-CI-DOCS",
-        "statement": "Piloto CI provisiona ancla/control/relay en fixture y flags obligatorios; negativo exacto foreign-or-unknown-port conserva listener y sin journals; positivo readiness/stop reales fixture; CI ejecuta tests nuevos y trigger relevante; docs/reconcile, rotation y diagnostics documentan protocolo, impacto watcher, l\u00edmites flock/renombres y reconciliaci\u00f3n.",
+        "statement": "Piloto CI provisiona ancla/control/relay fixture y flags obligatorios; negativo exacto foreign-or-unknown-port conserva listener sin journals; positivo readiness/stop fixture; stop incierto sin stopUnconfirmed:false falso si falla señal/espera o stop ya pedido; CI ejecuta tests nuevos; docs documentan protocolo, revocación durable, deadline creación y parada incierta sin prometer activación real.",
         "criteria": [
           {
             "id": "AC-PILOT-CI-DOCS",
-            "expected": "Tests pilot parseo flags obligatorios/fixture y negativos/positivos; CI incluye bootstrap tests y trigger actualizado; docs actualizadas sin prometer activaci\u00f3n runtime del watcher ni ocultar l\u00edmites de renombres UID no cooperante.",
+            "expected": "Tests pilot flags/fixture, negativos/positivos, stopPilot/pilotFailureStopUnconfirmed sin éxito falso; CI incluye bootstrap/di-up/supervisor/guard/pilot tests y trigger; docs sin prometer activación runtime del watcher ni ocultar límites UID no cooperante o autoridad de parada.",
             "checks": [
               "scope",
               "test",

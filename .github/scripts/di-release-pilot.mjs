@@ -66,7 +66,7 @@ async function launch(args){
       decision:spawned.decision,lastState:null};
     if(retained){
       retained.stdout?.resume();retained.stderr?.resume();
-      retained.once('close',()=>{owned.finished=true;owned.stopUnconfirmed=false;});
+      retained.once('close',()=>{owned.finished=true;});
     }
     return owned;
   }
@@ -99,18 +99,31 @@ async function launch(args){
 }
 async function waitExit(owned,ms){
   const until=Date.now()+ms;while(!owned.finished&&Date.now()<until)await sleep(100);
-  releasePilotGate(owned);
+  if(owned.finished)releasePilotGate(owned);
   return owned.finished&&!owned.errored;
 }
 export function pilotStopVerified(owned,exited){
   return Boolean(owned&&exited&&owned.code===0&&owned.signal===null&&owned.gateReleased===true&&
     owned.gateReleaseFailed!==true&&owned.stopUnconfirmed!==true);
 }
-async function stop(owned){
+export async function stopPilot(owned,wait=waitExit){
   if(!owned.child)return true;
-  if(!owned.finished&&!owned.stopRequested){owned.stopRequested=true;try{if(!owned.child.kill('SIGINT'))return false;}catch{return false;}}
-  const exited=await waitExit(owned,40000);
-  return pilotStopVerified(owned,exited);
+  if(!owned.finished&&!owned.stopRequested){
+    owned.stopRequested=true;
+    let signalled;
+    try{signalled=owned.child.kill('SIGINT');}catch{signalled=false;}
+    if(!signalled){owned.stopUnconfirmed=true;return false;}
+  }
+  const exited=await wait(owned,40000);
+  const verified=pilotStopVerified(owned,exited);
+  if(!verified)owned.stopUnconfirmed=true;
+  return verified;
+}
+export function pilotFailureStopUnconfirmed(owned,stopped){
+  if(!owned)return false;
+  if(owned.stopUnconfirmed===true)return true;
+  if(!owned.stopRequested)return stopped===false;
+  return !pilotStopVerified(owned,owned.finished&&!owned.errored);
 }
 function safeState(dir){
   try{const j=openStageJournal(dir,ROOT,CONFIG).read().records.at(-1),s=openSupervisorJournal(dir,ROOT,CONFIG).read();
@@ -163,7 +176,7 @@ async function runPilot(opts,signal){
     need(attempts.api!==attempts.web,'running-record');
     const health=Object.fromEntries(await Promise.all(ENDPOINTS.map(async k=>[k,await loopbackProbe(k)])));
     need(Object.values(health).every(s=>s==='healthy')&&!owned.finished&&!owned.errored,'health');
-    phase='stop';need(await stop(owned),'stop-not-confirmed');owned=null;
+    phase='stop';need(await stopPilot(owned),'stop-not-confirmed');owned=null;
     for(const s of SERVICES)need(stoppedEvidence(readDiagnosticRecord(diagnosticDir,release.repo,s),expected,attempts[s]),'terminal-record');
     const final=openSupervisorJournal(stateDir,ROOT,CONFIG).read();need(final.phase==='stopped'&&final.active===expected&&final.candidate===null,'journal-not-stopped');
     need(await freePorts(),'ports-not-free');clean=true;
@@ -171,15 +184,18 @@ async function runPilot(opts,signal){
   }catch(e){
     // No forced shutdown. If abort/stop is uncertain, leave evidence to runner
     // disposal; never target another process or claim successful cancellation.
-    let stopUnconfirmed=owned?.stopUnconfirmed===true;
-    if(owned&&!owned.finished&&!owned.stopRequested){
-      const stopped=await stop(owned);
-      if(!stopped)stopUnconfirmed=true;
-    }
-    releasePilotGate(owned);
+    let attemptedStop=null;
+    if(owned&&!owned.finished&&!owned.stopRequested)attemptedStop=await stopPilot(owned);
+    const stopUnconfirmed=pilotFailureStopUnconfirmed(owned,attemptedStop);
+    const uncertain=stopUnconfirmed&&owned?.child&&!owned.finished;
+    if(!uncertain)releasePilotGate(owned);
     console.error(JSON.stringify({schemaVersion:1,mode:'real-ci-disposable-release-pilot',verified:false,phase,reason:REASONS.has(e?.message)?e.message:'transport-or-policy',...safeState(stateDir),stopUnconfirmed,rollbackVerified:false,userPcUsed:false}));
     throw bad('pilot-failed');
-  }finally{releasePilotGate(owned);if(clean)rmSync(base,{recursive:true,force:true});}
+  }finally{
+    const uncertain=owned?.stopUnconfirmed===true&&owned?.child&&!owned.finished;
+    if(!uncertain)releasePilotGate(owned);
+    if(clean)rmSync(base,{recursive:true,force:true});
+  }
 }
 if(process.argv[1]&&pathToFileURL(process.argv[1]).href===import.meta.url){
   try{

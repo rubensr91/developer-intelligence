@@ -1,10 +1,11 @@
 import assert from 'node:assert/strict';
 import { execFile, spawn } from 'node:child_process';
-import { writeFileSync } from 'node:fs';
+import { copyFileSync, readdirSync, writeFileSync } from 'node:fs';
+import { request } from 'node:http';
 import { chmod, mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
@@ -567,4 +568,419 @@ test('provisional OpenCode settles by authenticated health deadline even on same
   });
   assert.equal(failedCleanup.cleaned, false);
   assert.equal(failedCleanup.stopUnconfirmed, true);
+  let lateHealth = 0, lateCleanup = 0;
+  const expiredAtCreation = await settleProvisionalOpenCode({
+    provisional, current: provisional,
+    health: async () => { lateHealth++; return { state: 'healthy', reason: 'authenticated-loopback' }; },
+    cleanup: async () => { lateCleanup++; return true; },
+    timeoutMs: 100, startedAt: 1000, now: () => 5000,
+    sleep: async () => { throw new Error('must not wait after creation deadline'); }
+  });
+  assert.equal(expiredAtCreation.ready, false);
+  assert.equal(expiredAtCreation.reason, 'timeout-cleaned');
+  assert.equal(expiredAtCreation.cleaned, true);
+  assert.equal(lateHealth, 1);
+  assert.equal(lateCleanup, 1);
+});
+
+
+async function controlPost(dir, command) {
+  return await new Promise((resolve, reject) => {
+    const req = request({
+      socketPath: join(dir, 'di-up', 'control.sock'), path: `/${command}`, method: 'POST',
+      headers: { accept: 'application/json' }
+    }, res => {
+      const chunks = [];
+      res.on('data', chunk => chunks.push(chunk));
+      res.on('end', () => {
+        try { resolve(JSON.parse(Buffer.concat(chunks).toString('utf8'))); }
+        catch (error) { reject(error); }
+      });
+      res.on('error', reject);
+    });
+    req.on('error', reject);
+    req.setTimeout(20000, () => req.destroy(new Error('control timeout')));
+    req.end();
+  });
+}
+
+async function spawnController(t, dir, { script = diUpScript, env = {} } = {}) {
+  const child = spawn('/bin/bash', ['-c', 'umask 077; exec "$1" "$2" _controller',
+    'di-up-controller', process.execPath, script], {
+    env: { ...process.env, XDG_STATE_HOME: dir, ...env }, stdio: 'ignore'
+  });
+  t.after(() => { if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL'); });
+  const socket = join(dir, 'di-up', 'control.sock');
+  let ready = false;
+  for (let attempt = 0; attempt < 120; attempt++) {
+    try { await stat(socket); ready = true; break; } catch { await sleep(25); }
+  }
+  if (!ready) throw new Error('controller socket not ready');
+  return child;
+}
+
+async function waitFor(predicate, timeoutMs = 5000) {
+  const until = Date.now() + timeoutMs;
+  while (Date.now() < until) {
+    if (await predicate()) return true;
+    await sleep(50);
+  }
+  return await predicate();
+}
+
+async function waitChildExit(child, timeoutMs = 5000) {
+  if (child.exitCode !== null || child.signalCode !== null) return true;
+  return await new Promise(resolve => {
+    const timer = setTimeout(() => resolve(false), timeoutMs);
+    child.once('close', () => { clearTimeout(timer); resolve(true); });
+  });
+}
+
+test('real controller revocation persists through offline config removal, restart and busy lock', async t => {
+  const dir = await stateDir(t);
+  const control = join(dir, 'di-up');
+  const diagnostics = join(dir, 'di-diagnostics');
+  await mkdir(control, { mode: 0o700 });
+  await mkdir(diagnostics, { mode: 0o700 });
+  await provisionAnchor(dir);
+  const state = openAgentObservationState(diagnostics);
+  const grant = {
+    baseRef: 'develop', headRef: 'relay/private',
+    grantId: '11111111-2222-4333-8444-555555555555',
+    grantDigest: 'a'.repeat(64), stateDigest: state.stateDigest
+  };
+  const settingsFile = join(control, 'settings.json');
+  const contextFile = join(control, 'agent-observation-grant.json');
+  const marker = join(diagnostics, `di-agent-observation-revoked-${grant.grantId}`);
+  await writeFile(settingsFile, JSON.stringify({ agentObservation: grant }), { mode: 0o600 });
+
+  let child = await spawnController(t, dir);
+  const started = await controlPost(dir, 'start');
+  assert.equal(started.reason !== 'agent-observation-state-unverified', true);
+  assert.deepEqual(JSON.parse(await readFile(contextFile, 'utf8')).agentObservation, grant);
+  const stopped = await controlPost(dir, 'stop');
+  assert.equal(stopped.state, 'healthy');
+  await waitChildExit(child);
+
+  await writeFile(settingsFile, '{}', { mode: 0o600 });
+  child = await spawnController(t, dir);
+  // A held diagnostic directory lock blocks revocation without claiming success.
+  const { default: directoryLock } = await import('../../apps/api/src/delivery/directory-lock.js');
+  const held = directoryLock.acquireDirectoryLocks([diagnostics]);
+  try {
+    const blocked = await controlPost(dir, 'start');
+    assert.equal(blocked.state, 'blocked');
+    assert.equal(blocked.reason, 'agent-observation-revocation-unverified');
+    await assert.rejects(stat(marker), { code: 'ENOENT' });
+    assert.deepEqual(JSON.parse(await readFile(contextFile, 'utf8')).agentObservation, grant);
+  } finally { held.releaseAll(); }
+  const revoked = await controlPost(dir, 'start');
+  assert.notEqual(revoked.reason, 'agent-observation-revocation-unverified');
+  const markerInfo = await stat(marker);
+  assert.equal(markerInfo.mode & 0o777, 0o600);
+  assert.equal(markerInfo.size, 0);
+  assert.equal(JSON.parse(await readFile(contextFile, 'utf8')).agentObservation, null);
+  assert.equal((await controlPost(dir, 'stop')).state, 'healthy');
+  await waitChildExit(child);
+
+  // Restoring the old object and restarting does not reactivate the revoked grant.
+  await writeFile(settingsFile, JSON.stringify({ agentObservation: grant }), { mode: 0o600 });
+  child = await spawnController(t, dir);
+  const restored = await controlPost(dir, 'start');
+  assert.deepEqual(restored, { state: 'blocked', reason: 'agent-observation-revoked' });
+  await stat(marker);
+  await controlPost(dir, 'stop');
+  await waitChildExit(child);
+});
+
+test('real controller blocks next start after persisted uncertain stop without touching foreign state', async t => {
+  const dir = await stateDir(t);
+  const control = join(dir, 'di-up');
+  await mkdir(control, { mode: 0o700 });
+  await provisionAnchor(dir);
+  const marker = join(control, 'stop-unconfirmed.json');
+  await writeFile(marker, JSON.stringify({ schemaVersion: 1, component: 'supervisor', token: 'placeholder-prior' }), { mode: 0o600 });
+  const child = await spawnController(t, dir);
+  assert.deepEqual(await controlPost(dir, 'start'), { state: 'blocked', reason: 'stop-unconfirmed' });
+  const observed = await controlPost(dir, 'status');
+  assert.equal(observed.release.state, 'blocked');
+  assert.equal(observed.release.reason, 'stop-unconfirmed');
+  assert.deepEqual(await controlPost(dir, 'stop'), { state: 'blocked', reason: 'stop-unconfirmed' });
+  assert.equal(JSON.parse(await readFile(marker, 'utf8')).token, 'placeholder-prior');
+  child.kill('SIGKILL');
+});
+
+const fakeSupervisorSource = `import { appendFileSync, readFileSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { setTimeout as sleep } from 'node:timers/promises';
+import { pathToFileURL } from 'node:url';
+export { linuxBootTime, portsFree } from './di-release-supervisor-real.mjs';
+import { bootstrapEntryFromEnv } from './di-rotation-startup-bootstrap.mjs';
+if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) {
+  const boot = await bootstrapEntryFromEnv();
+  if (!boot?.ok) process.exit(1);
+  const argv = process.argv.slice(2);
+  const value = flag => argv[argv.indexOf(flag) + 1];
+  const control = value('--control-dir');
+  let config = {};
+  try { config = JSON.parse(readFileSync(join(control, 'fake-supervisor.json'), 'utf8')); } catch {}
+  const logFile = join(control, 'fake-supervisor-events.log');
+  const record = type => appendFileSync(logFile, JSON.stringify({ type }) + '\\n', { mode: 0o600 });
+  writeFileSync(join(control, 'fake-supervisor-started'), '', { mode: 0o600 });
+  record('boot');
+  const emit = state => {
+    record(state);
+    process.stdout.write(JSON.stringify({ schemaVersion: 1, mode: 'local-release-supervisor', state,
+      sha: config.sha ?? 'a'.repeat(40) }) + '\\n');
+  };
+  let hupIndex = 0;
+  process.on('SIGHUP', () => {
+    const events = config.onHup ?? ['rolled-back'];
+    const state = events[Math.min(hupIndex++, events.length - 1)];
+    if (state) emit(state);
+  });
+  process.on('SIGTERM', () => { record('stop-signal'); if (config.ignoreTerm) return; process.exit(config.exitCode ?? 0); });
+  if (config.afterStartExit) setTimeout(() => process.exit(config.afterStartExit), config.exitDelay ?? 100);
+  if (config.startDelay || config.startState) {
+    setTimeout(() => { if (config.startState !== false) emit(config.startState ?? 'running'); }, config.startDelay ?? 50);
+  }
+  setInterval(() => {}, 1000);
+}
+`;
+
+const fakeOpenCodeSource = `#include <arpa/inet.h>
+#include <netinet/in.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/socket.h>
+#include <unistd.h>
+int main(int argc, char **argv) {
+  if (argc == 2 && strcmp(argv[1], "--version") == 0) { puts("opencode v2.6.6"); return 0; }
+  int port = 49166;
+  for (int i = 1; i + 1 < argc; i++) if (strcmp(argv[i], "--port") == 0) port = atoi(argv[i + 1]);
+  int s = socket(AF_INET, SOCK_STREAM, 0);
+  if (s < 0) return 1;
+  int one = 1;
+  setsockopt(s, SOL_SOCKET, SO_REUSEADDR, &one, sizeof(one));
+  struct sockaddr_in a;
+  memset(&a, 0, sizeof(a));
+  a.sin_family = AF_INET;
+  a.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+  a.sin_port = htons((unsigned short)port);
+  if (bind(s, (struct sockaddr *)&a, sizeof(a)) < 0) return 1;
+  if (listen(s, 8) < 0) return 1;
+  for (;;) {
+    int c = accept(s, 0, 0);
+    if (c < 0) continue;
+    char buf[4096];
+    ssize_t n = read(c, buf, sizeof(buf) - 1);
+    if (n < 0) n = 0;
+    buf[n] = 0;
+    int auth = strstr(buf, "Authorization:") != 0 || strstr(buf, "authorization:") != 0;
+    const char *body = auth ? "{\\"version\\":\\"2.6.6\\"}" : "{\\"error\\":\\"auth\\"}";
+    int len = (int)strlen(body);
+    char head[512];
+    int h = snprintf(head, sizeof(head),
+      "HTTP/1.1 %d %s\\r\\nContent-Type: application/json\\r\\nContent-Length: %d\\r\\nConnection: close\\r\\n\\r\\n",
+      auth ? 200 : 401, auth ? "OK" : "Unauthorized", len);
+    write(c, head, h);
+    write(c, body, len);
+    close(c);
+  }
+}
+`;
+
+async function buildFakeOpenCode(f) {
+  const source = join(f.base, 'fake-opencode.c');
+  await writeFile(source, fakeOpenCodeSource, { mode: 0o600 });
+  await run('cc', ['-O2', '-o', join(f.bin, 'opencode'), source]);
+  await chmod(join(f.bin, 'opencode'), 0o755);
+}
+
+async function controllerFixture(t, { dedicated = false } = {}) {
+  const base = await stateDir(t);
+  const repo = join(base, 'repo');
+  const bin = join(base, 'bin');
+  const control = join(base, 'di-up');
+  const home = join(base, 'home');
+  for (const dir of [repo, bin, control, home]) await mkdir(dir, { mode: 0o700 });
+  await mkdir(join(repo, '.github', 'scripts'), { recursive: true, mode: 0o700 });
+  await mkdir(join(repo, 'apps', 'api', 'src', 'delivery'), { recursive: true, mode: 0o700 });
+  const scripts = dirname(diUpScript);
+  for (const name of readdirSync(scripts).filter(name => name.endsWith('.mjs') && !name.endsWith('.test.mjs') && name !== 'di-release-supervisor.mjs')) {
+    copyFileSync(join(scripts, name), join(repo, '.github', 'scripts', name));
+  }
+  copyFileSync(join(scripts, 'di-release-supervisor.mjs'), join(repo, '.github', 'scripts', 'di-release-supervisor-real.mjs'));
+  writeFileSync(join(repo, '.github', 'scripts', 'di-release-supervisor.mjs'), fakeSupervisorSource, { mode: 0o600 });
+  copyFileSync(join(scripts, '..', '..', 'apps', 'api', 'src', 'delivery', 'directory-lock.js'),
+    join(repo, 'apps', 'api', 'src', 'delivery', 'directory-lock.js'));
+  writeFileSync(join(bin, 'pnpm'), '#!/bin/sh\nif [ "$1" = "--version" ]; then printf "10.28.0\\n"; exit 0; fi\nexit 1\n', { mode: 0o755 });
+  await provisionAnchor(base);
+  const paths = {
+    control, socket: join(control, 'control.sock'), anchor: join(base, 'di-rotation-anchor'),
+    release: join(base, 'di-releases'), localRelease: join(base, 'di-releases-local'),
+    diagnostics: join(base, 'di-diagnostics'), history: join(base, 'di-relay-history'),
+    registry: join(base, 'di-agent-registry'), relay: join(base, 'di-relay'),
+    relayConfig: join(base, 'di-relay', 'relay.json'),
+    releaseConfig: join(base, 'di-release-control', 'release.json')
+  };
+  for (const dir of [paths.release, paths.localRelease, paths.diagnostics, paths.history, paths.registry, paths.relay, dirname(paths.releaseConfig)]) {
+    await mkdir(dir, { mode: 0o700 });
+  }
+  writeFileSync(paths.releaseConfig, JSON.stringify({
+    schemaVersion: 1, repository: 'example/di', repositoryId: '1234',
+    origin: 'https://github.com/example/di.git', branch: 'develop', workflowId: '5678'
+  }), { mode: 0o600 });
+  const settings = {};
+  if (!dedicated) settings.observerSource = 'shared';
+  writeFileSync(join(control, 'settings.json'), JSON.stringify(settings), { mode: 0o600 });
+  if (dedicated) {
+    const opencode = join(base, 'di-opencode-observer');
+    await mkdir(opencode, { mode: 0o700 });
+    await writeFile(join(opencode, 'password'), 'fixture-password\n', { mode: 0o600 });
+  }
+  const env = {
+    HOME: home, PATH: `${bin}:${dirname(process.execPath)}:/usr/bin:/bin`
+  };
+  const configureSupervisor = async config => {
+    await writeFile(join(control, 'fake-supervisor.json'), JSON.stringify(config), { mode: 0o600 });
+  };
+  return { base, repo, bin, control, home, paths, env, configureSupervisor };
+}
+
+test('real controller holds exclusion through supervisor handoff/rollback and reports stop uncertainty', async t => {
+  if (!await portsFree([3000, 4200, 49166])) return t.skip('requires unused DI ports');
+  const f = await controllerFixture(t);
+  await f.configureSupervisor({ startDelay: 80, startState: 'running', onHup: ['rolled-back'], sha: 'a'.repeat(40), exitCode: 0 });
+  const script = join(f.repo, '.github', 'scripts', 'di-up.mjs');
+  const child = await spawnController(t, f.base, { script, env: f.env });
+  const started = await controlPost(f.base, 'start');
+  assert.equal(started.state, 'degraded');
+  assert.equal(started.reason, 'reconciling');
+  assert.equal(await waitFor(async () => {
+    const value = await controlPost(f.base, 'status');
+    return value.release.reason === 'rolled-back' || value.release.reason === 'running';
+  }), true);
+  assert.equal(probeDiUpRotationGuard(f.paths, {}).reason, 'rotation-state-busy');
+  assert.equal(await waitFor(async () => {
+    const value = await controlPost(f.base, 'status');
+    return value.release.reason === 'rolled-back' && value.release.state === 'degraded';
+  }), true);
+  assert.equal(probeDiUpRotationGuard(f.paths, {}).reason, 'rotation-state-busy');
+  const stopped = await controlPost(f.base, 'stop');
+  assert.equal(stopped.state, 'healthy');
+  await waitChildExit(child);
+  assert.equal(probeDiUpRotationGuard(f.paths, {}).state, 'clear');
+
+  const g = await controllerFixture(t);
+  await g.configureSupervisor({ startDelay: 50, startState: 'running', exitCode: 1 });
+  await writeFile(join(g.control, 'fake-supervisor-events.log'), '', { mode: 0o600 });
+  const script2 = join(g.repo, '.github', 'scripts', 'di-up.mjs');
+  const child2 = await spawnController(t, g.base, { script: script2, env: g.env });
+  assert.equal((await controlPost(g.base, 'start')).state, 'degraded');
+  assert.equal(await waitFor(async () => {
+    try { return (await readFile(join(g.control, 'fake-supervisor-events.log'), 'utf8')).includes('"type":"running"'); }
+    catch { return false; }
+  }), true);
+  const uncertain = await controlPost(g.base, 'stop');
+  assert.deepEqual(uncertain, { state: 'blocked', reason: 'stop-unconfirmed' });
+  const marker = JSON.parse(await readFile(join(g.control, 'stop-unconfirmed.json'), 'utf8'));
+  assert.equal(marker.component, 'supervisor');
+  assert.deepEqual(await controlPost(g.base, 'start'), { state: 'blocked', reason: 'stop-unconfirmed' });
+  child2.kill('SIGKILL');
+});
+
+test('real controller busy lease blocks start without spawning supervisor', async t => {
+  if (!await portsFree([3000, 4200, 49166])) return t.skip('requires unused DI ports');
+  const f = await controllerFixture(t);
+  await f.configureSupervisor({ startDelay: 20, startState: 'running' });
+  const gate = beginRotationStartupGuard({
+    stateDir: f.paths.release, diagnosticDir: f.paths.diagnostics,
+    controlDir: f.paths.control, relayConfig: f.paths.relayConfig, rotationAnchor: f.paths.anchor
+  });
+  assert.equal(gate.decision.state, 'clear');
+  try {
+    const script = join(f.repo, '.github', 'scripts', 'di-up.mjs');
+    const child = await spawnController(t, f.base, { script, env: f.env });
+    const blocked = await controlPost(f.base, 'start');
+    assert.deepEqual(blocked, { state: 'blocked', reason: 'rotation-startup-guard' });
+    await assert.rejects(stat(join(f.control, 'fake-supervisor-started')), { code: 'ENOENT' });
+    assert.equal(gate.assertCurrent(), true);
+    assert.equal(gate.recheck().state, 'clear');
+    child.kill('SIGKILL');
+  } finally { gate.release(); }
+});
+
+test('real controller provisional OpenCode deadline starts at creation and cleanup only touches own handle', async t => {
+  if (!await portsFree([3000, 4200, 49166])) return t.skip('requires unused DI ports');
+  let compiled = true;
+  try { await run('cc', ['--version']); } catch { compiled = false; }
+  if (!compiled) return t.skip('requires C compiler for private fake OpenCode fixture');
+
+  const f = await controllerFixture(t, { dedicated: true });
+  await buildFakeOpenCode(f);
+  await f.configureSupervisor({ startDelay: 15500, startState: 'running', exitCode: 0 });
+  const foreign = spawn(process.execPath, ['-e', 'setInterval(()=>{},1000)'], { stdio: 'ignore' });
+  t.after(() => { if (foreign.exitCode === null && foreign.signalCode === null) foreign.kill('SIGKILL'); });
+  const script = join(f.repo, '.github', 'scripts', 'di-up.mjs');
+  const child = await spawnController(t, f.base, { script, env: f.env });
+  assert.equal((await controlPost(f.base, 'start')).state, 'degraded');
+  assert.equal(await waitFor(async () => {
+    const value = await controlPost(f.base, 'status');
+    return value.opencode.reason === 'opencode-provisional-pending';
+  }), true);
+  assert.equal(await portsFree([49166]), false);
+  assert.equal(await waitFor(async () => {
+    const value = await controlPost(f.base, 'status');
+    return value.opencode.reason === 'opencode-health-unverified';
+  }, 20000), true);
+  assert.equal(await portsFree([49166]), true, 'expired provisional OpenCode stopped after creation deadline');
+  assert.equal(foreign.exitCode, null, 'foreign process untouched');
+  await assert.rejects(stat(join(f.control, 'stop-unconfirmed.json')), { code: 'ENOENT' });
+  assert.equal((await controlPost(f.base, 'stop')).state, 'healthy');
+  await waitChildExit(child);
+
+  const g = await controllerFixture(t, { dedicated: true });
+  await buildFakeOpenCode(g);
+  await g.configureSupervisor({ startState: false, afterStartExit: 1, exitDelay: 150, exitCode: 0 });
+  const script2 = join(g.repo, '.github', 'scripts', 'di-up.mjs');
+  const child2 = await spawnController(t, g.base, { script: script2, env: g.env });
+  assert.equal((await controlPost(g.base, 'start')).state, 'degraded');
+  assert.equal(await waitFor(async () => (await portsFree([49166])) === true, 5000), true);
+  assert.equal(foreign.exitCode, null, 'foreign process untouched by provisional cleanup');
+  await assert.rejects(stat(join(g.control, 'stop-unconfirmed.json')), { code: 'ENOENT' });
+  assert.equal((await controlPost(g.base, 'stop')).state, 'healthy');
+  await waitChildExit(child2);
+});
+
+
+test('real controller does not consolidate provisional OpenCode if lease identity fails before readiness handoff', async t => {
+  if (!await portsFree([3000, 4200, 49166])) return t.skip('requires unused DI ports');
+  let compiled = true;
+  try { await run('cc', ['--version']); } catch { compiled = false; }
+  if (!compiled) return t.skip('requires C compiler for private fake OpenCode fixture');
+  const f = await controllerFixture(t, { dedicated: true });
+  await buildFakeOpenCode(f);
+  await f.configureSupervisor({ startDelay: 300, startState: 'running', sha: 'b'.repeat(40), exitCode: 0 });
+  const script = join(f.repo, '.github', 'scripts', 'di-up.mjs');
+  const child = await spawnController(t, f.base, { script, env: f.env });
+  assert.equal((await controlPost(f.base, 'start')).state, 'degraded');
+  assert.equal(await waitFor(async () => {
+    const value = await controlPost(f.base, 'status');
+    return value.opencode.reason === 'opencode-provisional-pending';
+  }), true);
+  assert.equal(await portsFree([49166]), false);
+  await stat(join(f.paths.diagnostics, 'di-relay-diagnostic-journal.json')).catch(() => {});
+  const moved = `${f.paths.diagnostics}-moved`;
+  await (await import('node:fs/promises')).rename(f.paths.diagnostics, moved);
+  await mkdir(f.paths.diagnostics, { mode: 0o700 });
+  assert.equal(await waitFor(async () => {
+    const value = await controlPost(f.base, 'status');
+    return value.opencode.reason === 'rotation-startup-guard';
+  }, 5000), true);
+  assert.equal(await portsFree([49166]), true, 'provisional OpenCode cleaned instead of consolidated');
+  await assert.rejects(stat(join(f.control, 'stop-unconfirmed.json')), { code: 'ENOENT' });
+  await controlPost(f.base, 'stop').catch(() => {});
+  await waitChildExit(child);
 });

@@ -587,8 +587,9 @@ El **bootstrap de confianza** ocurre antes del entrypoint del supervisor:
 directorio necesarios** (los que respetan los escritores DI), los hereda por
 stdio (`DI_ROTATION_BOOTSTRAP`, FDs explícitos) y abre un IPC privado versionado
 con `VALIDATED→GO→ACK` más nonce y deadline monotónico común verificable en
-Linux (`/proc/uptime`), comprobado antes de emitir GO y antes de aceptar/arrancar
-en el hijo. El hijo valida cada FD heredado
+Linux (`/proc/uptime`), fijado al crear el proceso hijo y comprobado antes de
+emitir GO y antes de aceptar/arrancar en el hijo, incluso después de recibir
+`VALIDATED`; no se empieza a contar en readiness. El hijo valida cada FD heredado
 contra ancla/layout y comprueba posesión no mutante por `/proc/self/fdinfo`
 (`FLOCK` asociado al descriptor) sin adquirir locks que estaban libres; tras
 ello confirma con apertura independiente BUSY, reescanea marcadores bajo el
@@ -599,11 +600,19 @@ no se propagan a nietos/servidores; el hijo mantiene los FDs de directorio
 hasta la frontera de salida para que la muerte del padre no libere la exclusión
 de escritores. Un resultado incierto retiene el handle propio hasta cierre
 confirmado. `di-up` sincroniza con el supervisor sin autobloquearse reutilizando
-el lease retenido; el OpenCode dedicado provisional se registra en el momento
-del spawn y solo se limpia su propio handle en rechazo, salida o timeout,
-conservando OpenCode existente o compartido; no se consolida con GO sino con
-readiness real del supervisor. La señalización es solo sobre handles propios y
-sin prueba de parada se reporta `stop-unconfirmed`.
+el lease retenido; el OpenCode dedicado provisional se registra al crearlo y
+solo se limpia su propio handle en error, rechazo, salida o timeout, conservando
+OpenCode existente o compartido; el deadline se cuenta desde la creación del
+proceso provisional, no desde el readiness ni GO, y no se consolida hasta
+verificar salud autenticada dentro de ese plazo y revalidar por última vez la
+identidad del lease/directorios. La señalización es solo sobre handles propios y
+cualquier parada no confirmada se reporta como `stop-unconfirmed`, persiste el
+marcador privado de parada incierta y bloquea el siguiente arranque/update hasta
+reconciliación explícita (sin tocar locks, diarios o procesos ajenos). La
+revocación durable de una concesión previa también cubre la retirada o cambio
+de `agentObservation` con el controlador detenido: el contexto privado de la
+última concesión se persiste y el siguiente arranque revoca bajo el lock antes
+de aplicar nada; restaurar la configuración antigua no la reactiva.
 
 El supervisor retiene el mismo lease desde antes de `journal.set(stopping,
 switch)` hasta parada confirmada, preflight, spawn bajo ese lease, readiness
@@ -661,4 +670,10 @@ usa un supervisor simulado con reinicio, prefijos de caída, fuente retirada
 bloqueada, hijos propios mock, un `flock` vivo real aislado, un proceso manual
 tipo watcher que no se toca, padres requeridos ausentes, reemplazo/ausencia de
 directorio bajo el gate, BUSY→liberar→reintento con estado recuperable y
-carrera de marcador, sin red ni credenciales.
+carrera de marcador, sin red ni credenciales. Además, pruebas negativas sobre
+el controlador real (`di-up.mjs _controller` y control socket con directorios
+temporales) cubren rollback, lease BUSY, revocación durable offline con
+retirada de configuración y reinicio, parada incierta, deadline del OpenCode
+provisional desde su creación, limpieza limitada a handles propios y
+transición sin ventana de exclusión; el deadline del padre se prueba tras
+alcanzar `VALIDATED`.

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { parsePilotArgs,pilotStopVerified,readyEvidence,stoppedEvidence,supervisorPilotArgs } from './di-release-pilot.mjs';
+import { parsePilotArgs,pilotFailureStopUnconfirmed,pilotStopVerified,readyEvidence,stoppedEvidence,stopPilot,supervisorPilotArgs } from './di-release-pilot.mjs';
 const a='a'.repeat(40),b='b'.repeat(40);
 test('integration pilot requires an exact SHA and explicit execution, no arbitrary command',()=>{
  assert.equal(parsePilotArgs([]),null);
@@ -41,4 +41,30 @@ test('pilot stop confirmation rejects uncertain closure and stopUnconfirmed outc
  assert.equal(pilotStopVerified({...base,gateReleaseFailed:true},true),false);
  assert.equal(pilotStopVerified({...base,code:1},true),false);
  assert.equal(pilotStopVerified(base,false),false);
+});
+
+test('pilot never reports stop confirmed when signal or wait failed or stop was already requested', async()=>{
+ const base={finished:false,code:null,signal:null,errored:false,stopRequested:false,
+  gate:null,gateReleased:false,gateReleaseFailed:false,stopUnconfirmed:false};
+ const refused={...base,child:{kill:()=>false}};
+ assert.equal(await stopPilot(refused),false);
+ assert.equal(refused.stopRequested,true);
+ assert.equal(refused.stopUnconfirmed,true);
+ assert.equal(pilotFailureStopUnconfirmed(refused,false),true);
+ const thrown={...base,child:{kill:()=>{throw new Error('signal failed');}}};
+ assert.equal(await stopPilot(thrown),false);
+ assert.equal(pilotFailureStopUnconfirmed(thrown,false),true);
+ const timedOut={...base,child:{kill:()=>true}};
+ assert.equal(await stopPilot(timedOut,async()=>false),false);
+ assert.equal(timedOut.stopRequested,true);
+ assert.equal(pilotFailureStopUnconfirmed(timedOut,false),true);
+ const alreadyRequested={...base,stopRequested:true,child:{kill:()=>{throw new Error('must not re-signal');}}};
+ assert.equal(pilotFailureStopUnconfirmed(alreadyRequested,undefined),true);
+ assert.equal(pilotFailureStopUnconfirmed({...alreadyRequested,finished:true},undefined),true);
+ const confirmed={...base,finished:true,code:0,signal:null,stopRequested:true,gateReleased:true};
+ assert.equal(pilotFailureStopUnconfirmed(confirmed,undefined),false);
+ assert.equal(pilotFailureStopUnconfirmed({...confirmed,finished:false},undefined),true);
+ assert.equal(pilotFailureStopUnconfirmed({...confirmed,code:1},undefined),true);
+ assert.equal(pilotFailureStopUnconfirmed({...confirmed,gateReleaseFailed:true},undefined),true);
+ assert.equal(pilotFailureStopUnconfirmed(null,false),false);
 });
