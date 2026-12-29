@@ -16,12 +16,12 @@ const SERVICES=['api','web'], ENDPOINTS=['api','web','proxy'], PORTS=[3000,4200]
 const bad=reason=>new Error(reason);
 const need=(v,reason)=>{if(!v)throw bad(reason);};
 const REASONS=new Set(['wrong-release','foreign-port','foreign-port-not-rejected','foreign-port-touched','unexpected-journal','pilot-timeout','supervisor-exited','stage-not-ready','running-record','health','stop-not-confirmed','terminal-record','ports-not-free','journal-not-stopped','cancelled','invalid-input','transport-or-policy']);
-export function supervisorPilotArgs({ configPath, stateDir, diagnosticDir, controlDir, relayConfig, rotationAnchor, pnpmPath }) {
-  for (const value of [configPath, stateDir, diagnosticDir, controlDir, relayConfig, rotationAnchor, pnpmPath]) {
+export function supervisorPilotArgs({ configPath, stateDir, diagnosticDir, journalDir = diagnosticDir, controlDir, relayConfig, rotationAnchor, pnpmPath }) {
+  for (const value of [configPath, stateDir, diagnosticDir, journalDir, controlDir, relayConfig, rotationAnchor, pnpmPath]) {
     need(typeof value === 'string' && value.startsWith('/'), 'invalid-input');
   }
   return [join(ROOT, '.github/scripts/di-release-supervisor.mjs'),
-    '--config', configPath, '--state-dir', stateDir, '--diagnostic-dir', diagnosticDir,
+    '--config', configPath, '--state-dir', stateDir, '--diagnostic-dir', diagnosticDir, '--journal-dir', journalDir,
     '--relay-config', relayConfig, '--control-dir', controlDir, '--rotation-anchor', rotationAnchor,
     '--pnpm', pnpmPath, '--allow-network-install', '--allow-start', '--execute'];
 }
@@ -134,14 +134,14 @@ async function runPilot(opts,signal){
   need(process.env.GITHUB_ACTIONS==='true'&&process.env.GITHUB_REPOSITORY===CONFIG.repository&&process.env.GITHUB_EVENT_NAME==='pull_request','invalid-input');
   const pnpmPath=realpathSync(opts.pnpmPath);need(pnpmPath===opts.pnpmPath,'invalid-input');
   const expected=opts.expectedSha,base=mkdtempSync(join(realpathSync(tmpdir()),'di-ci-release-'));
-  const configDir=join(base,'config'),stateDir=join(base,'state'),diagnosticDir=join(base,'diagnostics'),
-    controlDir=join(base,'control'),relayDir=join(base,'relay'),home=join(base,'home');
-  for(const p of [configDir,stateDir,diagnosticDir,controlDir,relayDir,home])mkdirSync(p,{mode:0o700});
+  const configDir=join(base,'config'),stateDir=join(base,'state'),journalDir=join(base,'diagnostics'),
+    diagnosticDir=join(base,'doctor-state'),controlDir=join(base,'control'),relayDir=join(base,'relay'),home=join(base,'home');
+  for(const p of [configDir,stateDir,journalDir,diagnosticDir,controlDir,relayDir,home])mkdirSync(p,{mode:0o700});
   const configPath=join(configDir,'release.json');writeFileSync(configPath,JSON.stringify(CONFIG),{mode:0o600,flag:'wx'});
   const relayConfig=join(relayDir,'relay.json');writeFileSync(relayConfig,'{}',{mode:0o600,flag:'wx'});
   const rotationAnchor=provisionRotationAnchor(join(base,'rotation-anchor'));
-  const input={stateDir,diagnosticDir,controlDir,relayConfig,rotationAnchor};
-  const args={configPath,stateDir,diagnosticDir,controlDir,relayConfig,rotationAnchor,pnpmPath,home,input};let owned=null,clean=false,phase='attestation';
+  const input={stateDir,diagnosticDir:journalDir,controlDir,relayConfig,rotationAnchor};
+  const args={configPath,stateDir,diagnosticDir,journalDir,controlDir,relayConfig,rotationAnchor,pnpmPath,home,input};let owned=null,clean=false,phase='attestation';
   try{
     const proof=requireFreshPublicRelease(await attestPublicRelease(CONFIG),CONFIG);need(proof.sha===expected,'wrong-release');
     need(!signal.aborted,'cancelled');phase='occupied-port';

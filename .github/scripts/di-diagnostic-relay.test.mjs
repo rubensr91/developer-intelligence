@@ -8,7 +8,8 @@ import { openAgentObservationState, lockDiagnosticState, revokeStoppedAgentObser
 import { localRelayConfig, tryAcquireLocalRelaySendGate, withLocalRelaySendLock } from '../../apps/api/src/delivery/relay-local-config.ts';
 import { spawnSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
-import { diagnosticTick,diagnosticCapacity,openDiagnosticJournal,previewAgentObservation,openPinnedAgentObservation,revokeManagedMailboxMismatch,pollDiagnosticInbox } from './di-diagnostic-relay.mjs';
+import { diagnosticTick,diagnosticCapacity,openDiagnosticJournal,previewAgentObservation,openPinnedAgentObservation,revokeManagedMailboxMismatch,pollDiagnosticInbox,parseRelayArgs,doctorCollector } from './di-diagnostic-relay.mjs';
+import { writeDiagnosticRecord,readDiagnosticRecord,logProjector } from './di-doctor.mjs';
 import { relayEnvelopeConfirmation, GitHubRelayMailboxMismatchError, GitHubRelayTransientError } from '../../apps/api/src/delivery/relay-github.ts';
 import { parseRelayBinding } from '../../apps/api/src/delivery/relay.ts';
 import { planDiagnosticRotation, verifyDiagnosticRotationPlan, checkDiagnosticRotationRequest } from './di-diagnostic-rotation.mjs';
@@ -22,6 +23,39 @@ function report(health='not-listening'){return {schemaVersion:1,mode:'di-local-d
 function inbox(envelope,mailboxCount=envelope?1:0){return {mode:'synthetic-http-fixture',privateMailboxVerified:true,executionAuthorized:false,mailboxLimit:100,mailboxCount,messages:envelope?[{messageId:envelope.messageId,commentId:'1',digest:relayEnvelopeConfirmation(JSON.stringify(envelope)),envelope}]:[]};}
 function request(id='MSG-Q'){return {schemaVersion:2,mailboxId:b.mailboxId,sessionId:b.sessionId,taskId:b.taskId,runId:b.runId,attempt:1,createdAt:now().toISOString(),expiresAt:new Date(+now()+600000).toISOString(),sender:'dot',receiver:'agent',kind:'diagnostic-request',messageId:id,request:'di-health'};}
 const temp=()=>realpathSync(mkdtempSync(join(tmpdir(),'di-diagnostics-relay-')));
+test('relay accepts optional doctor-state dir while preserving legacy default and journal state dir',()=>{
+ const legacy=parseRelayArgs(['--config','/private/relay.json','--state-dir','/private/di-diagnostics','--expect','api,web','--execute']);
+ assert.equal(legacy.dir,'/private/di-diagnostics');assert.equal(legacy.doctorDir,'/private/di-diagnostics');
+ const split=parseRelayArgs(['--config','/private/relay.json','--state-dir','/private/di-diagnostics','--doctor-state-dir','/private/di-doctor-state','--execute']);
+ assert.equal(split.dir,'/private/di-diagnostics');assert.equal(split.doctorDir,'/private/di-doctor-state');
+ assert.throws(()=>parseRelayArgs(['--config','/private/relay.json','--state-dir','/private/di-diagnostics','--doctor-state-dir']));
+ assert.throws(()=>parseRelayArgs(['--config','/private/relay.json','--state-dir','/private/di-diagnostics','--doctor-state-dir','--execute']));
+});
+
+test('worker reads doctor records from doctor state while journal, markers and grant remain in state dir',async()=>{
+ const root=temp(),state=temp(),doctor=temp();
+ try{
+  const at=new Date('2026-01-01T10:00:00.000Z');
+  const l=logProjector();l.push('stdout',Buffer.from('Developer Intelligence API listening on loopback\n'));l.finish();
+  const rec={schemaVersion:1,service:'api',attempt:'00000000-0000-4000-8000-000000000001',checkoutSha:'0'.repeat(40),startedAt:at.toISOString(),observedAt:at.toISOString(),stage:'running',exitCode:null,signal:null,logs:l.snapshot()};
+  writeDiagnosticRecord(doctor,root,rec);
+  const opts=parseRelayArgs(['--config',join(root,'relay.json'),'--state-dir',state,'--doctor-state-dir',doctor,'--execute']);
+  const report=await doctorCollector(root,opts,{node:'24.24.0',probe:async()=> 'not-listening',now:at,git:()=>({sha:null,trackedChanges:'unknown'})})();
+  assert.equal(report.logs.api.status,'observed');
+  const journal=openDiagnosticJournal(state,root,b);
+  const next={...journal.read(),posts:1,lastPostAt:at.toISOString(),lastFingerprint:'a'.repeat(64),requests:[]};
+  journal.reserve(next);
+  assert.equal(existsSync(join(state,'di-relay-diagnostic-journal.json')),true);
+  assert.equal(existsSync(join(doctor,'di-relay-diagnostic-journal.json')),false);
+  const observation=openAgentObservationState(state);
+  const grantId='11111111-2222-4333-8444-555555555555';
+  observation.revoke(grantId);
+  assert.equal(readdirSync(state).includes('di-agent-observation-revoked-'+grantId),true);
+  assert.equal(readdirSync(doctor).some(n=>n.startsWith('di-agent-observation-revoked-')),false);
+  assert.equal(readdirSync(doctor).includes('di-api-diagnostics.json'),true);
+ }finally{for(const dir of [root,state,doctor])rmSync(dir,{recursive:true,force:true});}
+});
+
 test('typed diagnostic response, changed-only initial/transition status, persistent replay reservation and rate limit',async()=>{
  const root=temp(),dir=temp();try{time=new Date('2026-01-01T10:00:00.000Z');let journal=openDiagnosticJournal(dir,root,b);const sent=[];const q=request();let health='not-listening';
  const tick=async(i,e=['api','web'],sender=async(body,d)=>{assert.equal(relayEnvelopeConfirmation(body),d);sent.push(JSON.parse(body));})=>diagnosticTick({binding:b,expectedServices:e,journal,inbox:i,clock:now,collect:async()=>report(health),send:sender});
@@ -606,6 +640,29 @@ test('B.4 offline activation retires old source and destination runtime keeps co
   journal=openDiagnosticJournal(f.next,f.root,f.nextBinding);
   assert.equal(journal.read().posts,1);assert.deepEqual(journal.read().ancestors,state.ancestors);
   assert.equal(journal.read().requests.length,1);
+ }finally{for(const dir of [f.prior,f.state]){try{chmodSync(dir,0o700);}catch{/* fixture cleanup best effort */}}f.cleanup();}
+});
+
+test('rotation activation 0500 on journal dirs leaves separate doctor snapshots and locks usable',async()=>{
+ const f=rotationFixture(),doctor=join(f.parent,'doctor-state');mkdirSync(doctor,{mode:0o700});
+ try{
+  const at=new Date('2026-01-01T10:00:00.000Z');
+  const l=logProjector();l.push('stdout',Buffer.from('Application bundle generation complete\n'));l.finish();
+  const rec={schemaVersion:1,service:'web',attempt:'00000000-0000-4000-8000-000000000001',checkoutSha:'0'.repeat(40),startedAt:at.toISOString(),observedAt:at.toISOString(),stage:'running',exitCode:null,signal:null,logs:l.snapshot()};
+  writeDiagnosticRecord(doctor,f.root,rec);
+  const plan=planDiagnosticRotation(f.input,f.root);
+  const result=activateDiagnosticRotation(f.input,f.root,{planDigest:plan.planDigest,consentDigest:'f'.repeat(64)});
+  assert.equal(result.status,'activated');
+  assert.equal(lstatSync(f.state).mode&0o777,0o500);
+  assert.equal(lstatSync(f.prior).mode&0o777,0o500);
+  assert.equal(lstatSync(doctor).mode&0o777,0o700);
+  assert.equal(readDiagnosticRecord(doctor,f.root,'web',at).status,'observed');
+  writeDiagnosticRecord(doctor,f.root,{...rec,attempt:'00000000-0000-4000-8000-000000000002'});
+  writeFileSync(join(doctor,'di-web-diagnostics.json.lock'),'',{mode:0o600});
+  assert.equal(existsSync(join(f.state,'di-web-diagnostics.json')),false);
+  const opts={dir:f.state,doctorDir:doctor};
+  const report=await doctorCollector(f.root,opts,{node:'24.24.0',probe:async()=> 'not-listening',now:at,git:()=>({sha:null,trackedChanges:'unknown'})})();
+  assert.equal(report.logs.web.status,'observed');
  }finally{for(const dir of [f.prior,f.state]){try{chmodSync(dir,0o700);}catch{/* fixture cleanup best effort */}}f.cleanup();}
 });
 

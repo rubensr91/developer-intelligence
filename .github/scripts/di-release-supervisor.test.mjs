@@ -17,6 +17,7 @@ test('explicit flags and fixed local no-provider environment',()=>{
  assert.equal(parseSupervisorArgs([]),null);assert.throws(()=>parseSupervisorArgs(values.slice(0,-1)));assert.throws(()=>parseSupervisorArgs([...values,'--command','bad']));assert.throws(()=>parseSupervisorArgs([...values,'--execute']));
  assert.deepEqual(parseSupervisorArgs(values),{configPath:'/a',stateDir:'/b',diagnosticDir:'/c',pnpmPath:'/d',relayConfig:'/e',controlDir:'/f',rotationAnchor:'/g'});
  assert.equal(parseSupervisorArgs([...values,'--allow-journal-rotation']).allowJournalRotation,true);assert.throws(()=>parseSupervisorArgs([...values,'--allow-journal-rotation','--allow-journal-rotation']));
+ assert.equal(parseSupervisorArgs([...values,'--journal-dir','/h']).journalDir,'/h');assert.throws(()=>parseSupervisorArgs([...values,'--journal-dir']));assert.throws(()=>parseSupervisorArgs([...values,'--journal-dir','/h','--journal-dir','/i']));
  assert.throws(()=>parseSupervisorArgs([...values,'--relay-config','/e']));
  assert.throws(()=>parseSupervisorArgs([...values,'--control-dir','/f']));
  assert.throws(()=>parseSupervisorArgs([...values,'--rotation-anchor','/g']));
@@ -50,6 +51,20 @@ test('supervisor guard covers controlDir when passed; direct CLI omission is exp
  const omittedRelay=supervisorRotationGuard({stateDir:f.stateDir,diagnosticDir:f.diagnosticDir,controlDir:f.controlDir,rotationAnchor:f.rotationAnchor});
  assert.equal(omittedRelay.state,'blocked');
  assert.equal(omittedRelay.reason,'rotation-state-unverified');
+});
+
+test('supervisor rotation guard scans journal dir while doctor records use diagnostic dir', t => {
+ const f=guardFixture(t),doctorDir=join(f.base,'doctor'),historyDir=join(f.base,'history');
+ mkdirSync(doctorDir,{mode:0o700});mkdirSync(historyDir,{mode:0o700});
+ const opts={...f.opts,diagnosticDir:doctorDir,journalDir:f.diagnosticDir};
+ assert.equal(supervisorRotationGuard(opts).state,'clear');
+ writeFileSync(join(doctorDir,'di-relay-diagnostic-retired.json'),'{}',{mode:0o600});
+ assert.equal(supervisorRotationGuard(opts).state,'clear');
+ validateObservationDirs({...opts,historyDir},process.cwd());
+ assert.throws(()=>validateObservationDirs({...opts,historyDir:doctorDir},process.cwd()));
+ assert.throws(()=>validateObservationDirs({...opts,historyDir:f.diagnosticDir},process.cwd()));
+ writeFileSync(join(f.diagnosticDir,'di-relay-diagnostic-retired.json'),'{}',{mode:0o600});
+ assert.equal(supervisorRotationGuard(opts).reason,'rotation-retired');
 });
 
 test('markers during ports/verify/stop await deny spawn and rollback without mock children launched', async t => {

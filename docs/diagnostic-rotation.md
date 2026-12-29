@@ -34,7 +34,17 @@ sesión/tarea/run/intento y ruta de clave de firma. El número PR y mailboxId
 deben cambiar ambos; no sustituir el config anterior ni reciclar el binding.
 
 Escoge explícitamente un directorio nuevo, vacío y privado (0700), distinto
-y disjunto del directorio de logs, diario viejo y checkout. Si el primer
+y disjunto del directorio de logs, diario viejo y checkout. Los snapshots del
+doctor tienen un directorio propio (`$STATE/di-doctor-state`, 0700 en `di-up`)
+separado del diario/marcadores/grant (`$STATE/di-diagnostics`): el supervisor
+recibe `--diagnostic-dir` para los snapshots y `--journal-dir` para la guardia
+de rotación, y el worker lee los snapshots con `--doctor-state-dir` (por
+defecto `--state-dir`) mientras abre y escribe el diario en `--state-dir`. Si
+una activación deja los directorios fuente del diario en `0500`, los
+snapshots/locks del doctor no se rompen; en cambio las revocaciones/grant que
+permanecen en `di-diagnostics` no pueden escribirse y quedan no verificadas o
+degradadas, sin moverlas al estado del doctor. Esta separación no activa la
+rotación real ni cierra #169. Si el primer
 worker guardó el diario en el directorio de diagnósticos, puede indicarlo
 como ambos `--state-dir` y `--prior-journal-dir`; los futuros diarios deben
 estar separados de los logs. La implementación no crea directorios ni

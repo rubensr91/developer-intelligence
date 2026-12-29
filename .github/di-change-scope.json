@@ -3,34 +3,46 @@
   "taskId": "TASK-DI-169",
   "base": {
     "algorithm": "sha1",
-    "hash": "2554d60b81ee2e0c1d66aa5da4537eff4e9c026a"
+    "hash": "3f0b9142822c0029e3f9de61940646bf5bf734c6"
   },
   "allowedPrefixes": [
     ".github/di-change-scope.json",
-    ".github/scripts/di-diagnostic-rotation-operator.mjs",
-    ".github/scripts/di-diagnostic-rotation-operator.test.mjs",
+    ".github/scripts/di-up.mjs",
     ".github/scripts/di-up.test.mjs",
-    ".github/workflows/ci.yml",
-    "docs/diagnostic-rotation.md"
+    ".github/scripts/di-diagnostic-relay.mjs",
+    ".github/scripts/di-diagnostic-relay.test.mjs",
+    ".github/scripts/di-release-supervisor.mjs",
+    ".github/scripts/di-release-supervisor.test.mjs",
+    ".github/scripts/di-release-pilot.mjs",
+    ".github/scripts/di-release-pilot.test.mjs",
+    ".github/scripts/di-doctor.test.mjs",
+    "docs/diagnostics.md",
+    "docs/diagnostic-rotation.md",
+    "docs/reconcile.md"
   ],
   "sensitivePrefixes": [
     ".github",
-    ".github/scripts/di-diagnostic-rotation-operator.mjs",
-    ".github/scripts/di-diagnostic-rotation-operator.test.mjs",
+    ".github/scripts/di-up.mjs",
     ".github/scripts/di-up.test.mjs",
-    ".github/workflows/ci.yml"
+    ".github/scripts/di-diagnostic-relay.mjs",
+    ".github/scripts/di-diagnostic-relay.test.mjs",
+    ".github/scripts/di-release-supervisor.mjs",
+    ".github/scripts/di-release-supervisor.test.mjs",
+    ".github/scripts/di-release-pilot.mjs",
+    ".github/scripts/di-release-pilot.test.mjs",
+    ".github/scripts/di-doctor.test.mjs"
   ],
   "trace": {
     "revision": 1,
-    "objective": "CLI operadora mínima #169 para rotación diagnóstica offline: preflight read-only sin fugas, activate/reconcile B.4 con digests explícitos, evidencia B.3 y previews sin efectos; pruebas sin red real ni activación operativa.",
+    "objective": "P0 #169: separar el directorio de snapshots del doctor (di-doctor-state) del diario/marcadores/grant de diagnóstico (di-diagnostics) para que el modo 0500 durante la activación de rotación no rompa los snapshots ni sus locks, sin cambiar el protocolo del worker ni activar rotación real.",
     "requirements": [
       {
-        "id": "REQ-OPERATOR-ARGS",
-        "statement": "CLI estricta por subcomando: flags únicas, sin valores --, sin --verbose; sin --execute solo preview sin efectos; salida JSON de una línea y errores saneados sin rutas, claves, repo, mailboxId, IDs proveedor ni digests de consentimiento innecesarios.",
+        "id": "REQ-DOCTOR-STATE-LAYOUT",
+        "statement": "di-up añade un directorio privado di-doctor-state, lo crea/verifica y pasa --diagnostic-dir a supervisor/doctor apuntando a ese directorio mientras --journal-dir conserva paths.diagnostics para la guardia de rotación; el worker diagnóstico recibe --doctor-state-dir con doctorState y mantiene --state-dir paths.diagnostics para diario, marcadores y grant.",
         "criteria": [
           {
-            "id": "AC-OPERATOR-ARGS",
-            "expected": "Tests de parseo/args/preview para preflight, activate, reconcile, evidence-init/append y select-epoch si existe; flags desconocidos, duplicados, ausentes o execute inválido rechazan sin red ni mutación; salida y errores no filtran secretos ni rutas.",
+            "id": "AC-DOCTOR-STATE-LAYOUT",
+            "expected": "Tests de di-up, supervisor y piloto verifican layout/flags separados, parseo/validación de journal-dir opcional con fallback legacy, creación privada del nuevo directorio y que paths.diagnostics conserva diario/marcadores/grant/revocaciones.",
             "checks": [
               "scope",
               "test",
@@ -40,96 +52,56 @@
             ],
             "paths": [
               ".github/di-change-scope.json",
-              ".github/scripts/di-diagnostic-rotation-operator.mjs",
-              ".github/scripts/di-diagnostic-rotation-operator.test.mjs"
-            ]
-          }
-        ]
-      },
-      {
-        "id": "REQ-OPERATOR-PREFLIGHT",
-        "statement": "Preflight reutiliza createRelayDestinationPreflight, lee privateKeyPath sin imprimirla, solo ejecuta red con --execute y devuelve proyección limitada de identidad/capacidad; no crea workers ni autoriza escritura o activación.",
-        "criteria": [
-          {
-            "id": "AC-OPERATOR-PREFLIGHT",
-            "expected": "Fixture HTTP sintética positiva identidad/capacidad y negativos no draft, repo no privado, used>0, hasMore, permisos ampliados y token ausente; sin POST de mensajes, sin GitHub real, salida sin claves/rutas/repo/mailbox/IDs crudos/tokens.",
-            "checks": [
-              "scope",
-              "test",
-              "lint",
-              "build",
-              "secrets"
-            ],
-            "paths": [
-              ".github/scripts/di-diagnostic-rotation-operator.mjs",
-              ".github/scripts/di-diagnostic-rotation-operator.test.mjs"
-            ]
-          }
-        ]
-      },
-      {
-        "id": "REQ-OPERATOR-TRANSITION",
-        "statement": "activate/reconcile B.4 exigen --plan-digest y --consent-digest explícitos hex, nunca derivados; preview valida sin mutar; ejecución solo con --execute; reconciliación limits prefijos exactos y rechaza estados ambiguos sin mutación.",
-        "criteria": [
-          {
-            "id": "AC-OPERATOR-TRANSITION",
-            "expected": "Fixtures privadas temporales prueban preview sin cambios, activate y reconcile exactos, negativos de digest ausente/inválido/no coincidente, prefijos de caída y estado ajeno sin mutación; salida saneada y flags executionAuthorized/providerVerified/automaticReplay en false.",
-            "checks": [
-              "scope",
-              "test",
-              "lint",
-              "build",
-              "secrets"
-            ],
-            "paths": [
-              ".github/scripts/di-diagnostic-rotation-operator.mjs",
-              ".github/scripts/di-diagnostic-rotation-operator.test.mjs",
-              "docs/diagnostic-rotation.md"
-            ]
-          }
-        ]
-      },
-      {
-        "id": "REQ-OPERATOR-EVIDENCE-DOCS",
-        "statement": "Evidencia B.3 init/append y selección supervisor si procede reutilizan APIs existentes con pin/evidencia privados sin imprimir contenido sensible; docs y CI actualizados solo si aplica; sin automatización, red externa adicional ni cambios #250.",
-        "criteria": [
-          {
-            "id": "AC-OPERATOR-EVIDENCE-DOCS",
-            "expected": "Tests offline de store B.3 o limitación documentada; CI incluye tests del operador; docs explican subcomandos, previews, digests obligatorios, salida sanitizada y límites explícitos sin prometer activación real.",
-            "checks": [
-              "scope",
-              "test",
-              "lint",
-              "build",
-              "secrets"
-            ],
-            "paths": [
-              ".github/di-change-scope.json",
-              ".github/scripts/di-diagnostic-rotation-operator.mjs",
-              ".github/scripts/di-diagnostic-rotation-operator.test.mjs",
-              ".github/workflows/ci.yml",
-              "docs/diagnostic-rotation.md"
-            ]
-          }
-        ]
-      },
-      {
-        "id": "REQ-DIUP-PROVISIONAL-IDENTITY",
-        "statement": "Estabilizar el test real de update fallido cuando el fixture OpenCode altera la identidad durante el spawn: inyectar el fallo de saveServer de forma determinista tras observar el chmod, sin cambiar producto ni relajar aserciones.",
-        "criteria": [
-          {
-            "id": "AC-DIUP-PROVISIONAL-IDENTITY",
-            "expected": "El test real controller update failure pasa de forma repetible en Node 26/24: update devuelve blocked, el provisional se limpia, la identidad queda 0644 y no hay marcador stop-unconfirmed.",
-            "checks": [
-              "scope",
-              "test",
-              "lint",
-              "build",
-              "secrets"
-            ],
-            "paths": [
+              ".github/scripts/di-up.mjs",
               ".github/scripts/di-up.test.mjs",
-              ".github/di-change-scope.json"
+              ".github/scripts/di-release-supervisor.mjs",
+              ".github/scripts/di-release-supervisor.test.mjs",
+              ".github/scripts/di-release-pilot.mjs",
+              ".github/scripts/di-release-pilot.test.mjs"
+            ]
+          }
+        ]
+      },
+      {
+        "id": "REQ-RELAY-DOCTOR-READ",
+        "statement": "El worker diagnóstico acepta --doctor-state-dir opcional (por defecto --state-dir) para leer snapshots del doctor desde doctorState mientras abre/escribe diario, locks y estado de grant en --state-dir; CLI y colector conservan compatibilidad legacy sin flag.",
+        "criteria": [
+          {
+            "id": "AC-RELAY-DOCTOR-READ",
+            "expected": "Tests offline verifican parseo del flag nuevo y default legacy, lectura de registros desde doctor-state con diario/marcadores/grant en state, y que con paths.diagnostics a 0500 los snapshots/locks del doctor siguen funcionando en doctor-state separado durante activación fixture.",
+            "checks": [
+              "scope",
+              "test",
+              "lint",
+              "build",
+              "secrets"
+            ],
+            "paths": [
+              ".github/scripts/di-diagnostic-relay.mjs",
+              ".github/scripts/di-diagnostic-relay.test.mjs",
+              ".github/scripts/di-doctor.test.mjs"
+            ]
+          }
+        ]
+      },
+      {
+        "id": "REQ-DOCS-DEGRADATION",
+        "statement": "La documentación describe la separación doctor-state/journal, los flags nuevos y que revocaciones/grant permanecen en paths.diagnostics con degradación esperada si el directorio quedó 0500, sin afirmar activación real de rotación.",
+        "criteria": [
+          {
+            "id": "AC-DOCS-DEGRADATION",
+            "expected": "docs/diagnostics.md, docs/diagnostic-rotation.md y docs/reconcile.md describen la separación y el impacto de 0500 en revocaciones sin prometer activación real; no se modifican artefactos de estado privado ni se ejecuta activación real.",
+            "checks": [
+              "scope",
+              "test",
+              "lint",
+              "build",
+              "secrets"
+            ],
+            "paths": [
+              "docs/diagnostics.md",
+              "docs/diagnostic-rotation.md",
+              "docs/reconcile.md"
             ]
           }
         ]
