@@ -1,57 +1,65 @@
 {
   "schemaVersion": 1,
-  "taskId": "TASK-DI-266",
+  "taskId": "TASK-DI-267",
   "base": {
     "algorithm": "sha1",
-    "hash": "8297c22f5c765fe99a8b0eb1fd03ef10d061917b"
+    "hash": "a519794c1a4d5ff6f058ffd43a861e0935f63361"
   },
   "allowedPrefixes": [
     ".github/di-change-scope.json",
-    "apps/api/src/context-gateway-cli.ts",
+    "apps/api/src/delivery/context-gateway-ast.ts",
     "apps/api/src/delivery/context-gateway-reader.ts",
     "apps/api/src/delivery/context-gateway.ts",
+    "apps/api/src/delivery-context-gateway-ast.test.ts",
     "apps/api/src/delivery-context-gateway-security.test.ts",
     "apps/api/src/delivery-context-gateway.test.ts",
     "docs/context-gateway.md"
   ],
   "sensitivePrefixes": [
     ".github",
-    "apps/api/src/context-gateway-cli.ts",
+    "apps/api/src/delivery/context-gateway-ast.ts",
     "apps/api/src/delivery/context-gateway-reader.ts",
     "apps/api/src/delivery/context-gateway.ts",
+    "apps/api/src/delivery-context-gateway-ast.test.ts",
     "apps/api/src/delivery-context-gateway-security.test.ts",
     "apps/api/src/delivery-context-gateway.test.ts"
   ],
   "trace": {
     "revision": 1,
-    "objective": "GW.1 #266: contrato v1 discriminado del DI Context Gateway y lector offline de snapshot exacto autorizado, con CLI de fixtures, límites, métricas, procedencia y pruebas negativas de seguridad.",
+    "objective": "GW.2 #267: esqueletos sintácticos con AST oficial de TypeScript/Angular/Nest y ampliación exacta por slices sobre el contrato y lector GW.1, sin ejecución, resolución, red, modelos ni lectura implícita de plantillas.",
     "requirements": [
       {
-        "id": "REQ-CONTRACT",
-        "statement": "Contrato v1 cerrado y versionado con petición discriminada por operación (skeleton, slice, search, output), presupuesto obligatorio, respuesta discriminada por operación y estado (ok, partial, blocked, unavailable), source con contextRef/revisión/digest, completeness, métricas null cuando no medibles y límites UTF-8/JSON sin costes ni autoridad de ejecución.",
+        "id": "REQ-AST",
+        "statement": "Extracción sintáctica con el parser oficial de TypeScript, sin ejecutar ni resolver código/configuraciones del snapshot, de imports/exports, tipos, interfaces, clases, propiedades, decoradores estructurales, firmas/overloads y rangos verificables de Angular/Nest/TS, con omisiones explícitas, parse errors y formatos no soportados cerrados, y plantilla externa referenciada sin lectura implícita.",
         "criteria": [
           {
-            "id": "AC-CONTRACT",
-            "expected": "Schemas v1 rechazan campos extra como root, credenciales, shell, command o cwd; validan operaciones y estados cerrados; presupuesto inválido/ausente falla; serialización canónica respeta bytes exactos incluyendo metadata y respuesta.",
+            "id": "AC-AST",
+            "expected": "Fixtures Angular/Nest/TS producen símbolos con líneas y offsets UTF-8 reales, firmas exactas sin reformatear, cuerpos omitidos explícitos y recuperables; parse errors devuelven blocked/parse-error sin inventar esqueleto; extensiones no soportadas devuelven unavailable/unsupported-language; templateUrl conserva la referencia y el fallback exacto sólo se lee mediante slice explícito autorizado.",
             "checks": ["scope", "test", "lint", "build", "secrets"],
             "paths": [
               ".github/di-change-scope.json",
+              "apps/api/src/delivery/context-gateway-ast.ts",
+              "apps/api/src/delivery/context-gateway-reader.ts",
               "apps/api/src/delivery/context-gateway.ts",
+              "apps/api/src/delivery-context-gateway-ast.test.ts",
               "apps/api/src/delivery-context-gateway.test.ts"
             ]
           }
         ]
       },
       {
-        "id": "REQ-READER",
-        "statement": "Lector autorizado de snapshot exacto con config local opt-in (root canónico, manifiesto de ficheros con tamaño y SHA-256, revisión Git, contextRef opaco, scope y caps), sin aceptar root ni credenciales del modelo, que sólo lee ficheros regulares dentro del snapshot y devuelve slices exactos con líneas reales, digest, revisión, procedencia, presupuesto y cursores ligados.",
+        "id": "REQ-RECOVERY",
+        "statement": "La evidencia del esqueleto es recuperable byte-exactamente vía slice con fileDigest/sourceDigest, revisión y digest del snapshot, preservando espacios, comentarios con invariantes, Unicode y CRLF; fuente stale se detecta sin servir evidencia vieja; el presupuesto y los cursores ligados acotan y paginan la ampliación sin declarar completo lo parcial.",
         "criteria": [
           {
-            "id": "AC-READER",
-            "expected": "Snapshots temporales reales devuelven slices exactos con CRLF/Unicode preservado, digest por fichero y slice, revisión y métricas; presupuesto reduce techo; partial con nextCursor sigue paginando; bloqueos y unavailable tienen códigos seguros sin stack ni rutas privadas.",
+            "id": "AC-RECOVERY",
+            "expected": "Cada rango de símbolo emitido se recupera con slice exacto y digest coincidente; whitespace, Unicode, CRLF, strings y comentarios invariantes se conservan; cambio de fuente/manifiesto devuelve stale-source; presupuesto insuficiente pagina con cursor ligado o bloquea budget-too-small; cursor ajeno/alterado falla; nunca se declara complete si quedan símbolos omitidos.",
             "checks": ["scope", "test", "lint", "build", "secrets"],
             "paths": [
+              "apps/api/src/delivery/context-gateway-ast.ts",
               "apps/api/src/delivery/context-gateway-reader.ts",
+              "apps/api/src/delivery/context-gateway.ts",
+              "apps/api/src/delivery-context-gateway-ast.test.ts",
               "apps/api/src/delivery-context-gateway.test.ts"
             ]
           }
@@ -59,30 +67,30 @@
       },
       {
         "id": "REQ-SECURITY",
-        "statement": "Fallos cerrados de seguridad reutilizando políticas de #172/#173/#213: traversal/absolutas/globs, symlinks y hardlinks, ficheros sensibles o binarios, cambios/TOCTOU, metadata excesiva, contenido dañado o no confiable y secretos sintéticos bloquean o marcan unavailable sin leer fuera del worktree ni ejecutar código, shell, modelos o red.",
+        "statement": "El esqueleto reutiliza el contrato, lector exacto, validaciones de ruta, snapshot sellado, política de texto no confiable, límites y errores seguros de GW.1 sin duplicar lector ni rebajar controles; no usa shell, red, modelos, MCP, Repomix, evaluadores ni inferencia, ni ejecución de código del snapshot.",
         "criteria": [
           {
             "id": "AC-SECURITY",
-            "expected": "Pruebas negativas defensivas sin exploits cubren traversal, symlink/hardlink, archivos sensibles, cambio de fichero/root y TOCTOU, binarios/UTF-8 inválido, secretos sintéticos, metadata excesiva, Unicode y datos no confiables; ningún error filtra rutas privadas ni contenidos denegados.",
+            "expected": "Sólo el lector autorizado abre el snapshot; rutas sensibles/traversal/symlinks/cambios siguen fallando cerrado; el módulo AST es sintáctico y offline; errores no filtran rutas privadas, stack ni contenido denegado; pruebas estáticas y negativas cubren ausencia de shell/red/MCP/Repomix/ejecución.",
             "checks": ["scope", "test", "lint", "build", "secrets"],
             "paths": [
+              "apps/api/src/delivery/context-gateway-ast.ts",
               "apps/api/src/delivery/context-gateway-reader.ts",
+              "apps/api/src/delivery/context-gateway.ts",
               "apps/api/src/delivery-context-gateway-security.test.ts"
             ]
           }
         ]
       },
       {
-        "id": "REQ-CLI-DOCS",
-        "statement": "CLI offline de fixtures por stdin para inspeccionar configuración/resultados y documentación española de contrato, snapshot exacto, límites, seguridad, uso local y límites fuera de alcance (sin MCP, red, shell, ejecución de repo/modelos, costes ni Repomix).",
+        "id": "REQ-DOCS",
+        "statement": "Documentación en español del esqueleto AST TypeScript/Angular/Nest, slice exacto, límites, referencias de plantilla, manejo de errores, seguridad y fuera de alcance.",
         "criteria": [
           {
-            "id": "AC-CLI-DOCS",
-            "expected": "CLI --stdin devuelve sólo JSON canónico acotado por stdout y errores seguros por stderr; --help metadata sin autoridad; docs/context-gateway.md describe contrato, amenazas y uso sin prometer MCP, red, ejecución ni costes.",
+            "id": "AC-DOCS",
+            "expected": "docs/context-gateway.md describe operación skeleton, códigos parse-error/unsupported-language, paginación/ampliación, recuperación exacta por slice, plantilla externa no leída implícitamente y límites sin prometer MCP, red, modelos, ejecución ni costes.",
             "checks": ["scope", "test", "lint", "build", "secrets"],
             "paths": [
-              "apps/api/src/context-gateway-cli.ts",
-              "apps/api/src/delivery-context-gateway.test.ts",
               "docs/context-gateway.md"
             ]
           }

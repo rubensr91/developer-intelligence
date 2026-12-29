@@ -7,12 +7,14 @@ import { isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { performance } from 'node:perf_hooks';
 import {
   BLOCKED_REASONS, CONTEXT_GATEWAY_LIMITS, ContextGatewayError, ContextGatewayRequestV1Schema,
-  GATEWAY_OPERATIONS, UNAVAILABLE_REASONS, isContextGatewayTextAllowed,
-  sealContextGatewayResponse, validateContextGatewayConfig, type ContextGatewayBlockedReason,
+  GATEWAY_OPERATIONS, UNAVAILABLE_REASONS, isContextGatewayFragmentAllowed,
+  isContextGatewayTextAllowed, sealContextGatewayResponse, splitContextGatewayLines,
+  validateContextGatewayConfig, type ContextGatewayBlockedReason,
   type ContextGatewayOperation, type ContextGatewayReason, type ContextGatewayRequestV1,
   type ContextGatewayResponseV1, type ContextGatewaySnapshotFileV1,
   type NormalizedContextGatewayConfig,
 } from './context-gateway';
+import { extractTypeScriptSkeleton, isTypeScriptSkeletonPath } from './context-gateway-ast';
 import { ContextPathV1Schema } from './context-pack';
 import { withinPrefix } from './policy-scope';
 import { canonicalDeliveryJson, decodeDeliveryJson } from './snapshots';
@@ -508,12 +510,13 @@ type CursorState = {
   readonly nextLine: number;
 };
 type SliceRequest = Extract<ContextGatewayRequestV1, { operation: 'slice' }>;
+type LineSliceRequest = SliceRequest & { readonly startLine: number; readonly endLine: number };
 type CursorResult =
   | { readonly ok: true; readonly nextLine: number }
   | { readonly ok: false; readonly status: 'blocked'; readonly reason: ContextGatewayBlockedReason };
 
 function cursorStateBase(
-  snapshot: ContextGatewaySnapshot, request: SliceRequest, entry: ContextGatewaySnapshotFileV1,
+  snapshot: ContextGatewaySnapshot, request: LineSliceRequest, entry: ContextGatewaySnapshotFileV1,
 ): Omit<CursorState, 'nextLine'> {
   return {
     projectId: snapshot.projectId,
@@ -530,14 +533,14 @@ function cursorStateBase(
     originalSourceDigest: request.sourceDigest ?? null,
   };
 }
-function newCursorToken(states: ReadonlyMap<string, CursorState>): string {
+function newCursorToken(states: ReadonlyMap<string, unknown>): string {
   let token = `CUR-${randomBytes(24).toString('base64url')}`;
   while (states.has(token)) token = `CUR-${randomBytes(24).toString('base64url')}`;
   return token;
 }
 function rememberCursor(
   states: Map<string, CursorState>, token: string, snapshot: ContextGatewaySnapshot,
-  request: SliceRequest, entry: ContextGatewaySnapshotFileV1, nextLine: number,
+  request: LineSliceRequest, entry: ContextGatewaySnapshotFileV1, nextLine: number,
 ): void {
   if (states.size >= MAX_CURSOR_STATES_HARD) {
     const oldest = states.keys().next().value;
@@ -547,7 +550,7 @@ function rememberCursor(
 }
 function consumeCursor(
   states: Map<string, CursorState>, cursor: string, snapshot: ContextGatewaySnapshot,
-  request: SliceRequest, entry: ContextGatewaySnapshotFileV1,
+  request: LineSliceRequest, entry: ContextGatewaySnapshotFileV1,
 ): CursorResult {
   if (!/^CUR-[A-Za-z0-9_-]{16,256}$/.test(cursor)) return { ok: false, status: 'blocked', reason: 'cursor-invalid' };
   const state = states.get(cursor);
@@ -564,6 +567,70 @@ function consumeCursor(
   if (state.nextLine < request.startLine || state.nextLine > request.endLine)
     return { ok: false, status: 'blocked', reason: 'cursor-invalid' };
   return { ok: true, nextLine: state.nextLine };
+}
+
+type SkeletonRequest = Extract<ContextGatewayRequestV1, { operation: 'skeleton' }>;
+type SkeletonCursorState = {
+  readonly projectId: string;
+  readonly sessionId: string;
+  readonly contextRef: string;
+  readonly snapshotDigest: string;
+  readonly revision: { readonly algorithm: string; readonly hash: string };
+  readonly scopeKey: string;
+  readonly capsKey: string;
+  readonly path: string;
+  readonly fileDigest: string;
+  readonly includeDocs: boolean;
+  readonly nextIndex: number;
+};
+type SkeletonCursorResult =
+  | { readonly ok: true; readonly nextIndex: number }
+  | { readonly ok: false; readonly status: 'blocked'; readonly reason: ContextGatewayBlockedReason };
+
+function skeletonCursorStateBase(
+  snapshot: ContextGatewaySnapshot, request: SkeletonRequest, entry: ContextGatewaySnapshotFileV1,
+): Omit<SkeletonCursorState, 'nextIndex'> {
+  return {
+    projectId: snapshot.projectId,
+    sessionId: snapshot.sessionId,
+    contextRef: snapshot.contextRef,
+    snapshotDigest: snapshot.digest,
+    revision: { algorithm: snapshot.revision.algorithm, hash: snapshot.revision.hash },
+    scopeKey: canonicalDeliveryJson(snapshot.allowedPrefixes),
+    capsKey: canonicalDeliveryJson(snapshot.caps),
+    path: request.path,
+    fileDigest: entry.sha256,
+    includeDocs: request.includeDocs ?? false,
+  };
+}
+function rememberSkeletonCursor(
+  states: Map<string, SkeletonCursorState>, token: string, snapshot: ContextGatewaySnapshot,
+  request: SkeletonRequest, entry: ContextGatewaySnapshotFileV1, nextIndex: number,
+): void {
+  if (states.size >= MAX_CURSOR_STATES_HARD) {
+    const oldest = states.keys().next().value;
+    if (oldest !== undefined) states.delete(oldest);
+  }
+  states.set(token, Object.freeze({ ...skeletonCursorStateBase(snapshot, request, entry), nextIndex }));
+}
+function consumeSkeletonCursor(
+  states: Map<string, SkeletonCursorState>, cursor: string, snapshot: ContextGatewaySnapshot,
+  request: SkeletonRequest, entry: ContextGatewaySnapshotFileV1,
+): SkeletonCursorResult {
+  if (!/^CUR-[A-Za-z0-9_-]{16,256}$/.test(cursor)) return { ok: false, status: 'blocked', reason: 'cursor-invalid' };
+  const state = states.get(cursor);
+  if (!state) return { ok: false, status: 'blocked', reason: 'cursor-invalid' };
+  const expected = skeletonCursorStateBase(snapshot, request, entry);
+  if (state.projectId !== expected.projectId || state.sessionId !== expected.sessionId ||
+      state.contextRef !== expected.contextRef || state.snapshotDigest !== expected.snapshotDigest ||
+      state.revision.algorithm !== expected.revision.algorithm || state.revision.hash !== expected.revision.hash ||
+      state.scopeKey !== expected.scopeKey || state.capsKey !== expected.capsKey ||
+      state.path !== expected.path || state.fileDigest !== expected.fileDigest ||
+      state.includeDocs !== expected.includeDocs)
+    return { ok: false, status: 'blocked', reason: 'cursor-stale' };
+  if (!Number.isSafeInteger(state.nextIndex) || state.nextIndex < 0)
+    return { ok: false, status: 'blocked', reason: 'cursor-invalid' };
+  return { ok: true, nextIndex: state.nextIndex };
 }
 
 function sourceOf(snapshot: ContextGatewaySnapshot) {
@@ -599,8 +666,8 @@ function readBudget(raw: unknown): number | null {
     value >= CONTEXT_GATEWAY_LIMITS.minResponseBytes && value <= CONTEXT_GATEWAY_LIMITS.maxResponseBytes ? value : null;
 }
 
-function sliceRequest(
-  snapshot: ContextGatewaySnapshot, request: SliceRequest, startedAt: number,
+function lineSliceRequest(
+  snapshot: ContextGatewaySnapshot, request: LineSliceRequest, startedAt: number,
   cursorStates: Map<string, CursorState>, clock: ContextGatewayClock,
   sealResponse: ContextGatewaySealResponse,
 ): Readonly<ContextGatewayResponseV1> {
@@ -623,7 +690,7 @@ function sliceRequest(
   const read = snapshot.read(request.path, startedAt);
   if (read.status !== 'ok') return fail(read.status, read.reason);
   if (timedOut()) return fail('blocked', 'limit-exceeded', read.size);
-  const lines = read.text.match(/[^\n]*\n|[^\n]+$/g) ?? [];
+  const lines = splitContextGatewayLines(read.text);
   if (timedOut()) return fail('blocked', 'limit-exceeded', read.size);
   if (lines.length === 0 || request.startLine > lines.length || request.endLine > lines.length || effectiveStart > request.endLine)
     return fail('blocked', 'invalid-range', read.size);
@@ -700,12 +767,229 @@ function sliceRequest(
   return finalResponse;
 }
 
+function offsetSliceRequest(
+  snapshot: ContextGatewaySnapshot, request: SliceRequest, startedAt: number,
+  clock: ContextGatewayClock, sealResponse: ContextGatewaySealResponse,
+): Readonly<ContextGatewayResponseV1> {
+  const budget = Math.min(request.budget.maxResponseBytes, snapshot.caps.maxResponseBytes);
+  const fail = (status: 'blocked' | 'unavailable', reason: ContextGatewayReason, sourceBytes = 0) =>
+    failureDraft(snapshot, 'slice', status, reason, sourceBytes, budget, sealResponse);
+  const timedOut = () => clock.now() - startedAt > snapshot.caps.timeoutMs;
+  if (timedOut()) return fail('blocked', 'limit-exceeded');
+  const lookup = snapshot.lookup(request.path);
+  if (lookup.status !== 'ok') return fail(lookup.status, lookup.reason);
+  const entry = lookup.file;
+  if (request.sourceDigest === undefined || request.sourceDigest !== entry.sha256)
+    return fail('unavailable', 'stale-source');
+  const startOffset = request.startOffset;
+  const endOffset = request.endOffset;
+  if (startOffset === undefined || endOffset === undefined || startOffset >= endOffset)
+    return fail('blocked', 'invalid-range');
+  const read = snapshot.read(request.path, startedAt);
+  if (read.status !== 'ok') return fail(read.status, read.reason);
+  if (timedOut()) return fail('blocked', 'limit-exceeded', read.size);
+  if (endOffset > read.bytes.length) return fail('blocked', 'invalid-range', read.size);
+  const isBoundary = (offset: number): boolean => offset === read.bytes.length ||
+    (read.bytes[offset]! & 0xc0) !== 0x80;
+  if (!isBoundary(startOffset) || !isBoundary(endOffset))
+    return fail('blocked', 'invalid-range', read.size);
+  const chunk = read.bytes.subarray(startOffset, endOffset);
+  const content = chunk.toString('utf8');
+  if (!Buffer.from(content, 'utf8').equals(chunk) ||
+      !isContextGatewayFragmentAllowed(content, CONTEXT_GATEWAY_LIMITS.maxFileBytes))
+    return fail('blocked', 'unsafe-content', read.size);
+  const lines = splitContextGatewayLines(read.text);
+  const lineByteEnds: number[] = [];
+  let cumulative = 0;
+  for (const line of lines) {
+    cumulative += byteLength(line);
+    lineByteEnds.push(cumulative);
+  }
+  const lineContaining = (byteOffset: number, endExclusive: boolean): number => {
+    const target = endExclusive ? byteOffset - 1 : byteOffset;
+    for (let index = 0; index < lineByteEnds.length; index++) {
+      if (lineByteEnds[index] > target) return index + 1;
+    }
+    return lineByteEnds.length;
+  };
+  const startLine = lineContaining(startOffset, false);
+  const endLine = lineContaining(endOffset, true);
+  if (endLine - startLine + 1 > snapshot.caps.maxSliceLines)
+    return fail('blocked', 'limit-exceeded', read.size);
+  if (timedOut()) return fail('blocked', 'limit-exceeded', read.size);
+  let response: Readonly<ContextGatewayResponseV1>;
+  try {
+    response = sealResponse({
+      schemaVersion: 1, operation: 'slice', status: 'ok', source: sourceOf(snapshot),
+      completeness: { complete: true, omittedCount: 0, reason: null },
+      data: { items: [{
+        path: request.path,
+        fileDigest: entry.sha256,
+        contentSha256: sha256Hex(content),
+        startLine,
+        endLine,
+        startOffset,
+        endOffset,
+        content,
+        trust: 'untrusted-data' as const,
+      }] },
+      metrics: { sourceBytes: read.size, estimatedInputTokensBefore: null, estimatedInputTokensAfter: null, tokenizer: null },
+      executionAuthorized: false, networkAuthorized: false, nextCursor: null,
+    } as Parameters<typeof sealContextGatewayResponse>[0], budget);
+  } catch (error) {
+    if (error instanceof ContextGatewayError && error.code === 'over-budget')
+      return fail('blocked', 'budget-too-small', read.size);
+    if (error instanceof ContextGatewayError && error.code === 'invalid-response')
+      return fail('blocked', 'unsafe-content', read.size);
+    throw error;
+  }
+  if (timedOut()) return fail('blocked', 'limit-exceeded', read.size);
+  return response;
+}
+
+function sliceRequest(
+  snapshot: ContextGatewaySnapshot, request: SliceRequest, startedAt: number,
+  cursorStates: Map<string, CursorState>, clock: ContextGatewayClock,
+  sealResponse: ContextGatewaySealResponse,
+): Readonly<ContextGatewayResponseV1> {
+  if (request.startOffset !== undefined || request.endOffset !== undefined) {
+    return offsetSliceRequest(snapshot, request, startedAt, clock, sealResponse);
+  }
+  if (request.startLine === undefined || request.endLine === undefined) {
+    const budget = Math.min(request.budget.maxResponseBytes, snapshot.caps.maxResponseBytes);
+    return failureDraft(snapshot, 'slice', 'blocked', 'invalid-request', 0, budget, sealResponse);
+  }
+  return lineSliceRequest(snapshot, request as LineSliceRequest, startedAt, cursorStates, clock, sealResponse);
+}
+
+const MAX_SKELETON_SYMBOLS_PER_PAGE = 256;
+
+function skeletonRequest(
+  snapshot: ContextGatewaySnapshot, request: SkeletonRequest, startedAt: number,
+  cursorStates: Map<string, SkeletonCursorState>, clock: ContextGatewayClock,
+  sealResponse: ContextGatewaySealResponse,
+): Readonly<ContextGatewayResponseV1> {
+  const budget = Math.min(request.budget.maxResponseBytes, snapshot.caps.maxResponseBytes);
+  const fail = (status: 'blocked' | 'unavailable', reason: ContextGatewayReason, sourceBytes = 0) =>
+    failureDraft(snapshot, 'skeleton', status, reason, sourceBytes, budget, sealResponse);
+  const timedOut = () => clock.now() - startedAt > snapshot.caps.timeoutMs;
+  if (timedOut()) return fail('blocked', 'limit-exceeded');
+  const lookup = snapshot.lookup(request.path);
+  if (lookup.status !== 'ok') return fail(lookup.status, lookup.reason);
+  const entry = lookup.file;
+  if (!isTypeScriptSkeletonPath(request.path)) return fail('unavailable', 'unsupported-language');
+  let startIndex = 0;
+  if (request.cursor !== undefined) {
+    const cursor = consumeSkeletonCursor(cursorStates, request.cursor, snapshot, request, entry);
+    if (!cursor.ok) return fail('blocked', cursor.reason);
+    startIndex = cursor.nextIndex;
+  }
+  const read = snapshot.read(request.path, startedAt);
+  if (read.status !== 'ok') return fail(read.status, read.reason);
+  if (timedOut()) return fail('blocked', 'limit-exceeded', read.size);
+  const extraction = extractTypeScriptSkeleton(
+    request.path, read.text, request.includeDocs ?? false,
+    () => clock.now() - startedAt > snapshot.caps.timeoutMs,
+  );
+  if (!extraction.ok) return fail(extraction.status, extraction.reason, read.size);
+  if (timedOut()) return fail('blocked', 'limit-exceeded', read.size);
+  const symbols = extraction.symbols;
+  const overflow = extraction.overflow;
+  const hasTruncation = extraction.truncatedSignatures > 0;
+  if (startIndex > symbols.length || (request.cursor !== undefined && startIndex >= symbols.length))
+    return fail('blocked', 'cursor-invalid', read.size);
+  const remaining = symbols.length - startIndex;
+  if (remaining === 0) {
+    const sealed = (overflow || hasTruncation)
+      ? sealResponse({
+        schemaVersion: 1, operation: 'skeleton', status: 'partial', source: sourceOf(snapshot),
+        completeness: { complete: false, omittedCount: null, reason: 'result-limit' },
+        data: { items: [{ path: request.path, fileDigest: entry.sha256, symbols: [], trust: 'untrusted-data' }] },
+        metrics: { sourceBytes: read.size, estimatedInputTokensBefore: null, estimatedInputTokensAfter: null, tokenizer: null },
+        executionAuthorized: false, networkAuthorized: false, nextCursor: null,
+      } as Parameters<typeof sealContextGatewayResponse>[0], budget)
+      : sealResponse({
+        schemaVersion: 1, operation: 'skeleton', status: 'ok', source: sourceOf(snapshot),
+        completeness: { complete: true, omittedCount: 0, reason: null },
+        data: { items: [{ path: request.path, fileDigest: entry.sha256, symbols: [], trust: 'untrusted-data' }] },
+        metrics: { sourceBytes: read.size, estimatedInputTokensBefore: null, estimatedInputTokensAfter: null, tokenizer: null },
+        executionAuthorized: false, networkAuthorized: false, nextCursor: null,
+      } as Parameters<typeof sealContextGatewayResponse>[0], budget);
+    if (timedOut()) return fail('blocked', 'limit-exceeded', read.size);
+    return sealed;
+  }
+  const maxCount = Math.min(MAX_SKELETON_SYMBOLS_PER_PAGE, remaining);
+  const draftFor = (count: number, token: string | null): Readonly<ContextGatewayResponseV1> => {
+    const reachedEnd = startIndex + count >= symbols.length;
+    const complete = reachedEnd && !overflow && !hasTruncation;
+    const item = {
+      path: request.path,
+      fileDigest: entry.sha256,
+      symbols: symbols.slice(startIndex, startIndex + count),
+      trust: 'untrusted-data' as const,
+    };
+    if (complete) {
+      return sealResponse({
+        schemaVersion: 1, operation: 'skeleton', status: 'ok', source: sourceOf(snapshot),
+        completeness: { complete: true, omittedCount: 0, reason: null },
+        data: { items: [item] },
+        metrics: { sourceBytes: read.size, estimatedInputTokensBefore: null, estimatedInputTokensAfter: null, tokenizer: null },
+        executionAuthorized: false, networkAuthorized: false, nextCursor: null,
+      } as Parameters<typeof sealContextGatewayResponse>[0], budget);
+    }
+    const needsCursor = !reachedEnd;
+    const heterogeneous = overflow || hasTruncation;
+    const knownOmitted = heterogeneous
+      ? null
+      : (needsCursor ? symbols.length - (startIndex + count) : null);
+    const reason = needsCursor
+      ? (count >= MAX_SKELETON_SYMBOLS_PER_PAGE ? 'result-limit' as const : 'budget' as const)
+      : 'result-limit' as const;
+    return sealResponse({
+      schemaVersion: 1, operation: 'skeleton', status: 'partial', source: sourceOf(snapshot),
+      completeness: { complete: false, omittedCount: knownOmitted, reason },
+      data: { items: [item] },
+      metrics: { sourceBytes: read.size, estimatedInputTokensBefore: null, estimatedInputTokensAfter: null, tokenizer: null },
+      executionAuthorized: false, networkAuthorized: false,
+      nextCursor: needsCursor ? token ?? PREVIEW_CURSOR : null,
+    } as Parameters<typeof sealContextGatewayResponse>[0], budget);
+  };
+  const attempt = (count: number): Readonly<ContextGatewayResponseV1> | null => {
+    try { return draftFor(count, null); }
+    catch (error) {
+      if (error instanceof ContextGatewayError && error.code === 'over-budget') return null;
+      throw error;
+    }
+  };
+  let low = 0;
+  let high = maxCount;
+  while (low < high) {
+    if (timedOut()) return fail('blocked', 'limit-exceeded', read.size);
+    const middle = Math.floor((low + high + 1) / 2);
+    const candidate = attempt(middle);
+    if (timedOut()) return fail('blocked', 'limit-exceeded', read.size);
+    if (candidate) low = middle; else high = middle - 1;
+  }
+  if (low === 0) return fail('blocked', 'budget-too-small', read.size);
+  if (timedOut()) return fail('blocked', 'limit-exceeded', read.size);
+  const reachedEnd = startIndex + low >= symbols.length;
+  const needsCursor = !reachedEnd;
+  const continuation = needsCursor ? newCursorToken(cursorStates) : null;
+  const finalResponse = draftFor(low, continuation);
+  if (timedOut()) return fail('blocked', 'limit-exceeded', read.size);
+  if (needsCursor && continuation !== null) {
+    rememberSkeletonCursor(cursorStates, continuation, snapshot, request, entry, startIndex + low);
+  }
+  return finalResponse;
+}
+
 export function createContextGatewayReader(
   rawConfig: unknown, clock: ContextGatewayClock = DEFAULT_CLOCK,
   sealResponse: ContextGatewaySealResponse = sealContextGatewayResponse,
 ): ContextGatewayReader {
   const snapshot = openContextGatewaySnapshot(rawConfig, clock);
   const cursorStates = new Map<string, CursorState>();
+  const skeletonCursorStates = new Map<string, SkeletonCursorState>();
   const execute = (rawRequest: unknown): Readonly<ContextGatewayResponseV1> => {
     const requestStarted = clock.now();
     let decoded: unknown;
@@ -728,9 +1012,11 @@ export function createContextGatewayReader(
     const request = parsed.data;
     if (request.contextRef !== snapshot.contextRef)
       return failureDraft(snapshot, request.operation, 'unavailable', 'context-unavailable', 0, request.budget.maxResponseBytes, sealResponse);
-    if (request.operation !== 'slice')
-      return failureDraft(snapshot, request.operation, 'unavailable', 'operation-unavailable', 0, request.budget.maxResponseBytes, sealResponse);
-    return sliceRequest(snapshot, request, requestStarted, cursorStates, clock, sealResponse);
+    if (request.operation === 'slice')
+      return sliceRequest(snapshot, request, requestStarted, cursorStates, clock, sealResponse);
+    if (request.operation === 'skeleton')
+      return skeletonRequest(snapshot, request, requestStarted, skeletonCursorStates, clock, sealResponse);
+    return failureDraft(snapshot, request.operation, 'unavailable', 'operation-unavailable', 0, request.budget.maxResponseBytes, sealResponse);
   };
   return Object.freeze({ contextRef: snapshot.contextRef, revision: snapshot.revision, snapshotDigest: snapshot.digest, snapshot, execute });
 }
