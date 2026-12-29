@@ -3,36 +3,33 @@
   "taskId": "TASK-DI-169",
   "base": {
     "algorithm": "sha1",
-    "hash": "8e285971e8cc97b809eb61e698d4ef2b777a672b"
+    "hash": "d81fc7671b422941c21d0d476f6a67a2b388ad6e"
   },
   "allowedPrefixes": [
     ".github/di-change-scope.json",
-    "apps/api/src/delivery/diagnostic-rotation-supervisor.ts",
-    "apps/api/src/delivery-diagnostic-rotation-supervisor.test.ts",
-    "apps/api/src/delivery/diagnostic-rotation-transaction.ts",
-    "apps/api/src/delivery-diagnostic-rotation-transaction.test.ts",
-    "docs/diagnostic-rotation.md",
-    "docs/diagnostic-rotation-store.md",
-    "docs/diagnostics.md"
+    "apps/api/src/delivery/relay-destination-preflight.ts",
+    "apps/api/src/delivery/relay-github.ts",
+    "apps/api/src/delivery-relay-destination-preflight.test.ts",
+    "apps/api/src/delivery-relay-github.test.ts",
+    "docs/relay-destination-preflight.md"
   ],
   "sensitivePrefixes": [
     ".github",
-    "apps/api/src/delivery/diagnostic-rotation-supervisor.ts",
-    "apps/api/src/delivery-diagnostic-rotation-supervisor.test.ts",
-    "apps/api/src/delivery/diagnostic-rotation-transaction.ts",
-    "apps/api/src/delivery-diagnostic-rotation-transaction.test.ts"
+    "apps/api/src/delivery/relay-github.ts",
+    "apps/api/src/delivery-relay-destination-preflight.test.ts",
+    "apps/api/src/delivery-relay-github.test.ts"
   ],
   "trace": {
     "revision": 1,
-    "objective": "Integración offline segura del supervisor #169: cadena start/stop con head externo y almacén antirrollback documentado, persistencia previa al lanzamiento, rollback conjunto como límite, correlación diario destino B.2/B.3 con bytes iniciales, pin sin selección bloqueado, evidencia JSON primitiva con límites, V3 bloqueado y activación real bloqueada.",
+    "objective": "Add an offline read-only destination provider preflight reusing the existing GitHub App relay adapter and history observer contract, with bounded transport fixtures and fail-closed capacity/identity checks.",
     "requirements": [
       {
-        "id": "REQ-DURABLE-SUPERVISOR",
-        "statement": "Head externo exacto start/stop en almacén durable antirrollback; sin él, retiro, prefijo perdido, crash o mismatch bloquean sin envío. Pin lifecycle sin selección bloquea, nunca unmanaged-legacy, incluso tras restaurar localmente limpio conservando pin. Persistencia previa del pin start obligatoria como texto JSON primitivo; rollback conjunto es límite no detectable.",
+        "id": "REQ-DESTINATION-PREFLIGHT",
+        "statement": "Destination preflight reuses the existing GitHub App adapter and history observer with a pull_requests:read installation credential to verify App, installation, private repo, draft PR and exact base/head refs, requires an empty mailbox within complete 100-comment capacity, fails closed, never POSTs messages, and makes no write-capability or automatic-activation claim.",
         "criteria": [
           {
-            "id": "AC-DURABLE-SUPERVISOR",
-            "expected": "Pruebas con supervisor simulado, procesos hijo y fallos demuestran pin externo obligatorio, rechazo de prefijo/último start perdido/crash, rollback conjunto como límite no detectado, lanzamiento bloqueado sin persistencia previa/mismatch, rechazo de Buffer/objetos/callbacks/Proxy/oversize/malformado sin invocar traps ni coerción, aun texto válido no verificado; locks y archivos ajenos preservados.",
+            "id": "AC-PREFLIGHT-TRANSPORT",
+            "expected": "HTTP fixtures preserve 512 KiB JSON boundary and ignored fields, allow unique constructor/prototype/__proto__ keys without prototype mutation, reject duplicate/escaped keys, bad UTF-8 and >512 KiB, classify 429/5xx Retry-After first, keep 206/malformed Link closed, cover 200 comments/identity/refs/privacy/capacity/credentials; only token POST, no message POST, writeCapabilityVerified:false.",
             "checks": [
               "scope",
               "test",
@@ -42,73 +39,24 @@
             ],
             "paths": [
               ".github/di-change-scope.json",
-              "apps/api/src/delivery/diagnostic-rotation-supervisor.ts",
-              "apps/api/src/delivery-diagnostic-rotation-supervisor.test.ts"
-            ]
-          }
-        ]
-      },
-      {
-        "id": "REQ-SUPERVISOR-GATES",
-        "statement": "Destino exige handoff, pins, B.3 con identidad exacta repo/App/instalación y binding/config iguales, y correlación del hash reconciliado B.3 con el diario sellado B.2 exigiendo bytes iniciales (posts 0, sin reservas) offline sin worker. Pin sin selección bloquea aunque no queden marcadores. Evidencia de proveedor sólo texto JSON primitivo typeof con límites; V3 y activación real bloqueados.",
-        "criteria": [
-          {
-            "id": "AC-SUPERVISOR-GATES",
-            "expected": "Pruebas negativas por handoff/journal/pin/evidencia, proveedor B.3 distinto, V3 bloqueado/omitido/fijado sin verificación, Buffer/objetos/funciones/getters/Proxy rechazados por typeof string sin invocar traps/callbacks ni coerción, JSON oversize/malformado rechazado, texto válido declarado no verificado, sin callerInputsExecuted, compuertas simuladas con banderas reales false sin tocar grants.",
-            "checks": [
-              "scope",
-              "test",
-              "lint",
-              "build",
-              "secrets"
-            ],
-            "paths": [
-              "apps/api/src/delivery/diagnostic-rotation-supervisor.ts",
-              "apps/api/src/delivery-diagnostic-rotation-supervisor.test.ts",
-              "apps/api/src/delivery/diagnostic-rotation-transaction.ts",
-              "apps/api/src/delivery-diagnostic-rotation-transaction.test.ts"
+              "apps/api/src/delivery/relay-destination-preflight.ts",
+              "apps/api/src/delivery/relay-github.ts",
+              "apps/api/src/delivery-relay-destination-preflight.test.ts",
+              "apps/api/src/delivery-relay-github.test.ts"
             ]
           },
           {
-            "id": "AC-OFFLINE-JOURNAL-CORRELATION-PIN",
-            "expected": "Negativas con evidencias válidas por separado e incompatibles (diario destino posts>0 aceptado por verificador local permisivo; diario reconciliado B.3 inicial válido con bytes distintos al sellado B.2) bloquean por bytes iniciales/correlación; latestIntent expone nextJournalSha256; lifecyclePin vigente sin selección tras restauración local total bloquea sin unmanaged-legacy ni escritura.",
+            "id": "AC-PREFLIGHT-DOCS",
+            "expected": "Documentation distinguishes installation token from installation scope, exact post-read revalidation, 512 KiB JSON boundary rejecting duplicate keys/UTF-8, accepted unique ignored keys without prototype mutation, no write credential for preflight, fixture-only verification, no write-capability/automatic-activation claim, and pending real activation.",
             "checks": [
               "scope",
-              "test",
               "lint",
               "build",
               "secrets"
             ],
             "paths": [
-              "apps/api/src/delivery/diagnostic-rotation-supervisor.ts",
-              "apps/api/src/delivery-diagnostic-rotation-supervisor.test.ts",
-              "apps/api/src/delivery/diagnostic-rotation-transaction.ts",
-              "apps/api/src/delivery-diagnostic-rotation-transaction.test.ts",
-              "docs/diagnostic-rotation.md",
-              "docs/diagnostic-rotation-store.md",
-              "docs/diagnostics.md"
-            ]
-          }
-        ]
-      },
-      {
-        "id": "REQ-LIMITS-DOCS",
-        "statement": "La documentación describe dependencia de almacén durable antirrollback independiente, límite de rollback conjunto, persistencia previa no garantizada, evidencia como texto JSON primitivo con typeof y límites, V3 bloqueado, que di-up/activación no se habilitan ni se toca #250, correlación B.2/B.3 con bytes iniciales y bloqueo de pin sin selección tras restauración local total.",
-        "criteria": [
-          {
-            "id": "AC-LIMITS-DOCS",
-            "expected": "docs precisan dependencia externa antirrollback, rollback conjunto no detectado, persistencia obligatoria no garantizada, frontera de evidencia por texto JSON primitivo con límites y sin garantías sobre demás inputs internos, V3 bloqueado, flags sólo de módulo y límites; tests sin red/modelos y alcance sin archivos piloto #250.",
-            "checks": [
-              "scope",
-              "test",
-              "lint",
-              "build",
-              "secrets"
-            ],
-            "paths": [
-              "docs/diagnostic-rotation.md",
-              "docs/diagnostic-rotation-store.md",
-              "docs/diagnostics.md"
+              ".github/di-change-scope.json",
+              "docs/relay-destination-preflight.md"
             ]
           }
         ]

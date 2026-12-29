@@ -56,6 +56,91 @@ function retryAfterMs(value:string|null):number {
   if(/^\d{1,8}$/.test(value))return Number(value)*1000;
   const t=Date.parse(value);return Number.isFinite(t)?Math.max(0,t-Date.now()):0;
 }
+// Conservative RFC 8288-style Link parser: malformed or ambiguous links are
+// rejected instead of being treated as "no next page". Callers that require a
+// single complete page (comments reads) additionally treat any valid Link as
+// pagination ambiguity.
+function parseLink(header:string|null):{present:boolean;hasNext:boolean}{
+  if(header===null)return{present:false,hasNext:false};
+  if(header.length>16384||/[\r\n]/.test(header))return invalid();
+  const text=header.trim();if(!text)return invalid();
+  const entries:string[]=[];let current='',inUri=false,inQuote=false;
+  for(let i=0;i<text.length;i++){
+    const ch=text[i];
+    if(inQuote){
+      if(ch==='\\'){if(++i>=text.length)return invalid();current+=ch+text[i];continue;}
+      current+=ch;if(ch==='"')inQuote=false;continue;
+    }
+    if(inUri){
+      current+=ch;if(ch==='>')inUri=false;else if(ch==='<')return invalid();continue;
+    }
+    if(ch==='<'){current+=ch;inUri=true;continue;}
+    if(ch==='>')return invalid();
+    if(ch==='"'){inQuote=true;current+=ch;continue;}
+    if(ch===','){if(!current.trim())return invalid();entries.push(current.trim());current='';continue;}
+    current+=ch;
+  }
+  if(inUri||inQuote||!current.trim())return invalid();entries.push(current.trim());
+  let hasNext=false;const seen=new Set<string>();
+  for(const entry of entries){
+    const close=entry.indexOf('>');if(entry[0]!=='<'||close<2||close===entry.length-1)return invalid();
+    const uri=entry.slice(1,close);if(/[\s<>"]/.test(uri))return invalid();
+    let linkUrl:URL;try{linkUrl=new URL(uri);}catch{return invalid();}
+    if(linkUrl.origin!==origin||linkUrl.username||linkUrl.password||linkUrl.hash)return invalid();
+    const rest=entry.slice(close+1).trimStart();if(!rest.startsWith(';'))return invalid();
+    const params:string[]=[];let param='',quoted=false;
+    for(let i=1;i<rest.length;i++){
+      const ch=rest[i];
+      if(quoted){
+        if(ch==='\\'){if(++i>=rest.length)return invalid();param+=ch+rest[i];continue;}
+        param+=ch;if(ch==='"')quoted=false;continue;
+      }
+      if(ch==='"'){quoted=true;param+=ch;continue;}
+      if(ch===';'){if(!param.trim())return invalid();params.push(param.trim());param='';continue;}
+      param+=ch;
+    }
+    if(quoted||!param.trim())return invalid();params.push(param.trim());
+    let rel:string[]|null=null;
+    for(const p of params){
+      const m=/^([A-Za-z0-9!#$%&'*+.^_`|~-]+)\s*=\s*(?:"((?:[^"\\]|\\.)*)"|([A-Za-z0-9!#$%&'*+.^_`|~-]+))$/.exec(p);
+      if(!m)return invalid();
+      const key=m[1].toLowerCase(),value=m[2]!==undefined?m[2].replace(/\\(.)/g,'$1'):m[3];
+      if(key==='rel'){
+        if(rel!==null)return invalid();
+        const tokens=value.trim().split(/\s+/);
+        if(!tokens.length||tokens.some(t=>!t||!/^[A-Za-z][A-Za-z0-9-]*$/.test(t)))return invalid();
+        rel=tokens.map(t=>t.toLowerCase());
+      }
+    }
+    if(rel===null)return invalid();
+    for(const token of rel){if(seen.has(token))return invalid();seen.add(token);if(token==='next')hasNext=true;}
+  }
+  return{present:true,hasNext};
+}
+const commentsPath=/^\/repos\/[^/?#]+\/[^/?#]+\/issues\/[1-9][0-9]{0,20}\/comments(?:\?|$)/;
+function parseRelayTransportJson(bytes:Uint8Array):unknown{
+  if(bytes.byteLength===0||bytes.byteLength>maxResponse)return invalid();
+  let text:string;
+  try{text=new TextDecoder('utf-8',{fatal:true}).decode(bytes);}
+  catch{return invalid();}
+  let value:unknown;
+  try{value=JSON.parse(text) as unknown;}catch{return invalid();}
+  const tokens=text.match(/"(?:[^"\\]|\\.)*"|[{}[\]:,]|true|false|null|-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?/g)??[];
+  const stack:Array<Set<string>|null>=[];
+  for(let i=0;i<tokens.length;i++){
+    const token=tokens[i];
+    if(token==='{')stack.push(new Set());
+    else if(token==='[')stack.push(null);
+    else if(token==='}'||token===']')stack.pop();
+    else if(token.startsWith('"')&&tokens[i+1]===':'){
+      const keys=stack.at(-1),key=JSON.parse(token) as string;
+      if(!keys||keys.has(key))return invalid();
+      keys.add(key);
+    }
+  }
+  if(stack.length!==0)return invalid();
+  return value;
+}
 export async function fetchGitHubRelayJson(input:WireRequest):Promise<WireResponse>{
   if(!input.path.startsWith('/')||input.path.includes('\\')||input.path.startsWith('//'))return invalid();
   const url=new URL(input.path,origin);if(url.origin!==origin||url.username||url.password||url.hash)return invalid();
@@ -70,13 +155,21 @@ export async function fetchGitHubRelayJson(input:WireRequest):Promise<WireRespon
     if(response.status===429||response.status>=500)throw new GitHubRelayTransientError(retryAfterMs(response.headers.get('retry-after')));
     throw new Error('GitHub relay: request denied or unavailable');
   }
+  if(response.status===206||response.headers.has('content-range')){
+    await response.body?.cancel();return invalid();
+  }
+  let link:{present:boolean;hasNext:boolean};
+  try{link=parseLink(response.headers.get('link'));}
+  catch(e){await response.body?.cancel();throw e;}
+  const isComments=input.method==='GET'&&commentsPath.test(input.path);
+  if(isComments&&response.status!==200){await response.body?.cancel();return invalid();}
   const reader=response.body.getReader(), chunks:Uint8Array[]=[];let total=0;
   try{
     while(true){const x=await reader.read();if(x.done)break;total+=x.value.length;
       if(total>maxResponse){await reader.cancel();return invalid();}chunks.push(x.value);}
   }finally{reader.releaseLock();}
-  const raw=new TextDecoder('utf-8',{fatal:true}).decode(Buffer.concat(chunks));
-  return {body:JSON.parse(raw) as unknown,hasMore:/rel="next"/.test(response.headers.get('link')??'')};
+  const body=parseRelayTransportJson(Buffer.concat(chunks));
+  return {body,hasMore:isComments?link.present:link.hasNext};
 }
 export function signRelayAppJwt(appId:string,pem:Uint8Array,now:Date):string{
   providerId.parse(appId);if(!Number.isFinite(now.getTime())||pem.length>32768)return invalid();
