@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync,mkdirSync,rmSync,readFileSync,writeFileSync,chmodSync,symlinkSync } from 'node:fs';
-import { join } from 'node:path';
+import { lstatSync,mkdtempSync,mkdirSync,rmSync,readFileSync,realpathSync,writeFileSync,chmodSync,symlinkSync } from 'node:fs';
+import { dirname,join } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import directoryLock from '../../apps/api/src/delivery/directory-lock.js';
@@ -77,7 +77,33 @@ test('markers during ports/verify/stop await deny spawn and rollback without moc
  assert.equal(probeRotationStartupGuard(g.opts).state,'clear');
 });
 
-test('live watcher lock does not block supervisor legacy spawn; exclusion busy is reported separately', async t => {
+function syntheticWatcherFixture(t,f){
+ const pid=61001, repo=join(f.stateDir,`release-${'a'.repeat(40)}`,'repo');
+ const script=join(repo,'.github/scripts/di-diagnostic-relay.mjs');
+ mkdirSync(dirname(script),{recursive:true,mode:0o700});writeFileSync(script,'// synthetic\n',{mode:0o600});
+ const cwd=join(repo,'apps/api');mkdirSync(cwd,{recursive:true,mode:0o700});
+ const procRoot=mkdtempSync(join(tmpdir(),'di-supervisor-proc-'));
+ t.after(()=>rmSync(procRoot,{recursive:true,force:true}));
+ mkdirSync(join(procRoot,'sys/kernel/random'),{recursive:true,mode:0o700});
+ writeFileSync(join(procRoot,'sys/kernel/random/boot_id'),'synthetic-boot\n',{mode:0o600});
+ const pdir=join(procRoot,String(pid));mkdirSync(join(pdir,'fd'),{recursive:true,mode:0o700});mkdirSync(join(pdir,'fdinfo'),{recursive:true,mode:0o700});
+ const uid=process.getuid();
+ writeFileSync(join(pdir,'status'),`Name:\tnode\nUid:\t${uid}\t${uid}\t${uid}\t${uid}\n`,{mode:0o600});
+ const rest=new Array(20).fill('0');rest[0]='S';rest[19]='90001';
+ writeFileSync(join(pdir,'stat'),`${pid} (node) ${rest.join(' ')}\n`,{mode:0o600});
+ symlinkSync(realpathSync(process.execPath),join(pdir,'exe'));symlinkSync(cwd,join(pdir,'cwd'));
+ const args=[realpathSync(process.execPath),'--import','tsx',script,'--config',f.relayConfig,'--state-dir',f.diagnosticDir,'--expect','api,web','--execute'];
+ writeFileSync(join(pdir,'cmdline'),Buffer.from(args.join('\0')+'\0','utf8'),{mode:0o600});
+ symlinkSync(f.diagnosticDir,join(pdir,'fd','17'));
+ const info=lstatSync(f.diagnosticDir,{bigint:true});
+ const major=((info.dev>>8n)&0xfffn)|((info.dev>>32n)&~0xfffn),minor=(info.dev&0xffn)|((info.dev>>12n)&~0xfffn);
+ const line=`FLOCK  ADVISORY  WRITE ${pid+1} ${major.toString(16)}:${minor.toString(16)}:${info.ino} 0 EOF`;
+ writeFileSync(join(procRoot,'locks'),`1: ${line}\n`,{mode:0o600});
+ writeFileSync(join(pdir,'fdinfo','17'),`pos:\t0\nlock:\t1: ${line}\n`,{mode:0o600});
+ return {procRoot,pid};
+}
+
+test('unauthenticated live watcher lock denies supervisor spawn and rollback without touching lock', async t => {
  const f=guardFixture(t),signal=new AbortController().signal;
  writeFileSync(join(f.diagnosticDir,'di-relay-diagnostic-journal.json'),JSON.stringify({
   schemaVersion:1,bindingDigest:'a'.repeat(64),lastFingerprint:null,lastPostAt:null,posts:0,requests:[]
@@ -85,21 +111,53 @@ test('live watcher lock does not block supervisor legacy spawn; exclusion busy i
  const watcher=directoryLock.acquireDirectoryLocks([f.diagnosticDir]);
  try{
   assert.equal(supervisorRotationGuard(f.opts).state,'clear');
-  const revalidated=await revalidateRotationStartupAfter(f.opts,Promise.resolve(true));
-  assert.equal(revalidated.decision.state,'clear');
+  assert.equal((await revalidateRotationStartupAfter(f.opts,Promise.resolve(true))).decision.state,'clear');
+  let spawnCalls=0;
+  const result=await guardedReleaseSpawn(f.opts,signal,()=>Promise.resolve(true),register=>{
+   spawnCalls++;register({mock:'must-not-spawn'});
+  });
+  assert.equal(result.started,false);
+  assert.equal(spawnCalls,0);
+  assert.equal(result.denied,'rotation-state-busy');
+  assert.equal(result.coordinated,false);
+  assert.equal(result.exclusion,'busy');
+  assert.deepEqual(result.children,[]);
+  assert.equal(probeRotationStartupGuard(f.opts).reason,'rotation-state-busy');
+  const rollback=await guardedReleaseSpawn(f.opts,signal,()=>Promise.resolve(true),()=>{spawnCalls++;return [{mock:'previous'}];});
+  assert.equal(rollback.started,false);
+  assert.equal(rollback.denied,'rotation-state-busy');
+  assert.equal(spawnCalls,0);
+  assert.equal(probeRotationStartupGuard(f.opts).reason,'rotation-state-busy');
+ }finally{watcher.releaseAll();}
+ assert.equal(probeRotationStartupGuard(f.opts).state,'clear');
+});
+
+test('authenticated watcher is coordinated before gate and spawn holds that gate', async t => {
+ const f=guardFixture(t),signal=new AbortController().signal;
+ writeFileSync(join(f.diagnosticDir,'di-relay-diagnostic-journal.json'),JSON.stringify({
+  schemaVersion:1,bindingDigest:'a'.repeat(64),lastFingerprint:null,lastPostAt:null,posts:0,requests:[]
+ }),{mode:0o600});
+ const {procRoot,pid}=syntheticWatcherFixture(t,f);
+ const watcher=directoryLock.acquireDirectoryLocks([f.diagnosticDir]);
+ const signals=[];
+ try{
   let spawnCalls=0;
   const result=await guardedReleaseSpawn(f.opts,signal,()=>Promise.resolve(true),register=>{
    spawnCalls++;
+   assert.equal(probeRotationStartupGuard(f.opts).reason,'rotation-state-busy');
    register({mock:'legacy-child'});
-  });
+  },{procRoot,signal:(id,name)=>{signals.push([id,name]);watcher.releaseAll();}});
   assert.equal(result.started,true);
   assert.equal(spawnCalls,1);
   assert.equal(result.denied,null);
-  assert.equal(result.exclusion,'busy-legacy-uncoordinated');
-  assert.equal(result.decision.reason,'rotation-state-busy');
-  assert.equal(result.observation.state,'clear');
+  assert.equal(result.coordinated,true);
+  assert.equal(result.exclusion,'held');
+  assert.equal(result.decision.reason,'legacy-no-rotation');
+  assert.deepEqual(result.observation.state,'clear');
+  assert.deepEqual(signals,[[pid,'SIGTERM']]);
   assert.deepEqual(result.children,[{mock:'legacy-child'}]);
  }finally{watcher.releaseAll();}
+ assert.equal(probeRotationStartupGuard(f.opts).state,'clear');
 });
 
 test('partial supervisor spawn retains first handle and cleanup never signals foreign mock', async t => {

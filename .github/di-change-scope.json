@@ -27,15 +27,15 @@
   ],
   "trace": {
     "revision": 1,
-    "objective": "Retrabajo 2/2 #169: separar observación read-only de exclusión (lock busy es busy), no bloquear preflight/update/poll por lock vital de watcher legacy, coordinar solo parada de watcher propio, registrar y limpiar hijos propios parciales del supervisor, revalidar tras probe de socket del controlador y documentar límites no atómicos y efectos del preflight.",
+    "objective": "Retrabajo 3/2 #169: fallar cerrado ante lock no autenticado sin lanzar/señalar/quitar lock; coordinar solo watcher diagnóstico DI con identidad /proc comprobada antes del gate; mismo gate hasta arranque; conservar legacy solo con garantía demostrable; cubrir carreras, identidad y restore; documentar límites.",
     "requirements": [
       {
-        "id": "REQ-OBSERVE-EXCLUSION-LOCK",
-        "statement": "La guardia separa observación read-only (v1 sano claro aunque un watcher retenga el lock del diario) de exclusión cooperativa (lock busy es busy, nunca limpio). Update/preflight de di-up y poll supervisor observan sin bloquearse por el lock vital; solo se coordina parada de watcher propio o se difiere sin tocar ajenos; busy conserva legacy sin autoridad rotada y declara límite.",
+        "id": "REQ-FAILCLOSED-EXCLUSION",
+        "statement": "La exclusión ocupada por propietario no autenticado falla cerrada: no lanza, no señala y no retira ni altera locks. Solo un watcher DI autenticado (uid, boot/start, exe, script y args exactos, lock en fdinfo) se coordina con SIGTERM esperando liberación; sin fallback busy.",
         "criteria": [
           {
-            "id": "AC-OBSERVE-EXCLUSION-LOCK",
-            "expected": "Pruebas offline con v1 válido y lock real de directorio simulado como watcher: observación/revalidación clear; begin/probe de exclusión devuelve rotation-state-busy (no clear); di-up preflight/update y supervisor guarded spawn/rollback no se bloquean por el lock vital, marker presente sí bloquea; ajenos no reciben señales; límite legacy-uncoordinated documentado.",
+            "id": "AC-FAILCLOSED-EXCLUSION",
+            "expected": "Pruebas: busy desconocido, identidad incorrecta, multi-propietario, zombi o lock no atribuido bloquea sin spawn/signal ni tocar lock; watcher autenticado se coordina y solo tras liberar se adquiere gate; marcador o transición durante coordinación bloquea; no existe busy-legacy-uncoordinated.",
             "checks": [
               "scope",
               "test",
@@ -58,12 +58,12 @@
         ]
       },
       {
-        "id": "REQ-PARTIAL-CHILD-CLEANUP",
-        "statement": "El lanzamiento supervisor registra cada handle propio inmediatamente; si el primero arranca y el segundo falla, no se pierde el primero, se limpian solo hijos propios registrados y nunca procesos ajenos, y se libera el lock de exclusión.",
+        "id": "REQ-SAME-GATE-START",
+        "statement": "Supervisor y di-up mantienen el mismo gate desde verificación hasta spawn: supervisor sostiene el gate durante el spawn y limpia solo hijos propios; di-up lo sostiene hasta own(supervisor); parada coordinada del watcher se anuncia para reanudarlo; negativos concurrentes, rollback y restore cubiertos.",
         "criteria": [
           {
-            "id": "AC-PARTIAL-CHILD-CLEANUP",
-            "expected": "Prueba determinista: spawn registra primer hijo mock y falla en el segundo; resultado devuelve el primer handle, no arranca nada más, señaliza/limpia solo ese hijo propio, un mock ajeno intacto, y el lock de coordinación queda libre tras el fallo.",
+            "id": "AC-SAME-GATE-START",
+            "expected": "Pruebas: guardedReleaseSpawn sostiene el lock durante spawn y niega en busy concurrente; rollback con marcador/busy no lanza ni señala; fallo del segundo hijo conserva solo lo propio y libera gate; di-up mantiene gate hasta spawn y no deja hijos si falla; evento permite reanudar watcher.",
             "checks": [
               "scope",
               "test",
@@ -73,21 +73,23 @@
             ],
             "paths": [
               ".github/di-change-scope.json",
+              ".github/scripts/di-rotation-startup-guard.mjs",
+              ".github/scripts/di-rotation-startup-guard.test.mjs",
               ".github/scripts/di-release-supervisor.mjs",
               ".github/scripts/di-release-supervisor.test.mjs",
-              ".github/scripts/di-rotation-startup-guard.mjs",
-              ".github/scripts/di-rotation-startup-guard.test.mjs"
+              ".github/scripts/di-up.mjs",
+              ".github/scripts/di-up.test.mjs"
             ]
           }
         ]
       },
       {
-        "id": "REQ-PROBE-REVALIDATE-EFFECTS",
-        "statement": "di-up revalida la guardia antes de lanzar el controlador tras el probe de socket y antes de crear/spawnear según corresponda; los efectos entre probes y creación de lock se delimitan y la ausencia de efectos solo se afirma para el preflight inicial antes de crear base/control/lock/controlador.",
+        "id": "REQ-GUARD-LIMITS-DOCS",
+        "statement": "Docs actualizan la guardia: sin fallback busy, coordinación limitada a watcher DI autenticado por /proc, mismo gate hasta arranque, legacy solo demostrable y límites de /proc, mismo UID, ventanas no atómicas, revisiones antiguas y ausencia de autorización/pin.",
         "criteria": [
           {
-            "id": "AC-PROBE-REVALIDATE-EFFECTS",
-            "expected": "Código y docs/checks muestran revalidación tras probe de socket antes de lock/spawn de controlador, no prometen atomicidad global ni ausencia de efectos tras efectos ya creados, y conservan stop sin gate; pruebas de preflight inicial sin dirs/control y stop con marcador e hijos propios.",
+            "id": "AC-GUARD-LIMITS-DOCS",
+            "expected": "docs/diagnostic-rotation.md y docs/diagnostics.md describen fail-closed sin fallback busy, identidad/coordinación /proc, gate hasta arranque, conservación legacy demostrable y límites explícitos sin prometer atomicidad global ni autorización real.",
             "checks": [
               "scope",
               "test",
@@ -97,8 +99,6 @@
             ],
             "paths": [
               ".github/di-change-scope.json",
-              ".github/scripts/di-up.mjs",
-              ".github/scripts/di-up.test.mjs",
               "docs/diagnostic-rotation.md",
               "docs/diagnostics.md"
             ]

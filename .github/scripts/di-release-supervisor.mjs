@@ -10,7 +10,7 @@ import { prepareLocalRelease, prepareRelease, stageFailureReport, verifyPrepared
 import { LOCAL_HEAD_MODE, parseLocalReleaseConfig, verifyLocalHeadRepo } from './di-release-local.mjs';
 import { loopbackProbe, readDiagnosticRecord } from './di-doctor.mjs';
 import {
-  beginRotationStartupGuard, revalidateRotationStartupAfter, rotationStartupGuard
+  coordinateRotationStartupGuard, revalidateRotationStartupAfter, rotationStartupGuard
 } from './di-rotation-startup-guard.mjs';
 
 const ROOT=realpathSync(fileURLToPath(new URL('../..',import.meta.url)));
@@ -41,43 +41,42 @@ export function parseSupervisorArgs(args){
 export function supervisorRotationGuard(opts){
   return rotationStartupGuard({stateDir:opts.stateDir,diagnosticDir:opts.diagnosticDir,controlDir:opts.controlDir,relayConfig:opts.relayConfig});
 }
-export async function guardedReleaseSpawn(opts,signal,portsFreeFn,spawnFn){
+export async function guardedReleaseSpawn(opts,signal,portsFreeFn,spawnFn,guardOptions={}){
   const children=[];
   const observed=await revalidateRotationStartupAfter(opts,portsFreeFn());
   if(observed.decision.state!=='clear'){
-    return {started:false,denied:observed.decision.reason,children:[],observation:observed.decision,exclusion:'blocked',decision:observed.decision};
+    return {started:false,denied:observed.decision.reason,children:[],observation:observed.decision,exclusion:'blocked',decision:observed.decision,coordinated:false};
   }
   if(signal?.aborted||!observed.value){
-    return {started:false,denied:null,children:[],observation:observed.decision,exclusion:'not-attempted',decision:observed.decision};
+    return {started:false,denied:null,children:[],observation:observed.decision,exclusion:'not-attempted',decision:observed.decision,coordinated:false};
   }
-  const gate=beginRotationStartupGuard(opts);
-  if(gate.decision.state==='clear'){
-    let actionError=null;
-    try{spawnFn(child=>children.push(child));}catch(error){actionError=error;}
+  const gate=await coordinateRotationStartupGuard(opts,guardOptions);
+  const coordinated=gate.coordinated===true;
+  if(gate.decision.state!=='clear'){
+    return {started:false,denied:gate.decision.reason,children:[],observation:observed.decision,
+      exclusion:gate.decision.reason==='rotation-state-busy'?'busy':'blocked',decision:gate.decision,coordinated};
+  }
+  if(signal?.aborted){
     let releaseError=null;
     try{gate.release();}catch(error){releaseError=error;}
     if(releaseError){
-      return {started:false,denied:'rotation-state-unverified',children:[...children],observation:observed.decision,exclusion:'held',
-        decision:{...observed.decision,state:'blocked',reason:'rotation-state-unverified',blockLaunch:true,legacyCompatible:false}};
+      return {started:false,denied:'rotation-state-unverified',children:[],observation:observed.decision,exclusion:'held',
+        decision:{...observed.decision,state:'blocked',reason:'rotation-state-unverified',blockLaunch:true,legacyCompatible:false},coordinated};
     }
-    if(actionError){
-      return {started:false,denied:null,children:[...children],observation:observed.decision,exclusion:'held',decision:gate.decision};
-    }
-    return {started:true,denied:null,children:[...children],observation:observed.decision,exclusion:'held',decision:gate.decision};
+    return {started:false,denied:null,children:[],observation:observed.decision,exclusion:'not-attempted',decision:gate.decision,coordinated};
   }
-  if(gate.decision.reason==='rotation-state-busy'){
-    const reobserved=rotationStartupGuard(opts);
-    if(reobserved.state!=='clear'){
-      return {started:false,denied:reobserved.reason,children:[],observation:reobserved,exclusion:'busy',decision:gate.decision};
-    }
-    let actionError=null;
-    try{spawnFn(child=>children.push(child));}catch(error){actionError=error;}
-    if(actionError){
-      return {started:false,denied:null,children:[...children],observation:reobserved,exclusion:'busy-legacy-uncoordinated',decision:gate.decision};
-    }
-    return {started:true,denied:null,children:[...children],observation:reobserved,exclusion:'busy-legacy-uncoordinated',decision:gate.decision};
+  let actionError=null;
+  try{spawnFn(child=>children.push(child));}catch(error){actionError=error;}
+  let releaseError=null;
+  try{gate.release();}catch(error){releaseError=error;}
+  if(releaseError){
+    return {started:false,denied:'rotation-state-unverified',children:[...children],observation:observed.decision,exclusion:'held',
+      decision:{...observed.decision,state:'blocked',reason:'rotation-state-unverified',blockLaunch:true,legacyCompatible:false},coordinated};
   }
-  return {started:false,denied:gate.decision.reason,children:[],observation:observed.decision,exclusion:'blocked',decision:gate.decision};
+  if(actionError){
+    return {started:false,denied:null,children:[...children],observation:observed.decision,exclusion:'held',decision:gate.decision,coordinated};
+  }
+  return {started:true,denied:null,children:[...children],observation:observed.decision,exclusion:'held',decision:gate.decision,coordinated};
 }
 // The first pilot deliberately uses no user application data, providers or credentials.
 // This isn't an OS sandbox, and the chosen release's own code still runs as the operator.
@@ -211,6 +210,7 @@ async function supervise(opts,signal,requested){
         validateObservationDirs(opts,ROOT);
         for(const service of SERVICES)register(ownDoctor(release,service,diagnosticDir,opts));
       });
+      if(spawned.coordinated)emit('rotation-watcher-coordinated',null);
       if(spawned.denied)rotationDenied=spawned.denied;
       if(spawned.children.length>0){
         pair={release,dir:diagnosticDir,children:spawned.children};

@@ -2,14 +2,15 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import {
-  chmodSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync
+  appendFileSync, chmodSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync,
+  rmSync, symlinkSync, writeFileSync
 } from 'node:fs';
-import { join, relative } from 'node:path';
+import { dirname, join, relative } from 'node:path';
 import { tmpdir } from 'node:os';
 import directoryLock from '../../apps/api/src/delivery/directory-lock.js';
 import {
-  beginRotationStartupGuard, probeRotationStartupGuard, revalidateRotationStartupAfter,
-  rotationStartupGuard, withRotationStartupAfterAwait
+  beginRotationStartupGuard, coordinateRotationStartupGuard, probeRotationStartupGuard,
+  revalidateRotationStartupAfter, rotationStartupGuard, withRotationStartupAfterAwait
 } from './di-rotation-startup-guard.mjs';
 
 const LEGACY_JOURNAL = {
@@ -72,6 +73,60 @@ function simulatedSupervisorRestart(input) {
   const guard = rotationStartupGuard(input);
   if (guard.state !== 'clear') return { launched: false, guard };
   return { launched: true, guard };
+}
+
+function linuxDeviceParts(dev) {
+  const major = ((dev >> 8n) & 0xfffn) | ((dev >> 32n) & ~0xfffn);
+  const minor = (dev & 0xffn) | ((dev >> 12n) & ~0xffn);
+  return `${major.toString(16)}:${minor.toString(16)}`;
+}
+
+function watcherScriptFixture(f) {
+  const repo = join(f.stateDir, `release-${'a'.repeat(40)}`, 'repo');
+  const script = join(repo, '.github/scripts/di-diagnostic-relay.mjs');
+  mkdirSync(dirname(script), { recursive: true, mode: 0o700 });
+  writeFileSync(script, '// synthetic watcher only\n', { mode: 0o600 });
+  const cwd = join(repo, 'apps/api');
+  mkdirSync(cwd, { recursive: true, mode: 0o700 });
+  return { repo, script, cwd };
+}
+
+function fakeProcRoot(t) {
+  const root = temporary(t, 'di-rotation-proc-');
+  mkdirSync(join(root, 'sys/kernel/random'), { recursive: true, mode: 0o700 });
+  writeFileSync(join(root, 'sys/kernel/random/boot_id'), 'synthetic-boot\n', { mode: 0o600 });
+  writeFileSync(join(root, 'locks'), '', { mode: 0o600 });
+  return root;
+}
+
+function addFakeWatcher(root, f, watcher, pid, options = {}) {
+  const directory = options.dir ?? f.diagnosticDir;
+  const fd = String(options.fd ?? 17);
+  const mutate = options.mutate ?? {};
+  const pdir = join(root, String(pid));
+  mkdirSync(join(pdir, 'fd'), { recursive: true, mode: 0o700 });
+  mkdirSync(join(pdir, 'fdinfo'), { recursive: true, mode: 0o700 });
+  const uid = mutate.uid ?? process.getuid();
+  writeFileSync(join(pdir, 'status'), `Name:\tnode\nUid:\t${uid}\t${uid}\t${uid}\t${uid}\n`, { mode: 0o600 });
+  const rest = new Array(20).fill('0');
+  rest[0] = mutate.state ?? 'S';
+  rest[19] = String(mutate.start ?? (90000 + pid));
+  writeFileSync(join(pdir, 'stat'), `${pid} (node) ${rest.join(' ')}\n`, { mode: 0o600 });
+  symlinkSync(mutate.exe ?? realpathSync(process.execPath), join(pdir, 'exe'));
+  symlinkSync(mutate.cwd ?? watcher.cwd, join(pdir, 'cwd'));
+  const script = mutate.script ?? watcher.script;
+  const args = mutate.args ?? [
+    realpathSync(process.execPath), '--import', 'tsx', script, '--config', f.relayConfig,
+    '--state-dir', f.diagnosticDir, '--expect', 'api,web', '--execute'
+  ];
+  writeFileSync(join(pdir, 'cmdline'), Buffer.from(args.join('\0') + '\0', 'utf8'), { mode: 0o600 });
+  symlinkSync(directory, join(pdir, 'fd', fd));
+  const info = lstatSync(directory, { bigint: true });
+  const stalePid = String(options.lockPid ?? pid + 1000);
+  const lockLine = `FLOCK  ADVISORY  WRITE ${stalePid} ${linuxDeviceParts(info.dev)}:${info.ino} 0 EOF`;
+  appendFileSync(join(root, 'locks'), `1: ${lockLine}\n`, { mode: 0o600 });
+  writeFileSync(join(pdir, 'fdinfo', fd), `pos:\t0\nflags:\t02700000\nlock:\t1: ${lockLine}\n`, { mode: 0o600 });
+  return { pid, directory, fd };
 }
 
 function assertDeniedFlags(result) {
@@ -348,4 +403,204 @@ test('compatible supervisor CLI blocks retired and pending fixtures twice withou
       assert.deepEqual(snapshot(f.base), before, `${label} mutated files`);
     }
   }
+});
+
+
+test('unauthenticated busy exclusion fails closed without spawn, signal or lock changes', async t => {
+  const f = fixture(t);
+  const watcher = watcherScriptFixture(f);
+  const procRoot = fakeProcRoot(t);
+  const journal = join(f.diagnosticDir, 'di-relay-diagnostic-journal.json');
+  writeFileSync(journal, JSON.stringify(LEGACY_JOURNAL), { mode: 0o600 });
+  addFakeWatcher(procRoot, f, watcher, 51001, {
+    mutate: { args: [realpathSync(process.execPath), '--import', 'tsx', watcher.script, '--config',
+      f.relayConfig, '--state-dir', f.controlDir, '--execute'] }
+  });
+  const held = directoryLock.acquireDirectoryLocks([f.diagnosticDir]);
+  const signals = [];
+  try {
+    const before = snapshot(f.base);
+    const result = await coordinateRotationStartupGuard(guardInput(f), {
+      procRoot, signal: (pid, name) => { signals.push([pid, name]); held.releaseAll(); },
+      timeoutMs: 80, pollMs: 5
+    });
+    assert.equal(result.decision.state, 'blocked');
+    assert.equal(result.decision.reason, 'rotation-state-busy');
+    assert.equal(result.coordinated, false);
+    assert.equal(result.locked, false);
+    assert.deepEqual(signals, []);
+    assert.deepEqual(snapshot(f.base), before);
+    assert.equal(probeRotationStartupGuard(guardInput(f)).reason, 'rotation-state-busy');
+  } finally {
+    held.releaseAll();
+  }
+  assert.equal(probeRotationStartupGuard(guardInput(f)).state, 'clear');
+});
+
+test('coordinate stops only fully authenticated diagnostic watcher then acquires gate', async t => {
+  const f = fixture(t);
+  const watcher = watcherScriptFixture(f);
+  const procRoot = fakeProcRoot(t);
+  const journal = join(f.diagnosticDir, 'di-relay-diagnostic-journal.json');
+  const rawJournal = JSON.stringify({ ...LEGACY_JOURNAL, posts: 1, lastPostAt: '2026-01-01T00:00:00.000Z',
+    requests: [{ id: 'MSG-OK', digest: 'c'.repeat(64) }] });
+  writeFileSync(journal, rawJournal, { mode: 0o600 });
+  addFakeWatcher(procRoot, f, watcher, 51002);
+  const held = directoryLock.acquireDirectoryLocks([f.diagnosticDir]);
+  const signals = [];
+  try {
+    const result = await coordinateRotationStartupGuard(guardInput(f), {
+      procRoot,
+      signal: (pid, name) => { signals.push([pid, name]); held.releaseAll(); },
+      timeoutMs: 80, pollMs: 5
+    });
+    assert.equal(result.decision.state, 'clear');
+    assert.equal(result.decision.reason, 'legacy-no-rotation');
+    assert.equal(result.locked, true);
+    assert.equal(result.coordinated, true);
+    assert.deepEqual(signals, [[51002, 'SIGTERM']]);
+    assert.equal(probeRotationStartupGuard(guardInput(f)).reason, 'rotation-state-busy');
+    result.release();
+    assert.equal(probeRotationStartupGuard(guardInput(f)).state, 'clear');
+    assert.equal(readFileSync(journal, 'utf8'), rawJournal);
+  } finally {
+    held.releaseAll();
+  }
+});
+
+test('identity, zombie, uid, script and mixed-owner mismatches never signal or touch locks', async t => {
+  const variants = [
+    ['wrong exe', { exe: realpathSync('/bin/sh') }],
+    ['zombie', { state: 'Z' }],
+    ['wrong uid', { uid: process.getuid() + 1 }],
+    ['wrong script', { script: null }],
+    ['missing cwd', { cwd: null }]
+  ];
+  for (const [label, mutate] of variants) {
+    const f = fixture(t);
+    const watcher = watcherScriptFixture(f);
+    const procRoot = fakeProcRoot(t);
+    if (mutate.script === null) {
+      const outside = join(f.base, 'outside/.github/scripts/di-diagnostic-relay.mjs');
+      mkdirSync(dirname(outside), { recursive: true, mode: 0o700 });
+      writeFileSync(outside, '// outside\n', { mode: 0o600 });
+      mutate.script = outside;
+    }
+    if (mutate.cwd === null) mutate.cwd = join(f.base, 'missing-cwd');
+    addFakeWatcher(procRoot, f, watcher, 51010, { mutate });
+    const held = directoryLock.acquireDirectoryLocks([f.diagnosticDir]);
+    const signals = [];
+    try {
+      const result = await coordinateRotationStartupGuard(guardInput(f), {
+        procRoot, signal: (pid, name) => { signals.push([pid, name]); held.releaseAll(); },
+        timeoutMs: 40, pollMs: 5
+      });
+      assert.equal(result.decision.state, 'blocked', label);
+      assert.equal(result.decision.reason, 'rotation-state-busy', label);
+      assert.equal(result.coordinated, false, label);
+      assert.deepEqual(signals, [], label);
+      assert.equal(probeRotationStartupGuard(guardInput(f)).reason, 'rotation-state-busy', label);
+    } finally {
+      held.releaseAll();
+    }
+  }
+  const f = fixture(t);
+  const watcher = watcherScriptFixture(f);
+  const procRoot = fakeProcRoot(t);
+  addFakeWatcher(procRoot, f, watcher, 51020, { dir: f.diagnosticDir, fd: 17 });
+  addFakeWatcher(procRoot, f, watcher, 51021, {
+    dir: f.controlDir, fd: 18,
+    mutate: { args: [realpathSync(process.execPath), '--import', 'tsx', watcher.script, '--config',
+      f.relayConfig, '--state-dir', f.diagnosticDir, '--execute'] }
+  });
+  const held = directoryLock.acquireDirectoryLocks([f.diagnosticDir, f.controlDir]);
+  const signals = [];
+  try {
+    const result = await coordinateRotationStartupGuard(guardInput(f), {
+      procRoot, signal: (pid, name) => { signals.push([pid, name]); held.releaseAll(); },
+      timeoutMs: 40, pollMs: 5
+    });
+    assert.equal(result.decision.state, 'blocked');
+    assert.equal(result.decision.reason, 'rotation-state-busy');
+    assert.deepEqual(signals, []);
+  } finally {
+    held.releaseAll();
+  }
+});
+
+test('identity change before signal and transition/marker races fail closed', async t => {
+  const f = fixture(t);
+  const watcher = watcherScriptFixture(f);
+  const procRoot = fakeProcRoot(t);
+  addFakeWatcher(procRoot, f, watcher, 51030);
+  const held = directoryLock.acquireDirectoryLocks([f.diagnosticDir]);
+  const signals = [];
+  try {
+    const changed = await coordinateRotationStartupGuard(guardInput(f), {
+      procRoot,
+      beforeSignal: () => {
+        writeFileSync(join(procRoot, '51030/cmdline'), Buffer.from([
+          realpathSync(process.execPath), '--import', 'tsx', watcher.script, '--config', f.relayConfig,
+          '--state-dir', f.controlDir, '--execute'
+        ].join('\0') + '\0'));
+      },
+      signal: (pid, name) => { signals.push([pid, name]); held.releaseAll(); },
+      timeoutMs: 40, pollMs: 5
+    });
+    assert.equal(changed.decision.reason, 'rotation-state-busy');
+    assert.deepEqual(signals, []);
+  } finally {
+    held.releaseAll();
+  }
+
+  const g = fixture(t);
+  const gWatcher = watcherScriptFixture(g);
+  const gProc = fakeProcRoot(t);
+  addFakeWatcher(gProc, g, gWatcher, 51031);
+  const gHeld = directoryLock.acquireDirectoryLocks([g.diagnosticDir]);
+  const marker = join(g.diagnosticDir, 'di-relay-diagnostic-retired.json');
+  try {
+    const raced = await coordinateRotationStartupGuard(guardInput(g), {
+      procRoot: gProc,
+      signal: (pid, name) => {
+        assert.equal(pid, 51031);
+        assert.equal(name, 'SIGTERM');
+        gHeld.releaseAll();
+        writeFileSync(marker, '{"retired":true}', { mode: 0o600 });
+      },
+      timeoutMs: 40, pollMs: 5
+    });
+    assert.equal(raced.decision.state, 'blocked');
+    assert.equal(raced.decision.reason, 'rotation-retired');
+    assert.equal(raced.locked, false);
+    assert.equal(readFileSync(marker, 'utf8'), '{"retired":true}');
+  } finally {
+    gHeld.releaseAll();
+  }
+
+  const h = fixture(t);
+  const hWatcher = watcherScriptFixture(h);
+  const hProc = fakeProcRoot(t);
+  addFakeWatcher(hProc, h, hWatcher, 51032);
+  const hHeld = directoryLock.acquireDirectoryLocks([h.diagnosticDir]);
+  let competing = null;
+  try {
+    const blocked = await coordinateRotationStartupGuard(guardInput(h), {
+      procRoot: hProc,
+      signal: () => {
+        hHeld.releaseAll();
+        competing = directoryLock.acquireDirectoryLocks([h.diagnosticDir]);
+      },
+      timeoutMs: 40, pollMs: 5
+    });
+    assert.equal(blocked.decision.state, 'blocked');
+    assert.equal(blocked.decision.reason, 'rotation-state-busy');
+    assert.equal(blocked.locked, false);
+    assert.equal(probeRotationStartupGuard(guardInput(h)).reason, 'rotation-state-busy');
+    assert.equal(competing.assertHeld(h.diagnosticDir), true);
+  } finally {
+    hHeld.releaseAll();
+    competing?.releaseAll();
+  }
+  assert.equal(probeRotationStartupGuard(guardInput(h)).state, 'clear');
 });

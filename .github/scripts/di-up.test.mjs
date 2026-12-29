@@ -14,8 +14,8 @@ import { portsFree } from './di-release-supervisor.mjs';
 import directoryLock from '../../apps/api/src/delivery/directory-lock.js';
 import {
   diagnosticCapacityStatus, diagnosticWorkerPlan, diUpPreflightRotation, diUpRotationGuard,
-  diUpStartPreflight, diUpWatcherRotationGuard, ownsLoopbackListener, probeDiUpRotationGuard,
-  registryEvidence, relayEvidence, releaseStatusFromEvent, settings
+  diUpStartPreflight, diUpSupervisorLaunch, diUpWatcherRotationGuard, ownsLoopbackListener,
+  probeDiUpRotationGuard, registryEvidence, relayEvidence, releaseStatusFromEvent, settings
 } from './di-up.mjs';
 import { dependencyEvidence } from './di-doctor.mjs';
 
@@ -293,9 +293,50 @@ test('healthy v1 with watcher directory lock does not block di-up preflight or a
     const busy=probeDiUpRotationGuard(paths,{});
     assert.equal(busy.state,'blocked');
     assert.equal(busy.reason,'rotation-state-busy');
+    let watcherWork=0;
+    const blockedBusy=diUpWatcherRotationGuard(paths,{},()=>{watcherWork++;return ['mock-child'];});
+    assert.equal(blockedBusy.allowed,false);
+    assert.equal(blockedBusy.decision.reason,'rotation-state-busy');
+    assert.equal(watcherWork,0);
     await writeFile(join(paths.diagnostics,'di-relay-diagnostic-retired.json'),'{}',{mode:0o600});
     assert.equal(diUpPreflightRotation(paths,{}).reason,'rotation-retired');
   }finally{watcher.releaseAll();}
+});
+
+test('di-up supervisor launch holds the gate through spawn and blocks unknown busy without side effects', async t => {
+  const dir=await stateDir(t);
+  const paths={
+    control:join(dir,'di-up'),diagnostics:join(dir,'di-diagnostics'),relay:join(dir,'di-relay'),
+    release:join(dir,'di-releases'),localRelease:join(dir,'di-releases-local'),relayConfig:join(dir,'di-relay','relay.json')
+  };
+  await mkdir(paths.control,{mode:0o700});
+  await mkdir(paths.diagnostics,{mode:0o700});
+  await mkdir(paths.relay,{mode:0o700});
+  let launches=0;
+  const launched=await diUpSupervisorLaunch(paths,{},()=>{
+    launches++;
+    assert.equal(probeDiUpRotationGuard(paths,{}).reason,'rotation-state-busy');
+    return ['mock-supervisor'];
+  });
+  assert.equal(launched.ran,true);
+  assert.equal(launched.decision.state,'clear');
+  assert.equal(launched.coordinated,false);
+  assert.equal(launches,1);
+  assert.deepEqual(launched.result,['mock-supervisor']);
+  assert.equal(probeDiUpRotationGuard(paths,{}).state,'clear');
+
+  const watcher=directoryLock.acquireDirectoryLocks([paths.diagnostics]);
+  try{
+    let blockedCalls=0;
+    const blocked=await diUpSupervisorLaunch(paths,{},()=>{blockedCalls++;return ['must-not-launch'];});
+    assert.equal(blocked.ran,false);
+    assert.equal(blocked.decision.state,'blocked');
+    assert.equal(blocked.decision.reason,'rotation-state-busy');
+    assert.equal(blockedCalls,0);
+    assert.equal(probeDiUpRotationGuard(paths,{}).reason,'rotation-state-busy');
+  }finally{watcher.releaseAll();}
+  assert.equal(probeDiUpRotationGuard(paths,{}).state,'clear');
+  assert.equal(releaseStatusFromEvent({state:'rotation-watcher-coordinated'},null),null);
 });
 
 test('diagnostic watcher revalidates after preview work and never spawns on late marker', async t => {

@@ -18,7 +18,7 @@ import { readSharedOpenCodeService, sameSharedOpenCodeIdentity } from './di-open
 import { agentObservationGrantId, openAgentObservationState, revokeStoppedAgentObservation } from './di-agent-observation-grant.mjs';
 import { verifyLocalHeadRepo } from './di-release-local.mjs';
 import {
-  probeRotationStartupGuard, revalidateRotationStartupAfter, rotationStartupGuard
+  probeRotationStartupGuard, revalidateRotationStartupAfter, rotationStartupGuard, withRotationStartupAfterAwait
 } from './di-rotation-startup-guard.mjs';
 
 const script = fileURLToPath(import.meta.url);
@@ -32,7 +32,8 @@ const commands = ['start', 'update', 'status', 'stop', 'logs'];
 const processNames = ['supervisor', 'opencode', 'observer', 'history', 'inbox', 'diagnostics'];
 const supervisorEvents = [
   'running', 'rolled-back', 'stopped', 'blocked', 'foreign-or-unknown-port', 'release-unverified',
-  'update-unverified', 'journal-capacity', 'journal-rotated', 'up-to-date', 'candidate-blocked'
+  'update-unverified', 'journal-capacity', 'journal-rotated', 'up-to-date', 'candidate-blocked',
+  'rotation-watcher-coordinated'
 ];
 const stageErrors = [
   'runtime', 'lock-or-dependency', 'install', 'disk-limit', 'journal-capacity', 'source-changed',
@@ -45,6 +46,7 @@ const blocked = reason => { throw new LocalError(reason); };
 class LocalError extends Error {}
 
 export function releaseStatusFromEvent(event, active) {
+  if (event.state === 'rotation-watcher-coordinated') return null;
   if (!supervisorEvents.includes(event.state) || ['journal-rotated', 'stopped'].includes(event.state)) return null;
   const provenance = event.provenance === 'local-head' ? { provenance: 'local-head' } : {};
   if (['running', 'rolled-back', 'up-to-date'].includes(event.state)) {
@@ -160,6 +162,12 @@ export function diUpStartPreflight(paths, config, running = false) {
   if (rotation.state !== 'clear') return status('blocked', 'rotation-startup-guard');
   if (running) return status('degraded', 'already-running');
   return null;
+}
+
+export async function diUpSupervisorLaunch(paths, config, launch, options = {}) {
+  return withRotationStartupAfterAwait(diUpGuardInput(paths, config), Promise.resolve(null), launch, {
+    coordinate: true, ...options
+  });
 }
 
 export function diUpWatcherRotationGuard(paths, config, work = () => {}) {
@@ -436,6 +444,14 @@ function startController(paths) {
 
   function releaseEvent(event) {
     if (event.mode !== 'local-release-supervisor' || !supervisorEvents.includes(event.state)) return;
+    if (event.state === 'rotation-watcher-coordinated') {
+      log('supervisor', event.state);
+      outcomes.delete('diagnostics');
+      retry.delete('diagnostics');
+      capacity = null;
+      diagnosticsRelease = null;
+      return;
+    }
     const observed = releaseStatusFromEvent(event, active);
     log('supervisor', event.state, observed?.reason ?? event.state);
     if (!observed) return;
@@ -645,23 +661,40 @@ function startController(paths) {
       diagnosticsRelease=null;
       capacity=null;
     }
-    if (probeDiUpRotationGuard(paths,config).state !== 'clear') {
-      return status('blocked', 'rotation-startup-guard');
-    }
     releaseState = status('degraded', 'starting');
     active = null;
     enabled = true;
     let first = true;
     updatePending = true;
-    own('supervisor', process.execPath, [join(root, '.github/scripts/di-release-supervisor.mjs'), ...args], root, {}, event => {
-      releaseEvent(event);
-      if (first && event.state === 'running') {
-        first = false;
-        children.get('supervisor')?.child.kill('SIGHUP');
-      } else if (event.state === 'running') {
-        updatePending = false;
+    let launch;
+    try {
+      launch = await diUpSupervisorLaunch(paths, config, () => {
+        own('supervisor', process.execPath, [join(root, '.github/scripts/di-release-supervisor.mjs'), ...args], root, {}, event => {
+          releaseEvent(event);
+          if (first && event.state === 'running') {
+            first = false;
+            children.get('supervisor')?.child.kill('SIGHUP');
+          } else if (event.state === 'running') {
+            updatePending = false;
+          }
+        });
+        return true;
+      });
+    } catch (error) {
+      enabled = false;
+      updatePending = false;
+      throw error;
+    }
+    if (launch.decision.state !== 'clear') {
+      enabled = false;
+      updatePending = false;
+      if (launch.ran && !(await stopOwned('supervisor'))) {
+        releaseState = status('blocked', 'stop-unconfirmed');
+        return status('blocked', 'stop-unconfirmed');
       }
-    });
+      releaseState = status('blocked', 'rotation-startup-guard');
+      return status('blocked', 'rotation-startup-guard');
+    }
     return status('degraded', 'reconciling');
   }
 

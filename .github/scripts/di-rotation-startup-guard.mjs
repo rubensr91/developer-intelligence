@@ -1,5 +1,6 @@
-import { closeSync, constants, fstatSync, lstatSync, openSync, opendirSync, readSync, realpathSync } from 'node:fs';
-import { dirname, isAbsolute, resolve } from 'node:path';
+import { closeSync, constants, fstatSync, lstatSync, openSync, opendirSync, readFileSync, readSync, readdirSync, readlinkSync, realpathSync } from 'node:fs';
+import { dirname, isAbsolute, join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import directoryLock from '../../apps/api/src/delivery/directory-lock.js';
 
 const { acquireDirectoryLocks } = directoryLock;
@@ -17,6 +18,8 @@ const MAX_JSON_NODES = 20000;
 const MAX_JSON_ENTRIES = 256;
 const LEGACY_JOURNAL_KEYS = 'bindingDigest,lastFingerprint,lastPostAt,posts,requests,schemaVersion';
 const ACTIVATED_JOURNAL_KEYS = 'ancestors,bindingDigest,lastFingerprint,lastPostAt,mode,posts,requests,schemaVersion';
+const REPO_ROOT = realpathSync(resolve(dirname(fileURLToPath(import.meta.url)), '../..'));
+const WATCHER_SCRIPT = '.github/scripts/di-diagnostic-relay.mjs';
 
 const PRIORITY = [
   ['unverified', 'rotation-state-unverified'],
@@ -378,11 +381,269 @@ export async function revalidateRotationStartupAfter(input, awaited) {
   return { value, decision: rotationStartupGuard(input) };
 }
 
-export async function withRotationStartupAfterAwait(input, awaited, action) {
+function procText(procRoot, name) {
+  try { return readFileSync(join(procRoot, name), 'utf8'); } catch { return null; }
+}
+
+function linuxDevice(dev) {
+  const major = ((dev >> 8n) & 0xfffn) | ((dev >> 32n) & ~0xfffn);
+  const minor = (dev & 0xffn) | ((dev >> 12n) & ~0xffn);
+  return `${major.toString(10)}:${minor.toString(10)}`;
+}
+
+function flockKey(tokens) {
+  if (tokens.length < 7 || tokens[0] !== 'FLOCK') return null;
+  const [type, mode, op, pid, dev, start, end] = tokens;
+  if (type !== 'FLOCK' || !['ADVISORY', 'MANDATORY'].includes(mode) || !['READ', 'WRITE'].includes(op) ||
+      !/^\d+$/.test(pid) || !/^[0-9a-f]+:[0-9a-f]+:\d+$/.test(dev) ||
+      !/^\d+$/.test(start) || !/^(?:\d+|EOF)$/.test(end)) return null;
+  const [major, minor, inode] = dev.split(':');
+  return `${mode}|${op}|${pid}|${parseInt(major, 16)}:${parseInt(minor, 16)}:${BigInt(inode)}|${start}|${end}`;
+}
+
+function procLockEntries(procRoot) {
+  const raw = procText(procRoot, 'locks');
+  if (raw === null) return null;
+  const entries = [];
+  for (const line of raw.split('\n')) {
+    const trimmed = line.trim();
+    if (!trimmed) continue;
+    const tokens = trimmed.split(/\s+/);
+    if (tokens.length < 8 || !tokens[0].endsWith(':')) continue;
+    const key = flockKey(tokens.slice(1));
+    if (key) entries.push(key);
+  }
+  return entries;
+}
+
+function fdLockKeys(procRoot, pid, fd) {
+  const raw = procText(procRoot, `${pid}/fdinfo/${fd}`);
+  if (raw === null) return null;
+  const keys = [];
+  for (const line of raw.split('\n')) {
+    if (!line.startsWith('lock:')) continue;
+    const tokens = line.slice(5).trim().split(/\s+/);
+    if (tokens.length < 8 || !tokens[0].endsWith(':')) continue;
+    const key = flockKey(tokens.slice(1));
+    if (key) keys.push(key);
+  }
+  return keys;
+}
+
+function protectedDirectoryKeys(input, procRoot) {
+  const targets = new Map();
+  for (const directory of collectDirectories(input)) {
+    let info;
+    try { info = lstatSync(directory, { bigint: true }); }
+    catch (error) { if (error.code === 'ENOENT') continue; return null; }
+    if (!info.isDirectory() || info.isSymbolicLink() || process.getuid === undefined ||
+        info.uid !== BigInt(process.getuid()) || (info.mode & 0o077n) !== 0n || realpathSync(directory) !== directory) return null;
+    targets.set(`${linuxDevice(info.dev)}:${info.ino}`, directory);
+  }
+  if (targets.size === 0) return null;
+  const keys = procLockEntries(procRoot);
+  if (keys === null) return null;
+  const relevant = keys.filter(key => targets.has(key.split('|')[3]));
+  if (relevant.length === 0) return null;
+  const holders = [];
+  let pids;
+  try { pids = readdirSync(procRoot).filter(name => /^\d+$/.test(name)); } catch { return null; }
+  for (const pid of pids) {
+    let fds;
+    try { fds = readdirSync(join(procRoot, pid, 'fd')); } catch { continue; }
+    for (const fd of fds) {
+      let target;
+      try { target = readlinkSync(join(procRoot, pid, 'fd', fd)); } catch { continue; }
+      if (![...targets.values()].includes(target)) continue;
+      const keysHere = fdLockKeys(procRoot, pid, fd);
+      if (!keysHere) continue;
+      for (const key of keysHere) {
+        if (!relevant.includes(key)) continue;
+        const directory = targets.get(key.split('|')[3]);
+        if (directory !== target) continue;
+        holders.push({ key, directory, pid: Number(pid), fd });
+      }
+    }
+  }
+  const owners = new Map();
+  for (const key of relevant) {
+    const matching = holders.filter(holder => holder.key === key);
+    if (matching.length === 0) return null;
+    const directory = targets.get(key.split('|')[3]);
+    for (const holder of matching) {
+      const owner = owners.get(holder.pid) ?? { pid: holder.pid, locks: [] };
+      owner.locks.push({ key, directory, fd: holder.fd });
+      owners.set(holder.pid, owner);
+    }
+  }
+  return [...owners.values()].sort((a, b) => a.pid - b.pid);
+}
+
+function allowedWatcherScript(script, input) {
+  if (script === join(REPO_ROOT, WATCHER_SCRIPT)) return true;
+  if (typeof input.stateDir !== 'string') return false;
+  let stateDir;
+  try { stateDir = canonicalPath(input.stateDir); } catch { return false; }
+  if (script === join(stateDir, WATCHER_SCRIPT)) return true;
+  const prefix = `${stateDir}/release-`;
+  return script.startsWith(prefix) &&
+    /^[a-f0-9]{7,64}\/repo\/\.github\/scripts\/di-diagnostic-relay\.mjs$/.test(script.slice(prefix.length));
+}
+
+function watcherIdentity(input, owner, options = {}) {
+  const procRoot = options.procRoot ?? '/proc';
+  const uid = options.uid ?? process.getuid?.();
+  if (!Number.isSafeInteger(uid) || !Number.isSafeInteger(owner.pid) || owner.pid <= 1 || owner.pid === process.pid) return null;
+  let config;
+  let stateDir;
+  try {
+    config = canonicalPath(input.relayConfig);
+    stateDir = canonicalPath(input.diagnosticDir);
+  } catch { return null; }
+  const pid = String(owner.pid);
+  const status = procText(procRoot, `${pid}/status`);
+  const uidMatch = status && /^Uid:\s+(\d+)\s+(\d+)\s+(\d+)\s+(\d+)/m.exec(status);
+  if (!uidMatch || Number(uidMatch[1]) !== uid || Number(uidMatch[2]) !== uid) return null;
+  const stat = procText(procRoot, `${pid}/stat`);
+  if (!stat) return null;
+  const close = stat.lastIndexOf(')');
+  if (close < 0) return null;
+  const fields = stat.slice(close + 2).trim().split(/\s+/);
+  if (fields.length < 20 || ['Z', 'X', 'x'].includes(fields[0]) || !/^\d+$/.test(fields[19])) return null;
+  const start = fields[19];
+  const boot = procText(procRoot, 'sys/kernel/random/boot_id')?.trim();
+  if (!boot) return null;
+  let exe;
+  let expectedExe;
+  try {
+    exe = readlinkSync(join(procRoot, pid, 'exe'));
+    expectedExe = realpathSync(process.execPath);
+    if (exe.endsWith(' (deleted)') || realpathSync(exe) !== expectedExe) return null;
+  } catch { return null; }
+  let cwd;
+  try { cwd = realpathSync(readlinkSync(join(procRoot, pid, 'cwd'))); } catch { return null; }
+  const raw = procText(procRoot, `${pid}/cmdline`);
+  if (!raw) return null;
+  const args = raw.split('\0');
+  if (args.length > 0 && args.at(-1) === '') args.pop();
+  if (args.length < 4) return null;
+  const scriptArgs = args.map((arg, index) => ({ arg, index }))
+    .filter(({ arg }) => arg.split('/').pop() === 'di-diagnostic-relay.mjs');
+  if (scriptArgs.length !== 1) return null;
+  const scriptIndex = scriptArgs[0].index;
+  let cursor = 1;
+  while (cursor < scriptIndex) {
+    if (args[cursor] !== '--import' || cursor + 1 >= scriptIndex || args[cursor + 1].startsWith('--')) return null;
+    cursor += 2;
+  }
+  let script;
+  try {
+    script = resolve(cwd, scriptArgs[0].arg);
+    if (realpathSync(script) !== script || !allowedWatcherScript(script, input)) return null;
+    const info = lstatSync(script);
+    if (!info.isFile() || info.isSymbolicLink() || info.uid !== uid || (info.mode & 0o022) !== 0) return null;
+  } catch { return null; }
+  const values = new Map();
+  const valueFlags = ['--config', '--state-dir', '--expect', '--agent-observation-dir',
+    '--agent-observation-base-ref', '--agent-observation-head-ref', '--agent-observation-grant-id',
+    '--agent-observation-expected-digest', '--agent-observation-state-digest'];
+  for (let index = scriptIndex + 1; index < args.length; index++) {
+    const flag = args[index];
+    if (flag === '--execute') {
+      if (values.has(flag)) return null;
+      values.set(flag, true);
+      continue;
+    }
+    if (flag === '--preview-agent-observation' || !valueFlags.includes(flag) || values.has(flag) ||
+        index + 1 >= args.length || args[index + 1].startsWith('--')) return null;
+    values.set(flag, args[++index]);
+  }
+  if (!values.has('--execute') || values.get('--config') !== config || values.get('--state-dir') !== stateDir) return null;
+  const allowedDirectories = new Set([stateDir, dirname(config)]);
+  if (owner.locks.some(lock => !allowedDirectories.has(lock.directory))) return null;
+  for (const lock of owner.locks) {
+    let target;
+    try { target = readlinkSync(join(procRoot, pid, 'fd', String(lock.fd))); } catch { return null; }
+    if (target !== lock.directory) return null;
+    const keys = fdLockKeys(procRoot, pid, lock.fd);
+    if (!keys || !keys.includes(lock.key)) return null;
+  }
+  const fingerprint = JSON.stringify([uid, boot, start, exe, script, cwd, args, config, stateDir,
+    owner.locks.map(lock => [lock.fd, lock.key, lock.directory]).sort()]);
+  return { fingerprint };
+}
+
+function authenticatedWatchers(input, options = {}) {
+  const procRoot = options.procRoot ?? '/proc';
+  let owners;
+  try { owners = protectedDirectoryKeys(input, procRoot); } catch { return null; }
+  if (!owners || owners.length === 0) return null;
+  return owners.map(owner => {
+    const identity = watcherIdentity(input, owner, { ...options, procRoot });
+    if (!identity) return null;
+    return { ...owner, fingerprint: identity.fingerprint };
+  });
+}
+
+const blockedBusyGate = coordinated => () => ({
+  decision: decision('blocked', 'rotation-state-busy', true),
+  release: () => {},
+  locked: false,
+  coordinated,
+});
+
+export async function coordinateRotationStartupGuard(input, options = {}) {
+  const initial = beginRotationStartupGuard(input);
+  if (initial.decision.state === 'clear' || initial.decision.reason !== 'rotation-state-busy') return initial;
+  const procRoot = options.procRoot ?? '/proc';
+  const owners = authenticatedWatchers(input, { ...options, procRoot });
+  if (!owners || owners.some(owner => owner === null)) return blockedBusyGate(false)();
+  const observed = rotationStartupGuard(input);
+  if (observed.state !== 'clear') {
+    return { decision: observed, release: () => {}, locked: false, coordinated: false };
+  }
+  try { if (typeof options.beforeSignal === 'function') options.beforeSignal(); } catch { return blockedBusyGate(false)(); }
+  for (const owner of owners) {
+    const fresh = watcherIdentity(input, owner, { ...options, procRoot });
+    if (!fresh || fresh.fingerprint !== owner.fingerprint) return blockedBusyGate(false)();
+  }
+  const signal = typeof options.signal === 'function'
+    ? options.signal : (pid, signalName) => process.kill(pid, signalName);
+  for (const owner of owners) {
+    const fresh = watcherIdentity(input, owner, { ...options, procRoot });
+    if (!fresh || fresh.fingerprint !== owner.fingerprint) return blockedBusyGate(false)();
+    try { signal(owner.pid, 'SIGTERM'); }
+    catch (error) { if (!error || error.code !== 'ESRCH') return blockedBusyGate(false)(); }
+  }
+  const timeoutMs = Number.isSafeInteger(options.timeoutMs) && options.timeoutMs >= 0 ? options.timeoutMs : 10000;
+  const pollMs = Number.isSafeInteger(options.pollMs) && options.pollMs > 0 ? options.pollMs : 50;
+  const sleep = typeof options.sleep === 'function'
+    ? options.sleep : ms => new Promise(resolve => setTimeout(resolve, ms));
+  const now = typeof options.now === 'function' ? options.now : Date.now;
+  const deadline = now() + timeoutMs;
+  while (true) {
+    const attempt = beginRotationStartupGuard(input);
+    if (attempt.decision.state === 'clear' || attempt.decision.reason !== 'rotation-state-busy') {
+      return { ...attempt, coordinated: true };
+    }
+    if (now() >= deadline) return { ...attempt, coordinated: true };
+    await sleep(pollMs);
+  }
+}
+
+export async function withRotationStartupAfterAwait(input, awaited, action, options = {}) {
   const awaitedValue = await awaited;
-  const gate = beginRotationStartupGuard(input);
+  const gate = options.coordinate === true
+    ? await coordinateRotationStartupGuard(input, options)
+    : beginRotationStartupGuard(input);
   if (gate.decision.state !== 'clear') {
-    return { awaitedValue, decision: gate.decision, ran: false, result: undefined };
+    return {
+      awaitedValue,
+      decision: gate.decision,
+      ran: false,
+      result: undefined,
+      coordinated: gate.coordinated === true,
+    };
   }
   let result;
   let actionError = null;
@@ -398,7 +659,14 @@ export async function withRotationStartupAfterAwait(input, awaited, action) {
       decision: decision('blocked', 'rotation-state-unverified', true),
       ran: true,
       result,
+      coordinated: gate.coordinated === true,
     };
   }
-  return { awaitedValue, decision: gate.decision, ran: true, result };
+  return {
+    awaitedValue,
+    decision: gate.decision,
+    ran: true,
+    result,
+    coordinated: gate.coordinated === true,
+  };
 }
