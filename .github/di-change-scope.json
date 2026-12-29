@@ -1,135 +1,89 @@
 {
   "schemaVersion": 1,
-  "taskId": "TASK-DI-169",
+  "taskId": "TASK-DI-266",
   "base": {
     "algorithm": "sha1",
-    "hash": "5bdbe36f5b6e40117557a3032eaf2c6591f6a4d5"
+    "hash": "8297c22f5c765fe99a8b0eb1fd03ef10d061917b"
   },
   "allowedPrefixes": [
     ".github/di-change-scope.json",
-    ".github/scripts/di-epoch-pointer-fixture.mjs",
-    ".github/scripts/di-release-supervisor.mjs",
-    ".github/scripts/di-release-supervisor.test.mjs",
-    ".github/scripts/di-rotation-startup-bootstrap.mjs",
-    ".github/scripts/di-rotation-startup-bootstrap.test.mjs",
-    ".github/scripts/di-rotation-startup-guard.mjs",
-    ".github/scripts/di-rotation-startup-guard.test.mjs",
-    ".github/scripts/di-up.mjs",
-    ".github/scripts/di-up.test.mjs",
-    "README.md",
-    "apps/api/src/delivery-diagnostic-epoch-pointer.test.ts",
-    "apps/api/src/delivery/diagnostic-epoch-pointer-core.js",
-    "apps/api/src/delivery/diagnostic-epoch-pointer.ts",
-    "docs/diagnostic-rotation.md",
-    "docs/diagnostics.md",
-    "docs/reconcile.md"
+    "apps/api/src/context-gateway-cli.ts",
+    "apps/api/src/delivery/context-gateway-reader.ts",
+    "apps/api/src/delivery/context-gateway.ts",
+    "apps/api/src/delivery-context-gateway-security.test.ts",
+    "apps/api/src/delivery-context-gateway.test.ts",
+    "docs/context-gateway.md"
   ],
   "sensitivePrefixes": [
     ".github",
-    ".github/scripts/di-epoch-pointer-fixture.mjs",
-    ".github/scripts/di-release-supervisor.test.mjs",
-    ".github/scripts/di-rotation-startup-bootstrap.test.mjs",
-    ".github/scripts/di-rotation-startup-guard.test.mjs",
-    ".github/scripts/di-up.test.mjs",
-    "apps/api/src/delivery-diagnostic-epoch-pointer.test.ts",
-    "apps/api/src/delivery/diagnostic-epoch-pointer-core.js",
-    "apps/api/src/delivery/diagnostic-epoch-pointer.ts"
+    "apps/api/src/context-gateway-cli.ts",
+    "apps/api/src/delivery/context-gateway-reader.ts",
+    "apps/api/src/delivery/context-gateway.ts",
+    "apps/api/src/delivery-context-gateway-security.test.ts",
+    "apps/api/src/delivery-context-gateway.test.ts"
   ],
   "trace": {
     "revision": 1,
-    "objective": "PR-A #169: puntero privado de época verificado offline y estado handoff en la guardia/di-up para arrancar/actualizar tras B.4 sin reabrir origen ni autoarrancar diagnóstico.",
+    "objective": "GW.1 #266: contrato v1 discriminado del DI Context Gateway y lector offline de snapshot exacto autorizado, con CLI de fixtures, límites, métricas, procedencia y pruebas negativas de seguridad.",
     "requirements": [
       {
-        "id": "REQ-EPOCH-POINTER",
-        "statement": "Nuevo módulo offline diagnostic-epoch-pointer verifica puntero privado 0700/0600 canónico con schema estricto y APIs existentes: origen retirado/locks, destino correlacionado v2 con ancestros y cooldown, evidencia y selección/lifecycle pins.",
+        "id": "REQ-CONTRACT",
+        "statement": "Contrato v1 cerrado y versionado con petición discriminada por operación (skeleton, slice, search, output), presupuesto obligatorio, respuesta discriminada por operación y estado (ok, partial, blocked, unavailable), source con contextRef/revisión/digest, completeness, métricas null cuando no medibles y límites UTF-8/JSON sin costes ni autoridad de ejecución.",
         "criteria": [
           {
-            "id": "AC-EPOCH-POINTER",
-            "expected": "Fixtures reales temporales prueban handoff válido y negativos: epoch sin completed, completed ajeno, epoch/transition descorrelacionados, journal sin ancestros/cooldown, origen sin retired, origen con completed, pending destino en origen, pin lifecycle distinto, selectionDigest distinto, ruta no canónica y directorio sustituido.",
-            "checks": [
-              "scope",
-              "test",
-              "lint",
-              "build",
-              "secrets"
-            ],
+            "id": "AC-CONTRACT",
+            "expected": "Schemas v1 rechazan campos extra como root, credenciales, shell, command o cwd; validan operaciones y estados cerrados; presupuesto inválido/ausente falla; serialización canónica respeta bytes exactos incluyendo metadata y respuesta.",
+            "checks": ["scope", "test", "lint", "build", "secrets"],
             "paths": [
               ".github/di-change-scope.json",
-              "apps/api/src/delivery/diagnostic-epoch-pointer.ts",
-              "apps/api/src/delivery/diagnostic-epoch-pointer-core.js",
-              "apps/api/src/delivery-diagnostic-epoch-pointer.test.ts"
+              "apps/api/src/delivery/context-gateway.ts",
+              "apps/api/src/delivery-context-gateway.test.ts"
             ]
           }
         ]
       },
       {
-        "id": "REQ-STARTUP-GUARD-HANDOFF",
-        "statement": "La guardia acepta epochPointer opcional y emite estado handoff blockLaunch:false solo si verifyDiagnosticEpochPointer valida el handoff; puntero ausente o inválido con markers bloquea. Mantiene flags de autoridad en false y no reutiliza clear/legacyCompatible.",
+        "id": "REQ-READER",
+        "statement": "Lector autorizado de snapshot exacto con config local opt-in (root canónico, manifiesto de ficheros con tamaño y SHA-256, revisión Git, contextRef opaco, scope y caps), sin aceptar root ni credenciales del modelo, que sólo lee ficheros regulares dentro del snapshot y devuelve slices exactos con líneas reales, digest, revisión, procedencia, presupuesto y cursores ligados.",
         "criteria": [
           {
-            "id": "AC-STARTUP-GUARD-HANDOFF",
-            "expected": "Pruebas negativas obligatorias bloquean sin mutar y handoff válido permite; bootstrap/lease aceptan input opcional y supervisor/di-up tratan clear y handoff como lanzables solo para servicios propios.",
-            "checks": [
-              "scope",
-              "test",
-              "lint",
-              "build",
-              "secrets"
-            ],
+            "id": "AC-READER",
+            "expected": "Snapshots temporales reales devuelven slices exactos con CRLF/Unicode preservado, digest por fichero y slice, revisión y métricas; presupuesto reduce techo; partial con nextCursor sigue paginando; bloqueos y unavailable tienen códigos seguros sin stack ni rutas privadas.",
+            "checks": ["scope", "test", "lint", "build", "secrets"],
             "paths": [
-              ".github/scripts/di-epoch-pointer-fixture.mjs",
-              ".github/scripts/di-release-supervisor.mjs",
-              ".github/scripts/di-release-supervisor.test.mjs",
-              ".github/scripts/di-rotation-startup-bootstrap.mjs",
-              ".github/scripts/di-rotation-startup-bootstrap.test.mjs",
-              ".github/scripts/di-rotation-startup-guard.mjs",
-              ".github/scripts/di-rotation-startup-guard.test.mjs"
+              "apps/api/src/delivery/context-gateway-reader.ts",
+              "apps/api/src/delivery-context-gateway.test.ts"
             ]
           }
         ]
       },
       {
-        "id": "REQ-DIUP-HANDOFF",
-        "statement": "di-up añade epochPointer al layout, lo pasa best-effort, usa la config destino del puntero verificado para history/inbox y evita fallos por paths.diagnostics 0500 o grant sin reabrir origen; ensureWatcher diagnostics sigue bloqueado sin autoarranque.",
+        "id": "REQ-SECURITY",
+        "statement": "Fallos cerrados de seguridad reutilizando políticas de #172/#173/#213: traversal/absolutas/globs, symlinks y hardlinks, ficheros sensibles o binarios, cambios/TOCTOU, metadata excesiva, contenido dañado o no confiable y secretos sintéticos bloquean o marcan unavailable sin leer fuera del worktree ni ejecutar código, shell, modelos o red.",
         "criteria": [
           {
-            "id": "AC-DIUP-HANDOFF",
-            "expected": "Tests de di-up con handoff válido permiten preflight/start/update y watcher sigue denegado; guardias negativas bloquean; relay usa config destino sin tocar origen; fixtures no mutan source retirado ni autoarrancan diagnóstico.",
-            "checks": [
-              "scope",
-              "test",
-              "lint",
-              "build",
-              "secrets"
-            ],
+            "id": "AC-SECURITY",
+            "expected": "Pruebas negativas defensivas sin exploits cubren traversal, symlink/hardlink, archivos sensibles, cambio de fichero/root y TOCTOU, binarios/UTF-8 inválido, secretos sintéticos, metadata excesiva, Unicode y datos no confiables; ningún error filtra rutas privadas ni contenidos denegados.",
+            "checks": ["scope", "test", "lint", "build", "secrets"],
             "paths": [
-              ".github/di-change-scope.json",
-              ".github/scripts/di-epoch-pointer-fixture.mjs",
-              ".github/scripts/di-up.mjs",
-              ".github/scripts/di-up.test.mjs"
+              "apps/api/src/delivery/context-gateway-reader.ts",
+              "apps/api/src/delivery-context-gateway-security.test.ts"
             ]
           }
         ]
       },
       {
-        "id": "REQ-HANDOFF-DOCS",
-        "statement": "Documentación describe puntero de época/handoff, campos requeridos y quién lo escribe, límites sin activación real ni proveedor verificado, watcher diagnóstico manual y S3/pin externo pendientes, sin prometer rotación real.",
+        "id": "REQ-CLI-DOCS",
+        "statement": "CLI offline de fixtures por stdin para inspeccionar configuración/resultados y documentación española de contrato, snapshot exacto, límites, seguridad, uso local y límites fuera de alcance (sin MCP, red, shell, ejecución de repo/modelos, costes ni Repomix).",
         "criteria": [
           {
-            "id": "AC-HANDOFF-DOCS",
-            "expected": "docs/diagnostic-rotation.md, docs/diagnostics.md, docs/reconcile.md y README describen handoff, verificación, límites y que no autoarranca worker diagnóstico ni reabre buzón origen.",
-            "checks": [
-              "scope",
-              "test",
-              "lint",
-              "build",
-              "secrets"
-            ],
+            "id": "AC-CLI-DOCS",
+            "expected": "CLI --stdin devuelve sólo JSON canónico acotado por stdout y errores seguros por stderr; --help metadata sin autoridad; docs/context-gateway.md describe contrato, amenazas y uso sin prometer MCP, red, ejecución ni costes.",
+            "checks": ["scope", "test", "lint", "build", "secrets"],
             "paths": [
-              "docs/diagnostic-rotation.md",
-              "docs/diagnostics.md",
-              "docs/reconcile.md",
-              "README.md"
+              "apps/api/src/context-gateway-cli.ts",
+              "apps/api/src/delivery-context-gateway.test.ts",
+              "docs/context-gateway.md"
             ]
           }
         ]
