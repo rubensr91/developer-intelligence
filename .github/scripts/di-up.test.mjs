@@ -282,6 +282,7 @@ test('healthy v1 with watcher directory lock does not block di-up preflight or a
   await mkdir(paths.control, { mode: 0o700 });
   await mkdir(paths.diagnostics, { mode: 0o700 });
   await mkdir(paths.relay, { mode: 0o700 });
+  await mkdir(paths.release, { mode: 0o700 });
   await writeFile(join(paths.diagnostics,'di-relay-diagnostic-journal.json'),JSON.stringify({
     schemaVersion:1,bindingDigest:'a'.repeat(64),lastFingerprint:null,lastPostAt:null,posts:0,requests:[]
   }),{mode:0o600});
@@ -296,7 +297,7 @@ test('healthy v1 with watcher directory lock does not block di-up preflight or a
     let watcherWork=0;
     const blockedBusy=diUpWatcherRotationGuard(paths,{},()=>{watcherWork++;return ['mock-child'];});
     assert.equal(blockedBusy.allowed,false);
-    assert.equal(blockedBusy.decision.reason,'rotation-state-busy');
+    assert.equal(blockedBusy.decision.reason,'rotation-state-unverified');
     assert.equal(watcherWork,0);
     await writeFile(join(paths.diagnostics,'di-relay-diagnostic-retired.json'),'{}',{mode:0o600});
     assert.equal(diUpPreflightRotation(paths,{}).reason,'rotation-retired');
@@ -312,6 +313,7 @@ test('di-up supervisor launch holds the gate through spawn and blocks unknown bu
   await mkdir(paths.control,{mode:0o700});
   await mkdir(paths.diagnostics,{mode:0o700});
   await mkdir(paths.relay,{mode:0o700});
+  await mkdir(paths.release,{mode:0o700});
   let launches=0;
   const launched=await diUpSupervisorLaunch(paths,{},()=>{
     launches++;
@@ -320,7 +322,6 @@ test('di-up supervisor launch holds the gate through spawn and blocks unknown bu
   });
   assert.equal(launched.ran,true);
   assert.equal(launched.decision.state,'clear');
-  assert.equal(launched.coordinated,false);
   assert.equal(launches,1);
   assert.deepEqual(launched.result,['mock-supervisor']);
   assert.equal(probeDiUpRotationGuard(paths,{}).state,'clear');
@@ -336,32 +337,44 @@ test('di-up supervisor launch holds the gate through spawn and blocks unknown bu
     assert.equal(probeDiUpRotationGuard(paths,{}).reason,'rotation-state-busy');
   }finally{watcher.releaseAll();}
   assert.equal(probeDiUpRotationGuard(paths,{}).state,'clear');
-  assert.equal(releaseStatusFromEvent({state:'rotation-watcher-coordinated'},null),null);
+
+  const missingRelease={...paths,release:join(dir,'missing-release')};
+  let missingCalls=0;
+  const missing=await diUpSupervisorLaunch(missingRelease,{},()=>{missingCalls++;return ['must-not-launch'];});
+  assert.equal(missing.ran,false);
+  assert.equal(missing.decision.state,'blocked');
+  assert.equal(missing.decision.reason,'rotation-state-unverified');
+  assert.equal(missingCalls,0);
 });
 
-test('diagnostic watcher revalidates after preview work and never spawns on late marker', async t => {
+test('diagnostic watcher auto-start fails closed without gate-to-worker protocol', async t => {
   const dir = await stateDir(t);
   const paths = {
     control: join(dir, 'di-up'), diagnostics: join(dir, 'di-diagnostics'),
     relay: join(dir, 'di-relay'), release: join(dir, 'di-releases'), localRelease: join(dir, 'di-releases-local'),
     relayConfig: join(dir, 'di-relay', 'relay.json')
   };
+  await mkdir(paths.control, { mode: 0o700 });
   await mkdir(paths.diagnostics, { mode: 0o700 });
   await mkdir(paths.relay, { mode: 0o700 });
+  await mkdir(paths.release, { mode: 0o700 });
+  writeFileSync(join(paths.diagnostics, 'di-relay-diagnostic-journal.json'), JSON.stringify({
+    schemaVersion: 1, bindingDigest: 'a'.repeat(64), lastFingerprint: null,
+    lastPostAt: null, posts: 0, requests: []
+  }), { mode: 0o600 });
   let initialWork = 0;
-  const blockedBefore = diUpWatcherRotationGuard(paths, {}, () => { initialWork++; return ['mock-child']; });
-  assert.equal(blockedBefore.allowed, true);
-  assert.equal(initialWork, 1);
-  const late = diUpWatcherRotationGuard(paths, {}, () => {
-    writeFileSync(join(paths.diagnostics, 'di-relay-diagnostic-retired.json'), '{}', { mode: 0o600 });
-    return ['mock-child'];
-  });
+  const clean = diUpWatcherRotationGuard(paths, {}, () => { initialWork++; return ['must-not-spawn']; });
+  assert.equal(clean.allowed, false);
+  assert.equal(clean.decision.state, 'blocked');
+  assert.equal(clean.decision.reason, 'rotation-state-unverified');
+  assert.equal(initialWork, 0);
+  assert.equal(probeDiUpRotationGuard(paths, {}).state, 'clear');
+  writeFileSync(join(paths.diagnostics, 'di-relay-diagnostic-retired.json'), '{}', { mode: 0o600 });
+  let lateWork = 0;
+  const late = diUpWatcherRotationGuard(paths, {}, () => { lateWork++; return ['must-not-spawn']; });
   assert.equal(late.allowed, false);
   assert.equal(late.decision.reason, 'rotation-retired');
-  let called = 0;
-  const blockedEarly = diUpWatcherRotationGuard(paths, {}, () => { called++; return ['mock-child']; });
-  assert.equal(blockedEarly.allowed, false);
-  assert.equal(called, 0);
+  assert.equal(lateWork, 0);
 });
 
 test('persistent agent observation is explicit, strict and scoped to fixed managed paths', async t => {

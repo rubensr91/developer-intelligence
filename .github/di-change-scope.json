@@ -27,15 +27,15 @@
   ],
   "trace": {
     "revision": 1,
-    "objective": "Retrabajo 3/2 #169: fallar cerrado ante lock no autenticado sin lanzar/señalar/quitar lock; coordinar solo watcher diagnóstico DI con identidad /proc comprobada antes del gate; mismo gate hasta arranque; conservar legacy solo con garantía demostrable; cubrir carreras, identidad y restore; documentar límites.",
+    "objective": "Retrabajo 4 #169: cierre conservador. Eliminar coordinación automática por PID/proc y evento de reanudación; BUSY siempre bloquea sin señal ni tocar lock; exigir padres requeridos presentes en el gate; deshabilitar auto-arranque no verificable del watcher diagnóstico y documentar límites/decisión.",
     "requirements": [
       {
-        "id": "REQ-FAILCLOSED-EXCLUSION",
-        "statement": "La exclusión ocupada por propietario no autenticado falla cerrada: no lanza, no señala y no retira ni altera locks. Solo un watcher DI autenticado (uid, boot/start, exe, script y args exactos, lock en fdinfo) se coordina con SIGTERM esperando liberación; sin fallback busy.",
+        "id": "REQ-NO-PROC-COORDINATION",
+        "statement": "No existe coordinación automática por PID/proc ni señal a procesos ni evento rotation-watcher-coordinated. Cualquier BUSY o lock no atribuido bloquea sin lanzar, sin señalar y sin quitar/alterar lock; solo el control DI autenticado del operador puede preparar parada offline por procedimiento existente, documentando impacto.",
         "criteria": [
           {
-            "id": "AC-FAILCLOSED-EXCLUSION",
-            "expected": "Pruebas: busy desconocido, identidad incorrecta, multi-propietario, zombi o lock no atribuido bloquea sin spawn/signal ni tocar lock; watcher autenticado se coordina y solo tras liberar se adquiere gate; marcador o transición durante coordinación bloquea; no existe busy-legacy-uncoordinated.",
+            "id": "AC-NO-PROC-COORDINATION",
+            "expected": "Tests con flock vivo real aislado y proceso manual (script tipo watcher) demuestran que begin/probe/guardedReleaseSpawn bloquean BUSY sin spawn ni SIGTERM/kill y conservan proceso/lock byte-idénticos; sin fallback busy, sin proc scanning ni evento de reanudación.",
             "checks": [
               "scope",
               "test",
@@ -58,12 +58,12 @@
         ]
       },
       {
-        "id": "REQ-SAME-GATE-START",
-        "statement": "Supervisor y di-up mantienen el mismo gate desde verificación hasta spawn: supervisor sostiene el gate durante el spawn y limpia solo hijos propios; di-up lo sostiene hasta own(supervisor); parada coordinada del watcher se anuncia para reanudarlo; negativos concurrentes, rollback y restore cubiertos.",
+        "id": "REQ-PARENT-GATE-WATCHER-FAILCLOSED",
+        "statement": "El gate de arranque exige todos los directorios conocidos presentes y válidos; un padre requerido ausente bloquea sin crear ni lanzar. Sin protocolo equivalente, di-up no auto-arranca el watcher diagnóstico tras probe/gate suelto; trayectoria no verificable falla cerrada y documenta limitación.",
         "criteria": [
           {
-            "id": "AC-SAME-GATE-START",
-            "expected": "Pruebas: guardedReleaseSpawn sostiene el lock durante spawn y niega en busy concurrente; rollback con marcador/busy no lanza ni señala; fallo del segundo hijo conserva solo lo propio y libera gate; di-up mantiene gate hasta spawn y no deja hijos si falla; evento permite reanudar watcher.",
+            "id": "AC-PARENT-GATE-WATCHER-FAILCLOSED",
+            "expected": "Tests: begin/guardedReleaseSpawn con directorio requerido ausente (y si aparece luego con marcador) bloquean sin spawn/lock; diUpWatcherRotationGuard/ensureWatcher no autorizan ni ejecutan preview/spawn diagnóstico aunque el estado esté limpio; carrera de marcador durante await bloquea; docs reflejan impacto y limitación.",
             "checks": [
               "scope",
               "test",
@@ -78,18 +78,20 @@
               ".github/scripts/di-release-supervisor.mjs",
               ".github/scripts/di-release-supervisor.test.mjs",
               ".github/scripts/di-up.mjs",
-              ".github/scripts/di-up.test.mjs"
+              ".github/scripts/di-up.test.mjs",
+              "docs/diagnostic-rotation.md",
+              "docs/diagnostics.md"
             ]
           }
         ]
       },
       {
-        "id": "REQ-GUARD-LIMITS-DOCS",
-        "statement": "Docs actualizan la guardia: sin fallback busy, coordinación limitada a watcher DI autenticado por /proc, mismo gate hasta arranque, legacy solo demostrable y límites de /proc, mismo UID, ventanas no atómicas, revisiones antiguas y ausencia de autorización/pin.",
+        "id": "REQ-CONSERVATIVE-DOCS",
+        "statement": "Documentación actualizada al cierre conservador: BUSY siempre bloquea, sin coordinación proc/PID ni evento; padre ausente bloquea gate; watcher diagnóstico sin auto-arranque verificado; impacto operativo (parada manual autenticada) y decisión pendiente para Rubén sobre protocolo/rediseño.",
         "criteria": [
           {
-            "id": "AC-GUARD-LIMITS-DOCS",
-            "expected": "docs/diagnostic-rotation.md y docs/diagnostics.md describen fail-closed sin fallback busy, identidad/coordinación /proc, gate hasta arranque, conservación legacy demostrable y límites explícitos sin prometer atomicidad global ni autorización real.",
+            "id": "AC-CONSERVATIVE-DOCS",
+            "expected": "docs/diagnostic-rotation.md y docs/diagnostics.md describen cierre conservador, retiran garantías proc/evento/fallback, documentan bloqueo de padres ausentes, watcher no verificable y decisión única pendiente sin autorizar rotación real.",
             "checks": [
               "scope",
               "test",

@@ -67,40 +67,42 @@ conocidos. El diario legacy v1 se valida con el esquema estricto del worker
 sin leer config/clave; v1 incompleto o inválido bloquea. Observación read-only
 y exclusión cooperativa están separadas: un v1 sano con lock vital de watcher
 se observa compatible y no bloquea preflight/update ni el poll del supervisor,
-pero intentar la exclusión devuelve `rotation-state-busy`, nunca limpio. No
-hay fallback busy: cualquier lock ocupado por propietario no autenticado o no
-atribuible bloquea sin lanzar, sin señalar y sin quitar el lock. Solo se
-coordina con SIGTERM un watcher diagnóstico DI cuya identidad completa se
-acredita por `/proc` (mismo UID real/efectivo, boot/start vivos no zombi,
-ejecutable real, script permitido, `--execute` con `--config`/`--state-dir`
-canónicos exactos y lock en `fdinfo` coincidente con `/proc/locks`); tras
-revalidar y esperar su liberación se adquiere la exclusión y se reescanea bajo
-ella, y si un marcador o transición aparece se bloquea. Sin `/proc` o con
-cualquier propietario extra/ambiguo falla cerrado en busy; el legacy solo se
-conserva con v1 estricto sin marcadores y gate exclusivo realmente adquirido.
-El supervisor registra cada hijo propio al arrancarlo, mantiene el gate hasta
-el spawn y, si el primero arranca y el segundo falla, limpia solo esos handles
-propios; si coordinó la parada de un watcher emite
-`rotation-watcher-coordinated` para que `di-up` lo reanude. `di-up` coordina
-su watcher propio antes del tramo protegido y sostiene el gate durante el
-spawn del supervisor; si falla no deja hijo. `di-up` pasa al supervisor
+pero intentar la exclusión devuelve `rotation-state-busy`, nunca limpio.
+**BUSY siempre bloquea**: no hay fallback `busy-legacy`, coordinación
+automática por PID/`/proc`, señal a procesos ni evento de reanudación. Un
+operador con control DI autenticado prepara la parada offline del watcher con
+el procedimiento existente (`di-up stop`/parada ordenada de hijos propios)
+antes del siguiente arranque; mientras siga vivo, los arranques/actualizaciones
+quedan bloqueados y no se reanudan solos.
+
+El gate de arranque exige que todos los directorios conocidos declarados
+existan y sean privados/válidos; un padre requerido ausente bloquea con
+`rotation-state-unverified` sin crearlo, sin lanzar y sin tomar locks, y si
+aparece después con marcadores también se bloquea. El supervisor registra
+cada hijo propio al arrancarlo, mantiene el gate hasta el spawn y, si el
+primero arranca y el segundo falla, limpia solo esos handles propios; sin
+gate no registra ninguno. `di-up` sostiene el gate durante el spawn del
+supervisor y no deja hijo si falla. El watcher diagnóstico no se auto-arranca
+desde `di-up`: el hijo adquiere el mismo gate al iniciar y no valida
+marcadores de `controlDir`, así que `diUpWatcherRotationGuard` y
+`ensureWatcher('diagnostics')` fallan cerrados sin preview ni spawn; un
+arranque manual queda fuera de la garantía. Restaurar el auto-arranque exige
+un protocolo verificado (validación completa de marcadores en el hijo o cesión
+verificada del gate) fuera de este corte. `di-up` pasa al supervisor
 `--relay-config` y `--control-dir`; un CLI directo que omita `--control-dir`
 deja fuera ese directorio. Supervisor y `di-up` revalidan tras awaits y tras
 el probe de socket antes de crear lock/lanzar el controlador; el preflight
 inicial de `start/update` no deja efectos, pero revalidaciones posteriores
-delimitan efectos ya creados sin prometer atomicidad global. El watcher
-diagnóstico revalida tras el preview pero declara ventana no atómica porque
-el hijo adquiere el mismo gate de diario/config. La parada ordenada y
-`di-up stop` nunca se gatean y solo paran hijos propios aunque existan
-marcadores. Es negativa y offline (solo lectura salvo la coordinación acotada
-del watcher autenticado): no autoriza arranque rotado, no lee claves, no usa
-red ni pin y no crea/borra/reintenta nada. Depende de Linux `/proc` y de la
-frontera de mismo UID local; no ve directorios ajenos al layout, ventanas no
-atómicas, busy no autenticado coordinado ni revisiones antiguas (el piloto
+delimitan efectos ya creados sin prometer atomicidad global. La parada
+ordenada y `di-up stop` nunca se gatean y solo paran hijos propios aunque
+existan marcadores. Es negativa, de solo lectura y offline: no autoriza
+arranque rotado, no lee claves, no usa red ni pin, no señala procesos y no
+crea/borra/reintenta nada. No ve directorios ajenos al layout, ventanas no
+atómicas, BUSY coordinado (se bloquea) ni revisiones antiguas (el piloto
 `9b16f0c` de #250 no lee el marcador de retiro) y no sustituye el almacén
 externo antirrollback, la verificación del proveedor o la ruta positiva de
-las etapas 2/4; #169 permanece abierta.
-
+las etapas 2/4; #169 permanece abierta y el auto-arranque del watcher queda a
+decisión de Rubén.
 
 ## Lectura puntual de agentes por el buzón privado (#241)
 
