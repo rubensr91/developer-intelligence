@@ -94,6 +94,18 @@ local real, elegir versión, alcance y autorizar explícitamente; si
 requiere modelo/gasto, revisar C/D y presupuesto por separado. Sin
 autorización, no-run y mocks siguen operativos.
 
+## Uso de DI observado en la consola local
+
+Primera entrega de #276, solo local, opt-in y lectura. La consola muestra en cada fila de la fuente OpenCode externa configurada una etiqueta independiente del estado: **«Uso de DI observado»** cuando `GET /api/agents` expone `mcpUsageObserved: true` tras correlacionar una llamada MCP reciente con la clave opaca exacta de esa sesión, y **«No verificado»** cuando el booleano es `false` o falta evidencia fresca. Si la función local no está configurada (o hay `DI_HTTPS_ORIGIN` remoto y la API omite el campo), la etiqueta no se muestra. La etiqueta no es «conectado», no afirma trabajo en curso, ni autenticación de OpenCode, ni cobertura multi-CLI; no altera los tiles de estado, títulos, proyectos, consumo ni controles existentes.
+
+Para habilitarla solo en una prueba local aislada con valores ficticios, crear un directorio privado fuera del checkout (`0700`) con `usage-config.json` (`0600`) que declare el cliente/instancia autorizada:
+
+```json
+{"schemaVersion":1,"client":"opencode","instanceId":"INSTANCE-OPENCODE"}
+```
+
+Configurar el servidor MCP local con `DI_MCP_USAGE_EVIDENCE_DIR` y `DI_MCP_AGENT_REGISTRY_DIR` (registro con la fuente `opencode` externa y descubrimiento activo), y la API local con `DI_MCP_USAGE_EVIDENCE_DIR` y `DI_AGENT_REGISTRY_DIR`; no configurar `DI_HTTPS_ORIGIN` remoto. No activar en el host real en esta entrega. La API calcula la frescura en cada `GET /api/agents` con caducidad de 120 s y revalida configuración/selección; la consola refresca el feed cada 15 s con retroceso hasta 60 s tras fallos. Si una actualización falla, el booleano verdadero se degrada a «No verificado» en filas e inspector abierto sin inventar estado de conexión, y no se añade el campo a feeds antiguos que no lo traían; el resto de campos se conservan. La consola solo pinta las etiquetas descritas; la captura, cola acotada, límite físico de 64, aislamiento de sesiones, ausencia de IDs crudos/títulos/argumentos/logs y límites de privacidad están en [MCP local](mcp.md#evidencia-local-de-uso-mcp-276-primera-entrega).
+
 ## Piloto #114: observar sesiones reales de OpenCode
 
 El observador integrado con el registro admite la versión exacta **2.6.6** o

@@ -91,6 +91,8 @@
 .field-name { display: block; margin: 0 0 3px; color: var(--muted); font-size: .77rem; }
 .state { display: inline-block; font-size: .82rem; font-weight: 650; color: var(--muted); }
 .state.active { color: var(--success); }
+.mcp-usage { margin-top: 6px; }
+.mcp-usage.observed { color: var(--success); }
 .warning, .state.warning { color: var(--warning); }
 .number { font-variant-numeric: tabular-nums; }
 

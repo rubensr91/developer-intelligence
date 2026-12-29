@@ -23,7 +23,7 @@ type Stream={id:string;tokens:Metric<number>;estimatedCostUsd:Metric<string>;lis
 type Binding={projectId:string;taskId:string;runId:string;attempt:number;roleId:string};
 type Event={revision:number;at:string;state:State;kind:'registered'|'heartbeat'|'state-changed'|'milestone'|'evidence';referenceId:string|null};
 export type AgentRow={instanceId:string;sessionId:string;agentId:string;adapter:string;adapterVersion:string;mode:'external'|'fixture';binding:Binding|null;model:string|null;
-  observedRole?:string;observedTitle?:string;parentSessionId?:string;
+  observedRole?:string;observedTitle?:string;mcpUsageObserved?:boolean;parentSessionId?:string;
   startedAt:string;heartbeatAt:string;lastActivityAt:string;executionStartedAt?:string;executionRef?:string;
   effectiveState:State;revision?:number;usage:Stream[]|null;events:Event[];readOnly:true};
 type Source={instanceId:string;adapter:string;version:string;mode:'external'|'fixture';status:'observed'|'unknown'|'stale';observedAt:string|null;coverage?:{selected:number;unavailable:number};parentCoverage?:{candidates:number;observed:number;unavailable:number;omitted:number}};
@@ -48,6 +48,7 @@ const row=(v:unknown)=>obj(v)&&['instanceId','sessionId','agentId','adapter','ad
   (v.binding===null||binding(v.binding))&&(v.model===null||text(v.model))&&
   (v.observedRole===undefined||roleName(v.observedRole))&&
   (v.observedTitle===undefined||titleName(v.observedTitle))&&
+  (v.mcpUsageObserved===undefined||typeof v.mcpUsageObserved==='boolean')&&
   (v.parentSessionId===undefined||text(v.parentSessionId)&&v.parentSessionId!==v.sessionId)&&date(v.startedAt)&&date(v.heartbeatAt)&&date(v.lastActivityAt)&&
   (v.executionStartedAt===undefined?v.executionRef===undefined:date(v.executionStartedAt)&&text(v.executionRef))&&
   state(v.effectiveState)&&v.readOnly===true&&(v.usage===null||Array.isArray(v.usage)&&v.usage.length<=16&&v.usage.every(stream)&&v.usage.every(u=>!u.cacheBreakdown||v.binding!==null&&u.cacheBreakdown.asOf<=String(v.heartbeatAt)))&&
@@ -153,7 +154,9 @@ export class AgentConsole {
   }
   private failure(){
     this.failed.set(true);this.failures++;
-    this.feed.update(f=>f?{...f,status:'unavailable',sources:f.sources.map(s=>({...s,status:'unknown'})),sessions:f.sessions.map(s=>({...s,effectiveState:['failed','stopped'].includes(s.effectiveState)?s.effectiveState:'unknown'}))}:null);
+    this.feed.update(f=>f?{...f,status:'unavailable',sources:f.sources.map(s=>({...s,status:'unknown'})),sessions:f.sessions.map(s=>({...s,
+      effectiveState:['failed','stopped'].includes(s.effectiveState)?s.effectiveState:'unknown',
+      ...(s.mcpUsageObserved===undefined?{}:{mcpUsageObserved:false})}))}:null);
     this.schedule();
   }
   private schedule(){this.loading.set(false);if(!this.closed)this.timer=setTimeout(()=>this.refresh(),Math.min(60_000,15_000*2**this.failures));}
@@ -225,6 +228,10 @@ export class AgentConsole {
   stateLabel(row:AgentRow) {
     if (this.possiblyStalled(row)) return 'Activo sin actividad reciente';
     return this.labels[row.effectiveState];
+  }
+  mcpUsageLabel(row:AgentRow) {
+    if (row.mcpUsageObserved === undefined) return null;
+    return row.mcpUsageObserved ? 'Uso de DI observado' : 'No verificado';
   }
   needsAttention(row:AgentRow) {
     return ['waiting-for-human','stop-requested','failed','stale','unknown'].includes(row.effectiveState)||this.possiblyStalled(row);

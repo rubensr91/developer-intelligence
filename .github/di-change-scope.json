@@ -1,163 +1,122 @@
 {
   "schemaVersion": 1,
-  "taskId": "TASK-DI-169",
+  "taskId": "TASK-DI-276",
   "base": {
     "algorithm": "sha1",
-    "hash": "9157d2deaf4d8d6625022556cea0c005865acf2b"
+    "hash": "ae24113445dd2db96e3ddc54efe6aaaee101133d"
   },
   "allowedPrefixes": [
     ".github/di-change-scope.json",
-    ".github/scripts/di-rotation-startup-guard.mjs",
-    ".github/scripts/di-rotation-startup-guard.test.mjs",
-    ".github/scripts/di-rotation-startup-bootstrap.mjs",
-    ".github/scripts/di-rotation-startup-bootstrap.test.mjs",
-    ".github/scripts/di-release-supervisor.mjs",
-    ".github/scripts/di-release-supervisor.test.mjs",
-    ".github/scripts/di-up.mjs",
-    ".github/scripts/di-up.test.mjs",
-    ".github/scripts/di-release-pilot.mjs",
-    ".github/scripts/di-release-pilot.test.mjs",
-    ".github/workflows/ci.yml",
-    "docs/diagnostic-rotation.md",
-    "docs/diagnostics.md",
-    "docs/reconcile.md",
-    ".github/scripts/di-release-local.test.mjs",
-    "README.md",
-    "apps/api/src/delivery/directory-lock.js",
-    "apps/api/src/delivery-diagnostic-rotation-activation.test.ts",
-    ".github/scripts/di-opencode-service.test.mjs"
+    "apps/api/src/delivery/opencode-session-key.ts",
+    "apps/api/src/delivery/mcp-usage-evidence.ts",
+    "apps/api/src/delivery/opencode-observer.ts",
+    "apps/api/src/mcp/server.ts",
+    "apps/api/src/app.ts",
+    "apps/api/src/delivery-mcp-usage-evidence.test.ts",
+    "apps/api/src/mcp-usage-evidence.test.ts",
+    "apps/web/src/agent-console.component.ts",
+    "apps/web/src/agent-console.component.html",
+    "apps/web/src/agent-console.component.css",
+    "apps/web/e2e/agent-console.spec.ts",
+    "docs/agent-console.md",
+    "docs/mcp.md"
   ],
   "sensitivePrefixes": [
     ".github",
-    ".github/scripts/di-rotation-startup-guard.mjs",
-    ".github/scripts/di-rotation-startup-guard.test.mjs",
-    ".github/scripts/di-rotation-startup-bootstrap.mjs",
-    ".github/scripts/di-rotation-startup-bootstrap.test.mjs",
-    ".github/scripts/di-release-supervisor.mjs",
-    ".github/scripts/di-release-supervisor.test.mjs",
-    ".github/scripts/di-up.mjs",
-    ".github/scripts/di-up.test.mjs",
-    ".github/scripts/di-release-pilot.mjs",
-    ".github/scripts/di-release-pilot.test.mjs",
-    ".github/workflows/ci.yml",
-    "apps/api/src/delivery/directory-lock.js",
-    "apps/api/src/delivery-diagnostic-rotation-activation.test.ts",
-    ".github/scripts/di-opencode-service.test.mjs",
-    ".github/scripts/di-release-local.test.mjs"
+    "apps/api/src/delivery/opencode-session-key.ts",
+    "apps/api/src/delivery/mcp-usage-evidence.ts",
+    "apps/api/src/delivery/opencode-observer.ts",
+    "apps/api/src/mcp/server.ts",
+    "apps/api/src/app.ts",
+    "apps/api/src/delivery-mcp-usage-evidence.test.ts",
+    "apps/api/src/mcp-usage-evidence.test.ts",
+    "apps/web/src/agent-console.component.ts",
+    "apps/web/src/agent-console.component.html",
+    "apps/web/src/agent-console.component.css",
+    "apps/web/e2e/agent-console.spec.ts"
   ],
   "trace": {
     "revision": 1,
-    "objective": "Guardia #169: lease/FD heredados y exclusión en transición; blockers 4e56b3b: deadline bootstrap desde creación y tras VALIDATED, deadline OpenCode desde creación y consolidación tras último recheck, limpieza propia, revocación durable offline con retirada/cambio de config sin reactivar al reiniciar, parada incierta persistida bloquea arranque; pilotos/docs/pruebas de controlador real.",
+    "objective": "Add opt-in local OpenCode-to-DI MCP usage evidence: exact opaque session correlation, bounded fresh local overlay, local-only API boolean, console labels and docs; no connectivity, multi-CLI, work, auth, health, MCP tool or relay expansion.",
     "requirements": [
       {
-        "id": "REQ-ANCHOR-LEASE",
-        "statement": "Ancla Linux flock privada preprovisionada fuera del layout, sin crear/borrar en gate; identidad layout/ancla (dev,ino,UID,permisos) antes y después, escaneo sobre objetos retenidos, BUSY previo sin tocar par/journal; inventario escritores DI y legacy no verificable bloquea; flock no protege renombres UID no cooperante.",
+        "id": "REQ-MCP-USAGE-EVIDENCE",
+        "statement": "Opt-in local overlay captures declared OpenCode session metadata only in existing DI MCP tool handlers, correlates the exact opaque auto session key with an authorized external live OpenCode source, isolates sessions, expires evidence and never blocks tools or logs raw IDs.",
         "criteria": [
           {
-            "id": "AC-ANCHOR-LEASE",
-            "expected": "Tests: ancla faltante/no privada/sustituida bloquea sin crear/borrar; BUSY previo no muta journal/par; reemplazo/ausencia de layout o ancla bajo lease detectado antes de spawn; inventario de escritores y límite de renombres no cooperantes documentado y probado; el lease se mantiene durante toda la transición.",
-            "checks": [
-              "scope",
-              "test",
-              "lint",
-              "build",
-              "secrets"
-            ],
+            "id": "AC-EVIDENCE-CAPTURE",
+            "expected": "Real stdio SDK fixture covers valid/invalid _meta, two isolated sessions on one transport, local instance config, unavailable/expired overlay and unchanged tool results, no raw IDs/titles/args in overlay, no new tools, HTTP, health or relay fields, failures never block tools.",
+            "checks": ["scope", "secrets", "lint", "test", "build"],
             "paths": [
               ".github/di-change-scope.json",
-              ".github/scripts/di-rotation-startup-guard.mjs",
-              ".github/scripts/di-rotation-startup-guard.test.mjs",
-              ".github/scripts/di-rotation-startup-bootstrap.mjs",
-              ".github/scripts/di-rotation-startup-bootstrap.test.mjs",
-              "docs/diagnostic-rotation.md",
-              "docs/diagnostics.md",
-              "apps/api/src/delivery/directory-lock.js",
-              "apps/api/src/delivery-diagnostic-rotation-activation.test.ts"
+              "apps/api/src/delivery/mcp-usage-evidence.ts",
+              "apps/api/src/mcp/server.ts",
+              "apps/api/src/delivery-mcp-usage-evidence.test.ts",
+              "apps/api/src/mcp-usage-evidence.test.ts"
+            ]
+          },
+          {
+            "id": "AC-EVIDENCE-KEY",
+            "expected": "Shared session-key helper derives the same opaque autoSessionKey as the live OpenCode observer, rejects arbitrary IDs, never trusts clientInfo or payload instanceId, and validates private config and external live selection without modifying observer snapshots.",
+            "checks": ["scope", "secrets", "lint", "test", "build"],
+            "paths": [
+              ".github/di-change-scope.json",
+              "apps/api/src/delivery/opencode-session-key.ts",
+              "apps/api/src/delivery/opencode-observer.ts",
+              "apps/api/src/delivery-mcp-usage-evidence.test.ts"
             ]
           }
         ]
       },
       {
-        "id": "REQ-BOOTSTRAP-IPC",
-        "statement": "Bootstrap antes del entrypoint: ChildProcess propio, lease y FDs de directorios por stdio, IPC VALIDATED→GO→ACK con nonce y deadline monotónico fijado al crear el proceso y comprobado tras VALIDATED antes de GO/ACK; hijo valida FDs/ancla/layout, fdinfo, BUSY y marcadores sin servicios ni escrituras antes de GO; padre revalida, espera ACK y retiene handle incierto; copias sin LOCK_UN ni nietos.",
+        "id": "REQ-LOCAL-API-PROJECTION",
+        "statement": "GET /api/agents exposes only a fresh boolean usage marker in local mode for the exact correlated OpenCode session, omits it when remote HTTPS origin is configured or opt-in config is invalid, and leaves health, MCP and relay contracts unchanged.",
         "criteria": [
           {
-            "id": "AC-BOOTSTRAP-IPC",
-            "expected": "Tests Linux con barreras IPC: BUSY previo, escritor cooperante impedido, ausencia/sustitución antes GO, FD incorrecto/libre rechazado sin lock, manual no señalado, sin escrituras antes GO, FDs no propagados, directorios retenidos bloquean flock real, rechazo/exit/timeout/ACK, deadline desde creación y prueba explícita de deadline del padre tras VALIDATED sin GO, handle retenido.",
-            "checks": [
-              "scope",
-              "test",
-              "lint",
-              "build",
-              "secrets"
-            ],
+            "id": "AC-API-LOCAL-MARK",
+            "expected": "Authenticated/loopback tests assert true only for fresh exact evidence and false without evidence, expired/invalid/unavailable overlay, remote HTTPS omission, invalid config disabled, existing authentication preserved, and health/MCP/relay unchanged.",
+            "checks": ["scope", "secrets", "lint", "test", "build"],
             "paths": [
               ".github/di-change-scope.json",
-              ".github/scripts/di-rotation-startup-bootstrap.mjs",
-              ".github/scripts/di-rotation-startup-bootstrap.test.mjs",
-              ".github/scripts/di-rotation-startup-guard.mjs",
-              ".github/scripts/di-rotation-startup-guard.test.mjs",
-              ".github/scripts/di-release-supervisor.mjs",
-              ".github/scripts/di-release-supervisor.test.mjs",
-              ".github/scripts/di-up.mjs",
-              ".github/scripts/di-up.test.mjs"
+              "apps/api/src/delivery/mcp-usage-evidence.ts",
+              "apps/api/src/app.ts",
+              "apps/api/src/delivery-mcp-usage-evidence.test.ts",
+              "apps/api/src/mcp-usage-evidence.test.ts"
             ]
           }
         ]
       },
       {
-        "id": "REQ-SUPERVISOR-LEASE-DIUP",
-        "statement": "Supervisor retiene lease en stop/preflight/spawn/readiness/rollback; readiness fallido con lease vigente registra failed SHA y revierte; di-up no autobloquea; OpenCode provisional con deadline desde creación y consolidación tras salud y último recheck limpiando solo propio; revocación durable offline con retirada/cambio config sin reactivar; stop incierto persiste marker y bloquea arranque.",
+        "id": "REQ-CONSOLE-LABELS",
+        "statement": "The Angular local console renders Uso de DI observado only for a true API marker and No verificado for false, only when the local feature marker is present, without altering existing tiles, states, layout or accessibility.",
         "criteria": [
           {
-            "id": "AC-SUPERVISOR-LEASE-DIUP",
-            "expected": "Tests controlador real _controller/socket en state dirs temporales: rollback, BUSY lock, revocación durable offline con retirada config/reinicio/restauración, stop incierto persistido, deadline OpenCode desde creación, consolidación bloqueada por fallo último recheck, limpieza solo propia, transición sin ventana; settle por creación, grant supervisor vivo, BUSY no éxito.",
-            "checks": [
-              "scope",
-              "test",
-              "lint",
-              "build",
-              "secrets"
-            ],
+            "id": "AC-UI-LABELS",
+            "expected": "Playwright fixture verifies both Spanish labels, multiple rows and session isolation, absence when field omitted, existing state tiles and controls regressions, keyboard and axe checks, and no external requests.",
+            "checks": ["scope", "secrets", "lint", "test", "build", "browser"],
             "paths": [
               ".github/di-change-scope.json",
-              ".github/scripts/di-release-supervisor.mjs",
-              ".github/scripts/di-release-supervisor.test.mjs",
-              ".github/scripts/di-up.mjs",
-              ".github/scripts/di-up.test.mjs",
-              ".github/scripts/di-rotation-startup-bootstrap.mjs",
-              ".github/scripts/di-rotation-startup-bootstrap.test.mjs",
-              ".github/scripts/di-rotation-startup-guard.mjs",
-              ".github/scripts/di-rotation-startup-guard.test.mjs",
-              ".github/scripts/di-release-local.test.mjs"
+              "apps/web/src/agent-console.component.ts",
+              "apps/web/src/agent-console.component.html",
+              "apps/web/src/agent-console.component.css",
+              "apps/web/e2e/agent-console.spec.ts",
+              "docs/agent-console.md"
             ]
           }
         ]
       },
       {
-        "id": "REQ-PILOT-CI-DOCS",
-        "statement": "Piloto CI provisiona ancla/control/relay fixture y flags obligatorios; negativo exacto foreign-or-unknown-port conserva listener sin journals; positivo readiness/stop fixture; stop incierto sin stopUnconfirmed:false falso si falla señal/espera o stop ya pedido; CI ejecuta tests nuevos; docs documentan protocolo, revocación durable, deadline creación y parada incierta sin prometer activación real.",
+        "id": "REQ-DOCS-LOCAL-LIMITS",
+        "statement": "Documentation describes local-only opt-in setup for both ends, the private overlay and config permissions, freshness bounds, and the explicit non-claims about declared metadata, authentication, connectivity, multi-CLI coverage and work evidence.",
         "criteria": [
           {
-            "id": "AC-PILOT-CI-DOCS",
-            "expected": "Tests pilot flags/fixture, negativos/positivos, stopPilot/pilotFailureStopUnconfirmed sin éxito falso; CI incluye bootstrap/di-up/supervisor/guard/pilot tests y trigger; docs sin prometer activación runtime del watcher ni ocultar límites UID no cooperante o autoridad de parada.",
-            "checks": [
-              "scope",
-              "test",
-              "lint",
-              "build",
-              "secrets"
-            ],
+            "id": "AC-DOCS-LIMITS",
+            "expected": "Docs describe local-only enabling without touching a real host, private dir/config setup, exact env/config contract, TTL and bounded loading, no raw IDs/titles/args/logs, HTTPS omission and explicit limits; no claim of connected state, OpenCode authentication, work evidence or multi-CLI coverage.",
+            "checks": ["scope", "secrets", "lint", "build"],
             "paths": [
               ".github/di-change-scope.json",
-              ".github/scripts/di-release-pilot.mjs",
-              ".github/scripts/di-release-pilot.test.mjs",
-              ".github/workflows/ci.yml",
-              "docs/diagnostic-rotation.md",
-              "docs/diagnostics.md",
-              "docs/reconcile.md",
-              "README.md",
-              ".github/scripts/di-opencode-service.test.mjs"
+              "docs/agent-console.md",
+              "docs/mcp.md"
             ]
           }
         ]
