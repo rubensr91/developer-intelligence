@@ -563,19 +563,28 @@ derivable.
 La verificación reevalúa sin escribir ni leer claves/red: retiro y locks
 retenidos en origen (`0500`, retired, pendiente source sin completed y locks de
 transición), destino con pendiente+completed correlacionados, época/transición
-y diario v2 inicial (`posts:0`, `requests:[]`) con `ancestors` únicos y cooldown
-heredado, marcadores de config destino, y coherencia de B.3/B.2 **de todas las
-épocas** con `evidencePin` y selección/lifecycle del supervisor
-(`selectionDigest`, cadena start/stop sin prefijos ambiguos, `v3GrantDigest` si
-`grant` no es null; el grant V3 sigue sin verificarse y no autoriza al
-watcher). El núcleo reproduce completas las invariantes de
-`inspectDiagnosticRotationStore`/derive: cadena de registros y tiempos
-crecientes, `observedAt >= priorJournal.lastPostAt`, eventos
+y diario v2 con `ancestors` únicos y cooldown heredado, marcadores de config
+destino, y coherencia de B.3/B.2 **de todas las épocas** con `evidencePin` y
+selección/lifecycle del supervisor (`selectionDigest`, cadena start/stop sin
+prefijos ambiguos, `v3GrantDigest` si `grant` no es null; el grant V3 sigue
+sin verificarse y no autoriza al watcher). La evidencia sellada (época,
+transición y `destination-evidence`/reconciliación B.3) conserva el hash del
+diario inicial vacío `posts:0`, `requests:[]`; el diario vivo puede continuar
+legalmente tras la primera reserva durable (`posts>0`, cooldown estrictamente
+posterior, mismo binding y ancestros, reservas únicas sin IDs ancestrales) sin
+que el verificador lo modifique, restaure ni descarte. Si el diario vivo sigue
+en `posts:0`, exige bytes exactamente sellados. El núcleo reproduce completas
+las invariantes de `inspectDiagnosticRotationStore`/derive: cadena de registros
+y tiempos crecientes, `observedAt >= priorJournal.lastPostAt`, eventos
 retirement/destination/reconciliation encadenados, `destination-evidence`
 inicial vacío y con cooldown exacto, unicidad de planes/mailboxes/PR/configs/
-evidenceDigest y de reservas (incluido diario destino), y estado final
-`reconciliation-declared`; el wrapper TS consume exactamente el mismo verifier
-y las APIs B.3/B.4 quedan correlacionadas por la misma lectura estricta.
+evidenceDigest y de reservas, y estado final `reconciliation-declared`; el
+wrapper TS consume exactamente el mismo verifier y las APIs B.3/B.4 quedan
+correlacionadas por la misma lectura estricta. No hay pin externo que detecte
+un rollback del diario vivo a un estado legal anterior: la verificación acredita
+evidencia sellada y continuación local fail-closed, no monotonicidad del
+journal. La selección del supervisor mantiene su gate previo al primer arranque
+con diario sellado inicial `posts:0`.
 
 La guardia acepta `epochPointer` y `root` confiable y devuelve el estado nuevo
 `handoff` (`reason:"verified-diagnostic-handoff"`, `blockLaunch:false`,
@@ -876,18 +885,20 @@ scripts sustituibles puede arrancar un worker real. La CLI rechaza cualquier
 subcomando `worker`/`reconcile-unknown-stop` antes de tocar ficheros o
 procesos.
 
-El puntero abierto (`start` único) se admite únicamente como preparación
-offline **pre-first-start**: el diario destino debe seguir virgen (`posts:0`,
-`requests:[]`, ancestros/cooldown conservados) y el verificador mantiene
-todas las comparaciones B.1/B.2/B.3/B.4. En cuanto el worker operativo hace su
-primera reserva en el diario vivo, el puntero deja de verificar y queda
-`blocked`; este corte no lo repara, no reescribe/restaura/descarta reservas ni
-publica un stop falso. La prueba `reserva -> verify -> stop -> nuevo start`
-sobre evidencia inmutable y diario vivo queda como **gate separado** y no se
-afirma soporte de worker operativo ni parada segura. Un cierre solo puede
-considerarse probado con evidencia positiva del handle propio; la ausencia de
-lock, un puntero viejo o un `start-NNNN` durable sin puntero actualizado no
-son `alreadyStopped` ni `stopped`.
+El puntero abierto (`start` único) se admite como preparación offline y el
+verificador mantiene todas las comparaciones B.1/B.2/B.3/B.4 separando la
+evidencia sellada inmutable del diario operativo posterior. Con diario destino
+virgen (`posts:0`, `requests:[]`) exige los bytes sellados exactos y
+ancestros/cooldown heredados; tras una primera reserva durable legal
+(`posts>0`, cooldown posterior, binding y ancestros exactos, requests únicas sin
+IDs ancestrales) la verificación sigue siendo válida sin escribir, reparar,
+restaurar ni descartar el diario. Un diario con `posts:0` alterado, binding o
+ancestros sustituidos, cooldown retrocedido o evidencia sellada modificada
+sigue bloqueado. La prueba `reserva -> verify -> stop -> nuevo start` sobre
+evidencia inmutable y diario vivo queda como **gate separado**: verify no
+prueba parada ni autoriza worker operativo, y la ausencia de lock, un puntero
+viejo o un `start-NNNN` durable sin puntero actualizado no son `alreadyStopped`
+ni `stopped`. Este corte no afirma antirollback del journal sin pin externo.
 
 `di-up status` añade `diagnosticsEpoch` read-only y saneado: `handoffVerified`,
 `pointerState`, `lifecycleOpen`, `lifecycleSequence`, `lockState`,
@@ -928,32 +939,68 @@ con puntero ya publicado, un fallo de `fsync` podía dejar temporal residual,
 el lease no coordinaba de forma demostrada con mutadores de
 evidencia/supervisor/destino, no había monotonicidad segura frente a
 retrocesos del ledger sin pin externo y un `ACK`/timeout no probaba ausencia
-de spawn ni parada confirmada. Mientras exista un puntero abierto, el
-verificador solo lo admite con el diario destino virgen (`posts:0`,
-`requests:[]`); en cuanto la operación hace la primera reserva, el puntero
-deja de verificar y queda bloqueado. **No restaurar, descartar ni reescribir
-el diario/ledger ni inventar un stop** para forzar el avance.
+de spawn ni parada confirmada. En el checkpoint base #282 el verificador solo
+admitía el diario destino virgen; el corte posterior de evidencia sellada vs
+diario vivo (abajo) acepta una continuación legal tras la primera reserva sin
+tocar el diario, manteniendo fail-closed sobre binding, ancestros, cooldown y
+evidencia sellada. **No restaurar, descartar ni reescribir el diario/ledger ni
+inventar un stop** para forzar el avance.
 
 **Siguientes gates.** Antes de reactivar cualquier escritura o worker se
 requiere, como mínimo: prueba offline completa `reserva -> verify -> stop ->
 nuevo arranque` con evidencia positiva de handle propio; separación clara
-entre evidencia sellada y diario vivo; pin independiente/antirrollback
-(almacén externo pendiente; S3 no está autorizado y no se implementa aquí);
-ronda real V2 con reinicio/reapertura que conserve ancestros y cooldown sin
-replay ni descarte de reservas; y revisión funcional independiente. `#38`
-permanece congelado y no se reabre; `#39`/`#250` y el runtime real no se
-tocan. Cualquier publicación futura del puntero debe coordinarse con todos
-los mutadores admitidos y demostrar monotonicidad anclada al puntero
-publicado (sin secuencia menor, mismo sequence con mismo head y avance que
-extienda el head anterior).
+entre evidencia sellada y diario vivo (corte de este checkpoint); pin
+independiente/antirrollback (almacén externo pendiente; S3 no está autorizado
+y no se implementa aquí); ronda real V2 con reinicio/reapertura que conserve
+ancestros y cooldown sin replay ni descarte de reservas; y revisión funcional
+independiente. `#38` permanece congelado y no se reabre; `#39`/`#250` y el
+runtime real no se tocan. Cualquier publicación futura del puntero debe
+coordinarse con todos los mutadores admitidos y demostrar monotonicidad
+anclada al puntero publicado (sin secuencia menor, mismo sequence con mismo
+head y avance que extienda el head anterior).
 
 **Evidencia offline y límites.** Las pruebas de este corte son sintéticas/
-offline: puntero cerrado y `start` abierto pre-first-start con diario virgen,
-negativos de esquema/pines, retirada de superficie `worker`/owner y
-`--execute` sin efectos, frontera tras primera reserva sin reparar ledger,
-`di-up status` sin inferir `running`/`stopped`/`alreadyStopped`, y regresión de
-guardia/bootstrap. No usan red, proveedor real, S3 ni modelos externos, y no
-sustituyen la prueba operativa ni la revisión independiente. Mientras siga
-este checkpoint, el estado seguro es offline: cualquier resultado `blocked`,
+offline: puntero cerrado y `start` abierto con diario virgen o primera reserva
+durable legal verificada sin mutar el diario, negativos de esquema/pines y de
+divergencias de binding/ancestros/cooldown/evidencia sellada, retirada de
+superficie `worker`/owner y `--execute` sin efectos, `di-up status` sin inferir
+`running`/`stopped`/`alreadyStopped`, y regresión de guardia/bootstrap. No usan
+red, proveedor real, S3 ni modelos externos, y no sustituyen la prueba
+operativa ni la revisión independiente. Mientras siga este checkpoint, el
+estado seguro es offline: cualquier resultado `blocked`,
 `open-start-unconfirmed`, `unverified` o `stopUnconfirmed` debe tratarse como
 no verificado y no como permiso de avance.
+
+## Checkpoint #169: evidencia sellada vs diario operativo vivo (base #284)
+
+**Baseline y alcance.** Este corte parte de la base de #284
+(`4d8fcdbfc4bc02c61b94ab9eaccb86e923dd4d08`) y retoma los dos commits offline
+de `feature/169-epoch-offline` (`bdcce21`, `f96195e`) sin reescribir develop.
+Es offline y read-only: no habilita escritura del puntero, owner, worker real,
+rotación, gastos, permisos ni fases 2/3. `epoch-pointer write --execute`, worker
+y owner siguen retirados y bloqueados antes de efectos; `di-up status` mantiene
+`ownerState`/`workerState` en `unverified` y `stopConfirmed:false` sin inferir
+`running`/`stopped`/`alreadyStopped` de locks o marcadores.
+
+**Separación evidencia sellada/diario vivo.** El verificador canónico trata
+época, transición y registros B.3 como evidencia sellada inmutable: el
+`destination-evidence` sellado debe seguir siendo `schemaVersion:2` vacío con
+su cooldown/ancestros heredados y su hash inicial debe coincidir con
+`epoch.journalSha256` y `transition.journalSha256`, no con el diario vivo. El
+diario operativo puede evolucionar tras la primera reserva durable legal
+(`posts>0`, cooldown estrictamente posterior, mismo `bindingDigest`, ancestros
+idénticos, solicitudes válidas únicas sin IDs ancestrales y `lastFingerprint`
+hex) sin invalidar el puntero ni mutar el diario. Con `posts:0` sigue exigiendo
+bytes exactamente sellados. Se mantienen negativos fail-closed sobre binding,
+ancestros, cooldown retrocedido/borrado, evidencia sellada/registros B.3
+alterados, diario inicial no canónico, reservas duplicadas/ancestrales/
+inválidas y límites de `posts`. **Límite honesto:** sin pin externo
+independiente no se detecta un rollback del diario vivo a un estado legal
+anterior; este corte no afirma antirollback del journal, ni parada segura, ni
+soporte de worker operativo, ni desbloquea el watcher diagnóstico.
+
+**Aceptación pendiente.** Siguen como gates separados la prueba completa
+`reserva -> verify -> stop -> nuevo arranque` con evidencia positiva de handle
+propio, el pin independiente/antirrollback, la ronda real V2 con
+reinicio/reapertura y la revisión funcional independiente. `#38` continúa
+congelado; `#39`/`#250` y el runtime real no se tocan.

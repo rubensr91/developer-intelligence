@@ -186,9 +186,12 @@ journal. No deduce `running` de marcadores/locks/sockets ni `stopped` o
 watcher diagnóstico sigue fallando cerrado (`rotation-startup-guard`) sin
 autoarranque y `ensureWatcher('diagnostics')` no se desbloquea. En este corte
 la superficie pública de ejecución/owner y la escritura ejecutable del
-puntero están retiradas: el puntero abierto es
-solo preparación offline pre-first-start y tras la primera reserva queda
-bloqueado sin reparación automática. Ver
+puntero están retiradas. El verificador offline separa la evidencia sellada
+inmutable del diario operativo vivo: admite una continuación legal tras la
+primera reserva durable (`posts>0`, cooldown posterior, binding/ancestros
+exactos) sin escribir ni restaurar el diario, mantiene negativos sobre
+divergencias/evidencia sellada y no afirma antirollback del journal sin pin
+externo ni parada segura. Ver
 [diagnostic-rotation.md](diagnostic-rotation.md) y [reconcile.md](reconcile.md).
 
 ## Lectura puntual de agentes por el buzón privado (#241)
@@ -431,7 +434,10 @@ almacén independiente durable antirrollback (un rollback conjunto de registros
 y pin no es detectable y se documenta como límite), compuertas de handoff/pin
 B.3 con identidad de proveedor correlacionada y hash del diario destino
 reconciliado exigido contra el diario destino sellado B.2 con bytes iniciales
-(`posts:0`, sin worker offline), bloqueo de `lifecyclePin` sin selección
+(`posts:0`, sin worker offline; el verificador del puntero admite por separado
+una continuación legal del diario vivo posterior a la primera reserva sin
+afirmar antirollback ni habilitar supervisor/worker), bloqueo de
+`lifecyclePin` sin selección
 incluso tras restauración local total (nunca `unmanaged-legacy`), evidencia de
 proveedor y de persistencia aceptada sólo como texto JSON primitivo comprobado
 con `typeof` (sin coerción; `Buffer`, objetos, callbacks, getters y Proxy

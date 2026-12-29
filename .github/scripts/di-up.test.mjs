@@ -1600,6 +1600,40 @@ test('di-up handoff regression accepts shared config directory and honors local-
 });
 
 
+test('di-up status verifies legal live reservation read-only and blocks regressed cooldown', async t => {
+  const f = createHandoffFixture(t);
+  const journalPath = join(f.next, 'di-relay-diagnostic-journal.json');
+  const sealed = JSON.parse(await readFile(journalPath, 'utf8'));
+  const evolved = {
+    ...sealed, posts: 1, lastPostAt: '2026-01-01T10:00:07.000Z',
+    lastFingerprint: 'd'.repeat(64),
+    requests: [{ id: 'MSG-NEW-RESERVED', digest: 'e'.repeat(64) }],
+  };
+  writeFileSync(journalPath, canonicalJson(evolved) + '\n', { mode: 0o600 });
+  const evolvedRaw = await readFile(journalPath);
+  const status = diagnosticsEpochStatus(f.paths);
+  assert.equal(status.state, 'handoff-verified');
+  assert.equal(status.handoffVerified, true);
+  assert.equal(status.pointerState, 'verified');
+  assert.equal(status.stopConfirmed, false);
+  assert.equal(status.operationalWorkerSupport, false);
+  assert.equal(status.readOnly, true);
+  assert.equal(status.executionAuthorized, false);
+  assert.equal(status.ownerState, 'unverified');
+  assert.equal(status.workerState, 'unverified');
+  assert.equal(diUpRotationGuard(f.paths, {}).state, 'handoff');
+  assert.deepEqual(await readFile(journalPath), evolvedRaw);
+
+  writeFileSync(journalPath, canonicalJson({
+    ...evolved, lastPostAt: '2026-01-01T10:00:00.000Z',
+  }) + '\n', { mode: 0o600 });
+  const regressed = diagnosticsEpochStatus(f.paths);
+  assert.equal(regressed.state, 'blocked');
+  assert.equal(regressed.handoffVerified, false);
+  assert.equal(regressed.pointerState, 'blocked');
+  assert.equal(regressed.stopUnconfirmed, true);
+});
+
 test('di-up status exposes sanitized read-only diagnosticsEpoch without inferring running or stopped', async t => {
   if (!await portsFree([3000, 4200, 49166])) return t.skip('requires unused DI ports');
   const f = createHandoffFixture(t);

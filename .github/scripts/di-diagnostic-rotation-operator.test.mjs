@@ -859,7 +859,7 @@ test('public worker/owner execution surface is absent and rejects before effects
   assert.equal(help.commands.includes('reconcile-unknown-stop'), false);
 });
 
-test('pre-first-start pointer boundary blocks after the first reservation without rewriting the live journal', async t => {
+test('first durable reservation keeps epoch-pointer verification read-only while pointer write execution remains retired', async t => {
   const f = epochFixture(t);
   assert.equal(verifyDiagnosticEpochPointer(f.pointerPath, f.root).status, 'verified');
   const destinationConfig = JSON.parse(readFileSync(f.destinationConfig, 'utf8'));
@@ -870,14 +870,56 @@ test('pre-first-start pointer boundary blocks after the first reservation withou
   assert.equal(current.requests.length, 0);
   journal.reserve({
     ...current, posts: 1, lastPostAt: '2026-01-01T10:00:07.000Z',
-    lastFingerprint: 'd'.repeat(64), requests: [],
+    lastFingerprint: 'd'.repeat(64),
+    requests: [{ id: 'MSG-NEW-RESERVED', digest: 'e'.repeat(64) }],
   });
-  const reservedRaw = readFileSync(join(f.next, 'di-relay-diagnostic-journal.json'));
-  assert.throws(() => verifyDiagnosticEpochPointer(f.pointerPath, f.root), /epoch pointer blocked/);
+  const journalPath = join(f.next, 'di-relay-diagnostic-journal.json');
+  const reservedRaw = readFileSync(journalPath);
+  const pointerBefore = readFileSync(f.pointerPath);
+  const controlBefore = snap(f.control);
+  const supervisorBefore = snap(f.supervisor);
+  const nextBefore = snap(f.next);
+
+  const verified = verifyDiagnosticEpochPointer(f.pointerPath, f.root);
+  assert.equal(verified.status, 'verified');
+  assert.equal(verified.handoffVerified, true);
+  assert.equal(verified.ancestorsCount, 1);
+  assert.equal(verified.priorPosts, 1);
+  const cliVerify = await runOperator([
+    'epoch-pointer', 'verify', '--epoch-pointer', f.pointerPath,
+  ], { root: f.root });
+  assert.equal(cliVerify.status, 'verified');
+  assert.equal(cliVerify.handoffVerified, true);
+  assert.equal(cliVerify.writeExecutionAvailable, false);
+  assert.equal(cliVerify.executionAuthorized, false);
+  assertNoLeak(cliVerify, epochLeakValues(f, ['MSG-NEW-RESERVED']));
+
   const pinsFile = epochPinsPath(f);
+  const preview = await runOperator(epochPointerWriteArgs(f, pinsFile), { root: f.root });
+  assert.equal(preview.action, 'write');
+  assert.equal(preview.preview, true);
+  assert.equal(preview.execute, false);
+  assert.equal(preview.status, 'preview');
+  assert.equal(preview.handoffVerified, true);
+  assert.equal(preview.pointerVerified, true);
+  assert.equal(preview.writeExecutionAvailable, false);
+  assert.equal(preview.executionAuthorized, false);
+  assertNoLeak(preview, epochLeakValues(f, ['MSG-NEW-RESERVED']));
   await assert.rejects(runOperator([...epochPointerWriteArgs(f, pinsFile), '--execute'],
     { root: f.root }), /blocked/);
-  assert.deepEqual(readFileSync(join(f.next, 'di-relay-diagnostic-journal.json')), reservedRaw);
+  assert.deepEqual(readFileSync(journalPath), reservedRaw);
+  assert.deepEqual(readFileSync(f.pointerPath), pointerBefore);
+  assert.deepEqual(snap(f.control), controlBefore);
+  assert.deepEqual(snap(f.supervisor), supervisorBefore);
+  assert.deepEqual(snap(f.next), nextBefore);
   assert.equal(existsSync(join(f.supervisor, 'stop-0001.json')), false);
   assert.equal(existsSync(join(f.supervisor, 'start-0001.json')), false);
+
+  const divergent = { ...JSON.parse(reservedRaw.toString('utf8')), lastPostAt: lastPostAt };
+  writeFileSync(journalPath, JSON.stringify(divergent), { mode: 0o600 });
+  const divergentRaw = readFileSync(journalPath);
+  await assert.rejects(runOperator([
+    'epoch-pointer', 'verify', '--epoch-pointer', f.pointerPath,
+  ], { root: f.root }), /blocked/);
+  assert.deepEqual(readFileSync(journalPath), divergentRaw);
 });

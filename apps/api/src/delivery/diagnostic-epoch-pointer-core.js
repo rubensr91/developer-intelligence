@@ -574,7 +574,6 @@ function verifySourceAndDestination(pointer, root, source, destination) {
     destinationJournal.value.requests.length > destinationJournal.value.posts ||
     !Array.isArray(destinationJournal.value.ancestors) || destinationJournal.value.ancestors.length > 100 ||
     !same(destinationJournal.value.ancestors, journal.value.requests)) return invalid();
-  if (destinationJournal.value.posts !== 0 || destinationJournal.value.requests.length !== 0) return invalid();
   const ancestorIds = new Set();
   for (const ancestor of destinationJournal.value.ancestors) {
     if (!exactKeys(ancestor, ['id', 'digest']) || typeof ancestor.id !== 'string' ||
@@ -603,9 +602,14 @@ function verifySourceAndDestination(pointer, root, source, destination) {
   requireIdentity(epoch.directory, destinationIdentity);
   requireIdentity(epoch.priorDirectory, dirIdentities.get(pointer.sourceJournalDir));
   requireIdentity(epoch.stateDirectory, dirIdentities.get(pointer.sourceStateDir));
-  if (epoch.journalSha256 !== destinationJournal.sha256 ||
-    destinationJournal.value.lastPostAt !== epoch.inheritedLastPostAt ||
-    destinationJournal.value.lastFingerprint !== epoch.inheritedLastFingerprint) return invalid();
+  if (destinationJournal.sha256 === epoch.journalSha256) {
+    if (destinationJournal.value.posts !== 0 || destinationJournal.value.requests.length !== 0 ||
+      destinationJournal.value.lastPostAt !== epoch.inheritedLastPostAt ||
+      destinationJournal.value.lastFingerprint !== epoch.inheritedLastFingerprint) return invalid();
+  } else if (destinationJournal.value.posts === 0 ||
+    Date.parse(destinationJournal.value.lastPostAt) <= Date.parse(epoch.inheritedLastPostAt)) {
+    return invalid();
+  }
   const transitionRead = readJsonFile(join(pointer.destinationStateDir, TRANSITION), MAX_MARKER, true);
   const transition = validateTransition(transitionRead.value);
   if (transition.activationDigest !== epoch.activationDigest ||
@@ -881,10 +885,10 @@ function verifyEvidence(pointer, root, source, destination, markers) {
       if (priorEpoch.state !== 'retirement-declared' ||
         event.nextConfigSha256 !== priorEpoch.intent.plan.nextConfigSha256) return invalid();
       const next = parseJournalRaw(event.nextJournalRaw, priorEpoch.nextBinding);
-      if (next.posts !== 0 || next.requests.length !== 0 ||
+      if (next.schemaVersion !== 2 || next.posts !== 0 || next.requests.length !== 0 ||
         next.lastPostAt !== priorEpoch.prior.lastPostAt ||
         next.lastFingerprint !== priorEpoch.prior.lastFingerprint ||
-        (next.schemaVersion === 2 && !same(next.ancestors, ancestors))) return invalid();
+        !same(next.ancestors, ancestors)) return invalid();
       priorEpoch.nextJournalSha256 = sha256(next.bytes);
       priorEpoch.nextJournalVersion = next.schemaVersion;
       priorEpoch.state = 'destination-declared';
@@ -910,7 +914,9 @@ function verifyEvidence(pointer, root, source, destination, markers) {
     !same(last.priorBinding, sourceBinding) ||
     !same(last.nextBinding, destinationBinding) ||
     !Buffer.from(intent.priorJournalRaw, 'utf8').equals(markers.journal.raw) ||
-    last.nextJournalSha256 !== markers.destinationJournal.sha256) return invalid();
+    last.nextJournalVersion !== 2 ||
+    last.nextJournalSha256 !== markers.epoch.journalSha256 ||
+    markers.transition.journalSha256 !== markers.epoch.journalSha256) return invalid();
   return pin;
 }
 

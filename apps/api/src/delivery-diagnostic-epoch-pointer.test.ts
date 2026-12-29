@@ -159,6 +159,101 @@ test('verified epoch pointer proves complete B.4 handoff, evidence and superviso
   assert.equal(normalized.status, 'verified');
 });
 
+test('epoch pointer verifies sealed transition evidence independently from a legal live journal reservation', t => {
+  const f = fixture(t);
+  const journalPath = join(f.next, JOURNAL);
+  const sealed = JSON.parse(readFileSync(journalPath, 'utf8'));
+  const evolved = {
+    ...sealed, posts: 1, lastPostAt: stamp(7000), lastFingerprint: 'd'.repeat(64),
+    requests: [{ id: 'MSG-NEW-RESERVED', digest: 'e'.repeat(64) }],
+  };
+  canonicalWrite(journalPath, evolved);
+  const evolvedRaw = readFileSync(journalPath);
+  const markers = {
+    epoch: readFileSync(join(f.next, 'di-relay-diagnostic-epoch.json')),
+    transition: readFileSync(join(f.next, TRANSITION)),
+    evidence: [1, 2, 3, 4].map(index => readFileSync(join(f.evidence, `record-${String(index).padStart(4, '0')}.json`))),
+  };
+  const verified = verifyDiagnosticEpochPointer(f.pointerPath, f.root);
+  assert.equal(verified.status, 'verified');
+  assert.equal(verified.handoffVerified, true);
+  assert.equal(verified.ancestorsCount, 1);
+  assert.equal(verified.priorPosts, 1);
+  assert.equal(verified.priorReservedRequests, 1);
+  assert.equal(verified.executionAuthorized, false);
+  assert.equal(verified.providerVerified, false);
+  assert.deepEqual(readFileSync(journalPath), evolvedRaw);
+  assert.deepEqual(readFileSync(join(f.next, 'di-relay-diagnostic-epoch.json')), markers.epoch);
+  assert.deepEqual(readFileSync(join(f.next, TRANSITION)), markers.transition);
+  [1, 2, 3, 4].forEach((index) => {
+    assert.deepEqual(
+      readFileSync(join(f.evidence, `record-${String(index).padStart(4, '0')}.json`)),
+      markers.evidence[index - 1],
+    );
+  });
+
+  const cases: Array<[string, (f: ReturnType<typeof fixture>) => void]> = [
+    ['binding substituted', f => canonicalWrite(join(f.next, JOURNAL), {
+      ...evolved, bindingDigest: bindingHash(oldBinding),
+    })],
+    ['ancestor digest substituted', f => canonicalWrite(join(f.next, JOURNAL), {
+      ...evolved, ancestors: [{ id: 'MSG-OLD-RESERVED', digest: 'f'.repeat(64) }],
+    })],
+    ['ancestor request duplicated as new reservation', f => canonicalWrite(join(f.next, JOURNAL), {
+      ...evolved, requests: [{ id: 'MSG-OLD-RESERVED', digest: 'e'.repeat(64) }],
+    })],
+    ['cooldown not advanced', f => canonicalWrite(join(f.next, JOURNAL), {
+      ...evolved, lastPostAt,
+    })],
+    ['cooldown regressed', f => canonicalWrite(join(f.next, JOURNAL), {
+      ...evolved, lastPostAt: '2025-12-31T10:00:00.000Z',
+    })],
+    ['cooldown cleared', f => canonicalWrite(join(f.next, JOURNAL), { ...evolved, lastPostAt: null })],
+    ['fingerprint cleared', f => canonicalWrite(join(f.next, JOURNAL), { ...evolved, lastFingerprint: null })],
+    ['duplicate live reservation', f => canonicalWrite(join(f.next, JOURNAL), {
+      ...evolved, posts: 2, requests: [
+        { id: 'MSG-NEW-RESERVED', digest: 'e'.repeat(64) },
+        { id: 'MSG-NEW-RESERVED', digest: 'e'.repeat(64) },
+      ],
+    })],
+    ['invalid reservation digest', f => canonicalWrite(join(f.next, JOURNAL), {
+      ...evolved, requests: [{ id: 'MSG-NEW-RESERVED', digest: 'z'.repeat(64) }],
+    })],
+    ['reservations exceed posts', f => canonicalWrite(join(f.next, JOURNAL), {
+      ...evolved, posts: 1, requests: [
+        { id: 'MSG-NEW-ONE', digest: 'e'.repeat(64) },
+        { id: 'MSG-NEW-TWO', digest: 'f'.repeat(64) },
+      ],
+    })],
+    ['posts above bounded limit', f => canonicalWrite(join(f.next, JOURNAL), { ...evolved, posts: 101 })],
+    ['sealed initial journal bytes altered with posts zero', f => writeFileSync(join(f.next, JOURNAL),
+      JSON.stringify(sealed, null, 2) + '\n', { mode: 0o600 })],
+    ['sealed initial posts zero with live reservation', f => canonicalWrite(join(f.next, JOURNAL), {
+      ...sealed, requests: [{ id: 'MSG-NEW-RESERVED', digest: 'e'.repeat(64) }],
+    })],
+    ['epoch sealed journal hash substituted', f => {
+      const path = join(f.next, 'di-relay-diagnostic-epoch.json');
+      const epoch = JSON.parse(readFileSync(path, 'utf8'));
+      canonicalWrite(path, { ...epoch, journalSha256: sha(evolvedRaw) });
+    }],
+    ['evidence destination record altered', f => {
+      const path = join(f.evidence, 'record-0003.json');
+      const record = JSON.parse(readFileSync(path, 'utf8'));
+      canonicalWrite(path, {
+        ...record, event: { ...record.event, declaration: 'operator-modified-sealed-evidence' },
+      });
+    }],
+  ];
+  for (const [label, mutate] of cases) {
+    const subject = fixture(t);
+    canonicalWrite(join(subject.next, JOURNAL), evolved);
+    mutate(subject);
+    const before = readFileSync(join(subject.next, JOURNAL));
+    assert.throws(() => verifyDiagnosticEpochPointer(subject.pointerPath, subject.root), /blocked/, label);
+    assert.deepEqual(readFileSync(join(subject.next, JOURNAL)), before, `${label} mutated live journal`);
+  }
+});
+
 test('epoch pointer rejects missing or mismatched destination markers and journal lineage', t => {
   const cases: Array<[string, (f: ReturnType<typeof fixture>) => void]> = [
     ['epoch without destination completed', f => rmSync(`${f.nextConfig}.rotation-completed.json`)],
