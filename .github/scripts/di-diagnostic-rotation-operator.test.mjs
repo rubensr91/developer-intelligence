@@ -8,7 +8,7 @@ import {
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { runOperator } from './di-diagnostic-rotation-operator.mjs';
 import { previewDiagnosticRotationActivation } from '../../apps/api/src/delivery/diagnostic-rotation-activation.ts';
 import {
@@ -193,6 +193,8 @@ test('help and strict command arguments reject unknown, duplicate or missing fla
   assert.equal(cliInvalid.stdout, '');
   assert.equal(cliInvalid.stderr.includes(secretPath), false);
   assert.match(cliInvalid.stderr, /operator blocked/);
+  assert.match(cliInvalid.stderr, /Do not assume pristine state/);
+  assert.equal(cliInvalid.stderr.includes('No mutation or activation performed'), false);
 });
 
 test('preflight preview validates config and refs without network, effects or secret leakage', async t => {
@@ -609,6 +611,7 @@ test('select-epoch previews read-only and seals one explicit offline selection w
   assert.equal(preview.executionAuthorized, false);
   assert.equal(preview.providerVerified, false);
   assert.equal(preview.workerLaunchPermitted, false);
+  assert.equal(preview.externalNetworkUsed, false);
   assertNoLeak(preview, [
     f.parent, evidenceDir, supervisorDir, pinsFile, proofFile, provider.repository,
     consentDigest, oldBinding.mailboxId, nextBinding.mailboxId, oldId,
@@ -632,6 +635,7 @@ test('select-epoch previews read-only and seals one explicit offline selection w
   assert.equal(selected.executionAuthorized, false);
   assert.equal(selected.providerVerified, false);
   assert.equal(selected.workerLaunchPermitted, false);
+  assert.equal(selected.externalNetworkUsed, false);
   assert.equal(selected.automaticReplay, false);
   assert.equal(selected.lifecyclePin.sequence, 0);
   assert.equal(selected.lifecyclePin.head, null);
@@ -643,6 +647,50 @@ test('select-epoch previews read-only and seals one explicit offline selection w
   const selectionBefore = snap(supervisorDir);
   await assert.rejects(runOperator([...args, '--execute'], { root: f.root, now }), /blocked/);
   assert.deepEqual(snap(supervisorDir), selectionBefore);
+});
+
+test('execute failure after partial publication reports conservative state without leaking paths or secrets', async t => {
+  const f = rotationFixture(t);
+  const evidenceDir = join(f.parent, 'evidence');
+  mkdirSync(evidenceDir, { mode: 0o700 });
+  t.after(() => { try { chmodSync(evidenceDir, 0o700); } catch { /* fixture cleanup best effort */ } });
+  const initialized = await runOperator(['evidence-init', '--evidence-dir', evidenceDir, '--execute'], { root: f.root });
+  const pinFile = join(f.control, 'pin.json');
+  const eventFile = join(f.control, 'event.json');
+  const preloadFile = join(f.control, 'inject-unlink.mjs');
+  writeFileSync(pinFile, JSON.stringify(initialized.pin), { mode: 0o600 });
+  writeFileSync(eventFile, JSON.stringify({
+    kind: 'intent', observedAt: '2026-01-01T10:00:01.000Z', operatorConsentDigest: consentDigest,
+    provider, plan: JSON.parse(JSON.stringify(f.plan)), priorBinding: oldBinding,
+    nextBinding, priorJournalRaw: f.priorRaw,
+  }), { mode: 0o600 });
+  writeFileSync(preloadFile, [
+    "import fs from 'node:fs';",
+    "import { syncBuiltinESMExports } from 'node:module';",
+    "fs.unlinkSync = () => { throw new Error('injected failure after publication'); };",
+    'syncBuiltinESMExports();',
+    '',
+  ].join('\n'), { mode: 0o600 });
+  const failed = spawnSync(process.execPath, [
+    '--import', 'tsx', '--import', pathToFileURL(preloadFile).href, operatorScript,
+    'evidence-append', '--evidence-dir', evidenceDir,
+    '--pin-file', pinFile, '--event-file', eventFile, '--execute',
+  ], { encoding: 'utf8', timeout: 12000 });
+  assert.equal(failed.status, 1);
+  assert.equal(failed.stdout, '');
+  assert.match(failed.stderr, /operator blocked/);
+  assert.match(failed.stderr, /Do not assume pristine state; inspect\/reconcile private state before retry/);
+  assert.equal(failed.stderr.includes('No mutation or activation performed'), false);
+  for (const secret of [
+    f.parent, evidenceDir, pinFile, eventFile, preloadFile, provider.repository,
+    consentDigest, oldId, oldBinding.mailboxId, nextBinding.mailboxId, f.priorRaw,
+  ]) {
+    assert.equal(failed.stderr.includes(secret), false);
+  }
+  assert.deepEqual(names(evidenceDir).includes('genesis.json'), true);
+  assert.deepEqual(names(evidenceDir).includes('record-0001.json'), true);
+  assert.deepEqual(names(evidenceDir).includes('writer.lock'), true);
+  assert(names(evidenceDir).some(name => name.startsWith('.pending-')));
 });
 
 test('evidence inputs require private regular files and reject without echoing paths', async t => {

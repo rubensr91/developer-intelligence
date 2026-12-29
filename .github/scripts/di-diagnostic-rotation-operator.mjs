@@ -227,6 +227,7 @@ function projectSupervisorDecision(decision) {
     externalAntiRollbackPinStore: false,
     moduleExternalNetworkUsed: false,
     moduleInferenceUsed: false,
+    externalNetworkUsed: false,
     automaticActivation: false,
     automaticReplay: false,
     globalWriterExclusion: false,
@@ -412,7 +413,7 @@ async function main() {
     const result = await runOperator(process.argv.slice(2));
     console.log(JSON.stringify(result));
   } catch {
-    console.error('DI diagnostic rotation operator blocked. No mutation or activation performed.');
+    console.error('DI diagnostic rotation operator blocked. Do not assume pristine state; inspect/reconcile private state before retry.');
     process.exitCode = 1;
   }
 }
