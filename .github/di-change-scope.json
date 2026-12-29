@@ -42,7 +42,8 @@
     ".github/workflows/ci.yml",
     "apps/api/src/delivery/directory-lock.js",
     "apps/api/src/delivery-diagnostic-rotation-activation.test.ts",
-    ".github/scripts/di-opencode-service.test.mjs"
+    ".github/scripts/di-opencode-service.test.mjs",
+    ".github/scripts/di-release-local.test.mjs"
   ],
   "trace": {
     "revision": 1,
