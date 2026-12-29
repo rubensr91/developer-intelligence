@@ -8,7 +8,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { test } from 'node:test';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { promisify } from 'node:util';
 import { archivePreviousBootLock, rotationCandidate } from './di-release-state.mjs';
 import { portsFree } from './di-release-supervisor.mjs';
@@ -1369,9 +1369,38 @@ test('real controller update failure does not kill existing consolidated OpenCod
   const f = await controllerFixture(t, { dedicated: true });
   await buildFakeOpenCode(f);
   t.after(() => killFixtureOpenCode(f));
+  const failMarker = join(f.base, 'fail-save-server.marker');
+  const preload = join(f.base, 'fail-save-server.mjs');
+  await writeFile(preload, [
+    "import fs from 'node:fs';",
+    "import { syncBuiltinESMExports } from 'node:module';",
+    "const marker = process.env.DI_TEST_FAIL_SAVE_SERVER_MARKER;",
+    'const rename = fs.renameSync;',
+    'fs.renameSync = (from, to, ...rest) => {',
+    "  if (marker && String(to).endsWith('/di-up-server.json') && fs.existsSync(marker)) {",
+    '    const wait = new Int32Array(new SharedArrayBuffer(4));',
+    '    const deadline = Date.now() + 5000;',
+    '    while (Date.now() < deadline) {',
+    '      try { if ((fs.statSync(to).mode & 0o777) === 0o644) break; } catch {}',
+    '      Atomics.wait(wait, 0, 0, 5);',
+    '    }',
+    '    let tampered = false;',
+    '    try { tampered = (fs.statSync(to).mode & 0o777) === 0o644; } catch {}',
+    "    if (tampered) throw new Error('injected saveServer failure after fixture tamper');",
+    "    throw new Error('fixture tamper not observed');",
+    '  }',
+    '  return rename(from, to, ...rest);',
+    '};',
+    'syncBuiltinESMExports();',
+    '',
+  ].join('\n'), { mode: 0o600 });
+  const nodeOptions = `${process.env.NODE_OPTIONS ? `${process.env.NODE_OPTIONS} ` : ''}--import=${pathToFileURL(preload).href}`;
   await f.configureSupervisor({ startDelay: 30, startState: 'running', exitCode: 0 });
   const script = join(f.repo, '.github', 'scripts', 'di-up.mjs');
-  const child = await spawnController(t, f.base, { script, env: f.env });
+  const child = await spawnController(t, f.base, {
+    script,
+    env: { ...f.env, NODE_OPTIONS: nodeOptions, DI_TEST_FAIL_SAVE_SERVER_MARKER: failMarker },
+  });
   assert.equal((await controlPost(f.base, 'start')).state, 'degraded');
   assert.equal(await waitFor(async () => {
     const value = await controlPost(f.base, 'status');
@@ -1391,6 +1420,7 @@ test('real controller update failure does not kill existing consolidated OpenCod
   const oldIdentity = JSON.parse(await readFile(identity, 'utf8'));
   await killFixtureOpenCode(f);
   assert.equal(await waitFor(async () => (await portsFree([49166])) === true), true);
+  await writeFile(failMarker, 'fail\n', { mode: 0o600 });
   await writeFile(password, 'fixture-tamper\n', { mode: 0o600 });
   try {
     const failed = await controlPost(f.base, 'update');

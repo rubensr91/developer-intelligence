@@ -691,3 +691,72 @@ retirada de configuración y reinicio, parada incierta, deadline del OpenCode
 provisional desde su creación, limpieza limitada a handles propios y
 transición sin ventana de exclusión; el deadline del padre se prueba tras
 alcanzar `VALIDATED`.
+
+## CLI operadora mínima offline
+
+`.github/scripts/di-diagnostic-rotation-operator.mjs` agrupa los módulos
+existentes (B.1, B.3, B.4 y selección de época del supervisor) en una CLI
+operadora de solo lectura por defecto. Sin `--execute` ningún subcomando
+escribe archivos, marca locks, contacta con la red ni ejecuta activación real;
+`--execute` solo habilita la operación concreta documentada abajo. Los flags
+son estrictos: no se admiten desconocidos, repetidos, posicionales, valores
+vacíos o que empiecen por `--`, ni `--verbose`. La salida es una línea JSON
+con `executionAuthorized:false`, `providerVerified:false` y
+`externalNetworkUsed:false` salvo la preflight real de proveedor que declara
+su fuente; los errores son genéricos y no incluyen rutas, claves, repositorio,
+mailboxId, IDs de proveedor ni digests de consentimiento.
+
+Desde `apps/api`, con su instalación de `tsx`:
+
+```bash
+node --import tsx ../../.github/scripts/di-diagnostic-rotation-operator.mjs <subcomando> [flags] [--execute]
+```
+
+Subcomandos:
+
+- `preflight --config PATH --base-ref REF --head-ref REF [--execute]`:
+  reutiliza `createRelayDestinationPreflight` y lee `privateKeyPath` sin
+  imprimirlo. Sin `--execute` valida config, clave privada y refs sin red.
+  Con `--execute` realiza únicamente las lecturas del preflight y el POST de
+  token de instalación acotado del adaptador existente; devuelve solo la
+  proyección acotada de identidad, capacidad y flags, sin repositorio,
+  mailboxId, IDs crudos, rutas ni tokens. No publica mensajes ni demuestra
+  permiso de escritura.
+- `activate --state-dir PATH --prior-config PATH --prior-journal-dir PATH
+  --next-config PATH --next-journal-dir PATH --plan-digest HEX64
+  --consent-digest HEX64 [--execute]`: ambos digests son obligatorios,
+  explícitos y nunca derivados. Sin `--execute` es una previsualización B.1
+  que exige que el `planDigest` coincida y no muta nada. Con `--execute`
+  ejecuta `activateDiagnosticRotation`; la salida omite el digest de
+  consentimiento y conserva los límites offline de B.4.
+- `reconcile` con los mismos paths y digests obligatorios: sin `--execute`
+  muestra el estado de transición mediante inspección read-only; con
+  `--execute` ejecuta `reconcileDiagnosticRotationTransition`, que solo acepta
+  prefijos exactos y rechaza estados parciales, estados ajenos o
+  consentimiento no coincidente sin reparar ni mutar nada.
+- `evidence-init --evidence-dir PATH [--execute]`: previsualiza o inicializa
+  el almacén B.3 en un directorio privado vacío elegido por el operador;
+  devuelve el pin necesario para las siguientes operaciones, sin rutas ni
+  contenido de eventos.
+- `evidence-append --evidence-dir PATH --pin-file PATH --event-file PATH
+  [--execute]`: ambos archivos deben ser privados 0600 regulares. La preview
+  inspecciona el pin/almacén sin aplicar el evento (`eventValidated:false`);
+  con `--execute` valida el evento B.2 y publica un único registro, devolviendo
+  el pin nuevo y un resumen de recuperación saneado (sin `latestIntent`,
+  proveedor, IDs ni digests de consentimiento).
+- `select-epoch --supervisor-dir PATH --state-dir PATH --prior-config PATH
+  --prior-journal-dir PATH --next-config PATH --next-journal-dir PATH
+  --evidence-dir PATH --pins-file PATH --provider-evidence-file PATH
+  [--execute]`: sin `--execute` evalúa el estado de forma read-only; con
+  `--execute` selecciona como máximo una época mediante
+  `selectDiagnosticSupervisorEpoch`. La salida no incluye rutas ni
+  identificadores del proveedor.
+
+No se expone `start-successor`: no existe una API operativa que arranque o
+retire workers reales, y las etapas B.4 offline siguen sin verificar
+proveedor, leer la clave de firma, detener procesos ni autorizar activación.
+Estos subcomandos son evidencia offline y no modifican `di-up`, el worker, las
+configuraciones de ejecución ni `#250`. Toda ejecución con `--execute` sobre
+rutas reales requiere que el operador haya preparado y detenido antes los
+actores y conservado externamente los pins devueltos; el CLI no descubre,
+recrea ni repara un pin perdido.
