@@ -8,6 +8,7 @@ import { failedActivationOutcome, failedStopDisposition, guardedReleaseSpawn, ma
 import { openSupervisorJournal,withSupervisorLock } from './di-release-state.mjs';
 import { beginRotationStartupGuard, probeRotationStartupGuard, revalidateRotationStartupAfter } from './di-rotation-startup-guard.mjs';
 import { provisionRotationAnchor, spawnRotationBootstrapped } from './di-rotation-startup-bootstrap.mjs';
+import { createHandoffFixture } from './di-epoch-pointer-fixture.mjs';
 import './di-rotation-startup-guard.test.mjs';
 const a='a'.repeat(40),b='b'.repeat(40),c='c'.repeat(40);
 const config={schemaVersion:1,repository:'example/di',repositoryId:'1234',origin:'https://github.com/example/di.git',branch:'develop',workflowId:'5678'};
@@ -557,4 +558,59 @@ test('clean operator stop exit code covers activate and health-failure rollback 
   assert.equal(journal.read().phase, 'stopped');
   assert.equal(journal.read().reason, 'operator-stop');
   assert.equal(operatorStopExitCode({ aborted: true, pair: null, journalPhase: journal.read().phase }), 0);
+});
+
+test('handoff lease permits guarded launch, readiness, rollback and switch preflight', async t => {
+ const f=createHandoffFixture(t);
+ const opts={stateDir:f.release,diagnosticDir:f.state,controlDir:f.control,relayConfig:f.sourceConfig,rotationAnchor:f.rotationAnchor,epochPointer:f.pointerPath};
+ assert.equal(supervisorRotationGuard(opts).state,'handoff');
+ assert.equal(supervisorRotationGuard(opts).legacyCompatible,false);
+ const lease=beginRotationStartupGuard(f.guardInput());
+ assert.equal(lease.decision.state,'handoff');
+ try{
+  const preflight=switchGatePreflight(opts,lease);
+  assert.equal(preflight.allowed,true);
+  assert.equal(preflight.decision.state,'handoff');
+  let spawned=0;
+  const launched=await guardedReleaseSpawn(opts,new AbortController().signal,()=>Promise.resolve(true),register=>{
+   spawned++;
+   assert.equal(probeRotationStartupGuard(f.guardInput()).reason,'rotation-state-busy');
+   register({mock:'child'});
+  },lease);
+  assert.equal(launched.started,true);
+  assert.equal(spawned,1);
+  assert.equal(launched.exclusion,'held');
+  assert.equal(await waitReadyWithLease({healthy:async()=>true,lease,signal:new AbortController().signal,timeoutMs:1000,sleepFn:async()=>{},now:()=>0}),true);
+  assert.equal(await waitReadyWithLease({healthy:async()=>false,lease,signal:new AbortController().signal,timeoutMs:0,sleepFn:async()=>{},now:()=>1}),false);
+  assert.equal(failedActivationOutcome({leaseState:lease.recheck().state,stopConfirmed:true,noChildren:true}),'rollback');
+  assert.equal(failedActivationOutcome({leaseState:lease.recheck().state,stopConfirmed:true,noChildren:false}),'rollback');
+  assert.equal(failedActivationOutcome({leaseState:lease.recheck().state,stopConfirmed:false,noChildren:true}),'blocked');
+  assert.equal(failedStopDisposition(true,true),'recoverable-stopped');
+ }finally{lease.release();}
+});
+
+test('real supervisor entrypoint accepts handoff bootstrap and rejects only missing configuration', async t => {
+ const f=createHandoffFixture(t);
+ const script=new URL('./di-release-supervisor.mjs',import.meta.url).pathname;
+ const configPath=join(f.control,'missing-release.json');
+ const spawned=await spawnRotationBootstrapped({
+  input:f.guardInput(),
+  args:[script,'--config',configPath,'--state-dir',f.release,'--diagnostic-dir',f.state,
+   '--journal-dir',f.state,'--relay-config',f.sourceConfig,'--control-dir',f.control,
+   '--rotation-anchor',f.rotationAnchor,'--epoch-pointer',f.pointerPath,'--pnpm','/bin/true',
+   '--allow-network-install','--allow-start','--execute'],
+  timeoutMs:3000
+ });
+ assert.equal(spawned.started,true,spawned.decision?.reason);
+ assert.equal(spawned.decision.state,'handoff');
+ spawned.child.stdout.resume();
+ let error='';spawned.child.stderr.setEncoding('utf8');spawned.child.stderr.on('data',chunk=>{error+=chunk;});
+ const closed=await new Promise(resolve=>{
+  if(spawned.child.exitCode!==null||spawned.child.signalCode!==null)return resolve({code:spawned.child.exitCode,signal:spawned.child.signalCode});
+  spawned.child.once('close',(code,signal)=>resolve({code,signal}));
+  setTimeout(()=>resolve({code:'timeout',signal:null}),5000);
+ });
+ assert.equal(closed.code,1);
+ assert.equal(JSON.parse(error.trim().split('\n').at(-1)).reason,'state-or-configuration-unverified');
+ try{spawned.gate.release();}catch{/* gate already released */}
 });

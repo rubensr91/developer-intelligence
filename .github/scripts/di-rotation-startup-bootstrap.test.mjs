@@ -10,6 +10,7 @@ import {
   provisionRotationAnchor, runRotationStartupBootstrapChild, spawnRotationBootstrapped
 } from './di-rotation-startup-bootstrap.mjs';
 import { beginRotationStartupGuard } from './di-rotation-startup-guard.mjs';
+import { createHandoffFixture } from './di-epoch-pointer-fixture.mjs';
 import directoryLock from '../../apps/api/src/delivery/directory-lock.js';
 
 const bootstrapUrl = new URL('./di-rotation-startup-bootstrap.mjs', import.meta.url).href;
@@ -539,4 +540,56 @@ test('guard and bootstrap share code-unit path ordering for mixed-case directori
   await waitExit(spawned.child);
   assert.equal(existsSync(started), true);
   spawned.gate.release();
+});
+
+test('bootstrap and inherited lease accept a verified handoff pointer without becoming clear', async t => {
+  const f = createHandoffFixture(t);
+  const input = f.guardInput();
+  const script = childScript(t, 'write');
+  const started = join(f.base, 'handoff-child-started');
+  const spawned = await spawnRotationBootstrapped({
+    input,
+    args: [script],
+    env: { ...process.env, CHILD_STARTED: started },
+    timeoutMs: 3000,
+  });
+  assert.equal(spawned.started, true, spawned.decision?.reason);
+  assert.equal(spawned.decision.state, 'handoff');
+  assert.equal(spawned.decision.legacyCompatible, false);
+  assert.equal(spawned.decision.handoffVerified, true);
+  await waitLine(spawned.child, 'STARTED');
+  assert.equal(existsSync(started), true);
+  assert.equal(spawned.gate.recheck().state, 'handoff');
+  await waitExit(spawned.child);
+  spawned.gate.release();
+  const after = beginRotationStartupGuard(input);
+  assert.equal(after.decision.state, 'handoff');
+  after.release();
+});
+
+test('bootstrap blocks invalid handoff parity evidence and untrusted root before GO', async t => {
+  for (const evidenceMode of ['observed-at', 'destination-posts', 'duplicate-evidence', 'previous-epoch-invalid']) {
+    const f = createHandoffFixture(t, { evidenceMode });
+    const script = childScript(t, 'write');
+    const started = join(f.base, `invalid-${evidenceMode}-started`);
+    const result = await spawnRotationBootstrapped({
+      input: f.guardInput(), args: [script], env: { ...process.env, CHILD_STARTED: started }, timeoutMs: 500,
+    });
+    assert.equal(result.started, false, evidenceMode);
+    assert.equal(result.decision.state, 'blocked', evidenceMode);
+    assert.equal(result.decision.reason, 'rotation-handoff-unverified', evidenceMode);
+    assert.equal(existsSync(started), false, evidenceMode);
+  }
+  const f = createHandoffFixture(t);
+  const fakeRoot = join(f.parent, 'fake-root');
+  mkdirSync(fakeRoot, { mode: 0o700 });
+  f.writePointer({ root: fakeRoot });
+  const script = childScript(t, 'write');
+  const started = join(f.base, 'fake-root-started');
+  const result = await spawnRotationBootstrapped({
+    input: f.guardInput(), args: [script], env: { ...process.env, CHILD_STARTED: started }, timeoutMs: 500,
+  });
+  assert.equal(result.started, false);
+  assert.equal(result.decision.reason, 'rotation-handoff-unverified');
+  assert.equal(existsSync(started), false);
 });

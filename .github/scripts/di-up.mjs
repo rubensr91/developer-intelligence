@@ -18,8 +18,10 @@ import { readSharedOpenCodeService, sameSharedOpenCodeIdentity } from './di-open
 import { agentObservationGrantId, openAgentObservationState, revokeStoppedAgentObservation } from './di-agent-observation-grant.mjs';
 import { verifyLocalHeadRepo } from './di-release-local.mjs';
 import {
-  beginRotationStartupGuard, probeRotationStartupGuard, revalidateRotationStartupAfter, rotationStartupGuard
+  beginRotationStartupGuard, probeRotationStartupGuard, revalidateRotationStartupAfter,
+  rotationLaunchAllowed, rotationStartupGuard
 } from './di-rotation-startup-guard.mjs';
+import epochPointerCore from '../../apps/api/src/delivery/diagnostic-epoch-pointer-core.js';
 import { spawnRotationBootstrapped } from './di-rotation-startup-bootstrap.mjs';
 
 const script = fileURLToPath(import.meta.url);
@@ -105,6 +107,7 @@ export function layout(base) {
   return {
     base, control, socket: join(control, 'control.sock'), lock: join(control, 'control.lock'),
     anchor: join(base, 'di-rotation-anchor'),
+    epochPointer: join(control, 'diagnostic-epoch.json'),
     release: join(base, 'di-releases'), localRelease: join(base, 'di-releases-local'), releaseConfig: join(base, 'di-release-control', 'release.json'),
     diagnostics: join(base, 'di-diagnostics'), doctorState: join(base, 'di-doctor-state'), history: join(base, 'di-relay-history'),
     registry, selection: join(registry, 'opencode-observer.json'), manifest: join(registry, 'registry.json'),
@@ -221,13 +224,49 @@ function markStopUnconfirmed(paths, component, token) {
   } catch { return false; }
 }
 
+function epochPointerPresent(paths) {
+  if (typeof paths.epochPointer !== 'string') return false;
+  try { lstatSync(paths.epochPointer); return true; }
+  catch (error) { return error.code !== 'ENOENT'; }
+}
+
+function verifiedEpochPointer(paths) {
+  if (!epochPointerPresent(paths)) return null;
+  try {
+    const verified = epochPointerCore.verifyDiagnosticEpochPointer(paths.epochPointer, root);
+    if (!verified || verified.status !== 'verified' || verified.handoffVerified !== true ||
+      verified.root !== realpathSync(root) ||
+      verified.sourceConfig !== paths.relayConfig ||
+      (verified.sourceStateDir !== paths.diagnostics && verified.sourceJournalDir !== paths.diagnostics)) return null;
+    return verified;
+  } catch { return null; }
+}
+
+function handoffActive(paths) {
+  return verifiedEpochPointer(paths) !== null;
+}
+
+function activeRelayConfig(paths, handoffLatched = false, config = {}) {
+  try {
+    const guard = rotationStartupGuard(diUpGuardInput(paths, config));
+    if (guard.state === 'handoff') {
+      const verified = verifiedEpochPointer(paths);
+      return verified?.destinationConfig ?? null;
+    }
+    if (guard.state === 'clear' && !handoffLatched) return paths.relayConfig;
+    return null;
+  } catch { return null; }
+}
+
 function diUpGuardInput(paths, config = {}) {
   return {
     stateDir: config.releaseMode === 'local-head' ? paths.localRelease : paths.release,
     diagnosticDir: paths.diagnostics,
     controlDir: paths.control,
     relayConfig: paths.relayConfig,
-    rotationAnchor: paths.anchor
+    rotationAnchor: paths.anchor,
+    root,
+    ...(epochPointerPresent(paths) ? { epochPointer: paths.epochPointer } : {})
   };
 }
 
@@ -243,24 +282,26 @@ export function diUpPreflightRotation(paths, config = null) {
   const selected = config && typeof config.releaseMode === 'string'
     ? [config.releaseMode === 'local-head' ? paths.localRelease : paths.release]
     : [paths.release, paths.localRelease];
-  let clear = null;
+  let accepted = null;
   for (const stateDir of [...new Set(selected)]) {
     const result = rotationStartupGuard({
       stateDir,
       diagnosticDir: paths.diagnostics,
       controlDir: paths.control,
       relayConfig: paths.relayConfig,
-      rotationAnchor: paths.anchor
+      rotationAnchor: paths.anchor,
+      root,
+      ...(epochPointerPresent(paths) ? { epochPointer: paths.epochPointer } : {})
     });
-    if (result.state !== 'clear') return result;
-    clear = result;
+    if (!rotationLaunchAllowed(result)) return result;
+    if (result.state === 'handoff' || accepted === null) accepted = result;
   }
-  return clear ?? rotationStartupGuard(diUpGuardInput(paths, config ?? {}));
+  return accepted ?? rotationStartupGuard(diUpGuardInput(paths, config ?? {}));
 }
 
 export function diUpStartPreflight(paths, config, running = false) {
   const rotation = diUpPreflightRotation(paths, config);
-  if (rotation.state !== 'clear') return status('blocked', 'rotation-startup-guard');
+  if (!rotationLaunchAllowed(rotation)) return status('blocked', 'rotation-startup-guard');
   if (running) return status('degraded', 'already-running');
   return null;
 }
@@ -268,7 +309,7 @@ export function diUpStartPreflight(paths, config, running = false) {
 function blockedRotationDecision(reason = 'rotation-state-unverified') {
   return Object.freeze({
     schemaVersion: 1, mode: 'di-rotation-startup-guard', state: 'blocked', reason,
-    rotationObserved: true, legacyCompatible: false, blockLaunch: true,
+    rotationObserved: true, legacyCompatible: false, handoffVerified: false, blockLaunch: true,
     executionAuthorized: false, providerVerified: false, automaticActivation: false,
     automaticReplay: false, externalNetworkUsed: false
   });
@@ -330,7 +371,7 @@ export async function cleanupProvisionalOpenCodeHandle(provisional, current, sto
 
 export async function withDiUpRotationGate(paths, config, prepare, action) {
   const gate = beginRotationStartupGuard(diUpGuardInput(paths, config));
-  if (gate.decision.state !== 'clear') return { decision: gate.decision, ran: false, result: undefined };
+  if (!rotationLaunchAllowed(gate.decision)) return { decision: gate.decision, ran: false, result: undefined };
   let result;
   let actionError = null;
   let ran = false;
@@ -343,7 +384,7 @@ export async function withDiUpRotationGate(paths, config, prepare, action) {
   } catch (error) {
     actionError = error;
   }
-  if (!actionError && checked?.state === 'clear') {
+  if (!actionError && rotationLaunchAllowed(checked)) {
     try { result = action(); ran = true; }
     catch (error) { actionError = error; }
   }
@@ -362,9 +403,10 @@ export function diUpWatcherRotationGuard(paths, config) {
   const blockedDecision = observed.state === 'blocked' ? observed : Object.freeze({
     ...observed,
     state: 'blocked',
-    reason: 'rotation-state-unverified',
+    reason: observed.state === 'handoff' ? 'rotation-startup-guard' : 'rotation-state-unverified',
     rotationObserved: true,
     legacyCompatible: false,
+    handoffVerified: false,
     blockLaunch: true
   });
   return { allowed: false, decision: blockedDecision, value: undefined };
@@ -585,6 +627,7 @@ function startController(paths) {
   let updatePending = false;
   let busy = false;
   let config = {};
+  let handoffLatched = false;
   let supervisorLease = null;
   let provisionalOpencode = null;
   let provisionalHealth = null;
@@ -754,7 +797,7 @@ function startController(paths) {
         return { ready: false, cleaned, stopUnconfirmed: !cleaned, reason: cleaned ? 'opencode-health-unverified' : 'stop-unconfirmed' };
       }
       const checked = leaseDecisionFor(lease);
-      if (checked.state !== 'clear') {
+      if (!rotationLaunchAllowed(checked)) {
         const cleaned = await cleanupProvisionalOpencode();
         if (!cleaned) {
           provisionalCleanupFailed = true;
@@ -898,6 +941,8 @@ function startController(paths) {
       releaseState=status('blocked','control-state-unavailable');
       return status('blocked','control-state-unavailable');
     }
+    const handoffMode = handoffActive(paths);
+    if (handoffMode) handoffLatched = true;
     let priorContext;
     try { priorContext=readGrantContext(paths); }
     catch (error) {
@@ -910,6 +955,13 @@ function startController(paths) {
     let nextConfig;
     try { nextConfig=settings(paths); }
     catch (error) {
+      if (handoffMode) {
+        if (knownGrant) {
+          agentObservation=status('degraded','agent-observation-handoff-unverified');
+          outcomes.set('diagnostics',agentObservation);
+        }
+        throw error;
+      }
       // An invalid replacement must not leave the previous explicit grant
       // active. No diagnostic retry on unknown stop or uncertain journal.
       if (knownGrant) {
@@ -936,22 +988,22 @@ function startController(paths) {
       }
       throw error;
     }
-    if (diUpRotationGuard(paths, nextConfig).state !== 'clear') {
+    if (!rotationLaunchAllowed(diUpRotationGuard(paths, nextConfig))) {
       return status('blocked', 'rotation-startup-guard');
     }
     const before=diagnosticWorkerPlan(paths,null,knownGrant ?? undefined,false).key;
     const after=diagnosticWorkerPlan(paths,null,nextConfig.agentObservation ?? undefined,false).key;
-    if (before!==after) {
+    if (!handoffMode && before!==after) {
       if (grantMutationRequiresConfirmedStop({ previousGrant: knownGrant, supervisorAlive: alive('supervisor') })) {
         outcomes.set('diagnostics',status('blocked','agent-observation-revocation-requires-stop'));
         agentObservation=status('blocked','agent-observation-revocation-requires-stop');
         return status('blocked','agent-observation-revocation-requires-stop');
       }
-      if (diUpRotationGuard(paths,nextConfig).state !== 'clear') {
+      if (!rotationLaunchAllowed(diUpRotationGuard(paths,nextConfig))) {
         return status('blocked', 'rotation-startup-guard');
       }
       const diagnosticStop=await revalidateRotationStartupAfter(diUpGuardInput(paths,nextConfig),stopOwned('diagnostics'));
-      if (diagnosticStop.decision.state!=='clear') return status('blocked', 'rotation-startup-guard');
+      if (!rotationLaunchAllowed(diagnosticStop.decision)) return status('blocked', 'rotation-startup-guard');
       if (!diagnosticStop.value) {
         outcomes.set('diagnostics',status('blocked','diagnostic-stop-unconfirmed'));
         agentObservation=status('blocked','diagnostic-stop-unconfirmed');
@@ -990,7 +1042,13 @@ function startController(paths) {
       capacity=null;
       agentObservation=diagnosticWorkerPlan(paths,null,nextConfig.agentObservation,true).observation;
     }
-    if (nextConfig.agentObservation) {
+    if (handoffMode) {
+      if (nextConfig.agentObservation) {
+        agentObservation=status('degraded','agent-observation-handoff-unverified');
+      } else {
+        agentObservation=status('not-configured','optional-agent-observation');
+      }
+    } else if (nextConfig.agentObservation) {
       const blocker=grantState(paths,nextConfig.agentObservation);
       if (blocker) {
         outcomes.set('diagnostics',status('blocked',blocker));
@@ -1004,16 +1062,16 @@ function startController(paths) {
     const existing = nextConfig.observerSource === 'shared' ? null : opencodePid();
     const portCheck=await revalidateRotationStartupAfter(diUpGuardInput(paths,nextConfig),portsFree([...(alive('supervisor') ? [] : [3000, 4200]),
       ...(nextConfig.observerSource === 'shared' || existing && ownsLoopbackListener(existing, port) ? [] : [port])]));
-    if (portCheck.decision.state!=='clear') return status('blocked', 'rotation-startup-guard');
+    if (!rotationLaunchAllowed(portCheck.decision)) return status('blocked', 'rotation-startup-guard');
     if (!portCheck.value) {
       return status('blocked', 'foreign-or-unknown-port');
     }
     if ((config.observerSource??'dedicated') !== (nextConfig.observerSource??'dedicated')) {
-      if (diUpRotationGuard(paths,nextConfig).state !== 'clear') {
+      if (!rotationLaunchAllowed(diUpRotationGuard(paths,nextConfig))) {
         return status('blocked', 'rotation-startup-guard');
       }
       const observerStop=await revalidateRotationStartupAfter(diUpGuardInput(paths,nextConfig),stopOwned('observer'));
-      if (observerStop.decision.state!=='clear') return status('blocked', 'rotation-startup-guard');
+      if (!rotationLaunchAllowed(observerStop.decision)) return status('blocked', 'rotation-startup-guard');
       if (!observerStop.value) return status('blocked','observer-stop-unconfirmed');
       observerTarget=null;
     }
@@ -1023,7 +1081,7 @@ function startController(paths) {
     if (alive('supervisor')) {
       const held = supervisorLease;
       if (!held) return status('blocked', 'rotation-startup-guard');
-      if (leaseDecisionFor(held).state !== 'clear') {
+      if (!rotationLaunchAllowed(leaseDecisionFor(held))) {
         return status('blocked', 'rotation-startup-guard');
       }
       const opencode = await ensureDedicatedOpenCode();
@@ -1038,7 +1096,7 @@ function startController(paths) {
         provisionalOpencode = provisional;
         startProvisionalHealth(provisional);
       }
-      if (leaseDecisionFor(held).state !== 'clear') {
+      if (!rotationLaunchAllowed(leaseDecisionFor(held))) {
         const cleaned = await cleanupProvisionalOpencode();
         return status('blocked', cleaned ? 'rotation-startup-guard' : 'stop-unconfirmed');
       }
@@ -1070,27 +1128,28 @@ function startController(paths) {
     if (!pnpm) return status('blocked', 'install-pinned-pnpm');
     try { requirePinnedPnpmVersion(toolVersion(verifyRuntimeExecutable(pnpm, 'pnpm'), env)); }
     catch { return status('blocked', 'install-pinned-pnpm'); }
-    if (diUpRotationGuard(paths,config).state !== 'clear') {
+    if (!rotationLaunchAllowed(diUpRotationGuard(paths,config))) {
       return status('blocked', 'rotation-startup-guard');
     }
     const releaseDir = localMode ? paths.localRelease : paths.release;
-    for (const dir of [releaseDir, paths.diagnostics, paths.doctorState, paths.history, paths.registry, paths.relay]) privateDirectory(dir, true);
+    for (const dir of [releaseDir, ...(handoffMode ? [] : [paths.diagnostics]), paths.doctorState, paths.history, paths.registry, paths.relay]) privateDirectory(dir, true);
     if (config.taskMetricsDir) verifyReleaseDirectory(privateDirectory(config.taskMetricsDir), root);
     const args = [...(localMode ? ['--local-head-repo', root, '--state-dir', releaseDir]
       : ['--config', paths.releaseConfig, '--state-dir', releaseDir]), '--diagnostic-dir', paths.doctorState ?? paths.diagnostics,
       '--journal-dir', paths.diagnostics,
       '--relay-config', paths.relayConfig, '--control-dir', paths.control,
       '--rotation-anchor', paths.anchor,
+      ...(epochPointerPresent(paths) ? ['--epoch-pointer', paths.epochPointer] : []),
       '--agent-registry-dir', paths.registry, '--history-dir', paths.history,
       '--pnpm', pnpm, '--allow-network-install', '--allow-start', '--recover-after-boot', '--execute'];
     if (config.taskMetricsDir) args.push('--task-metrics-dir', config.taskMetricsDir);
     if (config.allowJournalRotation !== false) args.push('--allow-journal-rotation');
-    if (diUpRotationGuard(paths,config).state !== 'clear') {
+    if (!rotationLaunchAllowed(diUpRotationGuard(paths,config))) {
       return status('blocked', 'rotation-startup-guard');
     }
     if (alive('diagnostics')) {
       const diagnosticStop=await revalidateRotationStartupAfter(diUpGuardInput(paths,config),stopOwned('diagnostics'));
-      if(diagnosticStop.decision.state!=='clear') return status('blocked','rotation-startup-guard');
+      if(!rotationLaunchAllowed(diagnosticStop.decision)) return status('blocked','rotation-startup-guard');
       if(!diagnosticStop.value){
         outcomes.set('diagnostics',status('blocked','diagnostic-stop-unconfirmed'));
         return status('blocked','diagnostic-stop-unconfirmed');
@@ -1101,14 +1160,14 @@ function startController(paths) {
     }
     const rotationInput = diUpGuardInput(paths, config);
     const gate = beginRotationStartupGuard(rotationInput);
-    if (gate.decision.state !== 'clear') {
+    if (!rotationLaunchAllowed(gate.decision)) {
       return status('blocked', 'rotation-startup-guard');
     }
     let first = true;
     try {
       gate.assertCurrent();
       let checked = gate.recheck();
-      if (checked.state !== 'clear') {
+      if (!rotationLaunchAllowed(checked)) {
         try { gate.release(); } catch { /* gate invalidated */ }
         return status('blocked', 'rotation-startup-guard');
       }
@@ -1125,7 +1184,7 @@ function startController(paths) {
       }
       gate.assertCurrent();
       checked = gate.recheck();
-      if (checked.state !== 'clear') {
+      if (!rotationLaunchAllowed(checked)) {
         const cleaned = await cleanupProvisionalOpencode();
         try { gate.release(); } catch { /* gate invalidated */ }
         return status('blocked', cleaned ? 'rotation-startup-guard' : 'stop-unconfirmed');
@@ -1197,7 +1256,11 @@ function startController(paths) {
     }
   }
 
-  const relayArgs = () => ['--config', paths.relayConfig];
+  const relayArgs = () => {
+    const selected = activeRelayConfig(paths, handoffLatched, config);
+    if (!selected) blocked('rotation-startup-guard');
+    return ['--config', selected];
+  };
   const watcherRoot = () => join(config.releaseMode === 'local-head' ? paths.localRelease : paths.release, `release-${active}`, 'repo');
   const locks = {
     history: join(paths.history, 'di-relay-conversation-history.json.lock'),
@@ -1246,6 +1309,16 @@ function startController(paths) {
       outcomes.set(name, status('blocked', 'rotation-startup-guard'));
       return;
     }
+    const rotation = rotationStartupGuard(diUpGuardInput(paths, config));
+    if (!rotationLaunchAllowed(rotation) || (handoffLatched && rotation.state !== 'handoff')) {
+      outcomes.set(name, status('blocked', 'rotation-startup-guard'));
+      return;
+    }
+    if (rotation.state === 'handoff') handoffLatched = true;
+    if (name !== 'observer' && !activeRelayConfig(paths, handoffLatched, config)) {
+      outcomes.set(name, status('blocked', 'rotation-startup-guard'));
+      return;
+    }
     const [relative, args, extra] = watchers[name];
     const repo = watcherRoot();
     const target = join(repo, relative);
@@ -1268,6 +1341,14 @@ function startController(paths) {
     if (!enabled || busy || !alive('supervisor') || !active) return;
     busy = true;
     try {
+      const rotation = rotationStartupGuard(diUpGuardInput(paths, config));
+      if (!rotationLaunchAllowed(rotation) || (handoffLatched && rotation.state !== 'handoff')) {
+        for (const name of ['observer', 'history', 'inbox', 'diagnostics']) {
+          outcomes.set(name, status('blocked', 'rotation-startup-guard'));
+        }
+        return;
+      }
+      if (rotation.state === 'handoff') handoffLatched = true;
       const nextTarget=await refreshObserverTarget();
       const targetChanged=observerTarget && (!nextTarget || observerTarget.id!==nextTarget.id ||
         observerTarget.source!==nextTarget.source || observerTarget.port!==nextTarget.port || observerTarget.credential!==nextTarget.credential ||
@@ -1296,12 +1377,14 @@ function startController(paths) {
         } catch (error) { outcomes.set('observer', status('blocked', error instanceof LocalError ? error.message : 'registry-configuration-invalid')); }
       }
       try {
-        if (!privateFile(paths.relayConfig, 32768, true)) {
+        const relayConfig = activeRelayConfig(paths, handoffLatched, config);
+        if (!relayConfig) blocked('rotation-startup-guard');
+        if (!privateFile(relayConfig, 32768, true)) {
           for (const name of ['history', 'inbox', 'diagnostics']) outcomes.set(name, status('not-configured', 'set-up-private-relay'));
           return;
         }
         privateDirectory(paths.relay);
-        const pem = JSON.parse(privateFile(paths.relayConfig, 32768)).privateKeyPath;
+        const pem = JSON.parse(privateFile(relayConfig, 32768)).privateKeyPath;
         if (typeof pem !== 'string' || !isAbsolute(pem)) blocked('relay-configuration-invalid');
         privateDirectory(dirname(pem));
         withPrivateFile(pem, 32768, false, (_fd, info) => { if (info.size === 0) blocked('relay-configuration-invalid'); });
@@ -1559,7 +1642,7 @@ async function main(command) {
   if (['start', 'update'].includes(command)) {
     try { privateDirectory(paths.control); }
     catch (error) { if (error.code !== 'ENOENT') throw error; }
-    if (diUpPreflightRotation(paths).state !== 'clear') {
+    if (!rotationLaunchAllowed(diUpPreflightRotation(paths))) {
       console.log(JSON.stringify(status('blocked', 'rotation-startup-guard')));
       process.exitCode = 1;
       return;
@@ -1584,7 +1667,7 @@ async function main(command) {
     return;
   }
   let snapshot = await controller(paths);
-  if (['start', 'update'].includes(command) && diUpPreflightRotation(paths).state !== 'clear') {
+  if (['start', 'update'].includes(command) && !rotationLaunchAllowed(diUpPreflightRotation(paths))) {
     console.log(JSON.stringify(status('blocked', 'rotation-startup-guard')));
     process.exitCode = 1;
     return;
@@ -1608,7 +1691,7 @@ async function main(command) {
   }
   if (!snapshot) {
     privateFile(paths.lock, 1024, true);
-    if (['start', 'update'].includes(command) && diUpPreflightRotation(paths).state !== 'clear') {
+    if (['start', 'update'].includes(command) && !rotationLaunchAllowed(diUpPreflightRotation(paths))) {
       console.log(JSON.stringify(status('blocked', 'rotation-startup-guard')));
       process.exitCode = 1;
       return;

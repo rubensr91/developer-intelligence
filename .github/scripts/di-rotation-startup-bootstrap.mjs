@@ -3,7 +3,9 @@ import { closeSync, constants, fstatSync, openSync, readFileSync, realpathSync }
 import { randomBytes } from 'node:crypto';
 import { isAbsolute, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { beginRotationStartupGuard, validateInheritedRotationLease } from './di-rotation-startup-guard.mjs';
+import {
+  beginRotationStartupGuard, rotationLaunchAllowed, validateInheritedRotationLease
+} from './di-rotation-startup-guard.mjs';
 
 const BOOTSTRAP_ENV = 'DI_ROTATION_BOOTSTRAP';
 const DEFAULT_TIMEOUT_MS = 10000;
@@ -22,13 +24,6 @@ export function linuxMonotonicMs() {
 const blockedDecision = reason => Object.freeze({
   schemaVersion: 1, mode: 'di-rotation-startup-guard', state: 'blocked', reason,
   rotationObserved: true, legacyCompatible: false, blockLaunch: true,
-  executionAuthorized: false, providerVerified: false, automaticActivation: false,
-  automaticReplay: false, externalNetworkUsed: false
-});
-
-const clearDecision = () => Object.freeze({
-  schemaVersion: 1, mode: 'di-rotation-startup-guard', state: 'clear', reason: 'legacy-no-rotation',
-  rotationObserved: false, legacyCompatible: true, blockLaunch: false,
   executionAuthorized: false, providerVerified: false, automaticActivation: false,
   automaticReplay: false, externalNetworkUsed: false
 });
@@ -67,11 +62,21 @@ export function provisionRotationAnchor(path) {
 function parseInput(value) {
   if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('invalid bootstrap input');
   const keys = ['stateDir', 'diagnosticDir', 'controlDir', 'relayConfig', 'rotationAnchor'];
-  if (Object.keys(value).sort().join(',') !== [...keys].sort().join(',')) throw new Error('invalid bootstrap input');
+  if (!Object.prototype.hasOwnProperty.call(value, 'stateDir') ||
+      Object.keys(value).some(key => !keys.includes(key) && key !== 'epochPointer' && key !== 'root') ||
+      keys.some(key => !Object.prototype.hasOwnProperty.call(value, key))) throw new Error('invalid bootstrap input');
   const out = {};
   for (const key of keys) {
     if (typeof value[key] !== 'string') throw new Error('invalid bootstrap input');
     out[key] = value[key];
+  }
+  if (Object.prototype.hasOwnProperty.call(value, 'epochPointer')) {
+    if (typeof value.epochPointer !== 'string') throw new Error('invalid bootstrap input');
+    out.epochPointer = value.epochPointer;
+  }
+  if (Object.prototype.hasOwnProperty.call(value, 'root')) {
+    if (typeof value.root !== 'string') throw new Error('invalid bootstrap input');
+    out.root = value.root;
   }
   return out;
 }
@@ -175,19 +180,19 @@ export async function runRotationStartupBootstrapChild(request, io = {}) {
   };
   if (expired()) return reject(blockedDecision('rotation-state-unverified'));
   const initial = validateInheritedRotationLease(request.input, request.expected, request.fd, request.directoryFds);
-  if (initial.state !== 'clear') return reject(initial);
+  if (!rotationLaunchAllowed(initial)) return reject(initial);
   if (expired()) return reject(blockedDecision('rotation-state-unverified'));
   try { await sendMessage(send, { version: 1, type: 'VALIDATED', nonce: request.nonce }); }
   catch { return { ok: false, decision: blockedDecision('rotation-state-unverified') }; }
   const reply = await wait();
   if (!reply?.ok || expired()) return { ok: false, decision: blockedDecision('rotation-state-unverified') };
   const recheck = validateInheritedRotationLease(request.input, request.expected, request.fd, request.directoryFds);
-  if (recheck.state !== 'clear') return reject(recheck);
+  if (!rotationLaunchAllowed(recheck)) return reject(recheck);
   if (expired()) return reject(blockedDecision('rotation-state-unverified'));
   try { await sendMessage(send, { version: 1, type: 'ACK', nonce: request.nonce }); }
   catch { return { ok: false, decision: blockedDecision('rotation-state-unverified') }; }
   return {
-    ok: true, decision: clearDecision(),
+    ok: true, decision: recheck,
     lease: { fd: request.fd, directoryFds: [...request.directoryFds], input: request.input, expected: request.expected }
   };
 }
@@ -251,14 +256,14 @@ export async function spawnRotationBootstrapped({
   const ownsGate = gate === null;
   if (ownsGate) {
     gate = beginRotationStartupGuard(parsedInput);
-    if (gate.decision.state !== 'clear') {
+    if (!rotationLaunchAllowed(gate.decision)) {
       return { started: false, decision: gate.decision, child: null, gate: null, stopUnconfirmed: false };
     }
   } else {
     try {
       gate.assertCurrent();
       const checked = gate.recheck();
-      if (checked.state !== 'clear') {
+      if (!rotationLaunchAllowed(checked)) {
         return { started: false, decision: checked, child: null, gate: null, stopUnconfirmed: false };
       }
     } catch {
@@ -372,7 +377,7 @@ export async function spawnRotationBootstrapped({
         if (settled) return;
         gate.assertCurrent();
         const recheck = gate.recheck();
-        if (recheck.state !== 'clear') {
+        if (!rotationLaunchAllowed(recheck)) {
           void fail(recheck);
           return;
         }
@@ -409,7 +414,7 @@ export function verifiedLeaseView(lease) {
     recheck: check,
     assertCurrent() {
       const decision = check();
-      if (decision.state !== 'clear') throw new Error('DI rotation startup lease unverified');
+      if (!rotationLaunchAllowed(decision)) throw new Error('DI rotation startup lease unverified');
       return true;
     }
   });

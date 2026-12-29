@@ -76,11 +76,30 @@ no promete aislamiento ni protección de rotación para el estado del doctor.
 
 Tras actualizar a una versión validada, detener el worker anterior si sigue activo y relanzar el mismo comando `relay:diagnostics` con el mismo config y directorio privado. No mover, editar ni reiniciar el journal. La versión 1 existente con 20 reservas es compatible y mantiene IDs, digests, último envío y huella de estado. Una nueva solicitud válida puede continuar con la reserva 21 si la capacidad verificada lo permite; no se repiten solicitudes anteriores. El límite de 100 del proveedor es una política del adaptador (una página íntegra y acotada), no un límite absoluto de GitHub. Si se agota, se necesita elegir explícitamente una nueva vinculación privada y conservar el ledger antiguo; renovar el buzón automáticamente y reunir su historial entre épocas es trabajo posterior. Desde el corte offline B.4, un directorio retirado no acepta worker y un diario destino activado (`schemaVersion:2` con `ancestors`) sólo se abre con época y marcador de transición correlacionados; antes de abrir diario para escritura o iniciar transporte, el worker valida bajo el gate exacto de marcadores pendiente+completado de su config, de modo que una caída entre época y completado no reserva ni toca el diario y reconciliación sigue posible. En diagnóstico V2/V3 el gate del directorio padre de config se adquiere antes de la reserva durable y se mantiene hasta completar el POST: la contención entre configs del mismo padre devuelve busy sin reservar ni enviar, conserva el orden reserva antes de POST y no reenvía incertidumbres. Un pendiente sin completado exacto bloquea envíos y un marcador de transición sin época válida no crea diario vacío ni cae a legacy. Worker y remitentes usan `flock(2)` sobre el inodo de directorio (sin locks de nombre que se desenlacen; fail-closed si la primitiva no se verifica); si config y diario comparten directorio, el worker reutiliza el gate ya retenido verificando identidad, marcadores y locks legacy. Hereda `lastPostAt`/`lastFingerprint` y `ancestors`, mantiene el cooldown y bloquea cualquier ID reservado en épocas anteriores (un digest divergente detiene el worker y el mismo ID no se responde). Las revisiones con el preflight de handoff fallan cerradas ante el diario `schemaVersion:2` o el directorio retirado; las revisiones antiguas sin ese preflight (por ejemplo el piloto `9b16f0c` de #250) no leen el marcador de retiro y quedan fuera de esta garantía. Los estados v2 del borrador c3ff6e0 (sin transición/config markers) son incompatibles: se conservan y bloquean sin migración automática. Armado/revocación/envío de piloto no cooperan aún con este handoff y quedan fuera del gate previo a reserva; el planner B.1 y el contrato B.4 comparten el layout de configs con padre privado `0700` disjunto de directorios fuente/destino. La activación real, verificación del proveedor, supervisor y round-trip con Dot siguen bloqueados/pendientes; la pérdida simultánea de marcadores/diario en destino requiere verificación externa de época y los clientes/copias fuera del gate no quedan cubiertos. Esta garantía no sustituye pruebas operativas ni autoriza envíos. Las reservas inciertas, los límites de frecuencia, identidad, privacidad y bloqueo por páginas restantes no se relajan.
 
+Tras una activación B.4 completa, un puntero privado de época
+(`$STATE/di-up/diagnostic-epoch.json`, escrito por el operador; el escritor CLI
+no forma parte de este corte) permite a la guardia devolver `handoff`
+solo si el verificador compartido (una única implementación para TS, guardia,
+`di-up` y bootstrap) valida con el root confiable del proceso el origen
+retirado/locks, el `planDigest` B.1 recalculado, destino correlacionado con
+diario v2/ancestros/cooldown, evidencia B.3/D.2 completa de todas las épocas y
+pins de selección/lifecycle. Sin
+puntero válido, los markers siguen bloqueando. `di-up` pasa el puntero
+best-effort, latchea el modo handoff al arrancar y lo revalida antes de
+relanzar watchers, usa la config destino para `history`/`inbox` y bloquea
+fail-closed si el puntero desaparece sin caer a la config origen, evita
+escribir en `di-diagnostics` `0500` y deja el grant/agentObservation como
+`agent-observation-handoff-unverified` si no puede comprobarlo en origen. El
+watcher diagnóstico **no se autoarranca**; `ensureWatcher('diagnostics')` y
+`diUpWatcherRotationGuard` siguen denegando. La verificación real de proveedor,
+la activación real y el almacén externo antirollback/S3 siguen pendientes.
+
 La guardia de arranque (`di-rotation-startup-guard.mjs` +
 `di-rotation-startup-bootstrap.mjs`, integrada en `di-up` y supervisor) usa un
 **ancla Linux `flock` privada preaprovisionada** (archivo `$STATE/di-rotation-anchor`
 0600, fuera de los directorios sustituibles del layout) sin crear/borrar en el gate, con flags obligatorios
-`--rotation-anchor`, `--control-dir` y `--relay-config`. Valida layout y ancla
+`--rotation-anchor`, `--control-dir`, `--relay-config` y opcional
+`--epoch-pointer`. Valida layout y ancla
 (dev+ino+UID/permisos) antes y después, escanea los objetos retenidos y
 detecta ausencia/sustitución antes del spawn. El inventario de escritores DI
 marca los no migrados/legacy como no verificables y bloquea; `flock` no

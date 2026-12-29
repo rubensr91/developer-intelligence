@@ -521,11 +521,80 @@ B.2) y de pin conservado tras restauración local total.
 `.github/scripts/di-rotation-startup-guard.mjs` añade una comprobación
 **negativa, de solo lectura y offline** al arranque de
 `di-release-supervisor.mjs` y `di-up.mjs`. No envía señales, no coordina
-procesos por PID/`/proc` y no reanuda watchers automáticamente. No habilita arranque rotado, no
-simula autorización ni sustituye el almacén externo antirrollback: sin ese
-almacén clasificado y sin verificación real de proveedor/retiro no existe
-ruta positiva. Solo impide que un supervisor o `di-up` compatibles lancen el
-legado o el destino cuando observan estado de rotación ambiguo o retirado.
+procesos por PID/`/proc` y no reanuda watchers automáticamente. No habilita
+por sí sola arranque rotado ni simula autorización: sin un puntero privado de
+época verificado no existe ruta positiva, y aun con él no sustituye el almacén
+externo antirrollback ni la verificación real de proveedor/retiro. Impide que
+un supervisor o `di-up` compatibles lancen el legado o el destino cuando
+observan estado de rotación ambiguo o retirado.
+
+### Puntero privado de época y estado handoff
+
+`apps/api/src/delivery/diagnostic-epoch-pointer.ts` y su núcleo offline
+compartido `diagnostic-epoch-pointer-core.js` contienen una **única
+implementación canónica** usada por el wrapper TypeScript, la guardia,
+`di-up` y el bootstrap; no hay reglas divergentes entre TS y JS. Los locks
+retenidos de la guardia siguen siendo los del layout y el puntero; el verifier
+relee por contenido los directorios `sourceJournalDir`/destino/evidence/
+supervisor en cada comprobación, pero no los añade como FDs bloqueados, por lo
+que renombres/sustituciones no cooperantes de esos directorios fuera del layout
+no quedan cubiertos. Verifican de
+forma estricta un puntero privado escrito por el operador (el escritor CLI
+queda para el PR siguiente; este corte no lo crea). La ruta por defecto de
+`di-up` es `$STATE/di-up/diagnostic-epoch.json`, archivo regular `0600` de
+propietario local, `nlink=1`, JSON estricto/versionado sin claves duplicadas ni
+números no seguros, dentro de un directorio `0700` canónico, sin symlinks;
+tamaño acotado y todas las rutas del puntero se validan como absolutas
+canónicas y disjuntas del checkout y entre sí.
+
+El puntero `schemaVersion:1`, `mode:"offline-diagnostic-epoch-pointer"` incluye
+`root`, `sourceConfig`, `sourceStateDir`, `sourceJournalDir` opcional (por
+defecto `sourceStateDir`), `destinationConfig`, `destinationStateDir`,
+`evidenceDir`, `supervisorDir`, `planDigest`, `consentDigest`,
+`transitionId`, `activationDigest`, `selectionDigest`, `evidencePin`,
+`lifecyclePin` y `grant` (pin V3 o `null`). El verificador recibe el **root
+confiable del proceso** (`root` de `di-up`, `ROOT` del supervisor o argumento
+explícito de la API) y exige que `root` del puntero coincida exactamente con
+`realpathSync(trustedRoot)`; un root autodeclarado falso/disjunto bloquea.
+También recalcula el `planDigest` B.1 con ese root, paths, identidades de
+directorio y resumen de configs/diario/bindings, y rechaza un digest no
+derivable.
+
+La verificación reevalúa sin escribir ni leer claves/red: retiro y locks
+retenidos en origen (`0500`, retired, pendiente source sin completed y locks de
+transición), destino con pendiente+completed correlacionados, época/transición
+y diario v2 inicial (`posts:0`, `requests:[]`) con `ancestors` únicos y cooldown
+heredado, marcadores de config destino, y coherencia de B.3/B.2 **de todas las
+épocas** con `evidencePin` y selección/lifecycle del supervisor
+(`selectionDigest`, cadena start/stop sin prefijos ambiguos, `v3GrantDigest` si
+`grant` no es null; el grant V3 sigue sin verificarse y no autoriza al
+watcher). El núcleo reproduce completas las invariantes de
+`inspectDiagnosticRotationStore`/derive: cadena de registros y tiempos
+crecientes, `observedAt >= priorJournal.lastPostAt`, eventos
+retirement/destination/reconciliation encadenados, `destination-evidence`
+inicial vacío y con cooldown exacto, unicidad de planes/mailboxes/PR/configs/
+evidenceDigest y de reservas (incluido diario destino), y estado final
+`reconciliation-declared`; el wrapper TS consume exactamente el mismo verifier
+y las APIs B.3/B.4 quedan correlacionadas por la misma lectura estricta.
+
+La guardia acepta `epochPointer` y `root` confiable y devuelve el estado nuevo
+`handoff` (`reason:"verified-diagnostic-handoff"`, `blockLaunch:false`,
+`handoffVerified:true`, `legacyCompatible:false`) solo si el verifier prueba el
+handoff completo y el origen del puntero coincide con el `relayConfig` y
+directorio diagnóstico observados. Los findings de marcadores se validan por
+directorio y nombre exacto: solo se admiten los markers referenciados por el
+puntero en origen/destino, configs y supervisor; cualquier `retired`, `epoch`,
+`transition`, `*.rotation-pending.json`, `*.rotation-completed.json` o lock
+extra en `releaseDir`/`controlDir`/otros directorios bloquea. Si hay marcadores
+y el puntero falta o es inválido, devuelve `blocked`
+(`rotation-handoff-unverified` o el motivo previo); nunca reutiliza
+`clear`/`legacyCompatible`. Los flags `executionAuthorized`,
+`providerVerified`, `automaticActivation` y `automaticReplay` permanecen
+`false`. El gate retenido, el lease heredado del bootstrap, el supervisor
+(readiness, rollback, health-fail y switch) y `di-up` aceptan `clear` y
+`handoff` para los servicios propios, pero `diUpWatcherRotationGuard` y
+`ensureWatcher('diagnostics')` siguen denegando el autoarranque del watcher
+diagnóstico: el handoff no lo activa ni reabre el buzón origen.
 
 La guardia usa un **ancla Linux `flock` privada preaprovisionada** (archivo
 0600 fuera de los directorios sustituibles del layout) y exige los flags
@@ -584,6 +653,23 @@ watcher mediante el procedimiento existente (`di-up stop`/parada ordenada de
 hijos propios) antes del siguiente arranque; un watcher vivo mantiene
 bloqueados los arranques/actualizaciones hasta esa parada manual y no hay
 reanudación automática.
+
+En `di-up`, `layout()` añade `epochPointer` y `diUpGuardInput` lo pasa
+best-effort solo cuando existe (si falta, el comportamiento previo no cambia).
+El controlador **latchea** el modo handoff al arrancar: tras un handoff
+verificado, `history`/`inbox` usan la config destino del puntero sin reabrir la
+origen; si el puntero desaparece o deja de verificar, `reconcile` revalida la
+guardia y bloquea watchers/outcomes fail-closed sin volver a la config origen
+(aunque un watcher salga y quede pendiente de reintento), y cada relanzamiento
+comprueba handoff/`handoffLatched` antes de spawnear. `paths.diagnostics` puede
+estar en `0500` y no se fuerza a `0700` en el arranque. Si
+`agentObservation`/grant V3 está configurado, no se reprueba ni se escribe la
+revocación sobre el directorio origen retirado: queda
+`degraded`/`agent-observation-handoff-unverified` y el watcher diagnóstico
+sigue bloqueado. La verificación real de proveedor, la activación real, el
+`start-successor`, el almacén externo antirollback/S3 y la propiedad de
+consistencia simultánea de todos los artefactos siguen pendientes y no se
+afirman. El handoff no modifica `#250`, la instancia ni el buzón origen.
 
 El **gate de arranque** exige que todos los directorios conocidos declarados
 en la comprobación existan, sean privados y válidos; si un padre requerido
