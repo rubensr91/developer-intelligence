@@ -258,6 +258,70 @@ function activeRelayConfig(paths, handoffLatched = false, config = {}) {
   } catch { return null; }
 }
 
+function epochOwnerLockBusy(controlDir) {
+  const lockPath = join(controlDir, 'epoch-owner.lock');
+  let fd;
+  try {
+    const info = lstatSync(lockPath, { bigint: true });
+    if (!info.isFile() || info.isSymbolicLink() || process.getuid === undefined ||
+        info.uid !== BigInt(process.getuid()) || (info.mode & 0o7777n) !== 0o600n ||
+        info.nlink !== 1n) return 'unknown';
+    fd = openSync(lockPath, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+    const opened = fstatSync(fd, { bigint: true });
+    if (opened.dev !== info.dev || opened.ino !== info.ino) return 'unknown';
+    const result = spawnSync('/usr/bin/flock', ['-n', '-E', '75', '3'], {
+      stdio: ['ignore', 'ignore', 'ignore', fd], encoding: 'utf8', timeout: 5000, maxBuffer: 1024,
+    });
+    if (result.error || result.status === null) return 'unknown';
+    if (result.status === 0) return 'free';
+    if (result.status === 75) return 'busy';
+    return 'unknown';
+  } catch (error) {
+    if (error.code === 'ENOENT') return 'absent';
+    return 'unknown';
+  } finally {
+    if (fd !== undefined) { try { closeSync(fd); } catch { /* closed */ } }
+  }
+}
+
+export function diagnosticsEpochStatus(paths) {
+  const present = epochPointerPresent(paths);
+  let verified;
+  try { verified = present ? verifiedEpochPointer(paths) : null; } catch { verified = null; }
+  const lockState = epochOwnerLockBusy(paths.control);
+  const pointerVerified = verified !== null && verified.status === 'verified' && verified.handoffVerified === true;
+  const lifecycleOpen = pointerVerified ? verified.lifecycleOpen === true : false;
+  const lifecycleSequence = pointerVerified && Number.isSafeInteger(verified.lifecycleSequence)
+    ? verified.lifecycleSequence : null;
+  const stopUnconfirmed = !pointerVerified || lifecycleOpen ||
+    (lifecycleSequence !== null && lifecycleSequence > 0);
+  const state = !present ? 'not-configured' :
+    !pointerVerified ? 'blocked' :
+      lifecycleOpen ? 'open-start-unconfirmed' : 'handoff-verified';
+  return {
+    schemaVersion: 1,
+    state,
+    handoffVerified: pointerVerified,
+    pointerPresent: present,
+    pointerState: !present ? 'absent' : pointerVerified ? 'verified' : 'blocked',
+    lifecycleOpen,
+    ...(lifecycleSequence !== null ? { lifecycleSequence } : {}),
+    lockState,
+    ownerState: 'unverified',
+    workerState: 'unverified',
+    stopConfirmed: false,
+    stopUnconfirmed,
+    preSpawnOnly: pointerVerified,
+    operationalWorkerSupport: false,
+    scope: 'offline-pre-first-start',
+    readOnly: true,
+    executionAuthorized: false,
+    providerVerified: false,
+    automaticReplay: false,
+    externalNetworkUsed: false,
+  };
+}
+
 function diUpGuardInput(paths, config = {}) {
   return {
     stateDir: config.releaseMode === 'local-head' ? paths.localRelease : paths.release,
@@ -1490,7 +1554,8 @@ function startController(paths) {
     }
     return { enabled, updatePending, release: { ...releaseState, sha: active, ...provenance }, ui, opencode: observedOpenCode,
       observer: {...observer,source:config.observerSource??'dedicated'}, history, inbox,
-      diagnostics, agentObservation:observation, relay: inbox.state === 'not-configured' ? inbox : relay, metrics,
+      diagnostics, diagnosticsEpoch: diagnosticsEpochStatus(paths), agentObservation:observation,
+      relay: inbox.state === 'not-configured' ? inbox : relay, metrics,
       logs: outcomes.get('logs') ?? status('healthy', 'redacted-event-log') };
   }
 
@@ -1684,8 +1749,10 @@ async function main(command) {
     const retained = shared ? null : existingServer(paths);
     const ownsServer = retained && ownsLoopbackListener(retained.pid, port);
     const free = await portsFree(shared || ownsServer ? [3000, 4200] : [3000, 4200, port]);
-    console.log(JSON.stringify(status(free ? 'degraded' : 'blocked', free ?
-      (ownsServer ? 'di-stopped-opencode-retained' : 'di-not-running') : 'foreign-or-unknown-port')));
+    const baseStatus = status(free ? 'degraded' : 'blocked', free ?
+      (ownsServer ? 'di-stopped-opencode-retained' : 'di-not-running') : 'foreign-or-unknown-port');
+    console.log(JSON.stringify(command === 'status' ?
+      { ...baseStatus, diagnosticsEpoch: diagnosticsEpochStatus(paths) } : baseStatus));
     process.exitCode = free && command === 'stop' ? 0 : free ? 2 : 1;
     return;
   }

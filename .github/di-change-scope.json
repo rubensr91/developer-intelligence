@@ -3,20 +3,14 @@
   "taskId": "TASK-DI-169",
   "base": {
     "algorithm": "sha1",
-    "hash": "5bdbe36f5b6e40117557a3032eaf2c6591f6a4d5"
+    "hash": "8297c22f5c765fe99a8b0eb1fd03ef10d061917b"
   },
   "allowedPrefixes": [
     ".github/di-change-scope.json",
-    ".github/scripts/di-epoch-pointer-fixture.mjs",
-    ".github/scripts/di-release-supervisor.mjs",
-    ".github/scripts/di-release-supervisor.test.mjs",
-    ".github/scripts/di-rotation-startup-bootstrap.mjs",
-    ".github/scripts/di-rotation-startup-bootstrap.test.mjs",
-    ".github/scripts/di-rotation-startup-guard.mjs",
-    ".github/scripts/di-rotation-startup-guard.test.mjs",
+    ".github/scripts/di-diagnostic-rotation-operator.mjs",
+    ".github/scripts/di-diagnostic-rotation-operator.test.mjs",
     ".github/scripts/di-up.mjs",
     ".github/scripts/di-up.test.mjs",
-    "README.md",
     "apps/api/src/delivery-diagnostic-epoch-pointer.test.ts",
     "apps/api/src/delivery/diagnostic-epoch-pointer-core.js",
     "apps/api/src/delivery/diagnostic-epoch-pointer.ts",
@@ -26,10 +20,9 @@
   ],
   "sensitivePrefixes": [
     ".github",
-    ".github/scripts/di-epoch-pointer-fixture.mjs",
-    ".github/scripts/di-release-supervisor.test.mjs",
-    ".github/scripts/di-rotation-startup-bootstrap.test.mjs",
-    ".github/scripts/di-rotation-startup-guard.test.mjs",
+    ".github/scripts/di-diagnostic-rotation-operator.mjs",
+    ".github/scripts/di-diagnostic-rotation-operator.test.mjs",
+    ".github/scripts/di-up.mjs",
     ".github/scripts/di-up.test.mjs",
     "apps/api/src/delivery-diagnostic-epoch-pointer.test.ts",
     "apps/api/src/delivery/diagnostic-epoch-pointer-core.js",
@@ -37,15 +30,15 @@
   ],
   "trace": {
     "revision": 1,
-    "objective": "PR-A #169: puntero privado de época verificado offline y estado handoff en la guardia/di-up para arrancar/actualizar tras B.4 sin reabrir origen ni autoarrancar diagnóstico.",
+    "objective": "Retrabajo 2/2 #169: retirar escritura ejecutable del puntero por bloqueo de coordinaci\u00f3n/monotonicidad; conservar solo verificaci\u00f3n/preview offline pre-first-start y status di-up conservador.",
     "requirements": [
       {
-        "id": "REQ-EPOCH-POINTER",
-        "statement": "Nuevo módulo offline diagnostic-epoch-pointer verifica puntero privado 0700/0600 canónico con schema estricto y APIs existentes: origen retirado/locks, destino correlacionado v2 con ancestros y cooldown, evidencia y selección/lifecycle pins.",
+        "id": "REQ-EPOCH-OPEN-LIFECYCLE",
+        "statement": "El verificador can\u00f3nico admite exactamente un start abierto solo como preparaci\u00f3n offline previa al primer arranque con diario destino virgen; sigue rechazando dos abiertos, huecos, head/pin descuadrado, secuencia fuera de rango y retroceso.",
         "criteria": [
           {
-            "id": "AC-EPOCH-POINTER",
-            "expected": "Fixtures reales temporales prueban handoff válido y negativos: epoch sin completed, completed ajeno, epoch/transition descorrelacionados, journal sin ancestros/cooldown, origen sin retired, origen con completed, pending destino en origen, pin lifecycle distinto, selectionDigest distinto, ruta no canónica y directorio sustituido.",
+            "id": "AC-EPOCH-OPEN-LIFECYCLE",
+            "expected": "Tests API/parity admiten puntero cerrado/abierto pre-first-start y negativos; tras la primera reserva el puntero queda blocked sin reparar ni reescribir ledger; el soporte de worker real reserva->verify->stop->start queda como gate separado.",
             "checks": [
               "scope",
               "test",
@@ -55,20 +48,20 @@
             ],
             "paths": [
               ".github/di-change-scope.json",
-              "apps/api/src/delivery/diagnostic-epoch-pointer.ts",
               "apps/api/src/delivery/diagnostic-epoch-pointer-core.js",
+              "apps/api/src/delivery/diagnostic-epoch-pointer.ts",
               "apps/api/src/delivery-diagnostic-epoch-pointer.test.ts"
             ]
           }
         ]
       },
       {
-        "id": "REQ-STARTUP-GUARD-HANDOFF",
-        "statement": "La guardia acepta epochPointer opcional y emite estado handoff blockLaunch:false solo si verifyDiagnosticEpochPointer valida el handoff; puntero ausente o inválido con markers bloquea. Mantiene flags de autoridad en false y no reutiliza clear/legacyCompatible.",
+        "id": "REQ-EPOCH-READONLY-CLI",
+        "statement": "Se retira la escritura ejecutable del puntero; la CLI solo permite epoch-pointer verify y preview write sin efectos ni publicacion, rechazando --execute antes de tocar archivos o locks.",
         "criteria": [
           {
-            "id": "AC-STARTUP-GUARD-HANDOFF",
-            "expected": "Pruebas negativas obligatorias bloquean sin mutar y handoff válido permite; bootstrap/lease aceptan input opcional y supervisor/di-up tratan clear y handoff como lanzables solo para servicios propios.",
+            "id": "AC-EPOCH-READONLY-CLI",
+            "expected": "Tests offline negativos prueban que worker/owner y write --execute bloquean antes de efectos, sin publicar puntero ni dejar marcadores en supervisor/journal; preview/verify siguen read-only y saneados.",
             "checks": [
               "scope",
               "test",
@@ -77,24 +70,19 @@
               "secrets"
             ],
             "paths": [
-              ".github/scripts/di-epoch-pointer-fixture.mjs",
-              ".github/scripts/di-release-supervisor.mjs",
-              ".github/scripts/di-release-supervisor.test.mjs",
-              ".github/scripts/di-rotation-startup-bootstrap.mjs",
-              ".github/scripts/di-rotation-startup-bootstrap.test.mjs",
-              ".github/scripts/di-rotation-startup-guard.mjs",
-              ".github/scripts/di-rotation-startup-guard.test.mjs"
+              ".github/scripts/di-diagnostic-rotation-operator.mjs",
+              ".github/scripts/di-diagnostic-rotation-operator.test.mjs"
             ]
           }
         ]
       },
       {
-        "id": "REQ-DIUP-HANDOFF",
-        "statement": "di-up añade epochPointer al layout, lo pasa best-effort, usa la config destino del puntero verificado para history/inbox y evita fallos por paths.diagnostics 0500 o grant sin reabrir origen; ensureWatcher diagnostics sigue bloqueado sin autoarranque.",
+        "id": "REQ-DIUP-STATUS-EPOCH",
+        "statement": "di-up status a\u00f1ade diagnosticsEpoch read-only saneado que nunca deduce running, stopped ni alreadyStopped de marcadores/locks y declara owner/worker no verificados; no desbloquea ensureWatcher diagnostics ni autoarranque.",
         "criteria": [
           {
-            "id": "AC-DIUP-HANDOFF",
-            "expected": "Tests de di-up con handoff válido permiten preflight/start/update y watcher sigue denegado; guardias negativas bloquean; relay usa config destino sin tocar origen; fixtures no mutan source retirado ni autoarrancan diagnóstico.",
+            "id": "AC-DIUP-STATUS-EPOCH",
+            "expected": "Tests di-up cubren puntero abierto/cerrado/inv\u00e1lido/ausente y lock ocupado/libre sin inferir running/stopped; informa no verificado y sin autoarranque; regresi\u00f3n legacy intacta.",
             "checks": [
               "scope",
               "test",
@@ -103,8 +91,6 @@
               "secrets"
             ],
             "paths": [
-              ".github/di-change-scope.json",
-              ".github/scripts/di-epoch-pointer-fixture.mjs",
               ".github/scripts/di-up.mjs",
               ".github/scripts/di-up.test.mjs"
             ]
@@ -112,12 +98,12 @@
         ]
       },
       {
-        "id": "REQ-HANDOFF-DOCS",
-        "statement": "Documentación describe puntero de época/handoff, campos requeridos y quién lo escribe, límites sin activación real ni proveedor verificado, watcher diagnóstico manual y S3/pin externo pendientes, sin prometer rotación real.",
+        "id": "REQ-EPOCH-OFFLINE-DOCS",
+        "statement": "Docs y mensajes fijan alcance offline: escritura ejecutable retirada, sin presentar el puntero como operativo ni afirmar parada segura; gate reserva->verify->stop->nuevo start queda separado.",
         "criteria": [
           {
-            "id": "AC-HANDOFF-DOCS",
-            "expected": "docs/diagnostic-rotation.md, docs/diagnostics.md, docs/reconcile.md y README describen handoff, verificación, límites y que no autoarranca worker diagnóstico ni reabre buzón origen.",
+            "id": "AC-EPOCH-OFFLINE-DOCS",
+            "expected": "Docs describen retirada de escritura ejecutable, limites S3/pin externo pendientes, owner retirado, #38/#250 intactos y prueba de frontera tras primera reserva.",
             "checks": [
               "scope",
               "test",
@@ -128,8 +114,7 @@
             "paths": [
               "docs/diagnostic-rotation.md",
               "docs/diagnostics.md",
-              "docs/reconcile.md",
-              "README.md"
+              "docs/reconcile.md"
             ]
           }
         ]

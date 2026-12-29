@@ -14,7 +14,7 @@ import { archivePreviousBootLock, rotationCandidate } from './di-release-state.m
 import { portsFree } from './di-release-supervisor.mjs';
 import { beginRotationStartupGuard } from './di-rotation-startup-guard.mjs';
 import {
-  cleanupProvisionalOpenCodeHandle, diagnosticCapacityStatus, diagnosticWorkerPlan, layout,
+  cleanupProvisionalOpenCodeHandle, diagnosticCapacityStatus, diagnosticWorkerPlan, diagnosticsEpochStatus, layout,
   diUpPreflightRotation, diUpRotationGuard, diUpStartPreflight, diUpSupervisorLaunch,
   diUpWatcherRotationGuard, grantMutationRequiresConfirmedStop, ownsLoopbackListener,
   probeDiUpRotationGuard, registryEvidence, relayEvidence, releaseStatusFromEvent,
@@ -23,7 +23,7 @@ import {
 } from './di-up.mjs';
 import { openAgentObservationState, revokeStoppedAgentObservation } from './di-agent-observation-grant.mjs';
 import { dependencyEvidence } from './di-doctor.mjs';
-import { canonicalJson, createHandoffFixture } from './di-epoch-pointer-fixture.mjs';
+import { canonicalJson, createHandoffFixture, fixtureSha } from './di-epoch-pointer-fixture.mjs';
 
 const bash = fileURLToPath(new URL('./di-up.sh', import.meta.url));
 const diUpScript = fileURLToPath(new URL('./di-up.mjs', import.meta.url));
@@ -1597,4 +1597,132 @@ test('di-up handoff regression accepts shared config directory and honors local-
   assert.equal(diUpRotationGuard(local.paths, { releaseMode: 'local-head' }).reason,
     'rotation-handoff-unverified');
   assert.equal(diUpPreflightRotation(local.paths, { releaseMode: 'local-head' }).state, 'blocked');
+});
+
+
+test('di-up status exposes sanitized read-only diagnosticsEpoch without inferring running or stopped', async t => {
+  if (!await portsFree([3000, 4200, 49166])) return t.skip('requires unused DI ports');
+  const f = createHandoffFixture(t);
+  const start = {
+    schemaVersion: 1, mode: 'offline-supervisor-start-intent', sequence: 1,
+    selectionDigest: f.selectionDigest, previousStopDigest: null,
+    startedAt: '2026-01-01T10:00:06.000Z',
+  };
+  const startRaw = canonicalJson(start) + '\n';
+  writeFileSync(join(f.supervisor, 'start-0001.json'), startRaw, { mode: 0o600 });
+  let locker = null;
+  const sockServer = createServer();
+  const closeServer = () => new Promise(resolve => sockServer.close(() => resolve()));
+  t.after(async () => {
+    try { if (locker) { locker.kill('SIGKILL'); locker = null; } } catch { /* already gone */ }
+    try { await closeServer(); } catch { /* already closed */ }
+    await rm(join(f.control, 'epoch-owner.lock'), { force: true }).catch(() => {});
+    await rm(join(f.control, 'epoch-owner.sock'), { force: true }).catch(() => {});
+    await rm(join(f.control, 'epoch-owner.token'), { force: true }).catch(() => {});
+    await chmod(f.state, 0o700).catch(() => {});
+    await chmod(f.prior, 0o700).catch(() => {});
+  });
+  const child = await spawnController(t, f.base);
+  const forbidden = ['running', 'stopped', 'alreadyStopped'];
+  const assertUnverified = value => {
+    assert.equal(value.ownerState, 'unverified');
+    assert.equal(value.workerState, 'unverified');
+    assert.equal(value.stopConfirmed, false);
+    assert.equal(forbidden.includes(value.state), false);
+    assert.equal(Object.prototype.hasOwnProperty.call(value, 'alreadyStopped'), false);
+  };
+
+  const staleStart = await controlPost(f.base, 'status');
+  assert.equal(staleStart.diagnosticsEpoch.state, 'blocked');
+  assert.equal(staleStart.diagnosticsEpoch.pointerState, 'blocked');
+  assert.equal(staleStart.diagnosticsEpoch.handoffVerified, false);
+  assert.equal(staleStart.diagnosticsEpoch.stopUnconfirmed, true);
+  assertUnverified(staleStart.diagnosticsEpoch);
+
+  const openPin = {
+    schemaVersion: 1, mode: 'offline-supervisor-lifecycle-head',
+    selectionDigest: f.selectionDigest, sequence: 1, head: fixtureSha(startRaw),
+  };
+  f.writePointer({ lifecyclePin: openPin });
+  const statusOpen = await controlPost(f.base, 'status');
+  assert.notEqual(statusOpen.diagnostics.state, 'healthy');
+  assert.equal(statusOpen.diagnosticsEpoch.state, 'open-start-unconfirmed');
+  assert.equal(statusOpen.diagnosticsEpoch.handoffVerified, true);
+  assert.equal(statusOpen.diagnosticsEpoch.pointerState, 'verified');
+  assert.equal(statusOpen.diagnosticsEpoch.lifecycleOpen, true);
+  assert.equal(statusOpen.diagnosticsEpoch.lifecycleSequence, 1);
+  assert.equal(statusOpen.diagnosticsEpoch.stopUnconfirmed, true);
+  assert.equal(statusOpen.diagnosticsEpoch.preSpawnOnly, true);
+  assert.equal(statusOpen.diagnosticsEpoch.operationalWorkerSupport, false);
+  assert.equal(statusOpen.diagnosticsEpoch.scope, 'offline-pre-first-start');
+  assert.equal(statusOpen.diagnosticsEpoch.readOnly, true);
+  assert.equal(statusOpen.diagnosticsEpoch.executionAuthorized, false);
+  assertUnverified(statusOpen.diagnosticsEpoch);
+  assert.deepEqual(readdirSync(f.supervisor).sort(), ['diagnostic-epoch-selection.json', 'start-0001.json']);
+  for (const name of ['epoch-owner.lock', 'epoch-owner.sock', 'epoch-owner.token']) {
+    assert.equal(readdirSync(f.control).includes(name), false, name);
+  }
+  const openText = JSON.stringify(statusOpen);
+  for (const secret of [
+    f.base, f.pointerPath, f.root, f.planDigest, f.consentDigest, f.selectionDigest,
+    f.transitionId, openPin.head, 'fixture/private', 'MAILBOX-OLD', 'MAILBOX-NEW',
+  ]) assert.equal(openText.includes(secret), false, `leaked ${secret}`);
+
+  const lockPath = join(f.control, 'epoch-owner.lock');
+  writeFileSync(lockPath, '', { mode: 0o600 });
+  locker = spawn('/usr/bin/flock', ['-n', lockPath, 'sleep', '30'], { stdio: 'ignore' });
+  await sleep(150);
+  const socketPath = join(f.control, 'epoch-owner.sock');
+  await new Promise((resolve, reject) => {
+    sockServer.once('error', reject);
+    sockServer.listen(socketPath, resolve);
+  });
+  await chmod(socketPath, 0o600);
+  const tokenPath = join(f.control, 'epoch-owner.token');
+  writeFileSync(tokenPath, 'a'.repeat(64) + '\n', { mode: 0o600 });
+  const statusBusy = await controlPost(f.base, 'status');
+  assert.equal(statusBusy.diagnosticsEpoch.state, 'open-start-unconfirmed');
+  assert.equal(statusBusy.diagnosticsEpoch.lockState, 'busy');
+  assert.equal(statusBusy.diagnosticsEpoch.stopUnconfirmed, true);
+  assertUnverified(statusBusy.diagnosticsEpoch);
+  assert.equal(await readFile(tokenPath, 'utf8'), 'a'.repeat(64) + '\n');
+  assert.deepEqual(readdirSync(f.supervisor).sort(), ['diagnostic-epoch-selection.json', 'start-0001.json']);
+
+  locker.kill('SIGKILL');
+  locker = null;
+  await closeServer();
+  await rm(socketPath, { force: true });
+  await rm(tokenPath, { force: true });
+  await rm(lockPath, { force: true });
+  await rm(join(f.supervisor, 'start-0001.json'), { force: true });
+  f.writePointer({ lifecyclePin: f.lifecyclePin });
+  const directClosed = diagnosticsEpochStatus(f.paths);
+  assert.equal(directClosed.state, 'handoff-verified');
+  assert.equal(directClosed.lifecycleOpen, false);
+  assert.equal(directClosed.stopUnconfirmed, false);
+  assert.equal(directClosed.preSpawnOnly, true);
+  assertUnverified(directClosed);
+  const statusClosed = await controlPost(f.base, 'status');
+  assert.equal(statusClosed.diagnosticsEpoch.state, 'handoff-verified');
+  assert.equal(statusClosed.diagnosticsEpoch.handoffVerified, true);
+  assert.equal(statusClosed.diagnosticsEpoch.preSpawnOnly, true);
+  assertUnverified(statusClosed.diagnosticsEpoch);
+
+  writeFileSync(f.pointerPath, '{"invalid":true}\n', { mode: 0o600 });
+  const statusInvalid = await controlPost(f.base, 'status');
+  assert.equal(statusInvalid.diagnosticsEpoch.state, 'blocked');
+  assert.equal(statusInvalid.diagnosticsEpoch.pointerState, 'blocked');
+  assert.equal(statusInvalid.diagnosticsEpoch.handoffVerified, false);
+  assert.equal(statusInvalid.diagnosticsEpoch.stopUnconfirmed, true);
+  assertUnverified(statusInvalid.diagnosticsEpoch);
+  assert.equal(diagnosticsEpochStatus(f.paths).state, 'blocked');
+
+  await rm(f.pointerPath, { force: true });
+  const statusLegacy = await controlPost(f.base, 'status');
+  assert.equal(statusLegacy.diagnosticsEpoch.state, 'not-configured');
+  assert.equal(statusLegacy.diagnosticsEpoch.handoffVerified, false);
+  assert.equal(statusLegacy.diagnosticsEpoch.readOnly, true);
+  assertUnverified(statusLegacy.diagnosticsEpoch);
+  await controlPost(f.base, 'stop').catch(() => {});
+  await waitChildExit(child);
 });

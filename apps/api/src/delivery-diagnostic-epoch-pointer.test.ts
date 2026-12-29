@@ -249,3 +249,99 @@ test('epoch pointer rejects pointer path, pin, selection and schema discrepancie
   assert.throws(() => verifyDiagnosticEpochPointer(join(f.control, 'absent.json'), f.root), /blocked/);
   assert.equal(readFileSync(f.pointerPath).compare(snapshot), 0);
 });
+
+
+test('epoch pointer accepts exactly one open start lifecycle and rejects invalid open chains', t => {
+  const f = fixture(t);
+  const start1 = {
+    schemaVersion: 1, mode: 'offline-supervisor-start-intent', sequence: 1,
+    selectionDigest: f.selection.selectionDigest, previousStopDigest: null,
+    startedAt: '2026-01-01T10:00:06.000Z',
+  };
+  const start1Raw = canonicalDeliveryJson(start1) + '\n';
+  writeFileSync(join(f.supervisor, 'start-0001.json'), start1Raw, { mode: 0o600 });
+  const openPin1 = {
+    schemaVersion: 1, mode: 'offline-supervisor-lifecycle-head',
+    selectionDigest: f.selection.selectionDigest, sequence: 1, head: sha(start1Raw),
+  };
+  f.writePointer({ lifecyclePin: openPin1 });
+  const openVerified = verifyDiagnosticEpochPointer(f.pointerPath, f.root);
+  assert.equal(openVerified.lifecycleOpen, true);
+  assert.equal(openVerified.lifecycleSequence, 1);
+
+  const invalidPins = [
+    { ...openPin1, head: 'f'.repeat(64) },
+    { ...openPin1, sequence: 0, head: null },
+    { ...openPin1, sequence: 2, head: sha(start1Raw) },
+    { ...openPin1, sequence: 3, head: sha(start1Raw) },
+    { ...openPin1, sequence: 4, head: sha(start1Raw) },
+  ];
+  for (const pin of invalidPins) {
+    f.writePointer({ lifecyclePin: pin });
+    assert.throws(() => verifyDiagnosticEpochPointer(f.pointerPath, f.root), /epoch pointer blocked/);
+  }
+
+  const start2 = {
+    schemaVersion: 1, mode: 'offline-supervisor-start-intent', sequence: 2,
+    selectionDigest: f.selection.selectionDigest, previousStopDigest: null,
+    startedAt: '2026-01-01T10:00:07.000Z',
+  };
+  const start2Raw = canonicalDeliveryJson(start2) + '\n';
+  writeFileSync(join(f.supervisor, 'start-0002.json'), start2Raw, { mode: 0o600 });
+  f.writePointer({ lifecyclePin: {
+    ...openPin1, sequence: 3, head: sha(start2Raw),
+  } });
+  assert.throws(() => verifyDiagnosticEpochPointer(f.pointerPath, f.root), /epoch pointer blocked/);
+  rmSync(join(f.supervisor, 'start-0002.json'));
+
+  const stop1 = {
+    schemaVersion: 1, mode: 'offline-supervisor-stop-confirmed', sequence: 1,
+    selectionDigest: f.selection.selectionDigest, startDigest: sha(start1Raw),
+    stoppedAt: '2026-01-01T10:00:08.000Z',
+  };
+  const stop1Raw = canonicalDeliveryJson(stop1) + '\n';
+  writeFileSync(join(f.supervisor, 'stop-0001.json'), stop1Raw, { mode: 0o600 });
+  f.writePointer({ lifecyclePin: {
+    ...openPin1, sequence: 2, head: sha(stop1Raw),
+  } });
+  const closed = verifyDiagnosticEpochPointer(f.pointerPath, f.root);
+  assert.equal(closed.lifecycleOpen, false);
+  assert.equal(closed.lifecycleSequence, 2);
+
+  const start2AfterStop = {
+    schemaVersion: 1, mode: 'offline-supervisor-start-intent', sequence: 2,
+    selectionDigest: f.selection.selectionDigest, previousStopDigest: sha(stop1Raw),
+    startedAt: '2026-01-01T10:00:09.000Z',
+  };
+  const start2AfterRaw = canonicalDeliveryJson(start2AfterStop) + '\n';
+  writeFileSync(join(f.supervisor, 'start-0002.json'), start2AfterRaw, { mode: 0o600 });
+  const openPin2 = {
+    ...openPin1, sequence: 3, head: sha(start2AfterRaw),
+  };
+  f.writePointer({ lifecyclePin: openPin2 });
+  const reopened = verifyDiagnosticEpochPointer(f.pointerPath, f.root);
+  assert.equal(reopened.lifecycleOpen, true);
+  assert.equal(reopened.lifecycleSequence, 3);
+  for (const stale of [
+    { ...openPin1 },
+    { ...openPin1, sequence: 2, head: sha(stop1Raw) },
+    { ...openPin2, sequence: 4, head: sha(start2AfterRaw) },
+    { ...openPin2, sequence: 5, head: sha(start2AfterRaw) },
+  ]) {
+    f.writePointer({ lifecyclePin: stale });
+    assert.throws(() => verifyDiagnosticEpochPointer(f.pointerPath, f.root), /epoch pointer blocked/);
+  }
+  const stop2 = {
+    schemaVersion: 1, mode: 'offline-supervisor-stop-confirmed', sequence: 2,
+    selectionDigest: f.selection.selectionDigest, startDigest: sha(start2AfterRaw),
+    stoppedAt: '2026-01-01T10:00:10.000Z',
+  };
+  const stop2Raw = canonicalDeliveryJson(stop2) + '\n';
+  writeFileSync(join(f.supervisor, 'stop-0002.json'), stop2Raw, { mode: 0o600 });
+  f.writePointer({ lifecyclePin: {
+    ...openPin1, sequence: 4, head: sha(stop2Raw),
+  } });
+  const closed2 = verifyDiagnosticEpochPointer(f.pointerPath, f.root);
+  assert.equal(closed2.lifecycleOpen, false);
+  assert.equal(closed2.lifecycleSequence, 4);
+});
