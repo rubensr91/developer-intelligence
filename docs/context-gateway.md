@@ -94,7 +94,11 @@ la petición es obligatorio y sólo puede reducir el techo efectivo del operador
 
 El tiempo límite es **por petición** (se renueva en cada llamada, no es TTL de
 creación del lector) y se comprueba en puntos de control de E/S, bucles y
-después de sellar antes de entregar o registrar un cursor. No es un timeout
+después de sellar antes de entregar o registrar un cursor. La dependencia de
+reloj y el sellado son opcionales para el operador/biblioteca y los tests
+deterministas; nunca se aceptan desde la petición del modelo. La prueba de
+expiración se ancla al acto de sellado y verifica por mutación local que quitar
+cada checkpoint (respuesta completa y parcial antes de cursor) rompe la prueba. No es un timeout
 duro garantizado: la lectura síncrona y el escaneo de texto no se pueden
 expropiar a mitad de operación en Node; al superar el límite en un punto de
 control se devuelve `blocked/limit-exceeded` y no se entrega ni reserva cursor.
@@ -252,7 +256,16 @@ Los errores no incluyen stack, ruta raíz, rutas privadas ni contenido denegado.
   con lookahead acotado a 1024 caracteres por palabra clave, sin regex `/m` con
   `\s*` superlineal ni matrices `[...text]`); conserva la detección de
   asignaciones sintéticas partidas en varias líneas, tanto entrecomilladas como
-  sin comillas. Es una política preventiva conservadora, **no**
+  sin comillas, y los espacios Unicode de la política previa (NBSP, U+2003,
+  U+3000, etc.). Es **fail-closed** ante evidencia sintáctica incompleta:
+  operador sin valor, comilla sin cerrar, fin de texto o agotar el lookahead en
+  un candidato bloquea en vez de admitir. La admisión de fichero completo y la
+  validación de fragmento de salida son funciones separadas: un EOF artificial
+  en el límite de un slice ya admitido no invalida la página (`keyword`/`:` al
+  final), pero el fragmento sigue rechazando credenciales completas, comillas
+  sin cerrar, evidencia incompleta real y lookahead agotado, y el fichero
+  completo se admite antes con la política estricta. Es una política preventiva
+  conservadora, **no**
   un escáner completo de secretos; el operador debe seleccionar y redactar
   datos seguros. Los fixtures de tests usan marcadores sintéticos partidos para
   no introducir secretos reales.

@@ -8,8 +8,8 @@ import {
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import {
-  ContextGatewayError, ContextGatewayResponseV1Schema, serializeContextGatewayResponse,
-  validateContextGatewayConfig,
+  ContextGatewayError, ContextGatewayResponseV1Schema, isContextGatewayFragmentAllowed,
+  isContextGatewayTextAllowed, serializeContextGatewayResponse, validateContextGatewayConfig,
 } from './delivery/context-gateway';
 import {
   createContextGatewayReader, openContextGatewaySnapshot, snapshotMountTopologyAllowed,
@@ -355,6 +355,55 @@ test('binary, invalid UTF-8, control, CR and synthetic secret markers block; val
   assert.equal(unicodeItem.contentSha256, sha256(files['src/unicode.txt'] as string));
   assert.equal(unicodeItem.fileDigest, sha256(files['src/unicode.txt'] as string));
   assert.equal(unicode.metrics.sourceBytes, byteLength(files['src/unicode.txt'] as string));
+});
+
+
+test('credential scanner fails closed on incomplete syntax and lookahead, preserves Unicode whitespace and precision', t => {
+  const f = fixture(t);
+  const value = ['synthetic', '-fixture-value'].join('');
+  const files: Record<string, string> = {
+    'src/incomplete-equals.txt': [ 'api', '_key =', '\n' ].join(''),
+    'src/incomplete-colon.txt': [ 'sec', 'ret:' ].join(''),
+    'src/incomplete-quote.txt': [ 'api', '_key = "', value, '\n' ].join(''),
+    'src/incomplete-short-quote.txt': [ 'api', '_key = "abc' ].join(''),
+    'src/incomplete-unquoted.txt': [ 'sec', 'ret =', '\n' ].join(''),
+    'src/lookahead-gap.txt': [ 'api', '_key =', ' '.repeat(1100), value, '\n' ].join(''),
+    'src/lookahead-prefix.txt': [ 'sec', 'ret', ' '.repeat(1100) ].join(''),
+    'src/unicode-space.txt': [ 'api', '_key', '\u00a0=\u2003', "'" + value + "'", '\u3000' ].join(''),
+    'src/unicode-unquoted.txt': [ 'sec', 'ret =  ', '  ', value, '\u00a0\n' ].join(''),
+    'src/benign-prose.txt': 'mentions api_key without assignment\n',
+    'src/benign-short.txt': [ 'sec', 'ret: "abc"', '\n' ].join(''),
+    'src/benign-hyphen.txt': 'a description of secret-document flow\n',
+  };
+  for (const [path, content] of Object.entries(files)) f.write(path, content);
+  const reader = createContextGatewayReader(f.config());
+  for (const path of [
+    'src/incomplete-equals.txt', 'src/incomplete-colon.txt', 'src/incomplete-quote.txt',
+    'src/incomplete-short-quote.txt', 'src/incomplete-unquoted.txt', 'src/lookahead-gap.txt',
+    'src/lookahead-prefix.txt', 'src/unicode-space.txt', 'src/unicode-unquoted.txt',
+  ]) {
+    const response = reader.execute(f.request(path, 1, 1));
+    assert.equal(response.status, 'blocked', path);
+    assert.equal(response.completeness.reason, 'unsafe-content', path);
+    assert.deepEqual(response.data.items, []);
+  }
+  for (const path of ['src/benign-prose.txt', 'src/benign-short.txt', 'src/benign-hyphen.txt']) {
+    const response = reader.execute(f.request(path, 1, 1));
+    assert.equal(response.status, 'ok', path);
+    assert.equal((response.data.items[0] as { content: string }).content, files[path]);
+  }
+  const completeQuoted = ['api', '_key = "', value, '"\n'].join('');
+  const completePlain = ['sec', 'ret = ', value, '\n'].join('');
+  assert.equal(isContextGatewayTextAllowed('// keep this secret\n', 100), false);
+  assert.equal(isContextGatewayFragmentAllowed('// keep this secret\n', 100), true);
+  assert.equal(isContextGatewayTextAllowed('// note secret:\n', 100), false);
+  assert.equal(isContextGatewayFragmentAllowed('// note secret:\n', 100), true);
+  for (const both of [completeQuoted, completePlain]) {
+    assert.equal(isContextGatewayTextAllowed(both, 100), false);
+    assert.equal(isContextGatewayFragmentAllowed(both, 100), false);
+  }
+  assert.equal(isContextGatewayFragmentAllowed(['api', '_key = "', value].join(''), 100), false);
+  assert.equal(isContextGatewayFragmentAllowed(['api', '_key =', ' '.repeat(1100), value].join(''), 100), false);
 });
 
 test('budget cannot be omitted or enlarged by the model and metadata alone cannot bypass it', t => {

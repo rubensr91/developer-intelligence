@@ -33,6 +33,10 @@ const MAX_PROC_READ = 1024 * 1024;
 const SEALED_DIR_MODE = 0o500;
 const SEALED_FILE_MODE = 0o400;
 const MAX_CURSOR_STATES_HARD = MAX_CURSOR_STATES;
+/** Operator/library clock dependency; never read from a request. */
+export type ContextGatewayClock = { readonly now: () => number };
+export type ContextGatewaySealResponse = typeof sealContextGatewayResponse;
+const DEFAULT_CLOCK: ContextGatewayClock = { now: () => performance.now() };
 type JsonObject = Record<string, unknown>;
 const isObject = (value: unknown): value is JsonObject => typeof value === 'object' && value !== null && !Array.isArray(value);
 
@@ -326,7 +330,7 @@ type SnapshotAnchors = {
 };
 
 /** Operator-configured exact snapshot reader. No model-supplied root or config. */
-export function openContextGatewaySnapshot(rawConfig: unknown): ContextGatewaySnapshot {
+export function openContextGatewaySnapshot(rawConfig: unknown, clock: ContextGatewayClock = DEFAULT_CLOCK): ContextGatewaySnapshot {
   const config = validateContextGatewayConfig(rawConfig);
   const root = config.snapshot.root;
   inspectRoot(root);
@@ -380,13 +384,13 @@ export function openContextGatewaySnapshot(rawConfig: unknown): ContextGatewaySn
     }
   };
 
-  const read = (path: unknown, startedAt = performance.now()): SnapshotReadResult => {
+  const read = (path: unknown, startedAt = clock.now()): SnapshotReadResult => {
     if (!anchoredSupported || !anchors) return { status: 'blocked', reason: 'unsupported-platform' };
     const found = lookup(path);
     if (found.status !== 'ok') return found;
     const relativePath = path as string;
     const entry = found.file;
-    const elapsed = () => performance.now() - startedAt;
+    const elapsed = () => clock.now() - startedAt;
     if (elapsed() > config.caps.timeoutMs) return { status: 'blocked', reason: 'limit-exceeded' };
     if (entry.size > config.caps.maxFileBytes) return { status: 'blocked', reason: 'file-too-large' };
     if (entry.size > config.caps.maxTotalReadBytes) return { status: 'blocked', reason: 'limit-exceeded' };
@@ -568,12 +572,13 @@ function sourceOf(snapshot: ContextGatewaySnapshot) {
 function failureDraft(
   snapshot: ContextGatewaySnapshot, operation: ContextGatewayOperation, status: 'blocked' | 'unavailable',
   reason: ContextGatewayReason, sourceBytes: number, maxResponseBytes: number,
+  sealResponse: ContextGatewaySealResponse = sealContextGatewayResponse,
 ): Readonly<ContextGatewayResponseV1> {
   const budget = Math.min(maxResponseBytes, snapshot.caps.maxResponseBytes);
   const allowed = status === 'blocked' ? BLOCKED_REASONS : UNAVAILABLE_REASONS;
   if (!(allowed as readonly string[]).includes(reason)) throw new ContextGatewayError('invalid-input');
   const redactSource = status === 'unavailable' && reason === 'context-unavailable';
-  return sealContextGatewayResponse({
+  return sealResponse({
     schemaVersion: 1,
     operation,
     status,
@@ -596,12 +601,13 @@ function readBudget(raw: unknown): number | null {
 
 function sliceRequest(
   snapshot: ContextGatewaySnapshot, request: SliceRequest, startedAt: number,
-  cursorStates: Map<string, CursorState>,
+  cursorStates: Map<string, CursorState>, clock: ContextGatewayClock,
+  sealResponse: ContextGatewaySealResponse,
 ): Readonly<ContextGatewayResponseV1> {
   const budget = Math.min(request.budget.maxResponseBytes, snapshot.caps.maxResponseBytes);
   const fail = (status: 'blocked' | 'unavailable', reason: ContextGatewayReason, sourceBytes = 0) =>
-    failureDraft(snapshot, 'slice', status, reason, sourceBytes, budget);
-  const timedOut = () => performance.now() - startedAt > snapshot.caps.timeoutMs;
+    failureDraft(snapshot, 'slice', status, reason, sourceBytes, budget, sealResponse);
+  const timedOut = () => clock.now() - startedAt > snapshot.caps.timeoutMs;
   if (timedOut()) return fail('blocked', 'limit-exceeded');
   const lookup = snapshot.lookup(request.path);
   if (lookup.status !== 'ok') return fail(lookup.status, lookup.reason);
@@ -639,7 +645,7 @@ function sliceRequest(
       trust: 'untrusted-data' as const,
     };
     if (complete) {
-      return sealContextGatewayResponse({
+      return sealResponse({
         schemaVersion: 1, operation: 'slice', status: 'ok', source: sourceOf(snapshot),
         completeness: { complete: true, omittedCount: 0, reason: null },
         data: { items: [item] },
@@ -647,7 +653,7 @@ function sliceRequest(
         executionAuthorized: false, networkAuthorized: false, nextCursor: null,
       } as Parameters<typeof sealContextGatewayResponse>[0], budget);
     }
-    return sealContextGatewayResponse({
+    return sealResponse({
       schemaVersion: 1, operation: 'slice', status: 'partial', source: sourceOf(snapshot),
       completeness: { complete: false, omittedCount: requestedEnd - end, reason },
       data: { items: [item] },
@@ -694,11 +700,14 @@ function sliceRequest(
   return finalResponse;
 }
 
-export function createContextGatewayReader(rawConfig: unknown): ContextGatewayReader {
-  const snapshot = openContextGatewaySnapshot(rawConfig);
+export function createContextGatewayReader(
+  rawConfig: unknown, clock: ContextGatewayClock = DEFAULT_CLOCK,
+  sealResponse: ContextGatewaySealResponse = sealContextGatewayResponse,
+): ContextGatewayReader {
+  const snapshot = openContextGatewaySnapshot(rawConfig, clock);
   const cursorStates = new Map<string, CursorState>();
   const execute = (rawRequest: unknown): Readonly<ContextGatewayResponseV1> => {
-    const requestStarted = performance.now();
+    const requestStarted = clock.now();
     let decoded: unknown;
     try { decoded = decodeDeliveryJson(Buffer.from(canonicalDeliveryJson(rawRequest), 'utf8')); }
     catch { throw new ContextGatewayError('invalid-input'); }
@@ -711,17 +720,17 @@ export function createContextGatewayReader(rawConfig: unknown): ContextGatewayRe
       if (!operation || budget === null) throw new ContextGatewayError('invalid-input');
       const rawContextRef = isObject(decoded) ? decoded.contextRef : undefined;
       if (typeof rawContextRef !== 'string' || rawContextRef !== snapshot.contextRef)
-        return failureDraft(snapshot, operation, 'unavailable', 'context-unavailable', 0, budget);
+        return failureDraft(snapshot, operation, 'unavailable', 'context-unavailable', 0, budget, sealResponse);
       const rawPath = isObject(decoded) ? decoded.path : undefined;
       const pathReason = rawPath !== undefined ? pathFailure(rawPath) : null;
-      return failureDraft(snapshot, operation, 'blocked', pathReason ?? 'invalid-request', 0, budget);
+      return failureDraft(snapshot, operation, 'blocked', pathReason ?? 'invalid-request', 0, budget, sealResponse);
     }
     const request = parsed.data;
     if (request.contextRef !== snapshot.contextRef)
-      return failureDraft(snapshot, request.operation, 'unavailable', 'context-unavailable', 0, request.budget.maxResponseBytes);
+      return failureDraft(snapshot, request.operation, 'unavailable', 'context-unavailable', 0, request.budget.maxResponseBytes, sealResponse);
     if (request.operation !== 'slice')
-      return failureDraft(snapshot, request.operation, 'unavailable', 'operation-unavailable', 0, request.budget.maxResponseBytes);
-    return sliceRequest(snapshot, request, requestStarted, cursorStates);
+      return failureDraft(snapshot, request.operation, 'unavailable', 'operation-unavailable', 0, request.budget.maxResponseBytes, sealResponse);
+    return sliceRequest(snapshot, request, requestStarted, cursorStates, clock, sealResponse);
   };
   return Object.freeze({ contextRef: snapshot.contextRef, revision: snapshot.revision, snapshotDigest: snapshot.digest, snapshot, execute });
 }

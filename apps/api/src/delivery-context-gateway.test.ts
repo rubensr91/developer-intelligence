@@ -9,10 +9,11 @@ import { canonicalDeliveryJson } from './delivery/snapshots';
 import {
   CONTEXT_GATEWAY_LIMITS, ContextGatewayError, ContextGatewayRequestV1Schema,
   ContextGatewayResponseV1Schema, contextGatewayResponseDigest, contextSnapshotDigest,
-  serializeContextGatewayResponse, validateContextGatewayConfig,
+  sealContextGatewayResponse, serializeContextGatewayResponse, validateContextGatewayConfig,
 } from './delivery/context-gateway';
 import {
   createContextGatewayReader, executeContextGatewayFixture, executeContextGatewayFromJson,
+  type ContextGatewaySealResponse,
 } from './delivery/context-gateway-reader';
 
 const sha256 = (value: string | Buffer) => createHash('sha256').update(value).digest('hex');
@@ -391,18 +392,18 @@ test('pagination handles oversized candidates, 20 KiB line, full-range fit and c
   assert.equal(partialOnly.completeness.complete, true);
 });
 
-test('timeout applies per request and cursor state survives inactivity between pages', async t => {
+test('timeout applies per request and cursor state survives inactivity between pages', t => {
   const f = fixture(t);
   const lines = Array.from({ length: 30 }, (_, index) =>
     `const idle${String(index + 1).padStart(2, '0')} = "Café 🙂";\n`);
   const content = lines.join('');
   f.write('src/idle.ts', content);
-  const reader = createContextGatewayReader(f.config({ caps: { timeoutMs: 100 } }));
-  await new Promise(resolve => setTimeout(resolve, 250));
+  let now = 0;
+  const reader = createContextGatewayReader(f.config({ caps: { timeoutMs: 100 } }), { now: () => now });
   const first = reader.execute(f.request('src/idle.ts', 1, 30, { budget: { maxResponseBytes: 1024 } }));
   assert.equal(first.status, 'partial');
   assert.equal(typeof first.nextCursor, 'string');
-  await new Promise(resolve => setTimeout(resolve, 250));
+  now = 10_000;
   const second = reader.execute({
     ...f.request('src/idle.ts', 1, 30, { budget: { maxResponseBytes: 1024 } }), cursor: first.nextCursor!,
   });
@@ -411,6 +412,94 @@ test('timeout applies per request and cursor state survives inactivity between p
     (first.data.items[0] as { endLine: number }).endLine + 1);
 });
 
+test('deterministic expiry anchored to sealing blocks delivery and does not register cursor', t => {
+  const f = fixture(t);
+  const lines = Array.from({ length: 40 }, (_, index) =>
+    `const sealed${String(index + 1).padStart(2, '0')} = "Café 🙂";\n`);
+  f.write('src/sealed.ts', lines.join(''));
+  const config = f.config({ caps: { timeoutMs: 100 } });
+  const previewCursor = `CUR-${'A'.repeat(32)}`;
+
+  let partialNow = 0;
+  let capturedCursor: string | null = null;
+  const sealFinalPartial: ContextGatewaySealResponse = (draft, limit) => {
+    const sealed = sealContextGatewayResponse(draft, limit);
+    const candidate = draft as unknown as { status?: unknown; nextCursor?: unknown };
+    if (candidate.status === 'partial' && typeof candidate.nextCursor === 'string' &&
+        candidate.nextCursor !== previewCursor) {
+      capturedCursor = candidate.nextCursor;
+      partialNow += 101;
+    }
+    return sealed;
+  };
+  const partialReader = createContextGatewayReader(
+    config, { now: () => partialNow }, sealFinalPartial,
+  );
+  const partialRequest = f.request('src/sealed.ts', 1, 40, { budget: { maxResponseBytes: 1024 } });
+  const expiredPartial = partialReader.execute(partialRequest);
+  assert.equal(expiredPartial.status, 'blocked');
+  assert.equal(expiredPartial.completeness.reason, 'limit-exceeded');
+  assert.deepEqual(expiredPartial.data.items, []);
+  assert.equal(expiredPartial.nextCursor, null);
+  assert.ok(!serializeContextGatewayResponse(expiredPartial).includes('sealed01'));
+  assert.equal(typeof capturedCursor, 'string');
+  const retry = partialReader.execute({ ...partialRequest, cursor: capturedCursor! });
+  assert.equal(retry.status, 'blocked');
+  assert.equal(retry.completeness.reason, 'cursor-invalid');
+
+  let fullNow = 0;
+  const sealFull: ContextGatewaySealResponse = (draft, limit) => {
+    const sealed = sealContextGatewayResponse(draft, limit);
+    const candidate = draft as unknown as { status?: unknown };
+    if (candidate.status === 'ok') fullNow += 101;
+    return sealed;
+  };
+  const fullReader = createContextGatewayReader(config, { now: () => fullNow }, sealFull);
+  const fullRequest = f.request('src/example.ts', 1, 4, { budget: { maxResponseBytes: 1024 } });
+  const expiredFull = fullReader.execute(fullRequest);
+  assert.equal(expiredFull.status, 'blocked');
+  assert.equal(expiredFull.completeness.reason, 'limit-exceeded');
+  assert.deepEqual(expiredFull.data.items, []);
+  assert.equal(expiredFull.nextCursor, null);
+  assert.ok(!serializeContextGatewayResponse(expiredFull).includes('demo'));
+});
+
+test('paginated slice tolerates artificial EOF after an admitted keyword or colon', t => {
+  const f = fixture(t);
+  const lines = ['// keep this secret\n', '// note secret:\n', 'export const ok = 1;\n'];
+  const full = lines.join('');
+  f.write('src/paginated.txt', full);
+  const reader = createContextGatewayReader(f.config({ caps: { maxSliceLines: 1 } }));
+  const request = f.request('src/paginated.txt', 1, 3, { budget: { maxResponseBytes: 2048 } });
+  let cursor: string | undefined;
+  let collected = '';
+  let pages = 0;
+  for (;;) {
+    const response = reader.execute(cursor === undefined ? request : { ...request, cursor });
+    assert.ok(response.status === 'partial' || response.status === 'ok');
+    const item = response.data.items[0] as { content: string; startLine: number; endLine: number };
+    assert.equal(item.startLine, pages + 1);
+    assert.equal(item.endLine, pages + 1);
+    collected += item.content;
+    pages++;
+    if (response.status === 'ok') {
+      assert.equal(response.nextCursor, null);
+      break;
+    }
+    assert.equal(response.completeness.reason, 'range-limit');
+    assert.equal(typeof response.nextCursor, 'string');
+    cursor = response.nextCursor ?? undefined;
+    assert.ok(pages < 5);
+  }
+  assert.equal(collected, full);
+  assert.equal(pages, 3);
+
+  f.write('src/real-incomplete.txt', ['api', '_key =', '\n'].join(''));
+  const incompleteReader = createContextGatewayReader(f.config());
+  const incomplete = incompleteReader.execute(f.request('src/real-incomplete.txt', 1, 1, { budget: { maxResponseBytes: 2048 } }));
+  assert.equal(incomplete.status, 'blocked');
+  assert.equal(incomplete.completeness.reason, 'unsafe-content');
+});
 
 test('evidence digests remain stable while randomized partial cursors stay opaque', t => {
   const f = fixture(t);

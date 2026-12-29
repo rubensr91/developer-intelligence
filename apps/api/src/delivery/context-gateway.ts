@@ -273,7 +273,11 @@ function scanAllowedText(text: string, limit: number): boolean {
   }
   return bytes <= limit;
 }
-const isMarkerWhitespace = (code: number) => code === 9 || code === 10 || code === 13 || code === 32;
+const isMarkerLineBreak = (code: number) => code === 10 || code === 13 || code === 0x2028 || code === 0x2029;
+const isMarkerHorizontalWhitespace = (code: number) =>
+  code === 9 || code === 11 || code === 12 || code === 32 || code === 0xa0 || code === 0x1680 ||
+  (code >= 0x2000 && code <= 0x200a) || code === 0x202f || code === 0x205f || code === 0x3000 || code === 0xfeff;
+const isMarkerWhitespace = (code: number) => isMarkerLineBreak(code) || isMarkerHorizontalWhitespace(code);
 const isMarkerWordCode = (code: number) =>
   (code >= 48 && code <= 57) || (code >= 65 && code <= 90) || (code >= 97 && code <= 122) || code === 95;
 const isMarkerValueCode = (code: number) =>
@@ -304,15 +308,17 @@ function matchKeywordAt(text: string, index: number): number {
   return 0;
 }
 
-// Bounded linear scan: each character is visited once as a word/whitespace and
-// lookahead per keyword is capped, with no regex \s*/m backtracking. It keeps
-// detecting synthetic assignments split across lines.
-function hasCredentialAssignment(text: string): boolean {
+// Bounded linear scan with constant per-character work and capped lookahead.
+// Candidate syntax is fail-closed: exhausted lookahead, EOF while expecting a
+// delimiter/value, or an unterminated quote rejects instead of admitting the
+// text. Unicode whitespace from the prior \s policy is preserved; no regex
+// backtracking is involved.
+function hasCredentialAssignment(text: string, allowArtificialEof: boolean): boolean {
   let lineOnlyWhitespace = true;
   for (let index = 0; index < text.length;) {
     const code = text.charCodeAt(index);
-    if (code === 10 || code === 13) { lineOnlyWhitespace = true; index++; continue; }
-    if (isMarkerWhitespace(code)) { index++; continue; }
+    if (isMarkerLineBreak(code)) { lineOnlyWhitespace = true; index++; continue; }
+    if (isMarkerHorizontalWhitespace(code)) { index++; continue; }
     if (!isMarkerWordCode(code)) { lineOnlyWhitespace = false; index++; continue; }
     const previousIsWord = index > 0 && isMarkerWordCode(text.charCodeAt(index - 1));
     const keywordLength = previousIsWord ? 0 : matchKeywordAt(text, index);
@@ -325,52 +331,77 @@ function hasCredentialAssignment(text: string): boolean {
     lineOnlyWhitespace = false;
     let cursor = index + keywordLength;
     let budget = MAX_MARKER_LOOKAHEAD;
-    while (cursor < text.length && budget > 0 && isMarkerWhitespace(text.charCodeAt(cursor))) { cursor++; budget--; }
-    if (budget <= 0 || cursor >= text.length || (text[cursor] !== ':' && text[cursor] !== '=')) {
+    while (cursor < text.length && isMarkerWhitespace(text.charCodeAt(cursor))) {
+      if (budget <= 0) return true;
+      cursor++; budget--;
+    }
+    if (budget <= 0) return true;
+    if (cursor >= text.length) return !allowArtificialEof;
+    if (text[cursor] !== ':' && text[cursor] !== '=') {
       index += keywordLength;
       continue;
     }
     cursor++; budget--;
-    while (cursor < text.length && budget > 0 && isMarkerWhitespace(text.charCodeAt(cursor))) { cursor++; budget--; }
-    if (budget <= 0 || cursor >= text.length) { index += keywordLength; continue; }
+    while (cursor < text.length && isMarkerWhitespace(text.charCodeAt(cursor))) {
+      if (budget <= 0) return true;
+      cursor++; budget--;
+    }
+    if (budget <= 0) return true;
+    if (cursor >= text.length) return !allowArtificialEof;
     const quote = text[cursor];
     if (quote === "'" || quote === '"') {
       cursor++; budget--;
       let valueLength = 0;
       let closed = false;
-      while (cursor < text.length && budget > 0) {
+      while (cursor < text.length) {
+        if (budget <= 0) return true;
         const char = text[cursor];
         if (char === quote) { closed = true; break; }
         if (char === '\n' || char === '\r' || char === '"' || char === "'") break;
-        valueLength++;
-        cursor++;
-        budget--;
+        valueLength++; cursor++; budget--;
       }
-      if (closed && valueLength >= 8) return true;
+      if (!closed) return true;
+      if (valueLength >= 8) return true;
       index += keywordLength;
       continue;
     }
     if (!atLineStart) { index += keywordLength; continue; }
     let valueLength = 0;
-    while (cursor < text.length && budget > 0 && isMarkerValueCode(text.charCodeAt(cursor))) {
+    while (cursor < text.length && isMarkerValueCode(text.charCodeAt(cursor))) {
+      if (budget <= 0) return true;
       valueLength++; cursor++; budget--;
     }
+    if (budget <= 0) return true;
     if (valueLength < 8) { index += keywordLength; continue; }
     let trailing = cursor;
-    while (trailing < text.length && (text[trailing] === ' ' || text[trailing] === '\t' || text[trailing] === '\r')) trailing++;
-    if (trailing >= text.length || text[trailing] === '\n') return true;
+    while (trailing < text.length && isMarkerHorizontalWhitespace(text.charCodeAt(trailing))) {
+      if (budget <= 0) return true;
+      trailing++; budget--;
+    }
+    if (budget <= 0) return true;
+    if (trailing >= text.length || isMarkerLineBreak(text.charCodeAt(trailing))) return true;
     index += keywordLength;
   }
   return false;
 }
 
-/** Conservative source-text admission reused for exact snapshots and slices.
- * One linear pass validates UTF-8 code points/bytes, CRLF and control/bidi
- * characters; bounded lookahead checks reject common credential markers. It
- * preserves whitespace-only ranges and is not a complete secret detector. */
+/** Conservative full-file admission used before reading bytes. One linear
+ * pass validates UTF-8 code points/bytes, CRLF and control/bidi characters;
+ * bounded lookahead checks reject common credential markers and fail closed
+ * on incomplete syntactic evidence. */
 export function isContextGatewayTextAllowed(text: unknown, limit: number): text is string {
   if (!Number.isSafeInteger(limit) || limit < 1 || limit > CONTEXT_GATEWAY_LIMITS.maxFileBytes || typeof text !== 'string') return false;
-  return scanAllowedText(text, limit) && !hasCredentialAssignment(text) && !privateKeyMarker.test(text);
+  return scanAllowedText(text, limit) && !hasCredentialAssignment(text, false) && !privateKeyMarker.test(text);
+}
+
+/** Output-fragment policy for an already admitted exact file slice. It keeps
+ * byte/text and complete-credential rejection, while tolerating only an
+ * artificial EOF before an assignment delimiter/value (slice boundary); real
+ * incomplete evidence, unclosed quotes and lookahead exhaustion still block.
+ * It must not be used as full-file admission. */
+export function isContextGatewayFragmentAllowed(text: unknown, limit: number): text is string {
+  if (!Number.isSafeInteger(limit) || limit < 1 || limit > CONTEXT_GATEWAY_LIMITS.maxFileBytes || typeof text !== 'string') return false;
+  return scanAllowedText(text, limit) && !hasCredentialAssignment(text, true) && !privateKeyMarker.test(text);
 }
 
 const trustSchema = z.literal('untrusted-data');
@@ -403,7 +434,7 @@ const sliceItemSchema = z.strictObject({
   startLine: lineNumber,
   endLine: lineNumber,
   content: z.string().min(1).max(CONTEXT_GATEWAY_LIMITS.maxFileBytes)
-    .refine(content => isContextGatewayTextAllowed(content, CONTEXT_GATEWAY_LIMITS.maxFileBytes)),
+    .refine(content => isContextGatewayFragmentAllowed(content, CONTEXT_GATEWAY_LIMITS.maxFileBytes)),
   trust: trustSchema,
 }).refine(item => item.startLine <= item.endLine &&
   item.contentSha256 === textSha256(item.content) &&
