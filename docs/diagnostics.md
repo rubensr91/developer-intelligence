@@ -45,6 +45,10 @@ El transporte de diagnóstico no depende de OpenCode. Tras preparar y verificar 
 D=$(realpath "$HOME/.local/state/di-diagnostics")
 R=$(realpath "$HOME/.local/state/di-relay/relay.json")
 pnpm --silent relay:diagnostics --config "$R" --state-dir "$D" --expect api,web --execute
+# Variante con estado de snapshots del doctor separado (layout de di-up):
+DS=$(realpath "$HOME/.local/state/di-doctor-state")
+pnpm --silent relay:diagnostics --config "$R" --state-dir "$D" \
+  --doctor-state-dir "$DS" --expect api,web --execute
 ```
 
 `--expect api,web` indica que el operador espera esos servicios activos: envía un estado inicial y posteriores cambios significativos, no cada lectura. Omitir `--expect` para responder únicamente a solicitudes de diagnóstico autenticadas. El worker lee los snapshots del doctor desde `--doctor-state-dir` si se indica (por defecto, `--state-dir` para compatibilidad); el diario, sus locks, marcadores y estado/revocaciones del grant siguen siempre en `--state-dir`. En el layout de `di-up`, los snapshots propios van a `$STATE/di-doctor-state` (0700) y `$STATE/di-diagnostics` conserva diario/marcadores/grant; el supervisor recibe `--diagnostic-dir` para los snapshots y `--journal-dir` para la guardia de rotación. No arranca ni reinicia servicios, ni ejecuta código de comentarios, ni llama a un LLM. Usa el doctor local en el mismo proceso, con consultas fijas loopback, y transmite únicamente la proyección cerrada de categorías, recuentos, SHA y estado; los indicadores de configuración pertenecen al entorno de observación y no demuestran configuración efectiva de otro proceso. Los registros históricos no certifican salud actual. Un puerto no disponible no demuestra por sí solo fallo de DI; distinguir parada deliberada o instalación pendiente del estado esperado. No se envían logs brutos, rutas, CV o secretos.
@@ -53,6 +57,20 @@ El protocolo versión 2 admite solo `diagnostic-request` (Dot, literal `di-healt
 
 El aviso de salud es una observación, no una orden de reparación. Dot debe verificar el actor/fecha, correlación y alcance, identificar causa con evidencia, hacer PR/CI y fusionar únicamente el SHA validado en develop según el permiso del propietario. El mismo worker puede verificar la salud y versión del checkout tras una actualización previamente autorizada; no aplica git pull, instala dependencias ni reinicia por recibir un mensaje. Un git pull del usuario sin reiniciar no demuestra que cambió el binario en ejecución. La prueba real sin intervención después de activar el worker, y la corrección + nueva observación en la instalación del operador, quedan pendientes hasta ejecutar el piloto. No atribuir el fallo actual a una causa sin evidencia local.
 
+
+### Reubicación de snapshots del doctor (#169)
+
+Al actualizar desde una versión que usaba `di-diagnostics` para todo, los
+snapshots antiguos `di-api-diagnostics.json`/`di-web-diagnostics.json` de ese
+directorio **no se migran ni se borran automáticamente**; el siguiente arranque
+del supervisor en `di-up` crea y escribe los nuevos en
+`$STATE/di-doctor-state`. El worker con `--doctor-state-dir` lee solo esos
+snapshots nuevos (sin flag conserva el default legacy `--state-dir`), así que
+los antiguos quedarán como histórico no leído hasta una limpieza manual con
+supervisores detenidos. El lease de rotación y su `guardInput` **todavía no
+incluyen `di-doctor-state`**: la guardia solo retiene/escanea los directorios
+del diario/marcadores, control, config y ancla ya existentes; esta separación
+no promete aislamiento ni protección de rotación para el estado del doctor.
 
 ### Continuidad de diagnósticos tras la cuota del piloto (#169)
 

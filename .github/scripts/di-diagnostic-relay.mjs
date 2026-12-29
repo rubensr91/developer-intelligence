@@ -176,8 +176,8 @@ export function parseRelayArgs(values){
  const agentGrant=m.has(flags[0])?{directory:m.get(flags[0]),refs:relayAgentObservationRefsSchema.parse({
   baseRef:m.get(flags[1]),headRef:m.get(flags[2])}),pin}:null;
  if(preview&&!agentGrant)throw invalid();
- const dir=m.get('--state-dir');
- return {config:m.get('--config'),dir,doctorDir:m.get('--doctor-state-dir')??dir,expected:expectedServicesSchema.parse(m.has('--expect')?m.get('--expect').split(','):[]),agentGrant,preview};
+ const dir=m.get('--state-dir'),doctorDir=m.get('--doctor-state-dir');
+ return {config:m.get('--config'),dir,doctorDir:doctorDir??dir,doctorDirExplicit:doctorDir!==undefined,expected:expectedServicesSchema.parse(m.has('--expect')?m.get('--expect').split(','):[]),agentGrant,preview};
 }
 export function doctorCollector(root,opts,options={}){
  return ()=>collectDoctor(root,{...options,stateDir:opts.doctorDir??opts.dir});
@@ -186,8 +186,12 @@ async function main(){
  const opts=parseRelayArgs(process.argv.slice(2));
  if(!opts){console.log(JSON.stringify({mode:'preview',usage:'--config /absolute/private/relay.json --state-dir /absolute/private/di-diagnostics [--doctor-state-dir /absolute/private/di-doctor-state] [--expect api,web] [--agent-observation-dir /absolute/private/registry --agent-observation-base-ref BASE --agent-observation-head-ref HEAD] --execute | --preview-agent-observation',capabilities:{persistentAgentObservation:1},externalNetworkUsed:false,executionAuthorized:false}));return;}
  const root=realpathSync(ROOT);directory(opts.dir,root);const cfg=localRelayConfig(opts.config);
+ if(opts.doctorDirExplicit||opts.doctorDir!==opts.dir){
+  directory(opts.doctorDir,root);
+  const reserved=[opts.dir,dirname(opts.config),dirname(cfg.privateKeyPath),...(opts.agentGrant?[opts.agentGrant.directory]:[])];
+  if(reserved.some(dir=>inside(dir,opts.doctorDir)||inside(opts.doctorDir,dir)))throw invalid();
+ }
  if(opts.preview){console.log(JSON.stringify(previewAgentObservation(opts,root,cfg)));return;}
- if(opts.doctorDir!==opts.dir){directory(opts.doctorDir,root);if(inside(opts.dir,opts.doctorDir)||inside(opts.doctorDir,opts.dir))throw invalid();}
  assertDiagnosticRuntimeNotRetired(opts.dir);
  // Standalone manual start still requires three explicit flags. Managed
  // starts must present the preview pin and never generate one themselves.

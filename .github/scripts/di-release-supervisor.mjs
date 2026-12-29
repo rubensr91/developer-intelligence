@@ -199,13 +199,17 @@ export function releasePollAction(now,next,notBefore,requested){
   return requested||now>=next?'poll':'wait';
 }
 
+export function validateSupervisorDirectories(opts,root=ROOT){
+  const {stateDir,diagnosticDir}=opts,journalDir=opts.journalDir??diagnosticDir;
+  verifyReleaseDirectory(stateDir,root);verifyReleaseDirectory(diagnosticDir,root);verifyReleaseDirectory(journalDir,root);
+  need(!within(stateDir,diagnosticDir)&&!within(diagnosticDir,stateDir));
+  if(opts.journalDir!==undefined)need(!within(stateDir,journalDir)&&!within(journalDir,stateDir)&&!within(diagnosticDir,journalDir)&&!within(journalDir,diagnosticDir));
+  return {stateDir,diagnosticDir,journalDir};
+}
 async function supervise(opts,signal,requested,rotationLease){
   const {stateDir,diagnosticDir,pnpmPath}=opts;
-  const journalDir=opts.journalDir??diagnosticDir;
+  const {journalDir}=validateSupervisorDirectories(opts,ROOT);
   const localMode=typeof opts.localHeadRepo==='string',provenance=localMode?LOCAL_HEAD_MODE:null;
-  verifyReleaseDirectory(stateDir,ROOT);verifyReleaseDirectory(diagnosticDir,ROOT);verifyReleaseDirectory(journalDir,ROOT);
-  need(!within(stateDir,diagnosticDir)&&!within(diagnosticDir,stateDir));
-  need(journalDir===diagnosticDir||(!within(stateDir,journalDir)&&!within(journalDir,stateDir)&&!within(diagnosticDir,journalDir)&&!within(journalDir,diagnosticDir)));
   validateObservationDirs(opts,ROOT);
   const emit=(state,sha=null,error=null,reason=null)=>status(state,sha,error,provenance,reason);
   if(leaseDecision(rotationLease).state!=='clear'){emit('blocked',null,null,'rotation-startup-guard');return 1;}
@@ -462,7 +466,7 @@ async function supervise(opts,signal,requested,rotationLease){
 if(process.argv[1]&&pathToFileURL(process.argv[1]).href===import.meta.url){
   try{
     const opts=parseSupervisorArgs(process.argv.slice(2));
-    if(!opts)console.log(JSON.stringify({mode:'preview',usage:'(--config PATH | --local-head-repo PATH) --state-dir PATH --diagnostic-dir PATH --journal-dir PATH --pnpm PATH --relay-config PATH --control-dir PATH --rotation-anchor PATH [--history-dir PATH] [--agent-registry-dir PATH] [--task-metrics-dir PATH] [--allow-journal-rotation] [--recover-after-boot] --allow-network-install --allow-start --execute',executionAuthorized:false}));
+    if(!opts)console.log(JSON.stringify({mode:'preview',usage:'(--config PATH | --local-head-repo PATH) --state-dir PATH --diagnostic-dir PATH [--journal-dir PATH] --pnpm PATH --relay-config PATH --control-dir PATH --rotation-anchor PATH [--history-dir PATH] [--agent-registry-dir PATH] [--task-metrics-dir PATH] [--allow-journal-rotation] [--recover-after-boot] --allow-network-install --allow-start --execute',executionAuthorized:false}));
     else{
       let boot;
       try{

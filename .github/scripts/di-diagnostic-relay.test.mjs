@@ -32,6 +32,64 @@ test('relay accepts optional doctor-state dir while preserving legacy default an
  assert.throws(()=>parseRelayArgs(['--config','/private/relay.json','--state-dir','/private/di-diagnostics','--doctor-state-dir','--execute']));
 });
 
+test('relay main rejects overlapping, symlink, noncanonical or nonprivate doctor-state dirs before lock or writes',()=>{
+ const f=rotationFixture();
+ try{
+  const control=join(f.parent,'control'),doctor=join(f.parent,'doctor'),alias=join(f.parent,'doctor-alias'),
+   loose=join(f.parent,'doctor-loose'),nested=join(f.prior,'nested'),registry=join(f.parent,'registry'),
+   keyDir=join(f.parent,'keys');
+  for(const dir of [doctor,loose,nested,registry,keyDir])mkdirSync(dir,{mode:0o700});
+  chmodSync(loose,0o755);symlinkSync(doctor,alias);
+  const keyConfig=join(control,'key-config.json');
+  writeFileSync(keyConfig,JSON.stringify({...f.oldConfig,privateKeyPath:join(keyDir,'not-opened.pem')}),{mode:0o600});
+  const before=readdirSync(f.prior).sort();
+  const path=fileURLToPath(new URL('./di-diagnostic-relay.mjs',import.meta.url));
+  const cwd=fileURLToPath(new URL('../../apps/api/',import.meta.url));
+  const run=args=>spawnSync(process.execPath,['--import','tsx',path,...args],{cwd,encoding:'utf8',timeout:10000});
+  const base=['--config',f.priorConfig,'--state-dir',f.prior,'--execute'];
+  for(const bad of [f.prior,nested,f.parent,alias,doctor+'/../doctor',loose,control]){
+   const result=run([...base,'--doctor-state-dir',bad]);
+   assert.notEqual(result.status,0);assert(!result.stdout.includes(f.parent));assert(!result.stderr.includes(f.parent));
+  }
+  const keyResult=run(['--config',keyConfig,'--state-dir',f.prior,'--doctor-state-dir',keyDir,'--execute']);
+  assert.notEqual(keyResult.status,0);assert(!keyResult.stderr.includes(f.parent));
+  const grantResult=run([...base,'--doctor-state-dir',registry,'--agent-observation-dir',registry,
+   '--agent-observation-base-ref','develop','--agent-observation-head-ref','relay/private']);
+  assert.notEqual(grantResult.status,0);assert(!grantResult.stderr.includes(f.parent));
+  assert.deepEqual(readdirSync(f.prior).sort(),before);
+  assert.equal(existsSync(join(f.prior,'di-relay-diagnostic-journal.lock')),false);
+ }finally{f.cleanup();}
+});
+
+test('journal dir 0500 fails closed for worker and revocation without fallback writes in doctor state',()=>{
+ const f=rotationFixture(),doctor=join(f.parent,'doctor-state');
+ try{
+  mkdirSync(doctor,{mode:0o700});
+  const at=new Date('2026-01-01T10:00:00.000Z'),l=logProjector();
+  l.push('stdout',Buffer.from('Application bundle generation complete\n'));l.finish();
+  const rec={schemaVersion:1,service:'web',attempt:'00000000-0000-4000-8000-000000000001',checkoutSha:'0'.repeat(40),startedAt:at.toISOString(),observedAt:at.toISOString(),stage:'running',exitCode:null,signal:null,logs:l.snapshot()};
+  writeDiagnosticRecord(doctor,f.root,rec);
+  const stateBefore=readdirSync(f.prior).sort(),doctorBefore=readdirSync(doctor).sort();
+  const state=openAgentObservationState(f.prior);
+  const grant={grantId:'11111111-2222-4333-8444-555555555555',stateDigest:state.stateDigest};
+  chmodSync(f.prior,0o500);
+  try{
+   const path=fileURLToPath(new URL('./di-diagnostic-relay.mjs',import.meta.url));
+   const cwd=fileURLToPath(new URL('../../apps/api/',import.meta.url));
+   const result=spawnSync(process.execPath,['--import','tsx',path,'--config',f.priorConfig,
+    '--state-dir',f.prior,'--doctor-state-dir',doctor,'--execute'],{cwd,encoding:'utf8',timeout:10000});
+   assert.notEqual(result.status,0);
+   assert.deepEqual(readdirSync(doctor).sort(),doctorBefore);
+   assert.equal(readDiagnosticRecord(doctor,f.root,'web',at).status,'observed');
+   assert.throws(()=>revokeStoppedAgentObservation(f.prior,grant),/unverified/);
+   assert.deepEqual(readdirSync(doctor).sort(),doctorBefore);
+   assert.equal(readdirSync(f.prior).includes('di-relay-diagnostic-journal.lock'),false);
+  }finally{chmodSync(f.prior,0o700);}
+  assert.deepEqual(readdirSync(f.prior).sort(),stateBefore);
+  assert.equal(existsSync(join(doctor,'di-relay-diagnostic-journal.json')),false);
+ }finally{f.cleanup();}
+});
+
 test('worker reads doctor records from doctor state while journal, markers and grant remain in state dir',async()=>{
  const root=temp(),state=temp(),doctor=temp();
  try{

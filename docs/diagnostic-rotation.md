@@ -44,7 +44,11 @@ una activación deja los directorios fuente del diario en `0500`, los
 snapshots/locks del doctor no se rompen; en cambio las revocaciones/grant que
 permanecen en `di-diagnostics` no pueden escribirse y quedan no verificadas o
 degradadas, sin moverlas al estado del doctor. Esta separación no activa la
-rotación real ni cierra #169. Si el primer
+rotación real ni cierra #169. Los snapshots antiguos guardados en
+`di-diagnostics` no se migran: el siguiente arranque supervisado los crea en
+`di-doctor-state`, y la limpieza del histórico es manual. `di-doctor-state`
+tampoco está incluido todavía en el `rotationLease`/`guardInput` de la guardia
+de arranque; no se promete protección de rotación sobre ese directorio. Si el primer
 worker guardó el diario en el directorio de diagnósticos, puede indicarlo
 como ambos `--state-dir` y `--prior-journal-dir`; los futuros diarios deben
 estar separados de los logs. La implementación no crea directorios ni
