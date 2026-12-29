@@ -422,7 +422,10 @@ no se alcanza y el diario destino permanece byte a byte. Sólo tras una parada
 confirmada explícita puede registrarse un nuevo intento, y siempre con la
 misma selección y compuertas revalidadas. Un estado limpio sin marcadores de
 rotación se informa como `unmanaged-legacy` sin selección; no toca la ruta
-legacy existente.
+legacy existente. Si se presenta un `lifecyclePin` vigente sin selección,
+incluso tras restaurar localmente el estado a un estado limpio sin marcadores
+(conservando el pin externo), se bloquea con `lifecycle-pin-without-selection`
+y nunca se devuelve `unmanaged-legacy`.
 
 ### Compuertas y límites honestos
 
@@ -434,14 +437,20 @@ diario y marcadores:
   previo intacto; el retorno a la config origen es imposible por el esquema y
   por el retiro;
 - handoff completo del destino: directorio con sólo diario/transición/época,
-  marcador pendiente+completado de la config destino y
-  `verifyDiagnosticRuntimeActivation` sobre el diario `schemaVersion:2`;
+  marcador pendiente+completado de la config destino,
+  `verifyDiagnosticRuntimeActivation` sobre el diario `schemaVersion:2` y
+  exigencia de que ese diario destino sellado B.2 conserve los **bytes
+  iniciales** del destino preparado (`posts:0`, sin reservas nuevas): el
+  contrato offline no tiene worker, aunque el verificador local de activación
+  sea permisivo con `posts>0`;
 - pins externos exactos (`planDigest`, `consentDigest`, `transitionId`,
   `activationDigest`, pin B.3) más el head externo de la cadena start/stop y
   correlación con el último intent B.3 (`latestIntent`: plan, consentimiento,
-  **identidad exacta repository/App/instalación**, hashes de configs, bindings
-  y diario previo), todos expuestos sin relajar B.2/B.3; el estado B.3 debe
-  estar `reconciliation-declared` con garantía ancestral `activated-v2-exact`;
+  **identidad exacta repository/App/instalación**, hashes de configs, bindings,
+  diario previo y `nextJournalSha256` reconciliado), exigiendo que ese hash
+  coincida con el diario destino sellado en disco; todos expuestos sin
+  relajar B.2/B.3; el estado B.3 debe estar `reconciliation-declared` con
+  garantía ancestral `activated-v2-exact`;
 - evidencia de proveedor: el módulo no invoca callbacks ni verifica al
   proveedor. Acepta únicamente **texto JSON primitivo** (`typeof === 'string'`,
   sin coerción) de hasta 4096 bytes con esquema estricto
@@ -484,7 +493,10 @@ el transporte autenticado. Las pruebas usan fixtures privados temporales,
 procesos hijo para caídas/parciales y un supervisor simulado; el módulo y sus
 tests no usan red ni modelos, sin afirmar ausencia global de efectos en el
 entorno del llamador. También se documenta y prueba el límite de rollback
-conjunto de registros+pin externo y la obligatoriedad de evidencia de
+conjunto de registros+pin externo, la obligatoriedad de evidencia de
 persistencia previa al lanzamiento, incluyendo `Buffer`/objetos/funciones/
 getters/Proxy y JSON sobredimensionado o malformado rechazados al aceptar sólo
-texto JSON primitivo con `typeof` y límites previos al parseo.
+texto JSON primitivo con `typeof` y límites previos al parseo, y las pruebas
+negativas con evidencias válidas por separado pero incompatibles (diario
+evolucionado `posts>0` o diario reconciliado B.3 con bytes distintos al sellado
+B.2) y de pin conservado tras restauración local total.

@@ -78,6 +78,7 @@ test('recovery matrix: every pinned crash prefix blocks automatic execution and 
     priorConfigSha256:f.intent.plan.priorConfigSha256,nextConfigSha256:f.intent.plan.nextConfigSha256,
     priorBindingDigest:f.intent.plan.priorBindingDigest,nextBindingDigest:f.intent.plan.nextBindingDigest,
     priorJournalSha256:f.intent.plan.priorJournalSha256,
+    nextJournalSha256:hash(f.destination(i.recordDigest).nextJournalRaw),
   });
   // Round-trip durable record representation without recomputing expected head.
   const restored=JSON.parse(JSON.stringify(chain.records));

@@ -128,9 +128,14 @@ que el contrato offline del supervisor compruebe que el pin B.3 corresponde al
 mismo plan, consentimiento, proveedor declarado, configs, bindings y diario
 previo de la activación: `planDigest`, `operatorConsentDigest`,
 `provider:{repository,appId,appSlug,installationId}`, `priorConfigSha256`,
-`nextConfigSha256`, `priorBindingDigest`, `nextBindingDigest` y
-`priorJournalSha256`. Son metadatos de correlación de evidencia declarada, no
-autoridad: el almacén sigue siendo `offline-evidence-only`, el estado debe
-seguir `reconciliation-declared` y todas las banderas de ejecución,
-verificación de retiro/proveedor y replay/activación automática permanecen en
-`false`. No se añade ninguna API de reparación, migración o activación.
+`nextConfigSha256`, `priorBindingDigest`, `nextBindingDigest`,
+`priorJournalSha256` y `nextJournalSha256` (hash del diario destino
+reconciliado; `null` hasta declarar destino). El contrato offline del
+supervisor exige que `nextJournalSha256` coincida con el diario destino
+sellado B.2 en disco y que ése conserve los bytes iniciales (`posts:0`, sin
+reservas nuevas), porque no hay worker. Son metadatos de correlación de
+evidencia declarada, no autoridad: el almacén sigue siendo
+`offline-evidence-only`, el estado debe seguir `reconciliation-declared` y
+todas las banderas de ejecución, verificación de retiro/proveedor y
+replay/activación automática permanecen en `false`. No se añade ninguna API de
+reparación, migración o activación.

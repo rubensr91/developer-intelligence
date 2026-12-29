@@ -24,11 +24,11 @@
   ],
   "trace": {
     "revision": 1,
-    "objective": "Integración offline segura del supervisor #169: cadena start/stop con head externo y almacén durable antirrollback documentado, persistencia previa al lanzamiento, rollback conjunto como límite, evidencia de proveedor/persistencia como texto JSON primitivo (typeof string, sin coerción ni objetos/callbacks) con límites, V3 bloqueado y activación real bloqueada.",
+    "objective": "Integración offline segura del supervisor #169: cadena start/stop con head externo y almacén antirrollback documentado, persistencia previa al lanzamiento, rollback conjunto como límite, correlación diario destino B.2/B.3 con bytes iniciales, pin sin selección bloqueado, evidencia JSON primitiva con límites, V3 bloqueado y activación real bloqueada.",
     "requirements": [
       {
         "id": "REQ-DURABLE-SUPERVISOR",
-        "statement": "El contrato exige head externo exacto de la cadena start/stop en almacén independiente durable antirrollback; sin él, retiro, prefijo perdido, crash o mismatch bloquean sin envío/reintento. La persistencia del pin start obliga antes de lanzar worker y se aporta como texto JSON primitivo (typeof string, sin coerción ni objetos/callbacks) con límites; el rollback conjunto es límite no detectable.",
+        "statement": "Head externo exacto start/stop en almacén durable antirrollback; sin él, retiro, prefijo perdido, crash o mismatch bloquean sin envío. Pin lifecycle sin selección bloquea, nunca unmanaged-legacy, incluso tras restaurar localmente limpio conservando pin. Persistencia previa del pin start obligatoria como texto JSON primitivo; rollback conjunto es límite no detectable.",
         "criteria": [
           {
             "id": "AC-DURABLE-SUPERVISOR",
@@ -50,7 +50,7 @@
       },
       {
         "id": "REQ-SUPERVISOR-GATES",
-        "statement": "El destino exige handoff, pins, B.3 con identidad exacta repo/App/instalación y binding/config iguales. La evidencia de proveedor sólo se acepta como texto JSON primitivo con typeof (sin coerción, objetos ni callbacks), con límites antes del parseo y sin afirmar no ejecución de otros inputs internos; declarada no verificada. V3 bloqueado sin pinsVerified. Activación real bloqueada.",
+        "statement": "Destino exige handoff, pins, B.3 con identidad exacta repo/App/instalación y binding/config iguales, y correlación del hash reconciliado B.3 con el diario sellado B.2 exigiendo bytes iniciales (posts 0, sin reservas) offline sin worker. Pin sin selección bloquea aunque no queden marcadores. Evidencia de proveedor sólo texto JSON primitivo typeof con límites; V3 y activación real bloqueados.",
         "criteria": [
           {
             "id": "AC-SUPERVISOR-GATES",
@@ -68,12 +68,32 @@
               "apps/api/src/delivery/diagnostic-rotation-transaction.ts",
               "apps/api/src/delivery-diagnostic-rotation-transaction.test.ts"
             ]
+          },
+          {
+            "id": "AC-OFFLINE-JOURNAL-CORRELATION-PIN",
+            "expected": "Negativas con evidencias válidas por separado e incompatibles (diario destino posts>0 aceptado por verificador local permisivo; diario reconciliado B.3 inicial válido con bytes distintos al sellado B.2) bloquean por bytes iniciales/correlación; latestIntent expone nextJournalSha256; lifecyclePin vigente sin selección tras restauración local total bloquea sin unmanaged-legacy ni escritura.",
+            "checks": [
+              "scope",
+              "test",
+              "lint",
+              "build",
+              "secrets"
+            ],
+            "paths": [
+              "apps/api/src/delivery/diagnostic-rotation-supervisor.ts",
+              "apps/api/src/delivery-diagnostic-rotation-supervisor.test.ts",
+              "apps/api/src/delivery/diagnostic-rotation-transaction.ts",
+              "apps/api/src/delivery-diagnostic-rotation-transaction.test.ts",
+              "docs/diagnostic-rotation.md",
+              "docs/diagnostic-rotation-store.md",
+              "docs/diagnostics.md"
+            ]
           }
         ]
       },
       {
         "id": "REQ-LIMITS-DOCS",
-        "statement": "La documentación describe la dependencia de almacén durable antirrollback independiente, el límite de rollback conjunto, la persistencia previa al lanzamiento no garantizada, la evidencia como texto JSON primitivo con typeof y límites sin afirmar no ejecución de otros inputs internos, V3 bloqueado y que di-up/activación no se habilitan ni se toca #250.",
+        "statement": "La documentación describe dependencia de almacén durable antirrollback independiente, límite de rollback conjunto, persistencia previa no garantizada, evidencia como texto JSON primitivo con typeof y límites, V3 bloqueado, que di-up/activación no se habilitan ni se toca #250, correlación B.2/B.3 con bytes iniciales y bloqueo de pin sin selección tras restauración local total.",
         "criteria": [
           {
             "id": "AC-LIMITS-DOCS",

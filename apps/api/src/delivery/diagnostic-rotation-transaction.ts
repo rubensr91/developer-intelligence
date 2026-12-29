@@ -89,6 +89,7 @@ interface LatestIntentBinding{
   planDigest:string;operatorConsentDigest:string;provider:LatestIntentProvider;
   priorConfigSha256:string;nextConfigSha256:string;
   priorBindingDigest:string;nextBindingDigest:string;priorJournalSha256:string;
+  nextJournalSha256:string|null;
 }
 interface Recovery{
   schemaVersion:1;state:State;head:string|null;epochs:number;retainedRequests:number;lastPriorPostAt:string|null;
@@ -173,7 +174,7 @@ function derive(records:readonly unknown[],pinnedHead:unknown){
     provider:Object.freeze({...epoch.intent.provider}),
     priorConfigSha256:epoch.intent.plan.priorConfigSha256,nextConfigSha256:epoch.intent.plan.nextConfigSha256,
     priorBindingDigest:epoch.intent.plan.priorBindingDigest,nextBindingDigest:epoch.intent.plan.nextBindingDigest,
-    priorJournalSha256:epoch.intent.plan.priorJournalSha256,
+    priorJournalSha256:epoch.intent.plan.priorJournalSha256,nextJournalSha256:epoch.nextJournalSha256,
   }:null;
   const recovery:Recovery={schemaVersion:1,state,head,epochs:epochs.length,retainedRequests:requestIds.size,
     lastPriorPostAt:epoch?.prior.lastPostAt??null,priorJournalVersion:epoch?.prior.schemaVersion??null,

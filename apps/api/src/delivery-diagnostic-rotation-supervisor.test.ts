@@ -16,6 +16,7 @@ import {
 } from './delivery/diagnostic-rotation-supervisor';
 import {
   activateDiagnosticRotation, previewDiagnosticRotationActivation,
+  verifyDiagnosticRuntimeActivation,
 } from './delivery/diagnostic-rotation-activation';
 import { acquireDirectoryLocks } from './delivery/directory-lock.js';
 import {
@@ -64,6 +65,7 @@ function fixture(t: TestContext, options: {
   evidencePlan?: (plan: Record<string, unknown>) => Record<string, unknown>;
   evidenceIncomplete?: boolean;
   evidenceProvider?: { repository: string; appId: string; appSlug: string; installationId: string };
+  evidenceDestinationJournal?: (raw: string) => string;
 } = {}) {
   const parent = realpathSync(mkdtempSync(join(tmpdir(), 'di-rotation-supervisor-')));
   const dirs = {
@@ -104,16 +106,19 @@ function fixture(t: TestContext, options: {
       evidenceDigest: sha('retirement'), priorJournalSha256: plan.priorJournalSha256,
       declaration: 'operator-reported-source-retired-and-restart-blocked',
     });
+    const destinationRaw = options.evidenceDestinationJournal
+      ? options.evidenceDestinationJournal(nextJournalRaw.toString('utf8'))
+      : nextJournalRaw.toString('utf8');
     const destination = appendDiagnosticRotationStore(dirs.evidence, dirs.root, retirement.pin, {
       kind: 'destination-evidence', observedAt: stamp(3000), intentDigest: intent.pin.head!,
       evidenceDigest: sha('destination'), priorJournalSha256: plan.priorJournalSha256,
-      nextConfigSha256: plan.nextConfigSha256, nextJournalRaw: nextJournalRaw.toString('utf8'),
+      nextConfigSha256: plan.nextConfigSha256, nextJournalRaw: destinationRaw,
       declaration: 'operator-reported-target-staged-not-started',
     });
     const reconciled = appendDiagnosticRotationStore(dirs.evidence, dirs.root, destination.pin, {
       kind: 'reconciliation-evidence', observedAt: stamp(4000), intentDigest: intent.pin.head!,
       evidenceDigest: sha('reconciliation'), priorJournalSha256: plan.priorJournalSha256,
-      nextConfigSha256: plan.nextConfigSha256, nextJournalSha256: sha(nextJournalRaw),
+      nextConfigSha256: plan.nextConfigSha256, nextJournalSha256: sha(destinationRaw),
       declaration: 'operator-reported-retention-and-target-review',
     });
     evidencePin = reconciled.pin;
@@ -649,7 +654,41 @@ test('worker launch requires confirmed prior pin persistence and fails closed on
   assert.equal(readFileSync(join(f.next, JOURNAL)).compare(journalBefore), 0);
 });
 
-test('legacy pristine state remains unmanaged; retired source requires selection and tampered selection blocks', t => {
+test('offline destination journal must be initial and match reconciled B.3 bytes despite permissive local activation', t => {
+  const evolved = fixture(t);
+  const initialJournal = JSON.parse(evolved.nextJournalRaw.toString('utf8'));
+  const evolvedRaw = Buffer.from(JSON.stringify({ ...initialJournal, posts: 1, lastPostAt: stamp(6000) }));
+  writeFileSync(join(evolved.next, JOURNAL), evolvedRaw, { mode: 0o600 });
+  const localAccepted = verifyDiagnosticRuntimeActivation(
+    evolved.next, bindingHash(nextBinding), evolvedRaw, JSON.parse(evolvedRaw.toString('utf8')));
+  assert.equal(localAccepted.status, 'offline-epoch-marker-verified');
+  const localBlocked = evaluateDiagnosticSupervisorEpoch(
+    evolved.paths, evolved.root, evolved.pins, proofText, verificationNow);
+  assert.equal(localBlocked.state, 'blocked');
+  assert.equal(localBlocked.reason, 'activation-unverified');
+  assert.equal(localBlocked.workerLaunchPermitted, false);
+  assert.throws(() => selectDiagnosticSupervisorEpoch(
+    evolved.paths, evolved.root, evolved.pins, proofText, verificationNow));
+  assert.deepEqual(names(evolved.supervisor), []);
+
+  const mismatched = fixture(t, {
+    evidenceDestinationJournal: raw => JSON.stringify(JSON.parse(raw), null, 2),
+  });
+  const localSealed = verifyDiagnosticRuntimeActivation(
+    mismatched.next, bindingHash(nextBinding), mismatched.nextJournalRaw,
+    JSON.parse(mismatched.nextJournalRaw.toString('utf8')));
+  assert.equal(localSealed.status, 'offline-epoch-marker-verified');
+  const storeBlocked = evaluateDiagnosticSupervisorEpoch(
+    mismatched.paths, mismatched.root, mismatched.pins, proofText, verificationNow);
+  assert.equal(storeBlocked.state, 'blocked');
+  assert.equal(storeBlocked.reason, 'evidence-mismatch');
+  assert.equal(storeBlocked.executionAuthorized, false);
+  assert.throws(() => selectDiagnosticSupervisorEpoch(
+    mismatched.paths, mismatched.root, mismatched.pins, proofText, verificationNow));
+  assert.deepEqual(names(mismatched.supervisor), []);
+});
+
+test('legacy pristine state remains unmanaged; total local restoration keeping lifecycle pin blocks; retired source requires selection and tampered selection blocks', t => {
   const parent = realpathSync(mkdtempSync(join(tmpdir(), 'di-rotation-supervisor-legacy-')));
   const root = join(parent, 'checkout'), state = join(parent, 'logs'), prior = join(parent, 'epoch-a');
   const next = join(parent, 'epoch-b'), control = join(parent, 'control'), evidence = join(parent, 'evidence'), supervisor = join(parent, 'supervisor');
@@ -681,6 +720,14 @@ test('legacy pristine state remains unmanaged; retired source requires selection
   const f = fixture(t);
   const selected = selectDiagnosticSupervisorEpoch(f.paths, f.root, f.pins, proofText, verificationNow);
   f.pins.lifecyclePin = selected.lifecyclePin;
+  const restoredWithPin = evaluateDiagnosticSupervisorEpoch(
+    paths, root, { ...pins, lifecyclePin: selected.lifecyclePin }, undefined, verificationNow);
+  assert.equal(restoredWithPin.state, 'blocked');
+  assert.equal(restoredWithPin.reason, 'lifecycle-pin-without-selection');
+  assert.equal(restoredWithPin.selectedEpoch, null);
+  assert.equal(restoredWithPin.executionAuthorized, false);
+  assert.equal(restoredWithPin.workerLaunchPermitted, false);
+  assert.deepEqual(names(supervisor), []);
   const selectionPath = join(f.supervisor, 'diagnostic-epoch-selection.json');
   const original = readFileSync(selectionPath);
   const altered = JSON.parse(original.toString('utf8'));

@@ -568,6 +568,7 @@ function verifyGates(paths: PathInput, root: string, pins: Pins, providerEvidenc
     } catch { throw new SupervisorBlocked('handoff-unverified', flags); }
     if (activationDigest !== pins.activationDigest) throw new SupervisorBlocked('pin-mismatch', flags);
 
+    let sealedJournalSha256: string;
     try {
       const rawJournal = privateRelayFile(join(paths.nextJournalDir, JOURNAL));
       if (rawJournal.length > 16384) return invalid();
@@ -576,6 +577,16 @@ function verifyGates(paths: PathInput, root: string, pins: Pins, providerEvidenc
       if (verified.status !== 'offline-epoch-marker-verified' || verified.activationDigest !== pins.activationDigest) {
         throw new Error('activation');
       }
+      // Offline supervisor has no worker: the sealed B.2 destination journal
+      // must still be the initial staged bytes, not a locally evolved journal
+      // that the permissive runtime verifier accepts for posts > 0.
+      const initialJournal = z.object({
+        posts: z.number().int().min(0), requests: z.array(z.unknown()),
+      }).passthrough().parse(journal);
+      if (initialJournal.posts !== 0 || initialJournal.requests.length !== 0) {
+        throw new Error('destination-not-initial');
+      }
+      sealedJournalSha256 = sha256(rawJournal);
     } catch { throw new SupervisorBlocked('activation-unverified', flags); }
     flags.handoffVerified = true;
 
@@ -599,7 +610,8 @@ function verifyGates(paths: PathInput, root: string, pins: Pins, providerEvidenc
       !same(intent.provider, configProvider) ||
       intent.priorConfigSha256 !== sha256(priorRaw) || intent.nextConfigSha256 !== sha256(nextRaw) ||
       intent.priorBindingDigest !== priorBindingHash || intent.nextBindingDigest !== nextBindingHash ||
-      intent.priorJournalSha256 !== sha256(priorJournalRaw)) {
+      intent.priorJournalSha256 !== sha256(priorJournalRaw) ||
+      intent.nextJournalSha256 === null || intent.nextJournalSha256 !== sealedJournalSha256) {
       throw new SupervisorBlocked('evidence-mismatch', flags);
     }
     flags.evidenceStoreVerified = true;
@@ -680,6 +692,9 @@ export function evaluateDiagnosticSupervisorEpoch(
     }
     const markers = detectMarkers(paths);
     if (!supervisorState.selection) {
+      if (pins.lifecyclePin !== undefined) {
+        throw new SupervisorBlocked('lifecycle-pin-without-selection', flags);
+      }
       if (!markers.any) return result('unmanaged-legacy', 'pristine-no-rotation');
       if (!markers.retired) return result('blocked', 'selection-required');
       try {
