@@ -954,33 +954,41 @@ function verifySelectionAndLifecycle(pointer, destination, evidencePin) {
     }
     return invalid();
   }
-  if (stops.size !== starts.size || starts.size > MAX_ATTEMPTS) return invalid();
+  if (starts.size > MAX_ATTEMPTS || stops.size > starts.size ||
+    starts.size > stops.size + 1) return invalid();
   let previousStopDigest = null;
   let chainLength = 0;
+  let lifecycleHead = null;
+  let openStart = null;
   for (let sequence = 1; sequence <= starts.size; sequence++) {
     const start = starts.get(sequence);
-    const stop = stops.get(sequence);
-    if (!start || !stop || start.value.selectionDigest !== selection.selectionDigest ||
+    if (!start || start.value.selectionDigest !== selection.selectionDigest ||
       start.value.previousStopDigest !== previousStopDigest) return invalid();
     const startDigest = sha256(start.raw);
-    if (stop.value.selectionDigest !== selection.selectionDigest ||
-      stop.value.startDigest !== startDigest) return invalid();
-    previousStopDigest = sha256(stop.raw);
-    chainLength += 2;
+    const stop = stops.get(sequence);
+    if (stop) {
+      if (stop.value.selectionDigest !== selection.selectionDigest ||
+        stop.value.startDigest !== startDigest) return invalid();
+      previousStopDigest = sha256(stop.raw);
+      lifecycleHead = previousStopDigest;
+      chainLength += 2;
+    } else {
+      if (sequence !== starts.size || starts.size !== stops.size + 1) return invalid();
+      openStart = { sequence, startDigest };
+      lifecycleHead = startDigest;
+      chainLength = stops.size * 2 + 1;
+    }
   }
   const lifecycle = validateLifecyclePin(pointer.lifecyclePin);
   if (lifecycle.selectionDigest !== pointer.selectionDigest ||
-    lifecycle.sequence !== chainLength || lifecycle.head !== previousStopDigest) return invalid();
-  return { selection, lifecycle };
+    lifecycle.sequence !== chainLength || lifecycle.head !== lifecycleHead) return invalid();
+  return { selection, lifecycle, openStart };
 }
 
-function verifyPointerDocument(pointerPath, trustedRoot) {
-  canonicalPath(pointerPath);
-  parentPrivate0700(pointerPath);
+function verifyPointerValue(valueInput, trustedRoot) {
   const trusted = normalizeTrustedRoot(trustedRoot);
   if (!lstatSync(trusted).isDirectory()) return invalid();
-  const parsed = readJsonFile(pointerPath, MAX_POINTER);
-  const value = parsed.value;
+  const value = decodeStrictJson(Buffer.from(canonicalJson(valueInput) + '\n', 'utf8'), MAX_POINTER);
   const required = ['schemaVersion', 'mode', 'root', 'sourceConfig', 'sourceStateDir',
     'destinationConfig', 'destinationStateDir', 'evidenceDir', 'supervisorDir', 'planDigest',
     'consentDigest', 'transitionId', 'activationDigest', 'selectionDigest', 'evidencePin',
@@ -1002,7 +1010,6 @@ function verifyPointerDocument(pointerPath, trustedRoot) {
   if (value.root !== trusted) return invalid();
   const root = trusted;
   const sourceJournalDir = value.sourceJournalDir ?? value.sourceStateDir;
-  if (!disjoint(root, pointerPath)) return invalid();
   const sourceConfig = canonicalPath(value.sourceConfig);
   const sourceStateDir = canonicalPath(value.sourceStateDir);
   const sourceJournal = canonicalPath(sourceJournalDir);
@@ -1032,7 +1039,7 @@ function verifyPointerDocument(pointerPath, trustedRoot) {
     source.binding.pullRequestNumber === destination.binding.pullRequestNumber) return invalid();
   const markers = verifySourceAndDestination(normalized, root, source, destination);
   const evidencePin = verifyEvidence(normalized, root, source, destination, markers);
-  verifySelectionAndLifecycle(normalized, destination, evidencePin);
+  const lifecycleResult = verifySelectionAndLifecycle(normalized, destination, evidencePin);
   return {
     schemaVersion: 1, mode: 'offline-diagnostic-epoch-handoff', status: 'verified',
     handoffVerified: true,
@@ -1044,12 +1051,24 @@ function verifyPointerDocument(pointerPath, trustedRoot) {
     evidencePin: JSON.parse(JSON.stringify(evidencePin)),
     lifecyclePin: JSON.parse(JSON.stringify(normalized.lifecyclePin)),
     grant: normalized.grant === null ? null : JSON.parse(JSON.stringify(normalized.grant)),
+    lifecycleOpen: lifecycleResult.openStart !== null,
+    lifecycleSequence: lifecycleResult.lifecycle.sequence,
     ancestorsCount: markers.destinationJournal.value.ancestors.length,
     priorPosts: markers.journal.value.posts,
     priorReservedRequests: markers.journal.value.requests.length,
     providerVerified: false, executionAuthorized: false, automaticActivation: false,
     automaticReplay: false, externalNetworkUsed: false,
   };
+}
+
+function verifyPointerDocument(pointerPath, trustedRoot) {
+  canonicalPath(pointerPath);
+  parentPrivate0700(pointerPath);
+  const trusted = normalizeTrustedRoot(trustedRoot);
+  if (!lstatSync(trusted).isDirectory()) return invalid();
+  const parsed = readJsonFile(pointerPath, MAX_POINTER);
+  if (!disjoint(trusted, pointerPath)) return invalid();
+  return verifyPointerValue(parsed.value, trusted);
 }
 
 function verifyDiagnosticEpochPointer(pointerPath, trustedRoot) {
@@ -1060,4 +1079,12 @@ function verifyDiagnosticEpochPointer(pointerPath, trustedRoot) {
   }
 }
 
-module.exports = { verifyDiagnosticEpochPointer };
+function verifyDiagnosticEpochPointerValue(value, trustedRoot) {
+  try {
+    return Object.freeze(verifyPointerValue(value, trustedRoot));
+  } catch {
+    throw new Error('DI diagnostic epoch pointer blocked');
+  }
+}
+
+module.exports = { verifyDiagnosticEpochPointer, verifyDiagnosticEpochPointerValue };

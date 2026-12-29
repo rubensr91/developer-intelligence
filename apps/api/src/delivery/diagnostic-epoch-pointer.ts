@@ -21,6 +21,8 @@ export interface VerifiedDiagnosticEpochPointer {
   readonly evidencePin: unknown;
   readonly lifecyclePin: unknown;
   readonly grant: unknown;
+  readonly lifecycleOpen: boolean;
+  readonly lifecycleSequence: number;
   readonly ancestorsCount: number;
   readonly priorPosts: number;
   readonly priorReservedRequests: number;

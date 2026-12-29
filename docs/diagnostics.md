@@ -173,6 +173,24 @@ offline y negativa: no autoriza rotación real, no lee claves, no usa red/pin y
 no sustituye el almacén antirrollback, proveedor o ruta positiva de etapas
 2/4; #169 permanece abierta.
 
+`di-up status` añade `diagnosticsEpoch` como proyección read-only y saneada del
+handoff verificado: `state` (`not-configured`, `blocked`,
+`open-start-unconfirmed`, `handoff-verified`), `handoffVerified`,
+`pointerState`, `lifecycleOpen`, `lifecycleSequence`, `lockState`,
+`ownerState: "unverified"`, `workerState: "unverified"`, `stopConfirmed:false`,
+`stopUnconfirmed`, `preSpawnOnly:true`, `operationalWorkerSupport:false`,
+`scope: "offline-pre-first-start"`, `readOnly:true` y flags de autoridad en
+falso. No incluye rutas, digests ni secretos y no modifica puntero, locks ni
+journal. No deduce `running` de marcadores/locks/sockets ni `stopped` o
+`alreadyStopped` de un lock libre o puntero inválido; informa no verificado. El
+watcher diagnóstico sigue fallando cerrado (`rotation-startup-guard`) sin
+autoarranque y `ensureWatcher('diagnostics')` no se desbloquea. En este corte
+la superficie pública de ejecución/owner y la escritura ejecutable del
+puntero están retiradas: el puntero abierto es
+solo preparación offline pre-first-start y tras la primera reserva queda
+bloqueado sin reparación automática. Ver
+[diagnostic-rotation.md](diagnostic-rotation.md) y [reconcile.md](reconcile.md).
+
 ## Lectura puntual de agentes por el buzón privado (#241)
 
 Etapa opcional de observación, no de control. El mismo worker puede responder

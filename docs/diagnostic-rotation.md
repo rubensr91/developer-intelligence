@@ -852,11 +852,56 @@ Subcomandos:
   `selectDiagnosticSupervisorEpoch`. La salida no incluye rutas ni
   identificadores del proveedor.
 
-No se expone `start-successor`: no existe una API operativa que arranque o
-retire workers reales, y las etapas B.4 offline siguen sin verificar
-proveedor, leer la clave de firma, detener procesos ni autorizar activación.
-Estos subcomandos son evidencia offline y no modifican `di-up`, el worker, las
-configuraciones de ejecución ni `#250`. Toda ejecución con `--execute` sobre
-rutas reales requiere que el operador haya preparado y detenido antes los
-actores y conservado externamente los pins devueltos; el CLI no descubre,
-recrea ni repara un pin perdido.
+- `epoch-pointer verify` y `epoch-pointer write` (solo preview): `verify` es
+  lectura y devuelve `handoffVerified`, `lifecycleOpen` y la secuencia saneada.
+  `write` sin `--execute` valida target canónico
+  `$STATE/di-up/diagnostic-epoch.json`, pins explícitos de
+  `select-epoch`/`evidence-append` y candidato con el verificador canónico sin
+  escribir. `--execute` está **retirado**: se rechaza antes de tocar ficheros,
+  locks o procesos. No hay publicación ejecutable del puntero en este corte
+  porque el lease de guardia no coordina de forma demostrada con todos los
+  mutadores (evidencia/supervisor/destino) ni existe prueba local segura de
+  monotonicidad frente a rollback sin pin externo. La salida marca
+  `writeExecutionAvailable:false`.
+
+## Corte offline previo al primer arranque (retrabajo 1/2)
+
+La superficie pública de ejecución (`worker start|stop|status`,
+`reconcile-unknown-stop`, owner local con socket/token y worker fixture) y la
+**escritura ejecutable del puntero** quedan **retiradas/postergadas** en este
+corte. La barrera existente
+`assertRealDiagnosticSupervisorActivationBlocked` sigue intacta y ninguna
+combinación de pins locales, flags, variables de entorno, argv, binarios o
+scripts sustituibles puede arrancar un worker real. La CLI rechaza cualquier
+subcomando `worker`/`reconcile-unknown-stop` antes de tocar ficheros o
+procesos.
+
+El puntero abierto (`start` único) se admite únicamente como preparación
+offline **pre-first-start**: el diario destino debe seguir virgen (`posts:0`,
+`requests:[]`, ancestros/cooldown conservados) y el verificador mantiene
+todas las comparaciones B.1/B.2/B.3/B.4. En cuanto el worker operativo hace su
+primera reserva en el diario vivo, el puntero deja de verificar y queda
+`blocked`; este corte no lo repara, no reescribe/restaura/descarta reservas ni
+publica un stop falso. La prueba `reserva -> verify -> stop -> nuevo start`
+sobre evidencia inmutable y diario vivo queda como **gate separado** y no se
+afirma soporte de worker operativo ni parada segura. Un cierre solo puede
+considerarse probado con evidencia positiva del handle propio; la ausencia de
+lock, un puntero viejo o un `start-NNNN` durable sin puntero actualizado no
+son `alreadyStopped` ni `stopped`.
+
+`di-up status` añade `diagnosticsEpoch` read-only y saneado: `handoffVerified`,
+`pointerState`, `lifecycleOpen`, `lifecycleSequence`, `lockState`,
+`ownerState: "unverified"`, `workerState: "unverified"`, `stopConfirmed:false`,
+`stopUnconfirmed`, `preSpawnOnly:true`, `operationalWorkerSupport:false`,
+`scope: "offline-pre-first-start"` y flags de autoridad en falso. No deduce
+`running` de locks/sockets/marcadores ni `stopped` de lock libre o puntero
+inválido; informa no verificado sin rutas, digests ni secretos. El watcher
+diagnóstico sigue fallando cerrado (`rotation-startup-guard`) sin autoarranque
+y `ensureWatcher('diagnostics')` no se desbloquea. Reiniciar `di-up` no crea
+pares start/stop ni muta el puntero.
+
+Límites vigentes: almacén del pin independiente/antirrollback (S3/pin externo)
+pendiente; no se verifica proveedor real ni adaptador de activación; `#38`
+sigue congelado; `history`/`inbox` mantienen su contrato C39; `#250` intacto.
+Este corte no promete operación con worker real y sus pruebas son offline
+negativas antes de efectos.
