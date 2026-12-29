@@ -12,6 +12,7 @@
     "obsidian:export": "node --import tsx src/obsidian-cli.ts",
     "reports:tick": "node --import tsx src/report-cli.ts",
     "setup:check": "node --import tsx src/setup-cli.ts",
+    "pin:node": "node --import tsx src/pin-node-cli.ts",
     "delivery": "node --import tsx src/delivery-cli.ts",
     "relay:local": "node --import tsx src/relay-local-cli.ts",
     "relay:mcp": "node --import tsx src/relay-mcp-cli.ts",
