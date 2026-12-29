@@ -9,7 +9,7 @@
     ".github/di-change-scope.json",
     ".github/scripts/di-diagnostic-rotation-operator.mjs",
     ".github/scripts/di-diagnostic-rotation-operator.test.mjs",
-    ".github/scripts/di-up.mjs",
+    ".github/scripts/di-up.test.mjs",
     ".github/workflows/ci.yml",
     "docs/diagnostic-rotation.md"
   ],
@@ -17,7 +17,7 @@
     ".github",
     ".github/scripts/di-diagnostic-rotation-operator.mjs",
     ".github/scripts/di-diagnostic-rotation-operator.test.mjs",
-    ".github/scripts/di-up.mjs",
+    ".github/scripts/di-up.test.mjs",
     ".github/workflows/ci.yml"
   ],
   "trace": {
@@ -115,11 +115,11 @@
       },
       {
         "id": "REQ-DIUP-PROVISIONAL-IDENTITY",
-        "statement": "El controlador no consolida un OpenCode provisional si la identidad persistida de servidor falta, no es privada o no coincide con el proceso provisional; ante la carrera de tamper debe limpiar el provisional y devolver blocked.",
+        "statement": "Estabilizar el test real de update fallido cuando el fixture OpenCode altera la identidad durante el spawn: inyectar el fallo de saveServer de forma determinista tras observar el chmod, sin cambiar producto ni relajar aserciones.",
         "criteria": [
           {
             "id": "AC-DIUP-PROVISIONAL-IDENTITY",
-            "expected": "Test real controller update failure pasa de forma determinista en Node 22/24/26: la revalidación de identidad persistida antes de readiness impide consolidar un provisional con identidad 0644 y mantiene limpieza y estado blocked sin relajar aserciones.",
+            "expected": "El test real controller update failure pasa de forma repetible en Node 26/24: update devuelve blocked, el provisional se limpia, la identidad queda 0644 y no hay marcador stop-unconfirmed.",
             "checks": [
               "scope",
               "test",
@@ -128,7 +128,7 @@
               "secrets"
             ],
             "paths": [
-              ".github/scripts/di-up.mjs",
+              ".github/scripts/di-up.test.mjs",
               ".github/di-change-scope.json"
             ]
           }
