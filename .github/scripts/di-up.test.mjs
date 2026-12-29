@@ -11,12 +11,12 @@ import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { archivePreviousBootLock, rotationCandidate } from './di-release-state.mjs';
 import { portsFree } from './di-release-supervisor.mjs';
-import directoryLock from '../../apps/api/src/delivery/directory-lock.js';
+import { beginRotationStartupGuard } from './di-rotation-startup-guard.mjs';
 import {
-  diagnosticCapacityStatus, diagnosticWorkerPlan, diUpPreflightRotation, diUpRotationGuard,
-  diUpStartPreflight, diUpSupervisorLaunch, diUpWatcherRotationGuard, ownsLoopbackListener,
-  probeDiUpRotationGuard, registryEvidence, relayEvidence, releaseStatusFromEvent, settings,
-  withDiUpRotationGate
+  cleanupProvisionalOpenCodeHandle, diagnosticCapacityStatus, diagnosticWorkerPlan,
+  diUpPreflightRotation, diUpRotationGuard, diUpStartPreflight, diUpSupervisorLaunch,
+  diUpWatcherRotationGuard, ownsLoopbackListener, probeDiUpRotationGuard, registryEvidence,
+  relayEvidence, releaseStatusFromEvent, settings, withDiUpRotationGate
 } from './di-up.mjs';
 import { dependencyEvidence } from './di-doctor.mjs';
 
@@ -45,6 +45,11 @@ async function stateDir(t) {
   return dir;
 }
 
+async function provisionAnchor(dir) {
+  await writeFile(join(dir, 'di-rotation-anchor'), '', { mode: 0o600 });
+  return join(dir, 'di-rotation-anchor');
+}
+
 async function invoke(dir, command) {
   try {
     const { stdout } = await run('/bin/bash', [bash, command], { env: { ...process.env, XDG_STATE_HOME: dir }, timeout: 10000 });
@@ -58,6 +63,7 @@ async function invoke(dir, command) {
 test('cold preflight and simultaneous Bash entry points share one private controller', async t => {
   if (!await portsFree([3000, 4200, 49166])) return t.skip('requires unused DI ports');
   const dir = await stateDir(t);
+  await provisionAnchor(dir);
   assert.equal((await invoke(dir, 'status')).value.reason, 'di-not-running');
   try {
     const results = await Promise.all([invoke(dir, 'start'), invoke(dir, 'start')]);
@@ -85,6 +91,7 @@ test('Bash refuses a foreign well-known port without touching its listener', asy
   }
   t.after(() => new Promise(ok => server.close(ok)));
   const dir = await stateDir(t);
+  await provisionAnchor(dir);
   try {
     assert.deepEqual(await invoke(dir, 'start'), { code: 1, value: { state: 'blocked', reason: 'foreign-or-unknown-port' } });
     assert.equal(server.listening, true);
@@ -101,6 +108,7 @@ test('shared mode ignores an unused dedicated port and retains its foreign liste
   catch(error){if(error.code==='EADDRINUSE')return t.skip('requires unused fixture port');throw error;}
   t.after(()=>new Promise(resolve=>server.close(resolve)));
   const dir=await stateDir(t),control=join(dir,'di-up');
+  await provisionAnchor(dir);
   await mkdir(control,{mode:0o700});
   await writeFile(join(control,'settings.json'),JSON.stringify({observerSource:'shared'}),{mode:0o600});
   try {
@@ -227,7 +235,7 @@ test('rotation preflight blocks start/update before dirs/controller and before a
   const paths = {
     control: join(dir, 'di-up'), diagnostics: join(dir, 'di-diagnostics'),
     relay: join(dir, 'di-relay'), release: join(dir, 'di-releases'), localRelease: join(dir, 'di-releases-local'),
-    relayConfig: join(dir, 'di-relay', 'relay.json')
+    relayConfig: join(dir, 'di-relay', 'relay.json'), anchor: await provisionAnchor(dir)
   };
   const marker = join(paths.diagnostics, 'di-relay-diagnostic-retired.json');
   await mkdir(paths.diagnostics, { mode: 0o700 });
@@ -278,7 +286,7 @@ test('healthy v1 with watcher directory lock does not block di-up preflight or a
   const paths = {
     control: join(dir, 'di-up'), diagnostics: join(dir, 'di-diagnostics'),
     relay: join(dir, 'di-relay'), release: join(dir, 'di-releases'), localRelease: join(dir, 'di-releases-local'),
-    relayConfig: join(dir, 'di-relay', 'relay.json')
+    relayConfig: join(dir, 'di-relay', 'relay.json'), anchor: await provisionAnchor(dir)
   };
   await mkdir(paths.control, { mode: 0o700 });
   await mkdir(paths.diagnostics, { mode: 0o700 });
@@ -287,7 +295,9 @@ test('healthy v1 with watcher directory lock does not block di-up preflight or a
   await writeFile(join(paths.diagnostics,'di-relay-diagnostic-journal.json'),JSON.stringify({
     schemaVersion:1,bindingDigest:'a'.repeat(64),lastFingerprint:null,lastPostAt:null,posts:0,requests:[]
   }),{mode:0o600});
-  const watcher=directoryLock.acquireDirectoryLocks([paths.diagnostics]);
+  const watcher=beginRotationStartupGuard({stateDir:paths.release,diagnosticDir:paths.diagnostics,
+    controlDir:paths.control,relayConfig:paths.relayConfig,rotationAnchor:paths.anchor});
+  assert.equal(watcher.decision.state,'clear');
   try{
     assert.equal(diUpRotationGuard(paths,{}).state,'clear');
     assert.equal(diUpPreflightRotation(paths,{}).state,'clear');
@@ -302,14 +312,15 @@ test('healthy v1 with watcher directory lock does not block di-up preflight or a
     assert.equal(watcherWork,0);
     await writeFile(join(paths.diagnostics,'di-relay-diagnostic-retired.json'),'{}',{mode:0o600});
     assert.equal(diUpPreflightRotation(paths,{}).reason,'rotation-retired');
-  }finally{watcher.releaseAll();}
+  }finally{watcher.release();}
 });
 
 test('di-up supervisor launch holds the gate through spawn and blocks unknown busy without side effects', async t => {
   const dir=await stateDir(t);
   const paths={
     control:join(dir,'di-up'),diagnostics:join(dir,'di-diagnostics'),relay:join(dir,'di-relay'),
-    release:join(dir,'di-releases'),localRelease:join(dir,'di-releases-local'),relayConfig:join(dir,'di-relay','relay.json')
+    release:join(dir,'di-releases'),localRelease:join(dir,'di-releases-local'),relayConfig:join(dir,'di-relay','relay.json'),
+    anchor: await provisionAnchor(dir)
   };
   await mkdir(paths.control,{mode:0o700});
   await mkdir(paths.diagnostics,{mode:0o700});
@@ -327,7 +338,9 @@ test('di-up supervisor launch holds the gate through spawn and blocks unknown bu
   assert.deepEqual(launched.result,['mock-supervisor']);
   assert.equal(probeDiUpRotationGuard(paths,{}).state,'clear');
 
-  const watcher=directoryLock.acquireDirectoryLocks([paths.diagnostics]);
+  const watcher=beginRotationStartupGuard({stateDir:paths.release,diagnosticDir:paths.diagnostics,
+    controlDir:paths.control,relayConfig:paths.relayConfig,rotationAnchor:paths.anchor});
+  assert.equal(watcher.decision.state,'clear');
   try{
     let blockedCalls=0;
     const blocked=await diUpSupervisorLaunch(paths,{},()=>{blockedCalls++;return ['must-not-launch'];});
@@ -336,7 +349,7 @@ test('di-up supervisor launch holds the gate through spawn and blocks unknown bu
     assert.equal(blocked.decision.reason,'rotation-state-busy');
     assert.equal(blockedCalls,0);
     assert.equal(probeDiUpRotationGuard(paths,{}).reason,'rotation-state-busy');
-  }finally{watcher.releaseAll();}
+  }finally{watcher.release();}
   assert.equal(probeDiUpRotationGuard(paths,{}).state,'clear');
 
   const missingRelease={...paths,release:join(dir,'missing-release')};
@@ -352,18 +365,21 @@ test('di-up gate blocks before prepare/openCode and holds gate through action', 
   const dir=await stateDir(t);
   const paths={
     control:join(dir,'di-up'),diagnostics:join(dir,'di-diagnostics'),relay:join(dir,'di-relay'),
-    release:join(dir,'di-releases'),localRelease:join(dir,'di-releases-local'),relayConfig:join(dir,'di-relay','relay.json')
+    release:join(dir,'di-releases'),localRelease:join(dir,'di-releases-local'),relayConfig:join(dir,'di-relay','relay.json'),
+    anchor: await provisionAnchor(dir)
   };
   await mkdir(paths.control,{mode:0o700});await mkdir(paths.diagnostics,{mode:0o700});
   await mkdir(paths.relay,{mode:0o700});await mkdir(paths.release,{mode:0o700});
-  const watcher=directoryLock.acquireDirectoryLocks([paths.diagnostics]);
+  const watcher=beginRotationStartupGuard({stateDir:paths.release,diagnosticDir:paths.diagnostics,
+    controlDir:paths.control,relayConfig:paths.relayConfig,rotationAnchor:paths.anchor});
+  assert.equal(watcher.decision.state,'clear');
   try{
     let prepared=0,actions=0;
     const denied=await withDiUpRotationGate(paths,{},()=>{prepared++;},()=>{actions++;return true;});
     assert.equal(denied.ran,false);
     assert.equal(denied.decision.reason,'rotation-state-busy');
     assert.equal(prepared,0);assert.equal(actions,0);
-  }finally{watcher.releaseAll();}
+  }finally{watcher.release();}
   let prepared=0,actions=0;
   const allowed=await withDiUpRotationGate(paths,{},
     ()=>{prepared++;assert.equal(probeDiUpRotationGuard(paths,{}).reason,'rotation-state-busy');},
@@ -378,7 +394,7 @@ test('diagnostic watcher auto-start fails closed without gate-to-worker protocol
   const paths = {
     control: join(dir, 'di-up'), diagnostics: join(dir, 'di-diagnostics'),
     relay: join(dir, 'di-relay'), release: join(dir, 'di-releases'), localRelease: join(dir, 'di-releases-local'),
-    relayConfig: join(dir, 'di-relay', 'relay.json')
+    relayConfig: join(dir, 'di-relay', 'relay.json'), anchor: await provisionAnchor(dir)
   };
   await mkdir(paths.control, { mode: 0o700 });
   await mkdir(paths.diagnostics, { mode: 0o700 });
@@ -432,4 +448,25 @@ test('persistent agent observation is explicit, strict and scoped to fixed manag
     await put(candidate);assert.throws(()=>settings(paths),/settings-invalid/);
   }
   await put(pin);await chmod(file,0o644);assert.throws(()=>settings(paths),/file-ownership-or-mode/);
+});
+
+
+test('provisional dedicated OpenCode cleanup only touches its own handle and reports stop-unconfirmed', async () => {
+  const existing = { child: { pid: 1 } };
+  const provisional = { child: { pid: 2 } };
+  let stops = 0;
+  const stop = async () => { stops++; return true; };
+  assert.deepEqual(await cleanupProvisionalOpenCodeHandle(null, existing, stop),
+    { cleaned: true, stopped: false, reason: 'none' });
+  assert.equal(stops, 0);
+  assert.deepEqual(await cleanupProvisionalOpenCodeHandle(provisional, existing, stop),
+    { cleaned: true, stopped: false, reason: 'not-owned' });
+  assert.equal(stops, 0);
+  assert.deepEqual(await cleanupProvisionalOpenCodeHandle(provisional, provisional, stop),
+    { cleaned: true, stopped: true, reason: 'stopped-provisional' });
+  assert.equal(stops, 1);
+  const failed = await cleanupProvisionalOpenCodeHandle(provisional, provisional, async () => { stops++; return false; });
+  assert.deepEqual(failed, { cleaned: false, stopped: false, reason: 'stop-unconfirmed' });
+  assert.equal(stops, 2);
+  assert.equal(existing.child.pid, 1);
 });

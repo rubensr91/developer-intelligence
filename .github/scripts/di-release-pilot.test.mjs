@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { parsePilotArgs,readyEvidence,stoppedEvidence } from './di-release-pilot.mjs';
+import { parsePilotArgs,readyEvidence,stoppedEvidence,supervisorPilotArgs } from './di-release-pilot.mjs';
 const a='a'.repeat(40),b='b'.repeat(40);
 test('integration pilot requires an exact SHA and explicit execution, no arbitrary command',()=>{
  assert.equal(parsePilotArgs([]),null);
@@ -14,4 +14,20 @@ test('ready and terminal evidence only matches exact SHA/new observed attempt',(
  assert(!stoppedEvidence(r,a,'attempt-1'));
  const ended={...r,record:{...r.record,stage:'stopped'}};
  assert(stoppedEvidence(ended,a,'attempt-1'));assert(!stoppedEvidence(ended,a,'attempt-2'));assert(!stoppedEvidence(ended,b,'attempt-1'));
+});
+
+
+test('pilot provisions explicit mandatory anchor/control/relay supervisor flags',()=>{
+ const base={configPath:'/p/r.json',stateDir:'/p/state',diagnosticDir:'/p/diag',controlDir:'/p/control',
+  relayConfig:'/p/relay/relay.json',rotationAnchor:'/p/rotation-anchor',pnpmPath:'/bin/pnpm'};
+ const args=supervisorPilotArgs(base);
+ assert.equal(args[0],new URL('./di-release-supervisor.mjs',import.meta.url).pathname);
+ for(const [flag,value] of [['--config',base.configPath],['--state-dir',base.stateDir],
+  ['--diagnostic-dir',base.diagnosticDir],['--relay-config',base.relayConfig],
+  ['--control-dir',base.controlDir],['--rotation-anchor',base.rotationAnchor],['--pnpm',base.pnpmPath]]){
+  assert.equal(args[args.indexOf(flag)+1],value);
+ }
+ for(const missing of ['controlDir','relayConfig','rotationAnchor']){
+  assert.throws(()=>supervisorPilotArgs({...base,[missing]:'relative/path'}));
+ }
 });

@@ -5,20 +5,21 @@ import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import directoryLock from '../../apps/api/src/delivery/directory-lock.js';
-import { guardedReleaseSpawn, markRecoverableStop, parseSupervisorArgs, ownedCommand, recordMatches,releasePollAction,selectCandidate,signalOwnedChildren,supervisorFailureReport,supervisorRotationGuard,switchGatePreflight,validateObservationDirs } from './di-release-supervisor.mjs';
+import { failedStopDisposition, guardedReleaseSpawn, markRecoverableStop, parseSupervisorArgs, ownedCommand, recordMatches,releasePollAction,selectCandidate,signalOwnedChildren,supervisorFailureReport,supervisorRotationGuard,switchGatePreflight,validateObservationDirs } from './di-release-supervisor.mjs';
 import { openSupervisorJournal,withSupervisorLock } from './di-release-state.mjs';
-import { probeRotationStartupGuard, revalidateRotationStartupAfter } from './di-rotation-startup-guard.mjs';
+import { beginRotationStartupGuard, probeRotationStartupGuard, revalidateRotationStartupAfter } from './di-rotation-startup-guard.mjs';
 import './di-rotation-startup-guard.test.mjs';
 const a='a'.repeat(40),b='b'.repeat(40),c='c'.repeat(40);
 const config={schemaVersion:1,repository:'example/di',repositoryId:'1234',origin:'https://github.com/example/di.git',branch:'develop',workflowId:'5678'};
 function fixture(t){const base=mkdtempSync(join(tmpdir(),'di-supervisor-')),root=join(base,'root'),dir=join(base,'state');mkdirSync(root,{mode:0o700});mkdirSync(dir,{mode:0o700});t.after(()=>rmSync(base,{recursive:true,force:true}));return {root,dir};}
 test('explicit flags and fixed local no-provider environment',()=>{
- const values=['--config','/a','--state-dir','/b','--diagnostic-dir','/c','--pnpm','/d','--allow-network-install','--allow-start','--execute'];
+ const values=['--config','/a','--state-dir','/b','--diagnostic-dir','/c','--pnpm','/d','--relay-config','/e','--control-dir','/f','--rotation-anchor','/g','--allow-network-install','--allow-start','--execute'];
  assert.equal(parseSupervisorArgs([]),null);assert.throws(()=>parseSupervisorArgs(values.slice(0,-1)));assert.throws(()=>parseSupervisorArgs([...values,'--command','bad']));assert.throws(()=>parseSupervisorArgs([...values,'--execute']));
- assert.deepEqual(parseSupervisorArgs(values),{configPath:'/a',stateDir:'/b',diagnosticDir:'/c',pnpmPath:'/d'});
+ assert.deepEqual(parseSupervisorArgs(values),{configPath:'/a',stateDir:'/b',diagnosticDir:'/c',pnpmPath:'/d',relayConfig:'/e',controlDir:'/f',rotationAnchor:'/g'});
  assert.equal(parseSupervisorArgs([...values,'--allow-journal-rotation']).allowJournalRotation,true);assert.throws(()=>parseSupervisorArgs([...values,'--allow-journal-rotation','--allow-journal-rotation']));
- assert.equal(parseSupervisorArgs([...values,'--relay-config','/e']).relayConfig,'/e');
- assert.equal(parseSupervisorArgs([...values,'--control-dir','/f']).controlDir,'/f');
+ assert.throws(()=>parseSupervisorArgs([...values,'--relay-config','/e']));
+ assert.throws(()=>parseSupervisorArgs([...values,'--control-dir','/f']));
+ assert.throws(()=>parseSupervisorArgs([...values,'--rotation-anchor','/g']));
  assert.throws(()=>parseSupervisorArgs([...values,'--relay-config','--allow-start']));
  const plan=ownedCommand({repo:'/a/repo',sha:a,stageVerified:true},'api','/diag');
  assert.deepEqual(plan.args,['/a/repo/.github/scripts/di-doctor.mjs','run','--service','api','--state-dir','/diag','--execute']);
@@ -28,11 +29,13 @@ test('explicit flags and fixed local no-provider environment',()=>{
 
 function guardFixture(t){
  const base=mkdtempSync(join(tmpdir(),'di-supervisor-guard-')),stateDir=join(base,'state'),diagnosticDir=join(base,'diagnostic'),
-  controlDir=join(base,'control'),relayDir=join(base,'relay'),relayConfig=join(relayDir,'relay.json');
+  controlDir=join(base,'control'),relayDir=join(base,'relay'),relayConfig=join(relayDir,'relay.json'),
+  rotationAnchor=join(base,'rotation-anchor');
  for(const dir of [stateDir,diagnosticDir,controlDir,relayDir])mkdirSync(dir,{mode:0o700});
  writeFileSync(relayConfig,'{}',{mode:0o600});
+ writeFileSync(rotationAnchor,'',{mode:0o600});
  t.after(()=>rmSync(base,{recursive:true,force:true}));
- return {base,stateDir,diagnosticDir,controlDir,relayConfig,opts:{stateDir,diagnosticDir,controlDir,relayConfig}};
+ return {base,stateDir,diagnosticDir,controlDir,relayConfig,rotationAnchor,opts:{stateDir,diagnosticDir,controlDir,relayConfig,rotationAnchor}};
 }
 
 test('supervisor guard covers controlDir when passed; direct CLI omission is explicit', t => {
@@ -41,21 +44,23 @@ test('supervisor guard covers controlDir when passed; direct CLI omission is exp
  const blocked=supervisorRotationGuard(f.opts);
  assert.equal(blocked.state,'blocked');
  assert.equal(blocked.reason,'rotation-selection-marker');
- const omittedControl=supervisorRotationGuard({stateDir:f.stateDir,diagnosticDir:f.diagnosticDir,relayConfig:f.relayConfig});
+ const omittedControl=supervisorRotationGuard({stateDir:f.stateDir,diagnosticDir:f.diagnosticDir,relayConfig:f.relayConfig,rotationAnchor:f.rotationAnchor});
  assert.equal(omittedControl.state,'blocked');
  assert.equal(omittedControl.reason,'rotation-state-unverified');
- const omittedRelay=supervisorRotationGuard({stateDir:f.stateDir,diagnosticDir:f.diagnosticDir,controlDir:f.controlDir});
+ const omittedRelay=supervisorRotationGuard({stateDir:f.stateDir,diagnosticDir:f.diagnosticDir,controlDir:f.controlDir,rotationAnchor:f.rotationAnchor});
  assert.equal(omittedRelay.state,'blocked');
  assert.equal(omittedRelay.reason,'rotation-state-unverified');
 });
 
 test('markers during ports/verify/stop await deny spawn and rollback without mock children launched', async t => {
  const f=guardFixture(t),signal=new AbortController().signal;
+ const lease=beginRotationStartupGuard(f.opts);
+ assert.equal(lease.decision.state,'clear');
  let spawnCalls=0;
  const denied=await guardedReleaseSpawn(f.opts,signal,()=>Promise.resolve().then(()=>{
   writeFileSync(join(f.diagnosticDir,'di-relay-diagnostic-retired.json'),'{}',{mode:0o600});
   return true;
- }),()=>{spawnCalls++;return [{mock:'child'}];});
+ }),()=>{spawnCalls++;return [{mock:'child'}];},lease);
  assert.equal(denied.started,false);
  assert.equal(denied.denied,'rotation-retired');
  assert.deepEqual(denied.children,[]);
@@ -66,47 +71,54 @@ test('markers during ports/verify/stop await deny spawn and rollback without moc
  assert.equal(revalidated.value.stoppedOwnMockChild,true);
  assert.equal(revalidated.decision.state,'blocked');
  assert.equal(revalidated.decision.reason,'rotation-retired');
- const rollbackDenied=await guardedReleaseSpawn(f.opts,signal,()=>Promise.resolve(true),()=>{spawnCalls++;return [{mock:'previous'}];});
+ const rollbackDenied=await guardedReleaseSpawn(f.opts,signal,()=>Promise.resolve(true),()=>{spawnCalls++;return [{mock:'previous'}];},lease);
  assert.equal(rollbackDenied.started,false);
  assert.equal(spawnCalls,0);
+ lease.release();
 
  const g=guardFixture(t);
+ const gLease=beginRotationStartupGuard(g.opts);
+ assert.equal(gLease.decision.state,'clear');
  const spawned=await guardedReleaseSpawn(g.opts,signal,()=>Promise.resolve(true),register=>{
   assert.equal(probeRotationStartupGuard(g.opts).reason,'rotation-state-busy');
   register({mock:'child'});
- });
+ },gLease);
  assert.equal(spawned.started,true);
  assert.deepEqual(spawned.children,[{mock:'child'}]);
  assert.equal(spawned.exclusion,'held');
+ gLease.release();
  assert.equal(probeRotationStartupGuard(g.opts).state,'clear');
 });
 
-test('unauthenticated live watcher lock denies supervisor spawn and rollback without touching lock', async t => {
+test('occupied anchor denies supervisor lease and spawn/rollback without touching lock', async t => {
  const f=guardFixture(t),signal=new AbortController().signal;
  writeFileSync(join(f.diagnosticDir,'di-relay-diagnostic-journal.json'),JSON.stringify({
   schemaVersion:1,bindingDigest:'a'.repeat(64),lastFingerprint:null,lastPostAt:null,posts:0,requests:[]
  }),{mode:0o600});
- const watcher=directoryLock.acquireDirectoryLocks([f.diagnosticDir]);
+ const holder=beginRotationStartupGuard(f.opts);
+ assert.equal(holder.decision.state,'clear');
  try{
   assert.equal(supervisorRotationGuard(f.opts).state,'clear');
   assert.equal((await revalidateRotationStartupAfter(f.opts,Promise.resolve(true))).decision.state,'clear');
+  const busy=beginRotationStartupGuard(f.opts);
+  assert.equal(busy.decision.state,'blocked');
+  assert.equal(busy.decision.reason,'rotation-state-busy');
   let spawnCalls=0;
   const result=await guardedReleaseSpawn(f.opts,signal,()=>Promise.resolve(true),register=>{
    spawnCalls++;register({mock:'must-not-spawn'});
-  });
+  },null);
   assert.equal(result.started,false);
   assert.equal(spawnCalls,0);
-  assert.equal(result.denied,'rotation-state-busy');
-  assert.equal(result.exclusion,'busy');
+  assert.equal(result.denied,'rotation-state-unverified');
+  assert.equal(result.exclusion,'blocked');
   assert.deepEqual(result.children,[]);
-  assert.equal(probeRotationStartupGuard(f.opts).reason,'rotation-state-busy');
-  assert.equal(watcher.assertHeld(f.diagnosticDir),true);
-  const rollback=await guardedReleaseSpawn(f.opts,signal,()=>Promise.resolve(true),()=>{spawnCalls++;return [{mock:'previous'}];});
+  const rollback=await guardedReleaseSpawn(f.opts,signal,()=>Promise.resolve(true),()=>{spawnCalls++;return [{mock:'previous'}];},null);
   assert.equal(rollback.started,false);
-  assert.equal(rollback.denied,'rotation-state-busy');
+  assert.equal(rollback.denied,'rotation-state-unverified');
   assert.equal(spawnCalls,0);
   assert.equal(probeRotationStartupGuard(f.opts).reason,'rotation-state-busy');
- }finally{watcher.releaseAll();}
+  holder.assertCurrent();
+ }finally{holder.release();}
  assert.equal(probeRotationStartupGuard(f.opts).state,'clear');
 });
 
@@ -114,43 +126,52 @@ test('missing required parent blocks supervisor spawn and rollback before childr
  const f=guardFixture(t),signal=new AbortController().signal;
  rmSync(f.diagnosticDir,{recursive:true,force:true});
  let spawnCalls=0;
- const result=await guardedReleaseSpawn(f.opts,signal,()=>Promise.resolve(true),()=>{spawnCalls++;return [{mock:'must-not-spawn'}];});
+ const result=await guardedReleaseSpawn(f.opts,signal,()=>Promise.resolve(true),()=>{spawnCalls++;return [{mock:'must-not-spawn'}];},null);
  assert.equal(result.started,false);
  assert.equal(result.denied,'rotation-state-unverified');
  assert.equal(result.exclusion,'blocked');
  assert.deepEqual(result.children,[]);
  assert.equal(spawnCalls,0);
- const rollback=await guardedReleaseSpawn(f.opts,signal,()=>Promise.resolve(true),()=>{spawnCalls++;return [{mock:'previous'}];});
+ const rollback=await guardedReleaseSpawn(f.opts,signal,()=>Promise.resolve(true),()=>{spawnCalls++;return [{mock:'previous'}];},null);
  assert.equal(rollback.started,false);
  assert.equal(rollback.denied,'rotation-state-unverified');
  assert.equal(spawnCalls,0);
 });
 
-test('switch BUSY defers without stopping and recoverable stop allows retry after release', async t => {
+test('switch uses existing lease without reacquisition and recoverable stop allows retry after release', async t => {
  const {root,dir}=fixture(t);
  const base=join(dir,'..');
- const diagnosticDir=join(base,'diagnostic'),controlDir=join(base,'control'),relayConfig=join(base,'relay','relay.json');
+ const diagnosticDir=join(base,'diagnostic'),controlDir=join(base,'control'),relayConfig=join(base,'relay','relay.json'),
+  rotationAnchor=join(base,'rotation-anchor');
  for(const path of [diagnosticDir,controlDir,join(base,'relay')])mkdirSync(path,{mode:0o700});
- writeFileSync(relayConfig,'{}',{mode:0o600});
- const opts={stateDir:dir,diagnosticDir,controlDir,relayConfig},signal=new AbortController().signal;
- const lock=directoryLock.acquireDirectoryLocks([diagnosticDir]);
+ writeFileSync(relayConfig,'{}',{mode:0o600});writeFileSync(rotationAnchor,'',{mode:0o600});
+ const opts={stateDir:dir,diagnosticDir,controlDir,relayConfig,rotationAnchor},signal=new AbortController().signal;
+ const holder=beginRotationStartupGuard(opts);
+ assert.equal(holder.decision.state,'clear');
+ const journalBefore=openSupervisorJournal(dir,root,config).read();
+ const busy=beginRotationStartupGuard(opts);
+ assert.equal(busy.decision.state,'blocked');
+ assert.equal(busy.decision.reason,'rotation-state-busy');
+ const journalAfter=openSupervisorJournal(dir,root,config).read();
+ assert.equal(journalAfter.phase,journalBefore.phase);
+ assert.equal(journalAfter.reason,journalBefore.reason);
+ assert.equal(journalAfter.active,journalBefore.active);
+ holder.release();
+ const lease=beginRotationStartupGuard(opts);
+ assert.equal(lease.decision.state,'clear');
  try{
-  const blocked=switchGatePreflight(opts);
-  assert.equal(blocked.allowed,false);
-  assert.equal(blocked.decision.reason,'rotation-state-busy');
-  assert.equal(lock.assertHeld(diagnosticDir),true);
- }finally{lock.releaseAll();}
- const allowed=switchGatePreflight(opts);
- assert.equal(allowed.allowed,true);
- assert.equal(allowed.decision.state,'clear');
- let spawned=0;
- const launched=await guardedReleaseSpawn(opts,signal,()=>Promise.resolve(true),register=>{
-  spawned++;
-  assert.equal(probeRotationStartupGuard(opts).reason,'rotation-state-busy');
-  register({mock:'child'});
- });
- assert.equal(launched.started,true);
- assert.equal(spawned,1);
+  const allowed=switchGatePreflight(opts,lease);
+  assert.equal(allowed.allowed,true);
+  assert.equal(allowed.decision.state,'clear');
+  let spawned=0;
+  const launched=await guardedReleaseSpawn(opts,signal,()=>Promise.resolve(true),register=>{
+   spawned++;
+   assert.equal(probeRotationStartupGuard(opts).reason,'rotation-state-busy');
+   register({mock:'child'});
+  },lease);
+  assert.equal(launched.started,true);
+  assert.equal(spawned,1);
+ }finally{lease.release();}
  const j=openSupervisorJournal(dir,root,config);
  j.set('starting','starting',{candidate:a});j.set('running','verified',{active:a,candidate:null});
  j.set('stopping','switch',{candidate:b});j.set('starting','starting',{candidate:b,active:a});
@@ -169,11 +190,15 @@ test('partial supervisor spawn retains first handle and cleanup never signals fo
  let attempts=0;
  const owned1={closed:false,errored:false,child:{exitCode:null,signalCode:null,kill(signal){this.killed=signal;return true;}}};
  const foreign={closed:false,errored:false,child:{exitCode:null,signalCode:null,kill(){throw new Error('foreign killed');}}};
+ const lease=beginRotationStartupGuard(f.opts);
+ assert.equal(lease.decision.state,'clear');
  const result=await guardedReleaseSpawn(f.opts,signal,()=>Promise.resolve(true),register=>{
   register(owned1);
   attempts++;
   throw new Error('second child failed');
- });
+ },lease);
+ lease.assertCurrent();
+ lease.release();
  assert.equal(result.started,false);
  assert.equal(attempts,1);
  assert.deepEqual(result.children,[owned1]);
@@ -260,8 +285,8 @@ test('optional private observation directories are distinct and only exposed to 
  for(const path of [diagnosticDir,historyDir,agentRegistryDir])mkdirSync(path,{mode:0o700});
  const opts={stateDir:dir,diagnosticDir,configPath,historyDir,agentRegistryDir};
  validateObservationDirs(opts,root);
- const flags=['--config',configPath,'--state-dir',dir,'--diagnostic-dir',diagnosticDir,'--pnpm','/bin/pnpm','--history-dir',historyDir,'--agent-registry-dir',agentRegistryDir,'--allow-network-install','--allow-start','--execute'];
- assert.deepEqual(parseSupervisorArgs(flags),{...opts,pnpmPath:'/bin/pnpm'});
+ const flags=['--config',configPath,'--state-dir',dir,'--diagnostic-dir',diagnosticDir,'--pnpm','/bin/pnpm','--relay-config',join(base,'relay.json'),'--control-dir',join(base,'control'),'--rotation-anchor',join(base,'anchor'),'--history-dir',historyDir,'--agent-registry-dir',agentRegistryDir,'--allow-network-install','--allow-start','--execute'];
+ assert.deepEqual(parseSupervisorArgs(flags),{...opts,pnpmPath:'/bin/pnpm',relayConfig:join(base,'relay.json'),controlDir:join(base,'control'),rotationAnchor:join(base,'anchor')});
  assert.throws(()=>validateObservationDirs({...opts,historyDir:dir},root));
  assert.throws(()=>validateObservationDirs({...opts,agentRegistryDir:historyDir},root));
  assert.throws(()=>validateObservationDirs({...opts,historyDir:root},root));
@@ -291,8 +316,8 @@ test('task metrics directory is explicit, private, disjoint and passed only to o
  for(const path of [diagnosticDir,historyDir,agentRegistryDir,taskMetricsDir,configDir])mkdirSync(path,{mode:0o700});
  writeFileSync(configPath,'{}',{mode:0o600});
  const opts={stateDir:dir,diagnosticDir,configPath,historyDir,agentRegistryDir,taskMetricsDir};
- const flags=['--config',configPath,'--state-dir',dir,'--diagnostic-dir',diagnosticDir,'--pnpm','/bin/pnpm','--history-dir',historyDir,'--agent-registry-dir',agentRegistryDir,'--task-metrics-dir',taskMetricsDir,'--allow-network-install','--allow-start','--execute'];
- assert.deepEqual(parseSupervisorArgs(flags),{...opts,pnpmPath:'/bin/pnpm'});
+ const flags=['--config',configPath,'--state-dir',dir,'--diagnostic-dir',diagnosticDir,'--pnpm','/bin/pnpm','--relay-config',join(base,'relay.json'),'--control-dir',join(base,'control'),'--rotation-anchor',join(base,'anchor'),'--history-dir',historyDir,'--agent-registry-dir',agentRegistryDir,'--task-metrics-dir',taskMetricsDir,'--allow-network-install','--allow-start','--execute'];
+ assert.deepEqual(parseSupervisorArgs(flags),{...opts,pnpmPath:'/bin/pnpm',relayConfig:join(base,'relay.json'),controlDir:join(base,'control'),rotationAnchor:join(base,'anchor')});
  assert.doesNotThrow(()=>validateObservationDirs(opts,root));
  for(const reserved of [root,dir,diagnosticDir,historyDir,agentRegistryDir]){
   const nested=join(reserved,'nested');mkdirSync(nested,{mode:0o700});
@@ -312,7 +337,7 @@ test('task metrics directory is explicit, private, disjoint and passed only to o
  finally{mockUid.mock.restore();}
  const script=new URL('./di-release-supervisor.mjs',import.meta.url).pathname;
  const rejected=spawnSync(process.execPath,[script,...flags.map(v=>v===taskMetricsDir?alias:v)],{encoding:'utf8'});
- assert.equal(rejected.status,1);assert.equal(JSON.parse(rejected.stderr).reason,'state-or-configuration-unverified');
+ assert.equal(rejected.status,1);assert.equal(JSON.parse(rejected.stdout.trim().split('\n').at(-1)).reason,'rotation-startup-guard');
  assert(!rejected.stderr.includes(alias));assert(!rejected.stdout.includes(alias));
  const release={repo:'/release/repo',sha:a,stageVerified:true};
  const before=process.env.DI_TASK_METRICS_DIR;
@@ -327,4 +352,12 @@ test('task metrics directory is explicit, private, disjoint and passed only to o
    assert.equal(env.OPENCODE_SERVER_PASSWORD,undefined);assert.equal(env.DI_OPENCODE_INTERRUPT_PORT,undefined);
   }
  }finally{if(before===undefined)delete process.env.DI_TASK_METRICS_DIR;else process.env.DI_TASK_METRICS_DIR=before;}
+});
+
+
+test('stop uncertainty is blocked while proven stop without children is recoverable', () => {
+  assert.equal(failedStopDisposition(false, true), 'blocked');
+  assert.equal(failedStopDisposition(true, false), 'blocked');
+  assert.equal(failedStopDisposition(false, false), 'blocked');
+  assert.equal(failedStopDisposition(true, true), 'recoverable-stopped');
 });

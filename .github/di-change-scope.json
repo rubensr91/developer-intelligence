@@ -3,36 +3,50 @@
   "taskId": "TASK-DI-169",
   "base": {
     "algorithm": "sha1",
-    "hash": "8e285971e8cc97b809eb61e698d4ef2b777a672b"
+    "hash": "d81fc7671b422941c21d0d476f6a67a2b388ad6e"
   },
   "allowedPrefixes": [
     ".github/di-change-scope.json",
-    "apps/api/src/delivery/diagnostic-rotation-supervisor.ts",
-    "apps/api/src/delivery-diagnostic-rotation-supervisor.test.ts",
-    "apps/api/src/delivery/diagnostic-rotation-transaction.ts",
-    "apps/api/src/delivery-diagnostic-rotation-transaction.test.ts",
+    ".github/scripts/di-rotation-startup-guard.mjs",
+    ".github/scripts/di-rotation-startup-guard.test.mjs",
+    ".github/scripts/di-rotation-startup-bootstrap.mjs",
+    ".github/scripts/di-rotation-startup-bootstrap.test.mjs",
+    ".github/scripts/di-release-supervisor.mjs",
+    ".github/scripts/di-release-supervisor.test.mjs",
+    ".github/scripts/di-up.mjs",
+    ".github/scripts/di-up.test.mjs",
+    ".github/scripts/di-release-pilot.mjs",
+    ".github/scripts/di-release-pilot.test.mjs",
+    ".github/workflows/ci.yml",
     "docs/diagnostic-rotation.md",
-    "docs/diagnostic-rotation-store.md",
-    "docs/diagnostics.md"
+    "docs/diagnostics.md",
+    "docs/reconcile.md"
   ],
   "sensitivePrefixes": [
     ".github",
-    "apps/api/src/delivery/diagnostic-rotation-supervisor.ts",
-    "apps/api/src/delivery-diagnostic-rotation-supervisor.test.ts",
-    "apps/api/src/delivery/diagnostic-rotation-transaction.ts",
-    "apps/api/src/delivery-diagnostic-rotation-transaction.test.ts"
+    ".github/scripts/di-rotation-startup-guard.mjs",
+    ".github/scripts/di-rotation-startup-guard.test.mjs",
+    ".github/scripts/di-rotation-startup-bootstrap.mjs",
+    ".github/scripts/di-rotation-startup-bootstrap.test.mjs",
+    ".github/scripts/di-release-supervisor.mjs",
+    ".github/scripts/di-release-supervisor.test.mjs",
+    ".github/scripts/di-up.mjs",
+    ".github/scripts/di-up.test.mjs",
+    ".github/scripts/di-release-pilot.mjs",
+    ".github/scripts/di-release-pilot.test.mjs",
+    ".github/workflows/ci.yml"
   ],
   "trace": {
     "revision": 1,
-    "objective": "Integración offline segura del supervisor #169: cadena start/stop con head externo y almacén antirrollback documentado, persistencia previa al lanzamiento, rollback conjunto como límite, correlación diario destino B.2/B.3 con bytes iniciales, pin sin selección bloqueado, evidencia JSON primitiva con límites, V3 bloqueado y activación real bloqueada.",
+    "objective": "Protocolo arranque #169: ancla Linux flock privada preprovisionada y layout dev/ino/UID/permisos; lease heredado por stdio con bootstrap IPC versionado VALIDATED/GO, lock real/marcadores y sin servicios antes de GO; supervisor retiene lease en switch/rollback/readiness; di-up sincroniza sin autobloqueo y limpia solo OpenCode propio; piloto/CI/docs actualizados.",
     "requirements": [
       {
-        "id": "REQ-DURABLE-SUPERVISOR",
-        "statement": "Head externo exacto start/stop en almacén durable antirrollback; sin él, retiro, prefijo perdido, crash o mismatch bloquean sin envío. Pin lifecycle sin selección bloquea, nunca unmanaged-legacy, incluso tras restaurar localmente limpio conservando pin. Persistencia previa del pin start obligatoria como texto JSON primitivo; rollback conjunto es límite no detectable.",
+        "id": "REQ-ANCHOR-LEASE",
+        "statement": "Ancla Linux flock privada preprovisionada fuera del layout, sin crear/borrar en gate; identidad layout/ancla (dev,ino,UID,permisos) antes y después, escaneo sobre objetos retenidos, BUSY previo sin tocar par/journal; inventario escritores DI y legacy no verificable bloquea; flock no protege renombres UID no cooperante.",
         "criteria": [
           {
-            "id": "AC-DURABLE-SUPERVISOR",
-            "expected": "Pruebas con supervisor simulado, procesos hijo y fallos demuestran pin externo obligatorio, rechazo de prefijo/último start perdido/crash, rollback conjunto como límite no detectado, lanzamiento bloqueado sin persistencia previa/mismatch, rechazo de Buffer/objetos/callbacks/Proxy/oversize/malformado sin invocar traps ni coerción, aun texto válido no verificado; locks y archivos ajenos preservados.",
+            "id": "AC-ANCHOR-LEASE",
+            "expected": "Tests: ancla faltante/no privada/sustituida bloquea sin crear/borrar; BUSY previo no muta journal/par; reemplazo/ausencia de layout o ancla bajo lease detectado antes de spawn; inventario de escritores y límite de renombres no cooperantes documentado y probado.",
             "checks": [
               "scope",
               "test",
@@ -42,62 +56,23 @@
             ],
             "paths": [
               ".github/di-change-scope.json",
-              "apps/api/src/delivery/diagnostic-rotation-supervisor.ts",
-              "apps/api/src/delivery-diagnostic-rotation-supervisor.test.ts"
-            ]
-          }
-        ]
-      },
-      {
-        "id": "REQ-SUPERVISOR-GATES",
-        "statement": "Destino exige handoff, pins, B.3 con identidad exacta repo/App/instalación y binding/config iguales, y correlación del hash reconciliado B.3 con el diario sellado B.2 exigiendo bytes iniciales (posts 0, sin reservas) offline sin worker. Pin sin selección bloquea aunque no queden marcadores. Evidencia de proveedor sólo texto JSON primitivo typeof con límites; V3 y activación real bloqueados.",
-        "criteria": [
-          {
-            "id": "AC-SUPERVISOR-GATES",
-            "expected": "Pruebas negativas por handoff/journal/pin/evidencia, proveedor B.3 distinto, V3 bloqueado/omitido/fijado sin verificación, Buffer/objetos/funciones/getters/Proxy rechazados por typeof string sin invocar traps/callbacks ni coerción, JSON oversize/malformado rechazado, texto válido declarado no verificado, sin callerInputsExecuted, compuertas simuladas con banderas reales false sin tocar grants.",
-            "checks": [
-              "scope",
-              "test",
-              "lint",
-              "build",
-              "secrets"
-            ],
-            "paths": [
-              "apps/api/src/delivery/diagnostic-rotation-supervisor.ts",
-              "apps/api/src/delivery-diagnostic-rotation-supervisor.test.ts",
-              "apps/api/src/delivery/diagnostic-rotation-transaction.ts",
-              "apps/api/src/delivery-diagnostic-rotation-transaction.test.ts"
-            ]
-          },
-          {
-            "id": "AC-OFFLINE-JOURNAL-CORRELATION-PIN",
-            "expected": "Negativas con evidencias válidas por separado e incompatibles (diario destino posts>0 aceptado por verificador local permisivo; diario reconciliado B.3 inicial válido con bytes distintos al sellado B.2) bloquean por bytes iniciales/correlación; latestIntent expone nextJournalSha256; lifecyclePin vigente sin selección tras restauración local total bloquea sin unmanaged-legacy ni escritura.",
-            "checks": [
-              "scope",
-              "test",
-              "lint",
-              "build",
-              "secrets"
-            ],
-            "paths": [
-              "apps/api/src/delivery/diagnostic-rotation-supervisor.ts",
-              "apps/api/src/delivery-diagnostic-rotation-supervisor.test.ts",
-              "apps/api/src/delivery/diagnostic-rotation-transaction.ts",
-              "apps/api/src/delivery-diagnostic-rotation-transaction.test.ts",
+              ".github/scripts/di-rotation-startup-guard.mjs",
+              ".github/scripts/di-rotation-startup-guard.test.mjs",
+              ".github/scripts/di-rotation-startup-bootstrap.mjs",
+              ".github/scripts/di-rotation-startup-bootstrap.test.mjs",
               "docs/diagnostic-rotation.md",
-              "docs/diagnostic-rotation-store.md",
               "docs/diagnostics.md"
             ]
           }
         ]
       },
       {
-        "id": "REQ-LIMITS-DOCS",
-        "statement": "La documentación describe dependencia de almacén durable antirrollback independiente, límite de rollback conjunto, persistencia previa no garantizada, evidencia como texto JSON primitivo con typeof y límites, V3 bloqueado, que di-up/activación no se habilitan ni se toca #250, correlación B.2/B.3 con bytes iniciales y bloqueo de pin sin selección tras restauración local total.",
+        "id": "REQ-BOOTSTRAP-IPC",
+        "statement": "Bootstrap antes del entrypoint: ChildProcess propio, lease FD heredado por stdio e IPC privado versionado VALIDATED→GO con nonce/timeout; niño valida FD vs ancla/layout, lock real (apertura independiente falla), reaplica flock al FD heredado, reescanea marcadores y no inicia servicios ni escribe antes de GO; padre revalida antes de GO; copias cierran sin LOCK_UN y sin nietos.",
         "criteria": [
           {
-            "id": "AC-LIMITS-DOCS",
-            "expected": "docs precisan dependencia externa antirrollback, rollback conjunto no detectado, persistencia obligatoria no garantizada, frontera de evidencia por texto JSON primitivo con límites y sin garantías sobre demás inputs internos, V3 bloqueado, flags sólo de módulo y límites; tests sin red/modelos y alcance sin archivos piloto #250.",
+            "id": "AC-BOOTSTRAP-IPC",
+            "expected": "Tests Linux con procesos aislados y barreras IPC sin sleeps: BUSY previo, escritor cooperante entre stop/GO impedido, ausencia/restauración/sustitución detectada en niño antes de GO, FD ausente/separado/incorrecto rechazado, manual no señalado, sin servicios/escrituras antes de GO y limpieza de FD sin fuga a nietos.",
             "checks": [
               "scope",
               "test",
@@ -106,9 +81,67 @@
               "secrets"
             ],
             "paths": [
+              ".github/di-change-scope.json",
+              ".github/scripts/di-rotation-startup-bootstrap.mjs",
+              ".github/scripts/di-rotation-startup-bootstrap.test.mjs",
+              ".github/scripts/di-rotation-startup-guard.mjs",
+              ".github/scripts/di-rotation-startup-guard.test.mjs",
+              ".github/scripts/di-release-supervisor.mjs",
+              ".github/scripts/di-release-supervisor.test.mjs",
+              ".github/scripts/di-up.mjs",
+              ".github/scripts/di-up.test.mjs"
+            ]
+          }
+        ]
+      },
+      {
+        "id": "REQ-SUPERVISOR-LEASE-DIUP",
+        "statement": "Supervisor retiene lease desde antes de journal.set(stopping,switch) hasta parada, preflight, spawn, readiness y rollback sin readquirir; parada probada sin hijos deja stopped recuperable, incierta blocked. di-up sincroniza sin autobloqueo, registra OpenCode dedicado provisional y solo limpia su handle en rechazo/salida/timeout; CLI sin flags/anchor falla cerrado; watcher sin autoarranque.",
+        "criteria": [
+          {
+            "id": "AC-SUPERVISOR-LEASE-DIUP",
+            "expected": "Tests: BUSY previo no toca par/journal y reintento funciona; escritor cooperante entre stop/GO impedido; spawn bajo lease; segundo hijo fallido/rollback/parada incierta bloquean o dejan stopped recuperable; di-up no auto-bloquea, limpia solo OpenCode propio provisional y reporta stop-unconfirmed; CLI sin control/relay/anchor falla cerrado; watcher no autoarranca.",
+            "checks": [
+              "scope",
+              "test",
+              "lint",
+              "build",
+              "secrets"
+            ],
+            "paths": [
+              ".github/di-change-scope.json",
+              ".github/scripts/di-release-supervisor.mjs",
+              ".github/scripts/di-release-supervisor.test.mjs",
+              ".github/scripts/di-up.mjs",
+              ".github/scripts/di-up.test.mjs",
+              ".github/scripts/di-rotation-startup-bootstrap.mjs",
+              ".github/scripts/di-rotation-startup-bootstrap.test.mjs"
+            ]
+          }
+        ]
+      },
+      {
+        "id": "REQ-PILOT-CI-DOCS",
+        "statement": "Piloto CI provisiona ancla/control/relay en fixture y flags obligatorios; negativo exacto foreign-or-unknown-port conserva listener y sin journals; positivo readiness/stop reales fixture; CI ejecuta tests nuevos y trigger relevante; docs/reconcile, rotation y diagnostics documentan protocolo, impacto watcher, límites flock/renombres y reconciliación.",
+        "criteria": [
+          {
+            "id": "AC-PILOT-CI-DOCS",
+            "expected": "Tests pilot parseo flags obligatorios/fixture y negativos/positivos; CI incluye bootstrap tests y trigger actualizado; docs actualizadas sin prometer activación runtime del watcher ni ocultar límites de renombres UID no cooperante.",
+            "checks": [
+              "scope",
+              "test",
+              "lint",
+              "build",
+              "secrets"
+            ],
+            "paths": [
+              ".github/di-change-scope.json",
+              ".github/scripts/di-release-pilot.mjs",
+              ".github/scripts/di-release-pilot.test.mjs",
+              ".github/workflows/ci.yml",
               "docs/diagnostic-rotation.md",
-              "docs/diagnostic-rotation-store.md",
-              "docs/diagnostics.md"
+              "docs/diagnostics.md",
+              "docs/reconcile.md"
             ]
           }
         ]

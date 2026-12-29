@@ -20,6 +20,7 @@ import { verifyLocalHeadRepo } from './di-release-local.mjs';
 import {
   beginRotationStartupGuard, probeRotationStartupGuard, revalidateRotationStartupAfter, rotationStartupGuard
 } from './di-rotation-startup-guard.mjs';
+import { spawnRotationBootstrapped } from './di-rotation-startup-bootstrap.mjs';
 
 const script = fileURLToPath(import.meta.url);
 const root = realpathSync(resolve(dirname(script), '../..'));
@@ -100,6 +101,7 @@ function layout(base) {
   const opencode = join(base, 'di-opencode-observer');
   return {
     base, control, socket: join(control, 'control.sock'), lock: join(control, 'control.lock'),
+    anchor: join(base, 'di-rotation-anchor'),
     release: join(base, 'di-releases'), localRelease: join(base, 'di-releases-local'), releaseConfig: join(base, 'di-release-control', 'release.json'),
     diagnostics: join(base, 'di-diagnostics'), history: join(base, 'di-relay-history'),
     registry, selection: join(registry, 'opencode-observer.json'), manifest: join(registry, 'registry.json'),
@@ -125,7 +127,8 @@ function diUpGuardInput(paths, config = {}) {
     stateDir: config.releaseMode === 'local-head' ? paths.localRelease : paths.release,
     diagnosticDir: paths.diagnostics,
     controlDir: paths.control,
-    relayConfig: paths.relayConfig
+    relayConfig: paths.relayConfig,
+    rotationAnchor: paths.anchor
   };
 }
 
@@ -147,7 +150,8 @@ export function diUpPreflightRotation(paths, config = null) {
       stateDir,
       diagnosticDir: paths.diagnostics,
       controlDir: paths.control,
-      relayConfig: paths.relayConfig
+      relayConfig: paths.relayConfig,
+      rotationAnchor: paths.anchor
     });
     if (result.state !== 'clear') return result;
     clear = result;
@@ -169,6 +173,15 @@ function blockedRotationDecision(reason = 'rotation-state-unverified') {
     executionAuthorized: false, providerVerified: false, automaticActivation: false,
     automaticReplay: false, externalNetworkUsed: false
   });
+}
+
+export async function cleanupProvisionalOpenCodeHandle(provisional, current, stop) {
+  if (!provisional) return { cleaned: true, stopped: false, reason: 'none' };
+  if (current !== provisional) return { cleaned: true, stopped: false, reason: 'not-owned' };
+  const stopped = await stop();
+  return stopped
+    ? { cleaned: true, stopped: true, reason: 'stopped-provisional' }
+    : { cleaned: false, stopped: false, reason: 'stop-unconfirmed' };
 }
 
 export async function withDiUpRotationGate(paths, config, prepare, action) {
@@ -428,6 +441,8 @@ function startController(paths) {
   let updatePending = false;
   let busy = false;
   let config = {};
+  let supervisorLease = null;
+  let provisionalOpencode = null;
   let agentObservation = status('not-configured','optional-agent-observation');
   const log = (name, event, reason) => {
     try { recordLog(paths, name, event, reason); }
@@ -440,15 +455,20 @@ function startController(paths) {
   const opencodePid = () => alive('opencode') ? children.get('opencode').child.pid : existingServer(paths)?.pid;
   const stateFor = (name, previous, fallback) => alive(name) ? previous : outcomes.get(name) ?? fallback;
 
-  function own(name, command, args, cwd, extra = {}, onLine = null) {
-    const persistent = name === 'opencode';
-    const child = spawn(command, args, {
-      cwd, env: { ...env, ...extra }, detached: persistent, stdio: ['ignore', onLine ? 'pipe' : 'ignore', 'ignore']
-    });
+  function releaseSupervisorLease() {
+    const held = supervisorLease;
+    supervisorLease = null;
+    if (!held) return true;
+    try { held.release(); return true; }
+    catch { outcomes.set('supervisor', status('blocked', 'rotation-startup-guard')); return false; }
+  }
+
+  function registerOwned(name, child, onLine = null, options = {}) {
+    const persistent = options.persistent === true;
     if (persistent) child.unref();
     const owned = { child, startedAt: Date.now(), done: null, closing: false };
     children.set(name, owned);
-    if (onLine) createInterface({ input: child.stdout }).on('line', line => {
+    if (onLine && child.stdout) createInterface({ input: child.stdout }).on('line', line => {
       try { onLine(JSON.parse(line)); } catch { /* No raw output. */ }
     });
     owned.done = new Promise(done => {
@@ -459,12 +479,33 @@ function startController(paths) {
           if (releaseState.state !== 'blocked') releaseState = status('blocked', 'supervisor-exited');
           updatePending = false;
         }
+        if (name === 'supervisor') releaseSupervisorLease();
         if (children.get(name) === owned) children.delete(name);
         done({code, signal});
       });
     });
     log(name, 'started');
     return owned;
+  }
+
+  function own(name, command, args, cwd, extra = {}, onLine = null) {
+    const persistent = name === 'opencode';
+    const child = spawn(command, args, {
+      cwd, env: { ...env, ...extra }, detached: persistent, stdio: ['ignore', onLine ? 'pipe' : 'ignore', 'ignore']
+    });
+    return registerOwned(name, child, onLine, { persistent });
+  }
+
+  async function cleanupProvisionalOpencode() {
+    const provisional = provisionalOpencode;
+    provisionalOpencode = null;
+    const result = await cleanupProvisionalOpenCodeHandle(
+      provisional, children.get('opencode'), () => stopOwned('opencode'));
+    if (!result.cleaned) {
+      outcomes.set('opencode', status('blocked', 'stop-unconfirmed'));
+      log('opencode', 'stop-unconfirmed');
+    }
+    return result.cleaned;
   }
 
   async function stopOwned(name) {
@@ -511,7 +552,7 @@ function startController(paths) {
     if (!credential || [...credential].some(char => char.charCodeAt(0) < 32 || char.charCodeAt(0) === 127)) {
       blocked('opencode-password-invalid');
     }
-    if (opencodePid()) return;
+    if (opencodePid()) return { started: false, owned: null };
     const binary = executable('opencode');
     if (!binary) blocked('install-supported-opencode');
     const data = privateDirectory(paths.serverData, true);
@@ -540,20 +581,25 @@ function startController(paths) {
       data, { ...isolated, [serverCredentialKey]: credential });
     for (let attempt = 0; attempt < 30 && alive('opencode'); attempt++) {
       const identity = serverIdentity(owned.child.pid, binary);
-      if (identity) { saveServer(paths, identity); return; }
+      if (identity) { saveServer(paths, identity); return { started: true, owned }; }
       await sleep(30);
     }
     blocked('server-identity-unverified');
   }
 
   async function ensureDedicatedOpenCode() {
-    if (config.observerSource !== 'shared') {
-      try {
-        if (privateFile(paths.password, 1024, true) === null) outcomes.set('opencode', status('not-configured', 'set-up-opencode-password'));
-        else await startOpenCode();
-      } catch (error) {
-        outcomes.set('opencode', status('blocked', error instanceof LocalError ? error.message : 'opencode-configuration-invalid'));
+    if (config.observerSource === 'shared') return { provisional: null, failed: false };
+    try {
+      if (privateFile(paths.password, 1024, true) === null) {
+        outcomes.set('opencode', status('not-configured', 'set-up-opencode-password'));
+        return { provisional: null, failed: false };
       }
+      const started = await startOpenCode();
+      return { provisional: started.started ? started.owned : null, failed: false };
+    } catch (error) {
+      outcomes.set('opencode', status('blocked', error instanceof LocalError ? error.message : 'opencode-configuration-invalid'));
+      const owned = children.get('opencode') ?? null;
+      return { provisional: owned, failed: true };
     }
   }
 
@@ -630,19 +676,30 @@ function startController(paths) {
     sharedCheckedAt = 0;
     sharedProbeTarget = null;
     if (alive('supervisor')) {
-      const reconciled = await withDiUpRotationGate(paths, config,
-        () => ensureDedicatedOpenCode(),
-        () => {
-          if (!updatePending) {
-            updatePending = true;
-            children.get('supervisor').child.kill('SIGHUP');
-          }
-          enabled = true;
-          return true;
-        });
-      if (reconciled.decision.state !== 'clear' || !reconciled.ran) {
-        return status('blocked', 'rotation-startup-guard');
+      const held = supervisorLease;
+      if (!held) return status('blocked', 'rotation-startup-guard');
+      let checked;
+      try { held.assertCurrent(); checked = held.recheck(); }
+      catch { checked = blockedRotationDecision(); }
+      if (checked.state !== 'clear') return status('blocked', 'rotation-startup-guard');
+      const opencode = await ensureDedicatedOpenCode();
+      if (opencode.provisional) provisionalOpencode = opencode.provisional;
+      if (opencode.failed) {
+        const cleaned = await cleanupProvisionalOpencode();
+        return status('blocked', cleaned ? (outcomes.get('opencode')?.reason ?? 'configuration-or-state-invalid') : 'stop-unconfirmed');
       }
+      try { held.assertCurrent(); checked = held.recheck(); }
+      catch { checked = blockedRotationDecision(); }
+      if (checked.state !== 'clear') {
+        const cleaned = await cleanupProvisionalOpencode();
+        return status('blocked', cleaned ? 'rotation-startup-guard' : 'stop-unconfirmed');
+      }
+      provisionalOpencode = null;
+      if (!updatePending) {
+        updatePending = true;
+        children.get('supervisor').child.kill('SIGHUP');
+      }
+      enabled = true;
       return status('degraded', 'reconciling');
     }
     const localMode = config.releaseMode === 'local-head';
@@ -662,11 +719,12 @@ function startController(paths) {
       return status('blocked', 'rotation-startup-guard');
     }
     const releaseDir = localMode ? paths.localRelease : paths.release;
-    for (const dir of [releaseDir, paths.diagnostics, paths.history, paths.registry]) privateDirectory(dir, true);
+    for (const dir of [releaseDir, paths.diagnostics, paths.history, paths.registry, paths.relay]) privateDirectory(dir, true);
     if (config.taskMetricsDir) verifyReleaseDirectory(privateDirectory(config.taskMetricsDir), root);
     const args = [...(localMode ? ['--local-head-repo', root, '--state-dir', releaseDir]
       : ['--config', paths.releaseConfig, '--state-dir', releaseDir]), '--diagnostic-dir', paths.diagnostics,
       '--relay-config', paths.relayConfig, '--control-dir', paths.control,
+      '--rotation-anchor', paths.anchor,
       '--agent-registry-dir', paths.registry, '--history-dir', paths.history,
       '--pnpm', pnpm, '--allow-network-install', '--allow-start', '--recover-after-boot', '--execute'];
     if (config.taskMetricsDir) args.push('--task-metrics-dir', config.taskMetricsDir);
@@ -685,43 +743,76 @@ function startController(paths) {
       diagnosticsRelease=null;
       capacity=null;
     }
-    releaseState = status('degraded', 'starting');
-    active = null;
-    enabled = true;
-    let first = true;
-    updatePending = true;
-    let launch;
-    try {
-      launch = await withDiUpRotationGate(paths, config,
-        () => ensureDedicatedOpenCode(),
-        () => {
-          own('supervisor', process.execPath, [join(root, '.github/scripts/di-release-supervisor.mjs'), ...args], root, {}, event => {
-            releaseEvent(event);
-            if (first && event.state === 'running') {
-              first = false;
-              children.get('supervisor')?.child.kill('SIGHUP');
-            } else if (event.state === 'running') {
-              updatePending = false;
-            }
-          });
-          return true;
-        });
-    } catch (error) {
-      enabled = false;
-      updatePending = false;
-      throw error;
-    }
-    if (launch.decision.state !== 'clear') {
-      enabled = false;
-      updatePending = false;
-      if (launch.ran && !(await stopOwned('supervisor'))) {
-        releaseState = status('blocked', 'stop-unconfirmed');
-        return status('blocked', 'stop-unconfirmed');
-      }
-      releaseState = status('blocked', 'rotation-startup-guard');
+    const rotationInput = diUpGuardInput(paths, config);
+    const gate = beginRotationStartupGuard(rotationInput);
+    if (gate.decision.state !== 'clear') {
       return status('blocked', 'rotation-startup-guard');
     }
-    return status('degraded', 'reconciling');
+    let first = true;
+    try {
+      gate.assertCurrent();
+      let checked = gate.recheck();
+      if (checked.state !== 'clear') {
+        try { gate.release(); } catch { /* gate invalidated */ }
+        return status('blocked', 'rotation-startup-guard');
+      }
+      const opencode = await ensureDedicatedOpenCode();
+      if (opencode.provisional) provisionalOpencode = opencode.provisional;
+      if (opencode.failed) {
+        const cleaned = await cleanupProvisionalOpencode();
+        try { gate.release(); } catch { /* gate invalidated */ }
+        return status('blocked', cleaned ? (outcomes.get('opencode')?.reason ?? 'configuration-or-state-invalid') : 'stop-unconfirmed');
+      }
+      gate.assertCurrent();
+      checked = gate.recheck();
+      if (checked.state !== 'clear') {
+        const cleaned = await cleanupProvisionalOpencode();
+        try { gate.release(); } catch { /* gate invalidated */ }
+        return status('blocked', cleaned ? 'rotation-startup-guard' : 'stop-unconfirmed');
+      }
+      releaseState = status('degraded', 'starting');
+      active = null;
+      enabled = true;
+      updatePending = true;
+      const spawned = await spawnRotationBootstrapped({
+        input: rotationInput,
+        gate,
+        args: [join(root, '.github/scripts/di-release-supervisor.mjs'), ...args],
+        cwd: root,
+        env,
+        timeoutMs: 10000
+      });
+      if (!spawned.started) {
+        const cleaned = await cleanupProvisionalOpencode();
+        try { gate.release(); } catch { /* gate invalidated */ }
+        enabled = false;
+        updatePending = false;
+        const stoppedOk = cleaned && spawned.stopUnconfirmed !== true;
+        releaseState = status('blocked', stoppedOk ? 'rotation-startup-guard' : 'stop-unconfirmed');
+        return status('blocked', stoppedOk ? 'rotation-startup-guard' : 'stop-unconfirmed');
+      }
+      supervisorLease = gate;
+      provisionalOpencode = null;
+      registerOwned('supervisor', spawned.child, event => {
+        releaseEvent(event);
+        if (first && event.state === 'running') {
+          first = false;
+          children.get('supervisor')?.child.kill('SIGHUP');
+        } else if (event.state === 'running') {
+          updatePending = false;
+        }
+      });
+      return status('degraded', 'reconciling');
+    } catch (error) {
+      if (supervisorLease !== gate) {
+        const cleaned = await cleanupProvisionalOpencode();
+        try { gate.release(); } catch { /* gate invalidated */ }
+        enabled = false;
+        updatePending = false;
+        if (!cleaned) throw new LocalError('stop-unconfirmed');
+      }
+      throw error;
+    }
   }
 
   const relayArgs = () => ['--config', paths.relayConfig];
@@ -927,6 +1018,7 @@ function startController(paths) {
     enabled = false;
     while (busy) await sleep(50);
     const stopped = await Promise.all(['observer', 'history', 'inbox', 'diagnostics', 'supervisor'].map(stopOwned));
+    releaseSupervisorLease();
     active = null;
     updatePending = false;
     releaseState = status('degraded', 'stopped');

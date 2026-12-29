@@ -50,11 +50,22 @@ function canonicalPath(value) {
   return value;
 }
 
-function collectDirectories(input) {
+export const ROTATION_LAYOUT_WRITERS = Object.freeze([
+  Object.freeze({ path: '.github/scripts/di-rotation-startup-guard.mjs', anchorBound: true }),
+  Object.freeze({ path: '.github/scripts/di-rotation-startup-bootstrap.mjs', anchorBound: true }),
+  Object.freeze({ path: '.github/scripts/di-release-supervisor.mjs', anchorBound: true }),
+  Object.freeze({ path: '.github/scripts/di-up.mjs', anchorBound: true }),
+  Object.freeze({ path: '.github/scripts/di-diagnostic-relay.mjs', anchorBound: false, status: 'legacy-unverified' }),
+  Object.freeze({ path: 'apps/api/src/delivery/diagnostic-rotation-activation.ts', anchorBound: false, status: 'legacy-unverified' }),
+  Object.freeze({ path: 'apps/api/src/delivery/relay-local-config.ts', anchorBound: false, status: 'legacy-unverified' }),
+  Object.freeze({ path: 'apps/api/src/delivery/diagnostic-rotation-supervisor.ts', anchorBound: false, status: 'legacy-unverified' })
+]);
+
+function guardInput(input) {
   if (!input || typeof input !== 'object' || Array.isArray(input)) {
     throw new Error('invalid guard input');
   }
-  for (const value of [input.stateDir, input.diagnosticDir, input.controlDir, input.relayConfig]) {
+  for (const value of [input.stateDir, input.diagnosticDir, input.controlDir, input.relayConfig, input.rotationAnchor]) {
     if (typeof value !== 'string') throw new Error('missing guard directories');
   }
   const directories = new Set([
@@ -63,7 +74,11 @@ function collectDirectories(input) {
     canonicalPath(input.controlDir),
     dirname(canonicalPath(input.relayConfig))
   ]);
-  return [...directories].sort();
+  return { directories: [...directories].sort(), anchor: canonicalPath(input.rotationAnchor) };
+}
+
+function collectDirectories(input) {
+  return guardInput(input).directories;
 }
 
 function validUnicode(value) {
@@ -347,6 +362,64 @@ function flockFd(fd) {
   throw blockedError();
 }
 
+function validateAnchorInfo(info, path) {
+  if (!info.isFile() || info.isSymbolicLink() || process.getuid === undefined ||
+      info.uid !== BigInt(process.getuid()) || (info.mode & 0o7777n) !== 0o600n || info.nlink !== 1n) {
+    throw blockedError();
+  }
+  if (!isAbsolute(path) || resolve(path) !== path || realpathSync(path) !== path) throw blockedError();
+}
+
+function anchorIdentity(anchor) {
+  let before;
+  try { before = lstatSync(anchor, { bigint: true }); }
+  catch { throw blockedError(); }
+  validateAnchorInfo(before, anchor);
+  return { path: anchor, dev: before.dev, ino: before.ino, uid: before.uid, mode: before.mode, nlink: before.nlink };
+}
+
+function verifyAnchorLease(lease) {
+  let linked;
+  let opened;
+  try {
+    linked = lstatSync(lease.path, { bigint: true });
+    opened = fstatSync(lease.fd, { bigint: true });
+    validateAnchorInfo(linked, lease.path);
+    if (!opened.isFile() || opened.uid !== BigInt(process.getuid()) ||
+        (opened.mode & 0o7777n) !== 0o600n || opened.nlink !== 1n) return false;
+  } catch {
+    return false;
+  }
+  return sameIdentity(linked, opened) && sameIdentity(linked, lease) &&
+    linked.mode === lease.mode && opened.mode === lease.mode;
+}
+
+function acquireAnchorLease(anchor) {
+  const expected = anchorIdentity(anchor);
+  const fd = openSync(anchor, constants.O_RDONLY | constants.O_NOFOLLOW);
+  try {
+    const opened = fstatSync(fd, { bigint: true });
+    validateAnchorInfo(opened, anchor);
+    if (!sameIdentity(expected, opened) || expected.mode !== opened.mode) throw blockedError();
+    if (!flockFd(fd)) throw busyError();
+    if (!flockFd(fd)) throw blockedError();
+    const probe = openSync(anchor, constants.O_RDONLY | constants.O_NOFOLLOW);
+    try {
+      if (flockFd(probe)) throw blockedError();
+    } finally {
+      closeSync(probe);
+    }
+    const current = lstatSync(anchor, { bigint: true });
+    const locked = fstatSync(fd, { bigint: true });
+    if (!sameIdentity(opened, current) || !sameIdentity(opened, locked) ||
+        current.mode !== expected.mode || locked.mode !== expected.mode) throw blockedError();
+    return { ...expected, fd };
+  } catch (error) {
+    closeSync(fd);
+    throw error;
+  }
+}
+
 function acquireHeldDirectory(path) {
   const before = lstatSync(path, { bigint: true });
   validateDirectory(before, path);
@@ -367,7 +440,7 @@ function acquireHeldDirectory(path) {
     }
     const current = lstatSync(path, { bigint: true });
     if (!sameIdentity(opened, current)) throw blockedError();
-    return { path, fd, dev: opened.dev, ino: opened.ino, uid: opened.uid };
+    return { path, fd, dev: opened.dev, ino: opened.ino, uid: opened.uid, mode: opened.mode };
   } catch (error) {
     closeSync(fd);
     throw error;
@@ -385,7 +458,8 @@ function verifyHeldDirectory(held) {
   } catch {
     return false;
   }
-  return sameIdentity(linked, opened) && sameIdentity(linked, held);
+  return sameIdentity(linked, opened) && sameIdentity(linked, held) &&
+    linked.mode === held.mode && opened.mode === held.mode;
 }
 
 function closeHeldDirectories(helds) {
@@ -429,7 +503,9 @@ function fromFindings(findings) {
 
 export function rotationStartupGuard(input) {
   try {
-    return fromFindings(scanAll(collectDirectories(input)));
+    const { directories, anchor } = guardInput(input);
+    anchorIdentity(anchor);
+    return fromFindings(scanAll(directories));
   } catch {
     return decision('blocked', 'rotation-state-unverified', true);
   }
@@ -438,8 +514,9 @@ export function rotationStartupGuard(input) {
 export function beginRotationStartupGuard(input) {
   const noRelease = () => {};
   let helds = [];
+  let anchorLease = null;
   try {
-    const directories = collectDirectories(input);
+    const { directories, anchor } = guardInput(input);
     for (const directory of directories) {
       try { lstatSync(directory); }
       catch (error) {
@@ -449,32 +526,50 @@ export function beginRotationStartupGuard(input) {
         throw error;
       }
     }
+    anchorLease = acquireAnchorLease(anchor);
     for (const directory of directories) helds.push(acquireHeldDirectory(directory));
     const findings = scanHeldAll(helds);
-    if (findings.size > 0) {
+    const verifyAll = () => {
+      if (!verifyAnchorLease(anchorLease)) return false;
+      return helds.every(verifyHeldDirectory);
+    };
+    if (findings.size > 0 || !verifyAll()) {
       closeHeldDirectories(helds);
       helds = [];
-      return { decision: fromFindings(findings), release: noRelease, locked: false };
+      closeSync(anchorLease.fd);
+      anchorLease = null;
+      return { decision: findings.size > 0 ? fromFindings(findings) : decision('blocked', 'rotation-state-unverified', true),
+        release: noRelease, locked: false };
     }
     let released = false;
-    const owned = helds;
+    const ownedDirs = helds;
+    const lease = anchorLease;
     helds = [];
-    const recheck = () => {
-      if (released) return decision('blocked', 'rotation-state-unverified', true);
-      for (const held of owned) if (!verifyHeldDirectory(held)) return decision('blocked', 'rotation-state-unverified', true);
-      return fromFindings(scanHeldAll(owned));
-    };
+    anchorLease = null;
     const assertCurrent = () => {
       if (released) throw blockedError();
-      for (const held of owned) if (!verifyHeldDirectory(held)) throw blockedError();
+      if (!verifyAnchorLease(lease)) throw blockedError();
+      for (const held of ownedDirs) if (!verifyHeldDirectory(held)) throw blockedError();
       return true;
+    };
+    const recheck = () => {
+      if (released) return decision('blocked', 'rotation-state-unverified', true);
+      if (!verifyAnchorLease(lease)) return decision('blocked', 'rotation-state-unverified', true);
+      for (const held of ownedDirs) if (!verifyHeldDirectory(held)) return decision('blocked', 'rotation-state-unverified', true);
+      const current = scanHeldAll(ownedDirs);
+      if (!verifyAnchorLease(lease) || !ownedDirs.every(verifyHeldDirectory)) {
+        return decision('blocked', 'rotation-state-unverified', true);
+      }
+      return fromFindings(current);
     };
     const release = () => {
       if (released) return;
       released = true;
       let mismatch = false;
-      for (const held of owned) if (!verifyHeldDirectory(held)) mismatch = true;
-      closeHeldDirectories(owned);
+      if (!verifyAnchorLease(lease)) mismatch = true;
+      for (const held of ownedDirs) if (!verifyHeldDirectory(held)) mismatch = true;
+      closeHeldDirectories(ownedDirs);
+      closeSync(lease.fd);
       if (mismatch) throw blockedError();
     };
     return {
@@ -482,10 +577,18 @@ export function beginRotationStartupGuard(input) {
       release,
       locked: true,
       assertCurrent,
-      recheck
+      recheck,
+      leaseFd: lease.fd,
+      anchorIdentity: { path: lease.path, dev: lease.dev, ino: lease.ino, uid: lease.uid, mode: lease.mode },
+      layoutIdentities: ownedDirs.map(held => ({
+        path: held.path, dev: held.dev, ino: held.ino, uid: held.uid, mode: held.mode
+      }))
     };
   } catch (error) {
     closeHeldDirectories(helds);
+    if (anchorLease) {
+      try { closeSync(anchorLease.fd); } catch { /* already closed */ }
+    }
     const reason = error && error.code === 'DI_EXCLUSION_BUSY'
       ? 'rotation-state-busy' : 'rotation-state-unverified';
     return { decision: decision('blocked', reason, true), release: noRelease, locked: false };
@@ -542,4 +645,67 @@ export async function withRotationStartupAfterAwait(input, awaited, action) {
     };
   }
   return { awaitedValue, decision: gate.decision, ran: true, result };
+}
+
+
+export function validateInheritedRotationLease(input, expected, fd) {
+  let layoutHeld = [];
+  try {
+    if (!Number.isSafeInteger(fd) || fd < 0) throw blockedError();
+    const { directories, anchor } = guardInput(input);
+    if (!expected || typeof expected !== 'object' ||
+        !expected.anchorIdentity || !Array.isArray(expected.layoutIdentities)) throw blockedError();
+    const expectedAnchor = expected.anchorIdentity;
+    const expectedLayout = expected.layoutIdentities;
+    if (expectedAnchor.path !== anchor || expectedLayout.length !== directories.length) throw blockedError();
+    const matchesExpected = (info, item) =>
+      info.dev === BigInt(item.dev) && info.ino === BigInt(item.ino) &&
+      info.uid === BigInt(item.uid) && info.mode === BigInt(item.mode);
+    const verifyAnchor = () => {
+      const pathInfo = lstatSync(anchor, { bigint: true });
+      validateAnchorInfo(pathInfo, anchor);
+      const fdInfo = fstatSync(fd, { bigint: true });
+      validateAnchorInfo(fdInfo, anchor);
+      if (!sameIdentity(pathInfo, fdInfo) || !matchesExpected(pathInfo, expectedAnchor) ||
+          !matchesExpected(fdInfo, expectedAnchor)) throw blockedError();
+    };
+    verifyAnchor();
+    if (!flockFd(fd)) throw blockedError();
+    const probe = openSync(anchor, constants.O_RDONLY | constants.O_NOFOLLOW);
+    try {
+      if (flockFd(probe)) throw blockedError();
+    } finally {
+      closeSync(probe);
+    }
+    const sortedExpected = [...expectedLayout].sort((a, b) => a.path.localeCompare(b.path));
+    for (let index = 0; index < directories.length; index++) {
+      const directory = directories[index];
+      const item = sortedExpected[index];
+      if (!item || item.path !== directory) throw blockedError();
+      const pathInfo = lstatSync(directory, { bigint: true });
+      validateDirectory(pathInfo, directory);
+      if (!matchesExpected(pathInfo, item)) throw blockedError();
+      const dirFd = openSync(directory, constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW);
+      try {
+        const dirInfo = fstatSync(dirFd, { bigint: true });
+        validateDirectory(dirInfo, directory);
+        if (!sameIdentity(pathInfo, dirInfo) || !matchesExpected(dirInfo, item)) throw blockedError();
+        layoutHeld.push({ path: directory, fd: dirFd, dev: dirInfo.dev, ino: dirInfo.ino,
+          uid: dirInfo.uid, mode: dirInfo.mode });
+      } catch (error) {
+        try { closeSync(dirFd); } catch { /* already closed */ }
+        throw error;
+      }
+    }
+    const findings = scanHeldAll(layoutHeld);
+    for (const held of layoutHeld) if (!verifyHeldDirectory(held)) findings.add('unverified');
+    verifyAnchor();
+    if (findings.size > 0) return fromFindings(findings);
+    return decision('clear', 'legacy-no-rotation', false);
+  } catch (error) {
+    if (error && error.code === 'DI_EXCLUSION_BUSY') return decision('blocked', 'rotation-state-busy', true);
+    return decision('blocked', 'rotation-state-unverified', true);
+  } finally {
+    closeHeldDirectories(layoutHeld);
+  }
 }

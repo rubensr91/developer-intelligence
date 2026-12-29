@@ -6,7 +6,6 @@ import {
 } from 'node:fs';
 import { join, relative } from 'node:path';
 import { tmpdir } from 'node:os';
-import directoryLock from '../../apps/api/src/delivery/directory-lock.js';
 import {
   beginRotationStartupGuard, probeRotationStartupGuard, revalidateRotationStartupAfter,
   rotationStartupGuard, withRotationStartupAfterAwait
@@ -34,6 +33,8 @@ function fixture(t) {
     releaseConfigDir: join(base, 'config')
   };
   for (const dir of Object.values(dirs)) mkdirSync(dir, { mode: 0o700 });
+  const rotationAnchor = join(base, 'rotation-anchor');
+  writeFileSync(rotationAnchor, '', { mode: 0o600 });
   const relayConfig = join(dirs.relayDir, 'relay.json');
   const releaseConfig = join(dirs.releaseConfigDir, 'release.json');
   writeFileSync(relayConfig, '{}', { mode: 0o600 });
@@ -41,11 +42,11 @@ function fixture(t) {
     schemaVersion: 1, repository: 'example/di', repositoryId: '1234',
     origin: 'https://github.com/example/di.git', branch: 'develop', workflowId: '5678'
   }), { mode: 0o600 });
-  return { base, ...dirs, relayConfig, releaseConfig };
+  return { base, ...dirs, rotationAnchor, relayConfig, releaseConfig };
 }
 
 function guardInput(f) {
-  return { stateDir: f.stateDir, diagnosticDir: f.diagnosticDir, controlDir: f.controlDir, relayConfig: f.relayConfig };
+  return { stateDir: f.stateDir, diagnosticDir: f.diagnosticDir, controlDir: f.controlDir, relayConfig: f.relayConfig, rotationAnchor: f.rotationAnchor };
 }
 
 function snapshot(root) {
@@ -75,21 +76,22 @@ function simulatedSupervisorRestart(input) {
 }
 
 async function spawnManualWatcher(t, f) {
-  const lockUrl = new URL('../../apps/api/src/delivery/directory-lock.js', import.meta.url).href;
+  const guardUrl = new URL('./di-rotation-startup-guard.mjs', import.meta.url).href;
   const script = join(f.stateDir, `release-${'a'.repeat(40)}`, 'repo/.github/scripts/di-diagnostic-relay.mjs');
   mkdirSync(join(f.stateDir, `release-${'a'.repeat(40)}`, 'repo/.github/scripts'), { recursive: true, mode: 0o700 });
-  writeFileSync(script, `import directoryLock from ${JSON.stringify(lockUrl)};
-const args = process.argv.slice(2);
-const stateDir = args[args.indexOf('--state-dir') + 1];
-const held = directoryLock.acquireDirectoryLocks([stateDir]);
+  writeFileSync(script, `import { beginRotationStartupGuard } from ${JSON.stringify(guardUrl)};
+const input = JSON.parse(process.env.MANUAL_GUARD_INPUT);
+const gate = beginRotationStartupGuard(input);
+if (gate.decision.state !== 'clear') process.exit(2);
 process.stdout.write('READY\\n');
 process.stdin.resume();
-process.stdin.on('end', () => { held.releaseAll(); process.exit(0); });
+process.stdin.on('end', () => { gate.release(); process.exit(0); });
 setInterval(() => {}, 1000);
 `, { mode: 0o600 });
   const child = spawn(process.execPath, [script, '--config', f.relayConfig,
     '--state-dir', f.diagnosticDir, '--expect', 'api,web', '--execute'], {
     cwd: join(f.stateDir, `release-${'a'.repeat(40)}`, 'repo'),
+    env: { ...process.env, MANUAL_GUARD_INPUT: JSON.stringify(guardInput(f)) },
     stdio: ['pipe', 'pipe', 'pipe']
   });
   t.after(async () => {
@@ -276,7 +278,8 @@ test('healthy v1 with live watcher directory lock stays observed clear while exc
   const f = fixture(t);
   writeFileSync(join(f.diagnosticDir, 'di-relay-diagnostic-journal.json'),
     JSON.stringify(LEGACY_JOURNAL), { mode: 0o600 });
-  const watcher = directoryLock.acquireDirectoryLocks([f.diagnosticDir]);
+  const watcher = beginRotationStartupGuard(guardInput(f));
+  assert.equal(watcher.decision.state, 'clear');
   try {
     assert.equal(rotationStartupGuard(guardInput(f)).state, 'clear');
     const revalidated = await revalidateRotationStartupAfter(guardInput(f), Promise.resolve('observed'));
@@ -292,7 +295,7 @@ test('healthy v1 with live watcher directory lock stays observed clear while exc
     writeFileSync(join(f.diagnosticDir, 'di-relay-diagnostic-retired.json'), '{}', { mode: 0o600 });
     assert.equal(rotationStartupGuard(guardInput(f)).reason, 'rotation-retired');
   } finally {
-    watcher.releaseAll();
+    watcher.release();
   }
   assert.equal(probeRotationStartupGuard(guardInput(f)).reason, 'rotation-retired');
 });
@@ -342,7 +345,8 @@ test('invalid inputs, symlinks and unreadable states fail closed', t => {
   assert.equal(omitted.reason, 'rotation-state-unverified');
   const missing = rotationStartupGuard({
     stateDir: join(f.base, 'missing'), diagnosticDir: join(f.base, 'missing-two'),
-    controlDir: join(f.base, 'missing-three'), relayConfig: join(f.base, 'missing-relay', 'relay.json')
+    controlDir: join(f.base, 'missing-three'), relayConfig: join(f.base, 'missing-relay', 'relay.json'),
+    rotationAnchor: f.rotationAnchor
   });
   assert.equal(missing.state, 'clear');
   assert.equal(missing.reason, 'legacy-no-rotation');
@@ -375,7 +379,7 @@ test('compatible supervisor CLI blocks retired and pending fixtures twice withou
     const args = [
       script, '--config', f.releaseConfig, '--state-dir', f.stateDir,
       '--diagnostic-dir', f.diagnosticDir, '--control-dir', f.controlDir,
-      '--relay-config', f.relayConfig,
+      '--relay-config', f.relayConfig, '--rotation-anchor', f.rotationAnchor,
       '--pnpm', '/bin/true', '--allow-network-install', '--allow-start', '--execute'
     ];
     for (let attempt = 0; attempt < 2; attempt++) {
