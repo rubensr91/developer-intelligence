@@ -1,6 +1,6 @@
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import {
-  closeSync, constants, fstatSync, fsyncSync, lstatSync, mkdirSync, openSync,
+  closeSync, constants, fstatSync, fsyncSync, lstatSync, mkdirSync, openSync, readSync,
   realpathSync, writeSync, type BigIntStats,
 } from 'node:fs';
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
@@ -68,6 +68,13 @@ export type AuditRecord = {
 const digestSchema = z.string().regex(/^[a-f0-9]{64}$/);
 const installationIdSchema = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/);
 const credentialSchema = z.string().regex(/^[A-Za-z0-9_-]{43}$/);
+const credentialsFileSchema = z.strictObject({
+  schemaVersion: z.literal(1),
+  installationId: installationIdSchema,
+  role: z.enum(PIN_NODE_ROLES),
+  credential: credentialSchema,
+});
+export type PinNodeCredentialFile = z.infer<typeof credentialsFileSchema>;
 const selectionDigestSchema = digestSchema;
 
 export const PinCasRequestSchema = z.strictObject({
@@ -97,6 +104,10 @@ export type EnrollInput = {
   readonly installationId: string;
   readonly role: PinNodeRole;
   readonly selectionDigest: string;
+};
+
+export type GrantReaderInput = {
+  readonly installationId: string;
 };
 
 const sha256Hex = (value: string) => createHash('sha256').update(value, 'utf8').digest('hex');
@@ -283,9 +294,12 @@ type InstallationRow = {
   sequence: number;
   head: string | null;
   revoked_at: string | null;
+  credential_kind: 'installation' | 'grant';
 };
+type InstallationRowRaw = Omit<InstallationRow, 'credential_kind'>;
+type GrantRowRaw = Omit<InstallationRow, 'credential_kind'> & { grant_revoked_at: string | null };
 
-const rowPin = (row: InstallationRow): PinState => ({
+const rowPin = (row: Pick<InstallationRow, 'selection_digest' | 'sequence' | 'head'>): PinState => ({
   selectionDigest: row.selection_digest,
   sequence: Number(row.sequence),
   head: row.head,
@@ -372,6 +386,23 @@ export class PinNodeStore {
           created_at TEXT NOT NULL
         ) STRICT;
         CREATE INDEX IF NOT EXISTS audit_installation ON audit(installation_id, audit_id);
+        CREATE TABLE IF NOT EXISTS credential_grants (
+          grant_id INTEGER PRIMARY KEY AUTOINCREMENT,
+          installation_id TEXT NOT NULL REFERENCES installations(installation_id) ON DELETE RESTRICT,
+          role TEXT NOT NULL CHECK (role = 'reader'),
+          credential_digest TEXT NOT NULL UNIQUE CHECK (length(credential_digest) = 64),
+          created_at TEXT NOT NULL,
+          revoked_at TEXT
+        ) STRICT;
+        CREATE INDEX IF NOT EXISTS credential_grants_installation ON credential_grants(installation_id, grant_id);
+        CREATE TABLE IF NOT EXISTS grant_audit (
+          grant_audit_id INTEGER PRIMARY KEY AUTOINCREMENT,
+          installation_id TEXT NOT NULL REFERENCES installations(installation_id) ON DELETE RESTRICT,
+          event TEXT NOT NULL CHECK (event IN ('grant', 'revoke_grant')),
+          credential_digest TEXT NOT NULL CHECK (length(credential_digest) = 64),
+          created_at TEXT NOT NULL
+        ) STRICT;
+        CREATE INDEX IF NOT EXISTS grant_audit_installation ON grant_audit(installation_id, grant_audit_id);
       `);
       let after: BigIntStats;
       try { after = privateDatabaseStat(this.dbPath); }
@@ -431,6 +462,13 @@ export class PinNodeStore {
     }
   }
 
+  private assertCredentialDigestUnused(digest: string): void {
+    const collision = this.db.prepare(`SELECT 1 AS found FROM installations WHERE credential_digest = ?
+      UNION ALL SELECT 1 AS found FROM credential_grants WHERE credential_digest = ?
+      LIMIT 1`).get(digest, digest);
+    if (collision !== undefined) throw new PinNodeError('invalid-input');
+  }
+
   private appendAudit(installationId: string, event: 'enroll' | 'revoke' | 'pin.cas',
     previousSequence: number | null, previousHead: string | null,
     nextSequence: number | null, nextHead: string | null,
@@ -439,6 +477,13 @@ export class PinNodeStore {
       (installation_id, event, previous_sequence, previous_head, next_sequence, next_head, selection_digest, created_at)
       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`)
       .run(installationId, event, previousSequence, previousHead, nextSequence, nextHead, selectionDigest, createdAt);
+  }
+
+  private appendGrantAudit(installationId: string, event: 'grant' | 'revoke_grant',
+    credentialDigestValue: string, createdAt: string): void {
+    this.db.prepare(`INSERT INTO grant_audit (installation_id, event, credential_digest, created_at)
+      VALUES (?, ?, ?, ?)`)
+      .run(installationId, event, credentialDigestValue, createdAt);
   }
 
   enroll(input: EnrollInput, credential = generateInstallationCredential()): {
@@ -452,6 +497,7 @@ export class PinNodeStore {
       const existing = this.db.prepare('SELECT 1 AS found FROM installations WHERE installation_id = ?')
         .get(input.installationId);
       if (existing !== undefined) throw new PinNodeError('already-enrolled');
+      this.assertCredentialDigestUnused(digest);
       this.db.prepare(`INSERT INTO installations
         (installation_id, role, credential_digest, selection_digest, created_at, revoked_at)
         VALUES (?, ?, ?, ?, ?, NULL)`)
@@ -466,6 +512,65 @@ export class PinNodeStore {
         pin: { selectionDigest: input.selectionDigest, sequence: 0, head: null },
         credential,
       };
+    });
+  }
+
+  grantReader(input: GrantReaderInput, credential = generateInstallationCredential()): {
+    installationId: string; role: 'reader'; pin: PinState; credential: string;
+  } {
+    if (!installationIdSchema.safeParse(input.installationId).success) throw new PinNodeError('invalid-input');
+    if (!credentialSchema.safeParse(credential).success) throw new PinNodeError('invalid-input');
+    const digest = credentialDigest(credential);
+    const now = new Date().toISOString();
+    return this.writeTransaction(() => {
+      const row = this.db.prepare(`SELECT i.installation_id, i.role, i.revoked_at,
+          p.selection_digest, p.sequence, p.head
+        FROM installations i JOIN pins p ON p.installation_id = i.installation_id
+        WHERE i.installation_id = ?`).get(input.installationId) as unknown as (Pick<InstallationRow,
+          'installation_id' | 'role' | 'revoked_at' | 'selection_digest' | 'sequence' | 'head'> | undefined);
+      if (row === undefined) throw new PinNodeError('not-found');
+      if (row.revoked_at !== null) throw new PinNodeError('revoked');
+      if (row.role !== 'writer') throw new PinNodeError('forbidden');
+      this.assertCredentialDigestUnused(digest);
+      this.db.prepare(`INSERT INTO credential_grants
+        (installation_id, role, credential_digest, created_at, revoked_at)
+        VALUES (?, 'reader', ?, ?, NULL)`)
+        .run(input.installationId, digest, now);
+      this.appendGrantAudit(input.installationId, 'grant', digest, now);
+      return {
+        installationId: row.installation_id,
+        role: 'reader',
+        pin: rowPin(row),
+        credential,
+      };
+    });
+  }
+
+  revokeGrant(installationId: string, credential: unknown): { installationId: string; alreadyRevoked: boolean } {
+    if (!installationIdSchema.safeParse(installationId).success) throw new PinNodeError('invalid-input');
+    if (typeof credential !== 'string' || !credentialSchema.safeParse(credential).success) {
+      throw new PinNodeError('invalid-input');
+    }
+    const digest = credentialDigest(credential);
+    const now = new Date().toISOString();
+    return this.writeTransaction(() => {
+      const row = this.db.prepare(`SELECT grant_id, credential_digest, revoked_at
+        FROM credential_grants
+        WHERE installation_id = ? AND credential_digest = ?`)
+        .get(installationId, digest) as unknown as {
+          grant_id: number; credential_digest: string; revoked_at: string | null;
+        } | undefined;
+      if (row === undefined) throw new PinNodeError('not-found');
+      const stored = Buffer.from(row.credential_digest, 'hex');
+      const actual = Buffer.from(digest, 'hex');
+      if (stored.length !== actual.length || !timingSafeEqual(stored, actual)) {
+        throw new PinNodeError('not-found');
+      }
+      if (row.revoked_at !== null) return { installationId, alreadyRevoked: true };
+      this.db.prepare('UPDATE credential_grants SET revoked_at = ? WHERE grant_id = ? AND revoked_at IS NULL')
+        .run(now, row.grant_id);
+      this.appendGrantAudit(installationId, 'revoke_grant', digest, now);
+      return { installationId, alreadyRevoked: false };
     });
   }
 
@@ -492,23 +597,51 @@ export class PinNodeStore {
       throw new PinNodeError('unauthenticated');
     }
     const digest = credentialDigest(credential);
-    let row: InstallationRow | undefined;
+    const verifyStored = (storedDigest: string): void => {
+      const stored = Buffer.from(storedDigest, 'hex');
+      const actual = Buffer.from(digest, 'hex');
+      if (stored.length !== actual.length || !timingSafeEqual(stored, actual)) {
+        throw new PinNodeError('unauthenticated');
+      }
+    };
+    let installationRow: InstallationRowRaw | undefined;
+    let grantRow: GrantRowRaw | undefined;
     try {
-      row = this.db.prepare(`SELECT i.installation_id, i.role, i.credential_digest,
+      installationRow = this.db.prepare(`SELECT i.installation_id, i.role, i.credential_digest,
           i.selection_digest, i.revoked_at, p.sequence, p.head
         FROM installations i JOIN pins p ON p.installation_id = i.installation_id
-        WHERE i.credential_digest = ?`).get(digest) as unknown as InstallationRow | undefined;
+        WHERE i.credential_digest = ?`).get(digest) as unknown as InstallationRowRaw | undefined;
+      if (installationRow === undefined) {
+        grantRow = this.db.prepare(`SELECT i.installation_id, 'reader' AS role, g.credential_digest,
+            i.selection_digest, i.revoked_at, g.revoked_at AS grant_revoked_at, p.sequence, p.head
+          FROM credential_grants g
+          JOIN installations i ON i.installation_id = g.installation_id
+          JOIN pins p ON p.installation_id = i.installation_id
+          WHERE g.credential_digest = ?`).get(digest) as unknown as GrantRowRaw | undefined;
+      }
     } catch {
       throw new PinNodeError('storage');
     }
-    if (row === undefined) throw new PinNodeError('unauthenticated');
-    const stored = Buffer.from(row.credential_digest, 'hex');
-    const actual = Buffer.from(digest, 'hex');
-    if (stored.length !== actual.length || !timingSafeEqual(stored, actual)) {
-      throw new PinNodeError('unauthenticated');
+    if (installationRow !== undefined) {
+      verifyStored(installationRow.credential_digest);
+      if (installationRow.revoked_at !== null) throw new PinNodeError('revoked');
+      return { ...installationRow, credential_kind: 'installation' };
     }
-    if (row.revoked_at !== null) throw new PinNodeError('revoked');
-    return row;
+    if (grantRow === undefined) throw new PinNodeError('unauthenticated');
+    verifyStored(grantRow.credential_digest);
+    if (grantRow.revoked_at !== null || grantRow.grant_revoked_at !== null) {
+      throw new PinNodeError('revoked');
+    }
+    return {
+      installation_id: grantRow.installation_id,
+      role: grantRow.role,
+      credential_digest: grantRow.credential_digest,
+      selection_digest: grantRow.selection_digest,
+      sequence: grantRow.sequence,
+      head: grantRow.head,
+      revoked_at: grantRow.revoked_at,
+      credential_kind: 'grant',
+    };
   }
 
   readPin(credential: unknown, requestedInstallationId: string): PinRecord {
@@ -528,6 +661,7 @@ export class PinNodeStore {
   private writerRow(credential: unknown, requestedInstallationId: string): InstallationRow {
     const row = this.authenticateRow(credential);
     if (row.installation_id !== requestedInstallationId) throw new PinNodeError('forbidden');
+    if (row.credential_kind !== 'installation') throw new PinNodeError('forbidden');
     if (row.role !== 'reader' && row.role !== 'writer') throw new PinNodeError('storage');
     if (row.role !== 'writer') throw new PinNodeError('forbidden');
     return row;
@@ -713,6 +847,75 @@ export function writePrivateCredentialFile(path: string, content: string): void 
     throw new PinNodeError('storage');
   } finally {
     try { closeSync(parentFd); } catch { /* cleanup */ }
+  }
+}
+
+export function readPrivateCredentialFile(path: string): PinNodeCredentialFile {
+  assertNoControl(path);
+  if (!isAbsolute(path) || resolve(path) !== path) throw new PinNodeError('invalid-input');
+  const parent = dirname(path);
+  let parentStat: BigIntStats;
+  try { parentStat = lstatSync(parent, { bigint: true }); }
+  catch { throw new PinNodeError('invalid-input'); }
+  if (parentStat.isSymbolicLink() || !parentStat.isDirectory() ||
+    parentStat.uid !== BigInt(currentUid()) || (parentStat.mode & 0o7777n) !== 0o700n) {
+    throw new PinNodeError('invalid-input');
+  }
+  try { assertTrustedDirectoryChain(parent); }
+  catch (error) {
+    if (error instanceof PinNodeError && error.code === 'invalid-input') throw error;
+    throw new PinNodeError('storage');
+  }
+  try {
+    if (realpathSync(parent) !== parent) throw new PinNodeError('invalid-input');
+  } catch (error) {
+    if (error instanceof PinNodeError) throw error;
+    throw new PinNodeError('storage');
+  }
+  let info: BigIntStats;
+  try { info = lstatSync(path, { bigint: true }); }
+  catch { throw new PinNodeError('invalid-input'); }
+  if (!info.isFile() || info.isSymbolicLink() || info.uid !== BigInt(currentUid()) ||
+    (info.mode & 0o7777n) !== 0o600n || info.nlink !== 1n || info.size > 2048n) {
+    throw new PinNodeError('invalid-input');
+  }
+  try {
+    if (realpathSync(path) !== path) throw new PinNodeError('invalid-input');
+  } catch (error) {
+    if (error instanceof PinNodeError) throw error;
+    throw new PinNodeError('storage');
+  }
+  let fd = -1;
+  try {
+    try {
+      fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+    } catch { throw new PinNodeError('invalid-input'); }
+    const opened = fstatSync(fd, { bigint: true });
+    if (!opened.isFile() || opened.isSymbolicLink() || opened.uid !== BigInt(currentUid()) ||
+      (opened.mode & 0o7777n) !== 0o600n || opened.nlink !== 1n ||
+      opened.dev !== info.dev || opened.ino !== info.ino || opened.size !== info.size) {
+      throw new PinNodeError('storage');
+    }
+    const buffer = Buffer.alloc(Number(info.size) + 1);
+    let offset = 0;
+    while (offset < buffer.length) {
+      const bytesRead = readSync(fd, buffer, offset, buffer.length - offset, offset);
+      if (!bytesRead) break;
+      offset += bytesRead;
+    }
+    const after = fstatSync(fd, { bigint: true });
+    if (offset !== Number(info.size) || after.dev !== opened.dev || after.ino !== opened.ino ||
+      after.size !== opened.size || after.mtimeNs !== opened.mtimeNs) {
+      throw new PinNodeError('storage');
+    }
+    let decoded: unknown;
+    try { decoded = decodeDeliveryJson(buffer.subarray(0, offset)); }
+    catch { throw new PinNodeError('invalid-input'); }
+    const parsed = credentialsFileSchema.safeParse(decoded);
+    if (!parsed.success) throw new PinNodeError('invalid-input');
+    return parsed.data;
+  } finally {
+    if (fd !== -1) { try { closeSync(fd); } catch { /* cleanup */ } }
   }
 }
 

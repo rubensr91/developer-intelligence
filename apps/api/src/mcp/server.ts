@@ -7,6 +7,7 @@ import { reportView, validDate } from './reports';
 import { ContextSelectionDigest, readApprovedContextSelection } from './context-selection';
 import { agentRegistryView, openAgentRegistryGrant } from './agent-registry';
 import { McpUsageWriter } from '../delivery/mcp-usage-evidence';
+import { createPinNodeStatusReader, hasPinNodeConfig, PinNodeStatusError } from './pin-node';
 
 const annotations = { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false };
 const limit = z.number().int().min(1).max(20).default(5);
@@ -15,7 +16,8 @@ const response = (data: Record<string, unknown>) => ({ structuredContent: data, 
 
 export async function createReadOnlyMcp(env: NodeJS.ProcessEnv) {
   // No implicit defaults, no API credentials or calls. Process spawn and private Unix user are the authorization boundary.
-  if (env.DI_MCP_ENABLED !== 'true' || (!env.DI_MCP_REPORT_DIR && !env.DI_MCP_PLAN_DIR && !env.DI_MCP_CONTEXT_DIR && !env.DI_MCP_AGENT_REGISTRY_DIR)) throw new Error('MCP disabled or not configured');
+  const pinNodeConfigured = hasPinNodeConfig(env);
+  if (env.DI_MCP_ENABLED !== 'true' || (!env.DI_MCP_REPORT_DIR && !env.DI_MCP_PLAN_DIR && !env.DI_MCP_CONTEXT_DIR && !env.DI_MCP_AGENT_REGISTRY_DIR && !pinNodeConfigured)) throw new Error('MCP disabled or not configured');
   const contextDigest = env.DI_MCP_CONTEXT_SHA256;
   if ((env.DI_MCP_CONTEXT_DIR || contextDigest) && (!env.DI_MCP_CONTEXT_DIR || !ContextSelectionDigest.safeParse(contextDigest).success)) throw new Error('MCP context grant invalid');
   const contextDir = env.DI_MCP_CONTEXT_DIR ? await privateDirectory(env.DI_MCP_CONTEXT_DIR) : null;
@@ -24,6 +26,7 @@ export async function createReadOnlyMcp(env: NodeJS.ProcessEnv) {
   const planDir = env.DI_MCP_PLAN_DIR ? await privateDirectory(env.DI_MCP_PLAN_DIR) : null;
   const agentDir = env.DI_MCP_AGENT_REGISTRY_DIR ? await privateDirectory(env.DI_MCP_AGENT_REGISTRY_DIR) : null;
   const agentRegistry = agentDir ? openAgentRegistryGrant(agentDir) : null;
+  const pinNode = pinNodeConfigured ? await createPinNodeStatusReader(env) : null;
   const usage = McpUsageWriter.open(env.DI_MCP_USAGE_EVIDENCE_DIR, env.DI_MCP_AGENT_REGISTRY_DIR);
   const capture = (extra: { _meta?: unknown }) => {
     try { usage?.record(extra?._meta); } catch { return; }
@@ -52,6 +55,19 @@ export async function createReadOnlyMcp(env: NodeJS.ProcessEnv) {
   }, async (args, extra) => {
     capture(extra);
     try { return response(agentRegistryView(agentRegistry,args.limit)); } catch { return failure(); }
+  });
+  if (pinNode) server.registerTool('pin_node_status', {
+    description: 'Read the verified status and sequence of the operator-configured local SQLite pin node over its loopback HTTP endpoint with the private reader credential. No arguments, no writes, no cached snapshot, no identifiers, URLs, paths, digests or credentials returned. Not an anti-rollback proof or activation authority.',
+    inputSchema: z.strictObject({}), annotations,
+  }, async (_args, extra) => {
+    capture(extra);
+    try {
+      const status = await pinNode.readStatus();
+      return response({ status: status.status, sequence: status.sequence });
+    } catch (error) {
+      const body = { status: error instanceof PinNodeStatusError ? error.code : 'unavailable' };
+      return { isError: true, structuredContent: body, content: [{ type: 'text' as const, text: JSON.stringify(body) }] };
+    }
   });
   let contextReads = 0;
   if (contextDir) server.registerTool('context_selection', {

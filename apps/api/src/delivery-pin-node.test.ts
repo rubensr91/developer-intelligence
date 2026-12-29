@@ -4,7 +4,7 @@ import { spawn, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { once } from 'node:events';
 import {
-  chmodSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync,
+  chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync,
   realpathSync, renameSync, rmSync, symlinkSync, unlinkSync, writeFileSync,
 } from 'node:fs';
 import { request as httpRequest } from 'node:http';
@@ -116,6 +116,15 @@ function enrollCli(f: ReturnType<typeof fixture>, installationId: string, role: 
   assert.equal(Number(stat.mode & 0o7777n), 0o600);
   assert.equal(stat.uid, BigInt(process.getuid!()));
   return { credentialFile, credential: parsed.credential, output };
+}
+
+function grantReaderCli(f: ReturnType<typeof fixture>, installationId: string, name: string) {
+  const credentialFile = join(f.credentials, name);
+  const output = cliOk([
+    'grant-reader', '--id', installationId, '--credential-file', credentialFile,
+  ], { env: f.env });
+  const parsed = JSON.parse(readFileSync(credentialFile, 'utf8')) as CredentialFile;
+  return { credentialFile, parsed, credential: parsed.credential, output };
 }
 
 type TestServer = { url: string; close: () => Promise<void> };
@@ -810,4 +819,381 @@ test('concurrent cold open by two real processes yields one winner and one valid
       selectionDigest: selectionA, sequence: 0, head: null,
     });
   } finally { store.close(); }
+});
+
+
+test('delegated reader grant shares writer pin, effective role, revoke grant and installation revocation', async t => {
+  const f = fixture(t);
+  const writer = enrollCli(f, 'INST-ALPHA', 'writer', selectionA);
+  const grant = grantReaderCli(f, 'INST-ALPHA', 'grant-alpha.json');
+  assert.deepEqual(grant.output, {
+    status: 'granted', installationId: 'INST-ALPHA', role: 'reader',
+    pin: { selectionDigest: selectionA, sequence: 0, head: null },
+    credentialFileWritten: true,
+  });
+  assert.equal(JSON.stringify(grant.output).includes(grant.credential), false);
+  assert.equal(JSON.stringify(grant.output).includes(writer.credential), false);
+  assert.equal(grant.parsed.schemaVersion, 1);
+  assert.equal(grant.parsed.installationId, 'INST-ALPHA');
+  assert.equal(grant.parsed.role, 'reader');
+  assert.notEqual(grant.credential, writer.credential);
+  const grantStat = lstatSync(grant.credentialFile, { bigint: true });
+  assert.equal(grantStat.isFile(), true);
+  assert.equal(grantStat.nlink, 1n);
+  assert.equal(Number(grantStat.mode & 0o7777n), 0o600);
+  const dbPath = join(f.stateDir, 'pin-node.sqlite3');
+  const rawBytes = readFileSync(dbPath);
+  assert.equal(rawBytes.includes(Buffer.from(grant.credential)), false);
+  assert.equal(rawBytes.includes(Buffer.from(writer.credential)), false);
+  const raw = new DatabaseSync(dbPath, { readOnly: true });
+  try {
+    const row = raw.prepare('SELECT installation_id, role, credential_digest, revoked_at FROM credential_grants')
+      .get() as { installation_id: string; role: string; credential_digest: string; revoked_at: string | null };
+    assert.equal(row.installation_id, 'INST-ALPHA');
+    assert.equal(row.role, 'reader');
+    assert.equal(row.credential_digest, createHash('sha256').update(grant.credential).digest('hex'));
+    assert.equal(row.revoked_at, null);
+    const audit = raw.prepare('SELECT event FROM grant_audit ORDER BY grant_audit_id').all() as Array<{ event: string }>;
+    assert.deepEqual(audit.map(row => row.event), ['grant']);
+  } finally { raw.close(); }
+
+  const missingFile = join(f.credentials, 'missing-grant.json');
+  assert.equal(cliFail(['grant-reader', '--id', 'INST-MISSING', '--credential-file', missingFile],
+    { env: f.env }).error, 'not-found');
+  assert.deepEqual(readdirSync(f.credentials), ['INST-ALPHA.json', 'grant-alpha.json']);
+
+  const beta = enrollCli(f, 'INST-BETA', 'reader', selectionB);
+  const badRoleFile = join(f.credentials, 'bad-role.json');
+  assert.equal(cliFail(['grant-reader', '--id', 'INST-BETA', '--credential-file', badRoleFile],
+    { env: f.env }).error, 'forbidden');
+  assert.equal(existsSync(badRoleFile), false);
+
+  const existing = join(f.credentials, 'existing-grant.json');
+  writeFileSync(existing, 'keep-me', { mode: 0o600 });
+  assert.equal(cliFail(['grant-reader', '--id', 'INST-ALPHA', '--credential-file', existing],
+    { env: f.env }).error, 'invalid-input');
+  assert.equal(readFileSync(existing, 'utf8'), 'keep-me');
+  unlinkSync(existing);
+
+  enrollCli(f, 'INST-GAMMA', 'writer', selectionOther);
+  const revokedInstallGrant = join(f.credentials, 'gamma-grant.json');
+  cliOk(['revoke', '--id', 'INST-GAMMA'], { env: f.env });
+  assert.equal(cliFail(['grant-reader', '--id', 'INST-GAMMA', '--credential-file', revokedInstallGrant],
+    { env: f.env }).error, 'revoked');
+  assert.equal(existsSync(revokedInstallGrant), false);
+
+  const server = await startServer(t, f.stateDir);
+  const grantRead = await httpJson(server, 'GET', '/v1/installations/INST-ALPHA/pin', grant.credential);
+  assert.equal(grantRead.status, 200);
+  assert.deepEqual(grantRead.json, {
+    schemaVersion: 1, installationId: 'INST-ALPHA', role: 'reader',
+    pin: { selectionDigest: selectionA, sequence: 0, head: null },
+  });
+  const crossRead = await httpJson(server, 'GET', '/v1/installations/INST-BETA/pin', grant.credential);
+  assert.equal(crossRead.status, 403);
+  assert.deepEqual(crossRead.json, { error: 'forbidden' });
+  assert.equal((await httpJson(server, 'GET', '/v1/installations/INST-BETA/pin', beta.credential)).json.role, 'reader');
+  const grantCas = await httpJson(server, 'POST', '/v1/installations/INST-ALPHA/pin/cas',
+    grant.credential, {
+      schemaVersion: 1, expected: { sequence: 0, head: null }, selectionDigest: selectionA,
+      next: { sequence: 1, head: head('grant-forbidden') },
+    });
+  assert.equal(grantCas.status, 403);
+  assert.deepEqual(grantCas.json, { error: 'forbidden' });
+
+  const writerCas = await httpJson(server, 'POST', '/v1/installations/INST-ALPHA/pin/cas',
+    writer.credential, {
+      schemaVersion: 1, expected: { sequence: 0, head: null }, selectionDigest: selectionA,
+      next: { sequence: 1, head: head('delegated-one') },
+    });
+  assert.equal(writerCas.status, 200);
+  assert.equal(writerCas.json.applied, true);
+  const sharedRead = await httpJson(server, 'GET', '/v1/installations/INST-ALPHA/pin', grant.credential);
+  assert.deepEqual(sharedRead.json, {
+    schemaVersion: 1, installationId: 'INST-ALPHA', role: 'reader',
+    pin: { selectionDigest: selectionA, sequence: 1, head: head('delegated-one') },
+  });
+
+  const publicGrant = join(f.credentials, 'public-grant-copy.json');
+  writeFileSync(publicGrant, readFileSync(grant.credentialFile), { mode: 0o600 });
+  chmodSync(publicGrant, 0o644);
+  const publicRevoke = runCli([
+    'revoke-reader', '--id', 'INST-ALPHA', '--credential-file', publicGrant,
+  ], { env: f.env });
+  assert.equal(publicRevoke.status, 1);
+  assert.equal(JSON.parse(publicRevoke.stderr).error, 'invalid-input');
+  assert.equal(publicRevoke.stderr.includes(grant.credential), false);
+  unlinkSync(publicGrant);
+  const writerFileRevoke = cliFail([
+    'revoke-reader', '--id', 'INST-ALPHA', '--credential-file', writer.credentialFile,
+  ], { env: f.env });
+  assert.equal(writerFileRevoke.error, 'invalid-input');
+  assert.equal((await httpJson(server, 'GET', '/v1/installations/INST-ALPHA/pin', writer.credential)).status, 200);
+
+  const revokeOutput = cliOk([
+    'revoke-reader', '--id', 'INST-ALPHA', '--credential-file', grant.credentialFile,
+  ], { env: f.env });
+  assert.deepEqual(revokeOutput, {
+    status: 'reader-grant-revoked', installationId: 'INST-ALPHA', alreadyRevoked: false,
+  });
+  assert.equal(JSON.stringify(revokeOutput).includes(grant.credential), false);
+  const again = cliOk([
+    'revoke-reader', '--id', 'INST-ALPHA', '--credential-file', grant.credentialFile,
+  ], { env: f.env });
+  assert.deepEqual(again, {
+    status: 'reader-grant-revoked', installationId: 'INST-ALPHA', alreadyRevoked: true,
+  });
+  assert.equal((await httpJson(server, 'GET', '/v1/installations/INST-ALPHA/pin', grant.credential)).status, 403);
+  assert.deepEqual((await httpJson(server, 'GET', '/v1/installations/INST-ALPHA/pin', grant.credential)).json,
+    { error: 'revoked' });
+  assert.equal((await httpJson(server, 'POST', '/v1/installations/INST-ALPHA/pin/cas',
+    grant.credential, {
+      schemaVersion: 1, expected: { sequence: 1, head: head('delegated-one') }, selectionDigest: selectionA,
+      next: { sequence: 2, head: head('delegated-two') },
+    })).status, 403);
+
+  const writerReadAfter = await httpJson(server, 'GET', '/v1/installations/INST-ALPHA/pin', writer.credential);
+  assert.equal(writerReadAfter.status, 200);
+  assert.equal(writerReadAfter.json.role, 'writer');
+  assert.deepEqual(writerReadAfter.json.pin, {
+    selectionDigest: selectionA, sequence: 1, head: head('delegated-one'),
+  });
+  const writerSecond = await httpJson(server, 'POST', '/v1/installations/INST-ALPHA/pin/cas',
+    writer.credential, {
+      schemaVersion: 1, expected: { sequence: 1, head: head('delegated-one') }, selectionDigest: selectionA,
+      next: { sequence: 2, head: head('delegated-two') },
+    });
+  assert.equal(writerSecond.status, 200);
+  assert.equal(writerSecond.json.applied, true);
+
+  const deltaWriter = enrollCli(f, 'INST-DELTA', 'writer', selectionOther);
+  const deltaGrant = grantReaderCli(f, 'INST-DELTA', 'grant-delta.json');
+  const revoked = cliOk(['revoke', '--id', 'INST-DELTA'], { env: f.env });
+  assert.equal(revoked.alreadyRevoked, false);
+  const deltaWriterRead = await httpJson(server, 'GET', '/v1/installations/INST-DELTA/pin', deltaWriter.credential);
+  assert.equal(deltaWriterRead.status, 403);
+  assert.deepEqual(deltaWriterRead.json, { error: 'revoked' });
+  const deltaGrantRead = await httpJson(server, 'GET', '/v1/installations/INST-DELTA/pin', deltaGrant.credential);
+  assert.equal(deltaGrantRead.status, 403);
+  assert.deepEqual(deltaGrantRead.json, { error: 'revoked' });
+  const deltaGrantCas = await httpJson(server, 'POST', '/v1/installations/INST-DELTA/pin/cas',
+    deltaGrant.credential, {
+      schemaVersion: 1, expected: { sequence: 0, head: null }, selectionDigest: selectionOther,
+      next: { sequence: 1, head: head('delta-revoked') },
+    });
+  assert.equal(deltaGrantCas.status, 403);
+  assert.deepEqual(deltaGrantCas.json, { error: 'revoked' });
+  assert.equal(JSON.stringify([grantRead.json, sharedRead.json, writerReadAfter.json, deltaGrantRead.json])
+    .includes(grant.credential), false);
+});
+
+test('reader grants are isolated per installation and never expose another tenant pin', async t => {
+  const f = fixture(t);
+  const writerA = enrollCli(f, 'INST-ALPHA', 'writer', selectionA);
+  const writerB = enrollCli(f, 'INST-BETA', 'writer', selectionB);
+  const grantA = grantReaderCli(f, 'INST-ALPHA', 'grant-a.json');
+  const grantB = grantReaderCli(f, 'INST-BETA', 'grant-b.json');
+  const server = await startServer(t, f.stateDir);
+  assert.equal((await httpJson(server, 'GET', '/v1/installations/INST-ALPHA/pin', grantA.credential)).status, 200);
+  assert.equal((await httpJson(server, 'GET', '/v1/installations/INST-BETA/pin', grantB.credential)).status, 200);
+  assert.deepEqual((await httpJson(server, 'GET', '/v1/installations/INST-BETA/pin', grantA.credential)).json,
+    { error: 'forbidden' });
+  assert.deepEqual((await httpJson(server, 'GET', '/v1/installations/INST-ALPHA/pin', grantB.credential)).json,
+    { error: 'forbidden' });
+  assert.deepEqual((await httpJson(server, 'POST', '/v1/installations/INST-BETA/pin/cas', grantA.credential, {
+    schemaVersion: 1, expected: { sequence: 0, head: null }, selectionDigest: selectionB,
+    next: { sequence: 1, head: head('cross-a') },
+  })).json, { error: 'forbidden' });
+  assert.deepEqual((await httpJson(server, 'POST', '/v1/installations/INST-ALPHA/pin/cas', grantB.credential, {
+    schemaVersion: 1, expected: { sequence: 0, head: null }, selectionDigest: selectionA,
+    next: { sequence: 1, head: head('cross-b') },
+  })).json, { error: 'forbidden' });
+  const betaRead = await httpJson(server, 'GET', '/v1/installations/INST-BETA/pin', writerB.credential);
+  assert.deepEqual(betaRead.json.pin, { selectionDigest: selectionB, sequence: 0, head: null });
+  assert.equal((await httpJson(server, 'POST', '/v1/installations/INST-BETA/pin/cas', writerB.credential, {
+    schemaVersion: 1, expected: { sequence: 0, head: null }, selectionDigest: selectionB,
+    next: { sequence: 1, head: head('beta-own') },
+  })).status, 200);
+  assert.equal((await httpJson(server, 'GET', '/v1/installations/INST-BETA/pin', grantA.credential)).status, 403);
+  assert.equal((await httpJson(server, 'GET', '/v1/installations/INST-ALPHA/pin', grantA.credential)).json.role, 'reader');
+  assert.equal((await httpJson(server, 'GET', '/v1/installations/INST-ALPHA/pin', writerA.credential)).status, 200);
+});
+
+test('opening a #286 schema database migrates additively and preserves pins, audit and grants across reopen', t => {
+  const f = fixture(t);
+  const stateDir = ensurePrivateStateDir(f.stateDir);
+  const dbPath = join(stateDir, 'pin-node.sqlite3');
+  const legacyCredential = 'L'.repeat(43);
+  const legacyDigest = createHash('sha256').update(legacyCredential).digest('hex');
+  const legacyHead = head('legacy-pin');
+  const db = new DatabaseSync(dbPath);
+  try {
+    db.exec(`
+      CREATE TABLE installations (
+        installation_id TEXT PRIMARY KEY,
+        role TEXT NOT NULL CHECK (role IN ('reader', 'writer')),
+        credential_digest TEXT NOT NULL UNIQUE CHECK (length(credential_digest) = 64),
+        selection_digest TEXT NOT NULL CHECK (length(selection_digest) = 64),
+        created_at TEXT NOT NULL,
+        revoked_at TEXT
+      ) STRICT;
+      CREATE TABLE pins (
+        installation_id TEXT PRIMARY KEY REFERENCES installations(installation_id) ON DELETE RESTRICT,
+        selection_digest TEXT NOT NULL CHECK (length(selection_digest) = 64),
+        sequence INTEGER NOT NULL CHECK (sequence >= 0 AND sequence <= 1000000),
+        head TEXT CHECK (head IS NULL OR length(head) = 64),
+        updated_at TEXT NOT NULL,
+        CHECK ((sequence = 0 AND head IS NULL) OR (sequence > 0 AND head IS NOT NULL))
+      ) STRICT;
+      CREATE TABLE audit (
+        audit_id INTEGER PRIMARY KEY AUTOINCREMENT,
+        installation_id TEXT NOT NULL REFERENCES installations(installation_id) ON DELETE RESTRICT,
+        event TEXT NOT NULL CHECK (event IN ('enroll', 'revoke', 'pin.cas')),
+        previous_sequence INTEGER,
+        previous_head TEXT,
+        next_sequence INTEGER,
+        next_head TEXT,
+        selection_digest TEXT,
+        created_at TEXT NOT NULL
+      ) STRICT;
+      CREATE INDEX audit_installation ON audit(installation_id, audit_id);
+    `);
+    const now = new Date().toISOString();
+    db.prepare(`INSERT INTO installations
+      (installation_id, role, credential_digest, selection_digest, created_at, revoked_at)
+      VALUES (?, ?, ?, ?, ?, NULL)`).run('INST-LEGACY', 'writer', legacyDigest, selectionA, now);
+    db.prepare(`INSERT INTO pins
+      (installation_id, selection_digest, sequence, head, updated_at)
+      VALUES (?, ?, ?, ?, ?)`).run('INST-LEGACY', selectionA, 1, legacyHead, now);
+    db.prepare(`INSERT INTO audit
+      (installation_id, event, previous_sequence, previous_head, next_sequence, next_head, selection_digest, created_at)
+      VALUES (?, 'enroll', NULL, NULL, 0, NULL, ?, ?)`).run('INST-LEGACY', selectionA, now);
+    db.prepare(`INSERT INTO audit
+      (installation_id, event, previous_sequence, previous_head, next_sequence, next_head, selection_digest, created_at)
+      VALUES (?, 'pin.cas', 0, NULL, 1, ?, ?, ?)`).run('INST-LEGACY', legacyHead, selectionA, now);
+  } finally { db.close(); }
+  chmodSync(dbPath, 0o600);
+
+  const store = new PinNodeStore(stateDir);
+  try {
+    assert.deepEqual(store.readPin(legacyCredential, 'INST-LEGACY'), {
+      installationId: 'INST-LEGACY', role: 'writer',
+      pin: { selectionDigest: selectionA, sequence: 1, head: legacyHead },
+    });
+    assert.equal(store.readAudit('INST-LEGACY').length, 2);
+    const grantCredential = 'G'.repeat(43);
+    const grant = store.grantReader({ installationId: 'INST-LEGACY' }, grantCredential);
+    assert.equal(grant.role, 'reader');
+    assert.deepEqual(grant.pin, { selectionDigest: selectionA, sequence: 1, head: legacyHead });
+    assert.deepEqual(store.readPin(grantCredential, 'INST-LEGACY'), {
+      installationId: 'INST-LEGACY', role: 'reader',
+      pin: { selectionDigest: selectionA, sequence: 1, head: legacyHead },
+    });
+    const cas = store.casPin(legacyCredential, 'INST-LEGACY', {
+      schemaVersion: 1, expected: { sequence: 1, head: legacyHead }, selectionDigest: selectionA,
+      next: { sequence: 2, head: head('legacy-two') },
+    });
+    assert.equal(cas.applied, true);
+  } finally { store.close(); }
+
+  const raw = new DatabaseSync(dbPath, { readOnly: true });
+  try {
+    const tables = raw.prepare("SELECT name FROM sqlite_master WHERE type='table' ORDER BY name").all() as Array<{ name: string }>;
+    for (const table of ['credential_grants', 'grant_audit', 'installations', 'pins', 'audit']) {
+      assert.equal(tables.some(row => row.name === table), true);
+    }
+    assert.equal((raw.prepare('SELECT COUNT(*) AS count FROM audit').get() as { count: number }).count, 3);
+    assert.equal((raw.prepare('SELECT COUNT(*) AS count FROM credential_grants').get() as { count: number }).count, 1);
+  } finally { raw.close(); }
+  assert.equal(readFileSync(dbPath).includes(Buffer.from(legacyCredential)), false);
+  assert.equal(readFileSync(dbPath).includes(Buffer.from('G'.repeat(43))), false);
+
+  const reopened = new PinNodeStore(stateDir);
+  try {
+    assert.deepEqual(reopened.readPin('G'.repeat(43), 'INST-LEGACY'), {
+      installationId: 'INST-LEGACY', role: 'reader',
+      pin: { selectionDigest: selectionA, sequence: 2, head: head('legacy-two') },
+    });
+    assert.deepEqual(reopened.readPin(legacyCredential, 'INST-LEGACY'), {
+      installationId: 'INST-LEGACY', role: 'writer',
+      pin: { selectionDigest: selectionA, sequence: 2, head: head('legacy-two') },
+    });
+    assert.equal(reopened.revokeGrant('INST-LEGACY', 'G'.repeat(43)).alreadyRevoked, false);
+    assert.throws(() => reopened.readPin('G'.repeat(43), 'INST-LEGACY'), (error: unknown) =>
+      error instanceof PinNodeError && error.code === 'revoked');
+    assert.equal(reopened.readPin(legacyCredential, 'INST-LEGACY').pin.sequence, 2);
+  } finally { reopened.close(); }
+});
+
+test('credential digests are unique across installations and grants even after revocation', t => {
+  const f = fixture(t);
+  const store = new PinNodeStore(f.stateDir);
+  t.after(() => store.close());
+  const credentialA = 'D'.repeat(43);
+  const credentialB = 'F'.repeat(43);
+  const credentialGrant = 'E'.repeat(43);
+  const invalid = (fn: () => unknown) => assert.throws(fn, (error: unknown) =>
+    error instanceof PinNodeError && error.code === 'invalid-input');
+
+  store.enroll({ installationId: 'INST-A', role: 'writer', selectionDigest: selectionA }, credentialA);
+  invalid(() => store.enroll({
+    installationId: 'INST-C', role: 'writer', selectionDigest: selectionOther,
+  }, credentialA));
+  invalid(() => store.grantReader({ installationId: 'INST-A' }, credentialA));
+
+  store.grantReader({ installationId: 'INST-A' }, credentialGrant);
+  invalid(() => store.enroll({
+    installationId: 'INST-C', role: 'reader', selectionDigest: selectionOther,
+  }, credentialGrant));
+  invalid(() => store.grantReader({ installationId: 'INST-A' }, credentialGrant));
+
+  store.enroll({ installationId: 'INST-B', role: 'writer', selectionDigest: selectionB }, credentialB);
+  invalid(() => store.grantReader({ installationId: 'INST-B' }, credentialGrant));
+  invalid(() => store.grantReader({ installationId: 'INST-B' }, credentialB));
+
+  assert.deepEqual(store.revokeGrant('INST-A', credentialGrant), {
+    installationId: 'INST-A', alreadyRevoked: false,
+  });
+  invalid(() => store.enroll({
+    installationId: 'INST-C', role: 'writer', selectionDigest: selectionOther,
+  }, credentialGrant));
+  invalid(() => store.grantReader({ installationId: 'INST-B' }, credentialGrant));
+  invalid(() => store.grantReader({ installationId: 'INST-A' }, credentialGrant));
+
+  store.revoke('INST-A');
+  invalid(() => store.enroll({
+    installationId: 'INST-C', role: 'writer', selectionDigest: selectionOther,
+  }, credentialA));
+  invalid(() => store.grantReader({ installationId: 'INST-B' }, credentialA));
+
+  const dbPath = join(f.stateDir, 'pin-node.sqlite3');
+  const raw = new DatabaseSync(dbPath, { readOnly: true });
+  try {
+    const installs = raw.prepare('SELECT installation_id FROM installations ORDER BY installation_id')
+      .all() as Array<{ installation_id: string }>;
+    assert.deepEqual(installs.map(row => row.installation_id), ['INST-A', 'INST-B']);
+    const pins = raw.prepare('SELECT installation_id FROM pins ORDER BY installation_id')
+      .all() as Array<{ installation_id: string }>;
+    assert.deepEqual(pins.map(row => row.installation_id), ['INST-A', 'INST-B']);
+    const grants = raw.prepare('SELECT installation_id, credential_digest, revoked_at FROM credential_grants')
+      .all() as Array<{ installation_id: string; credential_digest: string; revoked_at: string | null }>;
+    assert.equal(grants.length, 1);
+    assert.equal(grants[0].installation_id, 'INST-A');
+    assert.equal(grants[0].credential_digest, createHash('sha256').update(credentialGrant).digest('hex'));
+    assert.notEqual(grants[0].revoked_at, null);
+    const audits = raw.prepare('SELECT installation_id, event FROM audit ORDER BY audit_id')
+      .all() as Array<{ installation_id: string; event: string }>;
+    assert.deepEqual(audits.map(row => [row.installation_id, row.event]), [
+      ['INST-A', 'enroll'],
+      ['INST-B', 'enroll'],
+      ['INST-A', 'revoke'],
+    ]);
+    const grantAudits = raw.prepare('SELECT event FROM grant_audit ORDER BY grant_audit_id')
+      .all() as Array<{ event: string }>;
+    assert.deepEqual(grantAudits.map(row => row.event), ['grant', 'revoke_grant']);
+  } finally { raw.close(); }
+  const bytes = readFileSync(dbPath);
+  for (const secret of [credentialA, credentialB, credentialGrant]) {
+    assert.equal(bytes.includes(Buffer.from(secret)), false);
+  }
 });

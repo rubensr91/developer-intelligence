@@ -2,8 +2,8 @@ import { unlinkSync } from 'node:fs';
 import {
   assertLoopbackHost, createPinNodeHttpServer, ensurePrivateStateDir,
   generateInstallationCredential, PIN_NODE_DEFAULT_HOST, PIN_NODE_DEFAULT_PORT,
-  PinNodeError, PinNodeStore, PIN_NODE_ROLES, resolveInstallationStateDir,
-  writePrivateCredentialFile,
+  PinNodeError, PinNodeStore, PIN_NODE_ROLES, readPrivateCredentialFile,
+  resolveInstallationStateDir, writePrivateCredentialFile,
 } from './delivery/pin-node';
 
 const help = {
@@ -14,13 +14,15 @@ const help = {
   networkAuthorized: false,
   commands: {
     enroll: 'enroll --id ID --role reader|writer --selection-digest HEX --credential-file ABS [--state-dir DIR]',
+    'grant-reader': 'grant-reader --id ID --credential-file ABS [--state-dir DIR]',
+    'revoke-reader': 'revoke-reader --id ID --credential-file ABS [--state-dir DIR]',
     revoke: 'revoke --id ID [--state-dir DIR]',
     serve: 'serve [--state-dir DIR] [--host 127.0.0.1] [--port 8787]',
   },
   properties: {
     host: 'loopback-only (127.0.0.1 or ::1); never a public interface',
     state: 'HOME/XDG private directory (0700) unless --state-dir is supplied',
-    credential: 'random per-installation value written only to an exclusive 0600 file',
+    credential: 'random per-installation or reader-grant value written only to an exclusive 0600 file',
     authority: 'local operator CLI; no auto-start, no shell, no DI data, no mailboxes',
   },
 };
@@ -100,6 +102,58 @@ function enroll(args: string[]): void {
   }
 }
 
+function grantReader(args: string[]): void {
+  const flags = parseFlags(args, ['id', 'credential-file'], ['state-dir']);
+  const installationId = flags.get('id')!;
+  const credentialFile = flags.get('credential-file')!;
+  const store = new PinNodeStore(stateDirFrom(flags));
+  try {
+    const credential = generateInstallationCredential();
+    const payload = `${JSON.stringify({
+      schemaVersion: 1,
+      installationId,
+      role: 'reader',
+      credential,
+    })}\n`;
+    writePrivateCredentialFile(credentialFile, payload);
+    try {
+      const result = store.grantReader({ installationId }, credential);
+      emit({
+        status: 'granted',
+        installationId: result.installationId,
+        role: result.role,
+        pin: result.pin,
+        credentialFileWritten: true,
+      });
+    } catch (error) {
+      try { unlinkSync(credentialFile); } catch { /* keep original failure */ }
+      throw error;
+    }
+  } finally {
+    store.close();
+  }
+}
+
+function revokeReader(args: string[]): void {
+  const flags = parseFlags(args, ['id', 'credential-file'], ['state-dir']);
+  const installationId = flags.get('id')!;
+  const credential = readPrivateCredentialFile(flags.get('credential-file')!);
+  if (credential.installationId !== installationId || credential.role !== 'reader') {
+    throw new PinNodeError('invalid-input');
+  }
+  const store = new PinNodeStore(stateDirFrom(flags));
+  try {
+    const result = store.revokeGrant(installationId, credential.credential);
+    emit({
+      status: 'reader-grant-revoked',
+      installationId: result.installationId,
+      alreadyRevoked: result.alreadyRevoked,
+    });
+  } finally {
+    store.close();
+  }
+}
+
 function revoke(args: string[]): void {
   const flags = parseFlags(args, ['id'], ['state-dir']);
   const store = new PinNodeStore(stateDirFrom(flags));
@@ -168,6 +222,14 @@ async function main(): Promise<void> {
   const command = args[0];
   if (command === 'enroll') {
     enroll(args.slice(1));
+    return;
+  }
+  if (command === 'grant-reader') {
+    grantReader(args.slice(1));
+    return;
+  }
+  if (command === 'revoke-reader') {
+    revokeReader(args.slice(1));
     return;
   }
   if (command === 'revoke') {
