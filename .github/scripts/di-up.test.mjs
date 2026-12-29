@@ -15,7 +15,8 @@ import directoryLock from '../../apps/api/src/delivery/directory-lock.js';
 import {
   diagnosticCapacityStatus, diagnosticWorkerPlan, diUpPreflightRotation, diUpRotationGuard,
   diUpStartPreflight, diUpSupervisorLaunch, diUpWatcherRotationGuard, ownsLoopbackListener,
-  probeDiUpRotationGuard, registryEvidence, relayEvidence, releaseStatusFromEvent, settings
+  probeDiUpRotationGuard, registryEvidence, relayEvidence, releaseStatusFromEvent, settings,
+  withDiUpRotationGate
 } from './di-up.mjs';
 import { dependencyEvidence } from './di-doctor.mjs';
 
@@ -345,6 +346,31 @@ test('di-up supervisor launch holds the gate through spawn and blocks unknown bu
   assert.equal(missing.decision.state,'blocked');
   assert.equal(missing.decision.reason,'rotation-state-unverified');
   assert.equal(missingCalls,0);
+});
+
+test('di-up gate blocks before prepare/openCode and holds gate through action', async t => {
+  const dir=await stateDir(t);
+  const paths={
+    control:join(dir,'di-up'),diagnostics:join(dir,'di-diagnostics'),relay:join(dir,'di-relay'),
+    release:join(dir,'di-releases'),localRelease:join(dir,'di-releases-local'),relayConfig:join(dir,'di-relay','relay.json')
+  };
+  await mkdir(paths.control,{mode:0o700});await mkdir(paths.diagnostics,{mode:0o700});
+  await mkdir(paths.relay,{mode:0o700});await mkdir(paths.release,{mode:0o700});
+  const watcher=directoryLock.acquireDirectoryLocks([paths.diagnostics]);
+  try{
+    let prepared=0,actions=0;
+    const denied=await withDiUpRotationGate(paths,{},()=>{prepared++;},()=>{actions++;return true;});
+    assert.equal(denied.ran,false);
+    assert.equal(denied.decision.reason,'rotation-state-busy');
+    assert.equal(prepared,0);assert.equal(actions,0);
+  }finally{watcher.releaseAll();}
+  let prepared=0,actions=0;
+  const allowed=await withDiUpRotationGate(paths,{},
+    ()=>{prepared++;assert.equal(probeDiUpRotationGuard(paths,{}).reason,'rotation-state-busy');},
+    ()=>{actions++;assert.equal(probeDiUpRotationGuard(paths,{}).reason,'rotation-state-busy');return ['ok'];});
+  assert.equal(allowed.ran,true);assert.equal(allowed.decision.state,'clear');
+  assert.equal(prepared,1);assert.equal(actions,1);assert.deepEqual(allowed.result,['ok']);
+  assert.equal(probeDiUpRotationGuard(paths,{}).state,'clear');
 });
 
 test('diagnostic watcher auto-start fails closed without gate-to-worker protocol', async t => {

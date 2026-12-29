@@ -357,9 +357,9 @@ legado o el destino cuando observan estado de rotación ambiguo o retirado.
 La guardia observa los directorios conocidos de cada arranque: estado del
 supervisor/release, control de `di-up`, directorio de diagnóstico/diario y
 directorio de la config del relay. `di-up` pasa `--relay-config` y
-`--control-dir` al supervisor; un CLI directo que omita `--control-dir` deja
-fuera ese directorio (y sin `--relay-config` deja fuera el de config), por lo
-que la cobertura completa requiere ambos. Bloquea sin borrar, renombrar,
+`--control-dir` al supervisor; un CLI directo que omita cualquiera de ellos
+falla cerrado con `rotation-startup-guard` (no se presume cobertura parcial ni
+contrato prístino sin ambos). Bloquea sin borrar, renombrar,
 reparar ni reintentar si aparece cualquiera de estos artefactos, aunque sea
 parcial o inválido:
 
@@ -409,8 +409,12 @@ sin tomar locks y sin lanzar. Si ese padre aparece después con marcadores,
 el siguiente gate los detecta y bloquea igualmente. La observación read-only
 previa puede ignorar directorios ausentes para preflight de configuración,
 pero ningún lanzamiento se acepta mientras el gate no los verifique presentes.
-La comprobación no autentica procesos ni personas y no depende ya de Linux
-`/proc`.
+La comprobación no autentica procesos ni personas ni usa señales/PID; el
+gate abre y retiene un descriptor por directorio, escanea las entradas del
+objeto retenido (no una ruta potencialmente sustituida) y verifica identidad y
+ausencia de ENOENT bajo el gate. Cualquier reemplazo, desaparición o cambio de
+identidad provisional antes del spawn bloquea sin lanzar; la validación no se
+posterga sólo al `release` tras el spawn.
 
 Supervisor y `di-up` mantienen el mismo gate de exclusión hasta el arranque.
 `guardedReleaseSpawn` sostiene la exclusión durante la comprobación y el spawn
@@ -420,9 +424,16 @@ se conserva y se limpia solo lo propio registrado (señal a esos handles, nunca
 por PID/nombre/puerto ni a procesos ajenos). Si el gate está ocupado o
 bloqueado no se registra ningún hijo; el release verificado libera el gate.
 `di-up` sostiene el gate durante `own(supervisor)` y, si el gate o el release
-fallan, no deja supervisor ni hijos y devuelve `rotation-startup-guard`.
-Supervisor y `di-up` revalidan tras cada `await` antes de parar, lanzar,
-cambiar o preparar: el supervisor lo hace tras verificar release/salud/
+fallan, no deja supervisor ni hijos y devuelve `rotation-startup-guard`; el
+OpenCode dedicado se inicia solo dentro del gate (`prepare`) y se revalida el
+gate antes de lanzar el supervisor, de modo que un BUSY previo no arranca
+OpenCode. En el switch periódico del supervisor, un gate BUSY previo se
+comprueba antes de parar el par sano: se difiere el switch sin parar ni mutar
+el diario; si durante la sección crítica el spawn se deniega por BUSY tras
+parada confirmada y sin hijo nuevo, el diario pasa a `stopped/candidate-failed`
+recuperable (no `blocked/state-unknown`) y un arranque/reintento posterior tras
+liberar el lock funciona. Supervisor y `di-up` revalidan tras cada `await`
+antes de parar, lanzar, cambiar o preparar: el supervisor lo hace tras verificar release/salud/
 freshness antes del stop de switch, tras el stop antes de reconciliar o
 activar, tras `waitReady` fallido antes de rollback y tras
 `attest`/preparación/verificación en `newRelease`; `di-up` lo hace tras el
@@ -470,5 +481,6 @@ dependiendo de las etapas 2/4, del almacén externo antirrollback, de la
 verificación real del proveedor y del round-trip con Dot. La prueba offline
 usa un supervisor simulado con reinicio, prefijos de caída, fuente retirada
 bloqueada, hijos propios mock, un `flock` vivo real aislado, un proceso manual
-tipo watcher que no se toca, padres requeridos ausentes y carrera de marcador,
-sin red ni credenciales.
+tipo watcher que no se toca, padres requeridos ausentes, reemplazo/ausencia de
+directorio bajo el gate, BUSY→liberar→reintento con estado recuperable y
+carrera de marcador, sin red ni credenciales.

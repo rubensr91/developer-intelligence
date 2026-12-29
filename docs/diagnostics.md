@@ -82,22 +82,30 @@ aparece después con marcadores también se bloquea. El supervisor registra
 cada hijo propio al arrancarlo, mantiene el gate hasta el spawn y, si el
 primero arranca y el segundo falla, limpia solo esos handles propios; sin
 gate no registra ninguno. `di-up` sostiene el gate durante el spawn del
-supervisor y no deja hijo si falla. El watcher diagnóstico no se auto-arranca
+supervisor, inicia OpenCode dedicado solo dentro del gate y no deja hijo si
+falla; un BUSY previo en el switch del supervisor difiere sin parar el par
+sano y una parada confirmada sin hijo nuevo deja estado recuperable
+`stopped/candidate-failed` en vez de `blocked/state-unknown`. El watcher
+diagnóstico no se auto-arranca
 desde `di-up`: el hijo adquiere el mismo gate al iniciar y no valida
 marcadores de `controlDir`, así que `diUpWatcherRotationGuard` y
 `ensureWatcher('diagnostics')` fallan cerrados sin preview ni spawn; un
 arranque manual queda fuera de la garantía. Restaurar el auto-arranque exige
 un protocolo verificado (validación completa de marcadores en el hijo o cesión
 verificada del gate) fuera de este corte. `di-up` pasa al supervisor
-`--relay-config` y `--control-dir`; un CLI directo que omita `--control-dir`
-deja fuera ese directorio. Supervisor y `di-up` revalidan tras awaits y tras
+`--relay-config` y `--control-dir`; un CLI directo que omita cualquiera de los
+dos falla cerrado `rotation-startup-guard` (sin contrato prístino parcial). Supervisor y `di-up` revalidan tras awaits y tras
 el probe de socket antes de crear lock/lanzar el controlador; el preflight
 inicial de `start/update` no deja efectos, pero revalidaciones posteriores
-delimitan efectos ya creados sin prometer atomicidad global. La parada
-ordenada y `di-up stop` nunca se gatean y solo paran hijos propios aunque
-existan marcadores. Es negativa, de solo lectura y offline: no autoriza
-arranque rotado, no lee claves, no usa red ni pin, no señala procesos y no
-crea/borra/reintenta nada. No ve directorios ajenos al layout, ventanas no
+delimitan efectos ya creados sin prometer atomicidad global. El gate ata el
+escaneo al descriptor de directorio retenido y detecta ENOENT o cambio de
+identidad antes del spawn, sin validar solo al liberar. La parada ordenada y
+`di-up stop` nunca se gatean y solo paran hijos propios aunque existan
+marcadores. Un `diagnostics` bloqueado (por ejemplo por el auto-arranque
+fallido cerrado) forma parte del estado agregado y hace que `di-up.sh status`
+devuelva código de salida 1. Es negativa, de solo lectura y offline: no
+autoriza arranque rotado, no lee claves, no usa red ni pin, no señala procesos
+y no crea/borra/reintenta nada. No ve directorios ajenos al layout, ventanas no
 atómicas, BUSY coordinado (se bloquea) ni revisiones antiguas (el piloto
 `9b16f0c` de #250 no lee el marcador de retiro) y no sustituye el almacén
 externo antirrollback, la verificación del proveedor o la ruta positiva de
@@ -267,9 +275,13 @@ clave en los settings de DI.
 
 Arranca con el comando habitual `bash .github/scripts/di-up.sh`. Si ya
 ejecutas un controlador que admite este ajuste, `bash .github/scripts/di-up.sh update`
-lo relee incluso si el SHA del release no cambia. Solo reemplaza el worker
-de diagnóstico que posee DI y espera su parada; conserva su journal,
-lock, cooldown y capacidad. No se fabrican nuevos permisos automáticamente.
+lo relee incluso si el SHA del release no cambia. En este corte la guardia de
+arranque mantiene el auto-arranque del watcher diagnóstico **fail-closed** sin
+protocolo verificado, por lo que `update` no promete reemplazar ni esperar la
+parada del worker; conserva intactos journal, lock, cooldown y capacidad
+existentes, y `diagnostics=blocked` hace que el estado agregado de
+`di-up.sh status` salga con código 1. No se fabrican nuevos permisos
+automáticamente.
 Para revocar de forma durable, elimina el campo completo
 `agentObservation` mientras el controlador compatible sigue ejecutándose y
 aplica `update`: tras confirmar la parada de su worker, DI marca esa

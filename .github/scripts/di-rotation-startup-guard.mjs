@@ -1,8 +1,6 @@
 import { closeSync, constants, fstatSync, lstatSync, openSync, opendirSync, readSync, realpathSync } from 'node:fs';
-import { dirname, isAbsolute, resolve } from 'node:path';
-import directoryLock from '../../apps/api/src/delivery/directory-lock.js';
-
-const { acquireDirectoryLocks } = directoryLock;
+import { spawnSync } from 'node:child_process';
+import { dirname, isAbsolute, join, resolve } from 'node:path';
 
 const SELECTION = 'diagnostic-epoch-selection.json';
 const RETIRED = 'di-relay-diagnostic-retired.json';
@@ -56,14 +54,15 @@ function collectDirectories(input) {
   if (!input || typeof input !== 'object' || Array.isArray(input)) {
     throw new Error('invalid guard input');
   }
-  const directories = new Set();
-  for (const value of [input.stateDir, input.diagnosticDir, input.controlDir]) {
-    if (value !== undefined && value !== null) directories.add(canonicalPath(value));
+  for (const value of [input.stateDir, input.diagnosticDir, input.controlDir, input.relayConfig]) {
+    if (typeof value !== 'string') throw new Error('missing guard directories');
   }
-  if (input.relayConfig !== undefined && input.relayConfig !== null) {
-    directories.add(dirname(canonicalPath(input.relayConfig)));
-  }
-  if (directories.size === 0) throw new Error('missing guard directories');
+  const directories = new Set([
+    canonicalPath(input.stateDir),
+    canonicalPath(input.diagnosticDir),
+    canonicalPath(input.controlDir),
+    dirname(canonicalPath(input.relayConfig))
+  ]);
   return [...directories].sort();
 }
 
@@ -248,6 +247,40 @@ function readJournalKind(path) {
   }
 }
 
+function addName(name, findings, journalDirectory) {
+  if (name === SELECTION || /^start-\d{4}\.json$/.test(name) || /^stop-\d{4}\.json$/.test(name)) {
+    findings.add('selection');
+  } else if (name === RETIRED) {
+    findings.add('retired');
+  } else if (name === EPOCH) {
+    findings.add('epoch');
+  } else if (name === TRANSITION) {
+    findings.add('transition');
+  } else if (name.endsWith('.rotation-pending.json') || name.endsWith('.rotation-completed.json')) {
+    findings.add('config');
+  } else if (name === LEGACY_JOURNAL_LOCK || name.endsWith('.send.lock')) {
+    findings.add('legacyLock');
+  } else if (name === JOURNAL) {
+    const kind = readJournalKind(join(journalDirectory, name));
+    if (kind === 'unverified') findings.add('unverified');
+    else if (kind === 'rotated') findings.add('journal');
+  }
+}
+
+function listedNames(directory) {
+  const handle = opendirSync(directory);
+  const names = [];
+  try {
+    for (let entry = handle.readSync(); entry !== null; entry = handle.readSync()) {
+      names.push(entry.name);
+      if (names.length > MAX_ENTRIES) return null;
+    }
+  } finally {
+    handle.closeSync();
+  }
+  return names;
+}
+
 function scanDirectory(root, findings) {
   let info;
   try { info = lstatSync(root); }
@@ -263,38 +296,12 @@ function scanDirectory(root, findings) {
       findings.add('unverified');
       return;
     }
-    const directory = opendirSync(root);
-    const names = [];
-    try {
-      for (let entry = directory.readSync(); entry !== null; entry = directory.readSync()) {
-        names.push(entry.name);
-        if (names.length > MAX_ENTRIES) {
-          findings.add('unverified');
-          return;
-        }
-      }
-    } finally {
-      directory.closeSync();
+    const names = listedNames(root);
+    if (names === null) {
+      findings.add('unverified');
+      return;
     }
-    for (const name of names) {
-      if (name === SELECTION || /^start-\d{4}\.json$/.test(name) || /^stop-\d{4}\.json$/.test(name)) {
-        findings.add('selection');
-      } else if (name === RETIRED) {
-        findings.add('retired');
-      } else if (name === EPOCH) {
-        findings.add('epoch');
-      } else if (name === TRANSITION) {
-        findings.add('transition');
-      } else if (name.endsWith('.rotation-pending.json') || name.endsWith('.rotation-completed.json')) {
-        findings.add('config');
-      } else if (name === LEGACY_JOURNAL_LOCK || name.endsWith('.send.lock')) {
-        findings.add('legacyLock');
-      } else if (name === JOURNAL) {
-        const kind = readJournalKind(resolve(root, name));
-        if (kind === 'unverified') findings.add('unverified');
-        else if (kind === 'rotated') findings.add('journal');
-      }
-    }
+    for (const name of names) addName(name, findings, root);
   } catch {
     findings.add('unverified');
   }
@@ -303,6 +310,114 @@ function scanDirectory(root, findings) {
 function scanAll(directories) {
   const findings = new Set();
   for (const directory of directories) scanDirectory(directory, findings);
+  return findings;
+}
+
+const CONFLICT = 75;
+const FLOCK_TIMEOUT_MS = 5000;
+
+function blockedError() {
+  return new Error('DI startup exclusion blocked');
+}
+
+function busyError() {
+  const error = new Error('DI startup exclusion busy');
+  error.code = 'DI_EXCLUSION_BUSY';
+  return error;
+}
+
+function sameIdentity(a, b) {
+  return a.dev === b.dev && a.ino === b.ino && a.uid === b.uid;
+}
+
+function validateDirectory(info, path) {
+  if (!info.isDirectory() || info.isSymbolicLink() || process.getuid === undefined ||
+      info.uid !== BigInt(process.getuid()) || (info.mode & 0o077n) !== 0n) throw blockedError();
+  if (!isAbsolute(path) || resolve(path) !== path || realpathSync(path) !== path) throw blockedError();
+}
+
+function flockFd(fd) {
+  const result = spawnSync('flock', ['-n', '-E', String(CONFLICT), '3'], {
+    stdio: ['ignore', 'ignore', 'pipe', fd], encoding: 'utf8',
+    timeout: FLOCK_TIMEOUT_MS, maxBuffer: 4096
+  });
+  if (result.error || result.status === null) throw blockedError();
+  if (result.status === 0) return true;
+  if (result.status === CONFLICT) return false;
+  throw blockedError();
+}
+
+function acquireHeldDirectory(path) {
+  const before = lstatSync(path, { bigint: true });
+  validateDirectory(before, path);
+  const fd = openSync(path, constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW);
+  try {
+    const opened = fstatSync(fd, { bigint: true });
+    validateDirectory(opened, path);
+    if (!sameIdentity(before, opened)) throw blockedError();
+    if (!flockFd(fd)) throw busyError();
+    const locked = fstatSync(fd, { bigint: true });
+    const linked = lstatSync(path, { bigint: true });
+    if (!sameIdentity(opened, locked) || !sameIdentity(opened, linked)) throw blockedError();
+    const probe = openSync(path, constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW);
+    try {
+      if (flockFd(probe)) throw blockedError();
+    } finally {
+      closeSync(probe);
+    }
+    const current = lstatSync(path, { bigint: true });
+    if (!sameIdentity(opened, current)) throw blockedError();
+    return { path, fd, dev: opened.dev, ino: opened.ino, uid: opened.uid };
+  } catch (error) {
+    closeSync(fd);
+    throw error;
+  }
+}
+
+function verifyHeldDirectory(held) {
+  let linked;
+  let opened;
+  try {
+    linked = lstatSync(held.path, { bigint: true });
+    opened = fstatSync(held.fd, { bigint: true });
+    validateDirectory(linked, held.path);
+    if (!opened.isDirectory() || opened.uid !== BigInt(process.getuid()) || (opened.mode & 0o077n) !== 0n) return false;
+  } catch {
+    return false;
+  }
+  return sameIdentity(linked, opened) && sameIdentity(linked, held);
+}
+
+function closeHeldDirectories(helds) {
+  for (const held of [...helds].reverse()) {
+    try { closeSync(held.fd); } catch { /* descriptor already closed */ }
+  }
+}
+
+function scanHeldDirectory(held, findings) {
+  const root = `/proc/self/fd/${held.fd}`;
+  const names = listedNames(root);
+  if (names === null) {
+    findings.add('unverified');
+    return;
+  }
+  for (const name of names) addName(name, findings, root);
+}
+
+function scanHeldAll(helds) {
+  const findings = new Set();
+  for (const held of helds) {
+    if (!verifyHeldDirectory(held)) {
+      findings.add('unverified');
+      continue;
+    }
+    try {
+      scanHeldDirectory(held, findings);
+    } catch {
+      findings.add('unverified');
+    }
+    if (!verifyHeldDirectory(held)) findings.add('unverified');
+  }
   return findings;
 }
 
@@ -322,7 +437,7 @@ export function rotationStartupGuard(input) {
 
 export function beginRotationStartupGuard(input) {
   const noRelease = () => {};
-  let lock = null;
+  let helds = [];
   try {
     const directories = collectDirectories(input);
     for (const directory of directories) {
@@ -334,33 +449,43 @@ export function beginRotationStartupGuard(input) {
         throw error;
       }
     }
-    lock = acquireDirectoryLocks(directories);
-    const findings = scanAll(directories);
+    for (const directory of directories) helds.push(acquireHeldDirectory(directory));
+    const findings = scanHeldAll(helds);
     if (findings.size > 0) {
-      if (lock) {
-        const held = lock;
-        lock = null;
-        held.releaseAll();
-      }
+      closeHeldDirectories(helds);
+      helds = [];
       return { decision: fromFindings(findings), release: noRelease, locked: false };
     }
     let released = false;
+    const owned = helds;
+    helds = [];
+    const recheck = () => {
+      if (released) return decision('blocked', 'rotation-state-unverified', true);
+      for (const held of owned) if (!verifyHeldDirectory(held)) return decision('blocked', 'rotation-state-unverified', true);
+      return fromFindings(scanHeldAll(owned));
+    };
+    const assertCurrent = () => {
+      if (released) throw blockedError();
+      for (const held of owned) if (!verifyHeldDirectory(held)) throw blockedError();
+      return true;
+    };
     const release = () => {
       if (released) return;
       released = true;
-      if (lock) {
-        const held = lock;
-        lock = null;
-        held.releaseAll();
-      }
+      let mismatch = false;
+      for (const held of owned) if (!verifyHeldDirectory(held)) mismatch = true;
+      closeHeldDirectories(owned);
+      if (mismatch) throw blockedError();
     };
-    return { decision: decision('clear', 'legacy-no-rotation', false), release, locked: true };
+    return {
+      decision: decision('clear', 'legacy-no-rotation', false),
+      release,
+      locked: true,
+      assertCurrent,
+      recheck
+    };
   } catch (error) {
-    if (lock) {
-      const held = lock;
-      lock = null;
-      try { held.releaseAll(); } catch { /* unknown residue remains fail-closed */ }
-    }
+    closeHeldDirectories(helds);
     const reason = error && error.code === 'DI_EXCLUSION_BUSY'
       ? 'rotation-state-busy' : 'rotation-state-unverified';
     return { decision: decision('blocked', reason, true), release: noRelease, locked: false };
@@ -388,6 +513,17 @@ export async function withRotationStartupAfterAwait(input, awaited, action) {
   const gate = beginRotationStartupGuard(input);
   if (gate.decision.state !== 'clear') {
     return { awaitedValue, decision: gate.decision, ran: false, result: undefined };
+  }
+  let checked;
+  try {
+    gate.assertCurrent();
+    checked = gate.recheck();
+  } catch {
+    checked = decision('blocked', 'rotation-state-unverified', true);
+  }
+  if (checked.state !== 'clear') {
+    try { gate.release(); } catch { /* identity already changed */ }
+    return { awaitedValue, decision: checked, ran: false, result: undefined };
   }
   let result;
   let actionError = null;

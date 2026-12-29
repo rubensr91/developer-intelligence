@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import directoryLock from '../../apps/api/src/delivery/directory-lock.js';
-import { guardedReleaseSpawn, parseSupervisorArgs, ownedCommand, recordMatches,releasePollAction,selectCandidate,signalOwnedChildren,supervisorFailureReport,supervisorRotationGuard,validateObservationDirs } from './di-release-supervisor.mjs';
+import { guardedReleaseSpawn, markRecoverableStop, parseSupervisorArgs, ownedCommand, recordMatches,releasePollAction,selectCandidate,signalOwnedChildren,supervisorFailureReport,supervisorRotationGuard,switchGatePreflight,validateObservationDirs } from './di-release-supervisor.mjs';
 import { openSupervisorJournal,withSupervisorLock } from './di-release-state.mjs';
 import { probeRotationStartupGuard, revalidateRotationStartupAfter } from './di-rotation-startup-guard.mjs';
 import './di-rotation-startup-guard.test.mjs';
@@ -41,8 +41,12 @@ test('supervisor guard covers controlDir when passed; direct CLI omission is exp
  const blocked=supervisorRotationGuard(f.opts);
  assert.equal(blocked.state,'blocked');
  assert.equal(blocked.reason,'rotation-selection-marker');
- const omitted=supervisorRotationGuard({stateDir:f.stateDir,diagnosticDir:f.diagnosticDir,relayConfig:f.relayConfig});
- assert.equal(omitted.state,'clear');
+ const omittedControl=supervisorRotationGuard({stateDir:f.stateDir,diagnosticDir:f.diagnosticDir,relayConfig:f.relayConfig});
+ assert.equal(omittedControl.state,'blocked');
+ assert.equal(omittedControl.reason,'rotation-state-unverified');
+ const omittedRelay=supervisorRotationGuard({stateDir:f.stateDir,diagnosticDir:f.diagnosticDir,controlDir:f.controlDir});
+ assert.equal(omittedRelay.state,'blocked');
+ assert.equal(omittedRelay.reason,'rotation-state-unverified');
 });
 
 test('markers during ports/verify/stop await deny spawn and rollback without mock children launched', async t => {
@@ -120,6 +124,44 @@ test('missing required parent blocks supervisor spawn and rollback before childr
  assert.equal(rollback.started,false);
  assert.equal(rollback.denied,'rotation-state-unverified');
  assert.equal(spawnCalls,0);
+});
+
+test('switch BUSY defers without stopping and recoverable stop allows retry after release', async t => {
+ const {root,dir}=fixture(t);
+ const base=join(dir,'..');
+ const diagnosticDir=join(base,'diagnostic'),controlDir=join(base,'control'),relayConfig=join(base,'relay','relay.json');
+ for(const path of [diagnosticDir,controlDir,join(base,'relay')])mkdirSync(path,{mode:0o700});
+ writeFileSync(relayConfig,'{}',{mode:0o600});
+ const opts={stateDir:dir,diagnosticDir,controlDir,relayConfig},signal=new AbortController().signal;
+ const lock=directoryLock.acquireDirectoryLocks([diagnosticDir]);
+ try{
+  const blocked=switchGatePreflight(opts);
+  assert.equal(blocked.allowed,false);
+  assert.equal(blocked.decision.reason,'rotation-state-busy');
+  assert.equal(lock.assertHeld(diagnosticDir),true);
+ }finally{lock.releaseAll();}
+ const allowed=switchGatePreflight(opts);
+ assert.equal(allowed.allowed,true);
+ assert.equal(allowed.decision.state,'clear');
+ let spawned=0;
+ const launched=await guardedReleaseSpawn(opts,signal,()=>Promise.resolve(true),register=>{
+  spawned++;
+  assert.equal(probeRotationStartupGuard(opts).reason,'rotation-state-busy');
+  register({mock:'child'});
+ });
+ assert.equal(launched.started,true);
+ assert.equal(spawned,1);
+ const j=openSupervisorJournal(dir,root,config);
+ j.set('starting','starting',{candidate:a});j.set('running','verified',{active:a,candidate:null});
+ j.set('stopping','switch',{candidate:b});j.set('starting','starting',{candidate:b,active:a});
+ j.set('stopping','candidate-failed');
+ assert.equal(markRecoverableStop(j,a),true);
+ assert.equal(j.read().phase,'stopped');
+ assert.equal(j.read().active,a);
+ assert.equal(j.read().candidate,null);
+ const reopened=openSupervisorJournal(dir,root,config);
+ reopened.set('starting','starting',{candidate:b,active:a});
+ assert.equal(reopened.read().phase,'starting');
 });
 
 test('partial supervisor spawn retains first handle and cleanup never signals foreign mock', async t => {

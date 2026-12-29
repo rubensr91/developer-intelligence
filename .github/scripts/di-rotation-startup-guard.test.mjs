@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
 import {
-  chmodSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync
+  chmodSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, symlinkSync, writeFileSync
 } from 'node:fs';
 import { join, relative } from 'node:path';
 import { tmpdir } from 'node:os';
@@ -337,12 +337,18 @@ test('invalid inputs, symlinks and unreadable states fail closed', t => {
     assert.equal(result.reason, 'rotation-state-unverified');
     assertDeniedFlags(result);
   }
-  const missing = rotationStartupGuard({ stateDir: join(f.base, 'missing'), diagnosticDir: join(f.base, 'missing-two') });
+  const omitted = rotationStartupGuard({ stateDir: join(f.base, 'missing'), diagnosticDir: join(f.base, 'missing-two') });
+  assert.equal(omitted.state, 'blocked');
+  assert.equal(omitted.reason, 'rotation-state-unverified');
+  const missing = rotationStartupGuard({
+    stateDir: join(f.base, 'missing'), diagnosticDir: join(f.base, 'missing-two'),
+    controlDir: join(f.base, 'missing-three'), relayConfig: join(f.base, 'missing-relay', 'relay.json')
+  });
   assert.equal(missing.state, 'clear');
   assert.equal(missing.reason, 'legacy-no-rotation');
   const alias = join(f.base, 'state-link');
   symlinkSync(f.stateDir, alias);
-  const linked = rotationStartupGuard({ stateDir: alias, diagnosticDir: f.diagnosticDir });
+  const linked = rotationStartupGuard({ ...guardInput(f), stateDir: alias });
   assert.equal(linked.state, 'blocked');
   assert.equal(linked.reason, 'rotation-state-unverified');
 
@@ -469,4 +475,28 @@ test('marker written during awaited check blocks gate launch and preserves bytes
   assert.equal(raced.decision.reason, 'rotation-retired');
   assert.equal(calls, 0);
   assert.equal(readFileSync(marker, 'utf8'), '{"retired":true}');
+});
+
+
+test('held gate rejects replacement or absence under lock before any spawn', t => {
+  const f = fixture(t);
+  const replaced = beginRotationStartupGuard(guardInput(f));
+  assert.equal(replaced.decision.state, 'clear');
+  assert.equal(replaced.locked, true);
+  renameSync(f.diagnosticDir, `${f.diagnosticDir}-moved`);
+  mkdirSync(f.diagnosticDir, { mode: 0o700 });
+  assert.throws(() => replaced.assertCurrent());
+  const recheck = replaced.recheck();
+  assert.equal(recheck.state, 'blocked');
+  assert.equal(recheck.reason, 'rotation-state-unverified');
+  assert.throws(() => replaced.release());
+
+  const g = fixture(t);
+  const absent = beginRotationStartupGuard(guardInput(g));
+  assert.equal(absent.decision.state, 'clear');
+  assert.equal(absent.locked, true);
+  rmSync(g.diagnosticDir, { recursive: true, force: true });
+  assert.throws(() => absent.assertCurrent());
+  assert.equal(absent.recheck().reason, 'rotation-state-unverified');
+  assert.throws(() => absent.release());
 });

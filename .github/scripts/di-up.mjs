@@ -18,7 +18,7 @@ import { readSharedOpenCodeService, sameSharedOpenCodeIdentity } from './di-open
 import { agentObservationGrantId, revokeStoppedAgentObservation } from './di-agent-observation-grant.mjs';
 import { verifyLocalHeadRepo } from './di-release-local.mjs';
 import {
-  probeRotationStartupGuard, revalidateRotationStartupAfter, rotationStartupGuard, withRotationStartupAfterAwait
+  beginRotationStartupGuard, probeRotationStartupGuard, revalidateRotationStartupAfter, rotationStartupGuard
 } from './di-rotation-startup-guard.mjs';
 
 const script = fileURLToPath(import.meta.url);
@@ -162,8 +162,42 @@ export function diUpStartPreflight(paths, config, running = false) {
   return null;
 }
 
+function blockedRotationDecision(reason = 'rotation-state-unverified') {
+  return Object.freeze({
+    schemaVersion: 1, mode: 'di-rotation-startup-guard', state: 'blocked', reason,
+    rotationObserved: true, legacyCompatible: false, blockLaunch: true,
+    executionAuthorized: false, providerVerified: false, automaticActivation: false,
+    automaticReplay: false, externalNetworkUsed: false
+  });
+}
+
+export async function withDiUpRotationGate(paths, config, prepare, action) {
+  const gate = beginRotationStartupGuard(diUpGuardInput(paths, config));
+  if (gate.decision.state !== 'clear') return { decision: gate.decision, ran: false, result: undefined };
+  let result;
+  let actionError = null;
+  let ran = false;
+  let releaseFailed = false;
+  let checked;
+  try {
+    if (prepare) await prepare();
+    try { gate.assertCurrent(); checked = gate.recheck(); }
+    catch { checked = blockedRotationDecision(); }
+  } catch (error) {
+    actionError = error;
+  }
+  if (!actionError && checked?.state === 'clear') {
+    try { result = action(); ran = true; }
+    catch (error) { actionError = error; }
+  }
+  try { gate.release(); } catch { releaseFailed = true; }
+  if (actionError) throw actionError;
+  if (releaseFailed) return { decision: blockedRotationDecision(), ran, result };
+  return { decision: checked ?? gate.decision, ran, result };
+}
+
 export async function diUpSupervisorLaunch(paths, config, launch) {
-  return withRotationStartupAfterAwait(diUpGuardInput(paths, config), Promise.resolve(null), launch);
+  return withDiUpRotationGate(paths, config, null, launch);
 }
 
 export function diUpWatcherRotationGuard(paths, config) {
@@ -596,18 +630,19 @@ function startController(paths) {
     sharedCheckedAt = 0;
     sharedProbeTarget = null;
     if (alive('supervisor')) {
-      if (diUpRotationGuard(paths,config).state !== 'clear') {
+      const reconciled = await withDiUpRotationGate(paths, config,
+        () => ensureDedicatedOpenCode(),
+        () => {
+          if (!updatePending) {
+            updatePending = true;
+            children.get('supervisor').child.kill('SIGHUP');
+          }
+          enabled = true;
+          return true;
+        });
+      if (reconciled.decision.state !== 'clear' || !reconciled.ran) {
         return status('blocked', 'rotation-startup-guard');
       }
-      await ensureDedicatedOpenCode();
-      if (diUpRotationGuard(paths,config).state !== 'clear') {
-        return status('blocked', 'rotation-startup-guard');
-      }
-      if (!updatePending) {
-        updatePending = true;
-        children.get('supervisor').child.kill('SIGHUP');
-      }
-      enabled = true;
       return status('degraded', 'reconciling');
     }
     const localMode = config.releaseMode === 'local-head';
@@ -639,10 +674,6 @@ function startController(paths) {
     if (diUpRotationGuard(paths,config).state !== 'clear') {
       return status('blocked', 'rotation-startup-guard');
     }
-    await ensureDedicatedOpenCode();
-    if (diUpRotationGuard(paths,config).state !== 'clear') {
-      return status('blocked', 'rotation-startup-guard');
-    }
     if (alive('diagnostics')) {
       const diagnosticStop=await revalidateRotationStartupAfter(diUpGuardInput(paths,config),stopOwned('diagnostics'));
       if(diagnosticStop.decision.state!=='clear') return status('blocked','rotation-startup-guard');
@@ -661,18 +692,20 @@ function startController(paths) {
     updatePending = true;
     let launch;
     try {
-      launch = await diUpSupervisorLaunch(paths, config, () => {
-        own('supervisor', process.execPath, [join(root, '.github/scripts/di-release-supervisor.mjs'), ...args], root, {}, event => {
-          releaseEvent(event);
-          if (first && event.state === 'running') {
-            first = false;
-            children.get('supervisor')?.child.kill('SIGHUP');
-          } else if (event.state === 'running') {
-            updatePending = false;
-          }
+      launch = await withDiUpRotationGate(paths, config,
+        () => ensureDedicatedOpenCode(),
+        () => {
+          own('supervisor', process.execPath, [join(root, '.github/scripts/di-release-supervisor.mjs'), ...args], root, {}, event => {
+            releaseEvent(event);
+            if (first && event.state === 'running') {
+              first = false;
+              children.get('supervisor')?.child.kill('SIGHUP');
+            } else if (event.state === 'running') {
+              updatePending = false;
+            }
+          });
+          return true;
         });
-        return true;
-      });
     } catch (error) {
       enabled = false;
       updatePending = false;

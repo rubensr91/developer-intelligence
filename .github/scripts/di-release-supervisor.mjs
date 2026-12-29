@@ -41,6 +41,30 @@ export function parseSupervisorArgs(args){
 export function supervisorRotationGuard(opts){
   return rotationStartupGuard({stateDir:opts.stateDir,diagnosticDir:opts.diagnosticDir,controlDir:opts.controlDir,relayConfig:opts.relayConfig});
 }
+function blockedUnverifiedDecision(){
+  return {schemaVersion:1,mode:'di-rotation-startup-guard',state:'blocked',reason:'rotation-state-unverified',
+    rotationObserved:true,legacyCompatible:false,blockLaunch:true,executionAuthorized:false,providerVerified:false,
+    automaticActivation:false,automaticReplay:false,externalNetworkUsed:false};
+}
+export function switchGatePreflight(opts){
+  const gate=beginRotationStartupGuard(opts);
+  if(gate.decision.state!=='clear')return {allowed:false,decision:gate.decision};
+  let observed;
+  try{gate.assertCurrent();observed=gate.recheck();}
+  catch{observed=blockedUnverifiedDecision();}
+  try{gate.release();}
+  catch{return {allowed:false,decision:blockedUnverifiedDecision()};}
+  if(observed.state!=='clear')return {allowed:false,decision:observed};
+  return {allowed:true,decision:gate.decision};
+}
+export function markRecoverableStop(journal,active){
+  try{
+    if(journal.read().phase==='rollback')journal.set('stopping','candidate-failed');
+    if(journal.read().phase!=='stopping')return false;
+    journal.set('stopped','candidate-failed',{active,candidate:null,previous:null});
+    return true;
+  }catch{return false;}
+}
 export async function guardedReleaseSpawn(opts,signal,portsFreeFn,spawnFn){
   const children=[];
   const observed=await revalidateRotationStartupAfter(opts,portsFreeFn());
@@ -54,6 +78,14 @@ export async function guardedReleaseSpawn(opts,signal,portsFreeFn,spawnFn){
   if(gate.decision.state!=='clear'){
     return {started:false,denied:gate.decision.reason,children:[],observation:observed.decision,
       exclusion:gate.decision.reason==='rotation-state-busy'?'busy':'blocked',decision:gate.decision};
+  }
+  let checked;
+  try{gate.assertCurrent();checked=gate.recheck();}
+  catch{checked=blockedUnverifiedDecision();}
+  if(checked.state!=='clear'){
+    try{gate.release();}catch{/* identity already changed */}
+    return {started:false,denied:checked.reason,children:[],observation:observed.decision,
+      exclusion:checked.reason==='rotation-state-busy'?'busy':'blocked',decision:checked};
   }
   let actionError=null;
   try{spawnFn(child=>children.push(child));}catch(error){actionError=error;}
@@ -229,7 +261,11 @@ async function supervise(opts,signal,requested){
       }catch{/* no authority to retry */}
       const stopped=await revalidateRotationStartupAfter(opts,stop());
       if(!stopped.value){block('stop-unknown');return false;}
-      if(rotationDenied||stopped.decision.state!=='clear')return blockRotation(previousSha);
+      if(stopped.decision.state!=='clear')return blockRotation(previousSha);
+      if(rotationDenied==='rotation-state-busy'&&pair===null&&markRecoverableStop(journal,previousSha)){
+        emit('stopped',previousSha);return false;
+      }
+      if(rotationDenied)return blockRotation(previousSha);
       block('candidate-failed');return false;
     }
     async function activate(release,previousSha){
@@ -239,7 +275,12 @@ async function supervise(opts,signal,requested){
       journal.set('stopping','candidate-failed');
       const stopped=await revalidateRotationStartupAfter(opts,stop());
       if(!stopped.value){block('stop-unknown');return false;}
-      if(rotationDenied||stopped.decision.state!=='clear')return blockRotation(previousSha===release.sha?null:previousSha);
+      const fallbackActive=previousSha===release.sha?null:previousSha;
+      if(stopped.decision.state!=='clear')return blockRotation(fallbackActive);
+      if(rotationDenied==='rotation-state-busy'&&pair===null&&markRecoverableStop(journal,previousSha)){
+        emit('stopped',previousSha);return false;
+      }
+      if(rotationDenied)return blockRotation(fallbackActive);
       if(signal.aborted){journal.set('stopped','operator-stop',{active:previousSha,previous:null,candidate:null});emit('stopped',previousSha);return false;}
       return rollback(previousSha===release.sha?null:previousSha,release.sha);
     }
@@ -338,6 +379,11 @@ async function supervise(opts,signal,requested){
         }catch{continue;}
         if(!checked.value)continue;
         if(checked.decision.state!=='clear'){emit('blocked',j.active,null,'rotation-startup-guard');continue;}
+        const preflight=switchGatePreflight(opts);
+        if(!preflight.allowed){
+          if(preflight.decision.reason==='rotation-state-busy'){next=Date.now()+HEALTH;continue;}
+          emit('blocked',j.active,null,'rotation-startup-guard');continue;
+        }
         journal.set('stopping','switch',{candidate:release.release.sha});
         const stopped=await revalidateRotationStartupAfter(opts,stop());
         if(!stopped.value){block('stop-unknown');return 1;}

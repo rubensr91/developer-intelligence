@@ -27,15 +27,39 @@
   ],
   "trace": {
     "revision": 1,
-    "objective": "Retrabajo 4 #169: cierre conservador. Eliminar coordinación automática por PID/proc y evento de reanudación; BUSY siempre bloquea sin señal ni tocar lock; exigir padres requeridos presentes en el gate; deshabilitar auto-arranque no verificable del watcher diagnóstico y documentar límites/decisión.",
+    "objective": "Última ronda 2/2 #169 offline: gate atado a descriptor/inodo retenido con bloqueo pre-spawn; supervisor difiere switch BUSY sin parar y usa estado recuperable; di-up inicia OpenCode tras gate y falla cerrado sin flags; docs corrigen promesa/status exit 1.",
     "requirements": [
       {
-        "id": "REQ-NO-PROC-COORDINATION",
-        "statement": "No existe coordinación automática por PID/proc ni señal a procesos ni evento rotation-watcher-coordinated. Cualquier BUSY o lock no atribuido bloquea sin lanzar, sin señalar y sin quitar/alterar lock; solo el control DI autenticado del operador puede preparar parada offline por procedimiento existente, documentando impacto.",
+        "id": "REQ-SUPERVISOR-BUSY-RECOVER",
+        "statement": "Supervisor comprueba gate antes de parar par sano; BUSY previo difiere switch sin parar ni mutar diario. Si tras parada confirmada y sin hijo nuevo el spawn queda BUSY, el diario (stopping/rollback) pasa a stopped/candidate-failed recuperable y permite reintento tras liberar; nunca elude gate.",
         "criteria": [
           {
-            "id": "AC-NO-PROC-COORDINATION",
-            "expected": "Tests con flock vivo real aislado y proceso manual (script tipo watcher) demuestran que begin/probe/guardedReleaseSpawn bloquean BUSY sin spawn ni SIGTERM/kill y conservan proceso/lock byte-idénticos; sin fallback busy, sin proc scanning ni evento de reanudación.",
+            "id": "AC-SUPERVISOR-BUSY-RECOVER",
+            "expected": "Tests: switchGatePreflight con flock real BUSY→liberar→reintento y spawn posterior; journal stopping/rollback con markRecoverableStop termina stopped/candidate-failed y reabre para starting; BUSY previo no para ni lanza; rollback/marcador siguen bloqueando.",
+            "checks": [
+              "scope",
+              "test",
+              "lint",
+              "build",
+              "secrets"
+            ],
+            "paths": [
+              ".github/di-change-scope.json",
+              ".github/scripts/di-release-supervisor.mjs",
+              ".github/scripts/di-release-supervisor.test.mjs",
+              ".github/scripts/di-rotation-startup-guard.mjs",
+              ".github/scripts/di-rotation-startup-guard.test.mjs"
+            ]
+          }
+        ]
+      },
+      {
+        "id": "REQ-GATE-FD-IDENTITY",
+        "statement": "Gate abre y retiene descriptor por directorio y escanea entradas del objeto retenido, verificando identidad/ausencia de ENOENT antes del spawn y en recheck; reemplazo o ausencia bajo gate bloquea sin lanzar y release también valida. Gate exige stateDir, diagnosticDir, controlDir y relayConfig completos; CLI sin ellos falla cerrado.",
+        "criteria": [
+          {
+            "id": "AC-GATE-FD-IDENTITY",
+            "expected": "Tests: begin/recheck/assertCurrent/release detectan reemplazo y ENOENT de directorio bajo gate antes de spawn; missing parent bloquea; supervisor/di-up sin controlDir o relayConfig devuelven rotation-state-unverified; gate libera descriptores.",
             "checks": [
               "scope",
               "test",
@@ -50,20 +74,18 @@
               ".github/scripts/di-release-supervisor.mjs",
               ".github/scripts/di-release-supervisor.test.mjs",
               ".github/scripts/di-up.mjs",
-              ".github/scripts/di-up.test.mjs",
-              "docs/diagnostic-rotation.md",
-              "docs/diagnostics.md"
+              ".github/scripts/di-up.test.mjs"
             ]
           }
         ]
       },
       {
-        "id": "REQ-PARENT-GATE-WATCHER-FAILCLOSED",
-        "statement": "El gate de arranque exige todos los directorios conocidos presentes y válidos; un padre requerido ausente bloquea sin crear ni lanzar. Sin protocolo equivalente, di-up no auto-arranca el watcher diagnóstico tras probe/gate suelto; trayectoria no verificable falla cerrada y documenta limitación.",
+        "id": "REQ-DIUP-OPENCODE-DOCS",
+        "statement": "di-up adquiere gate antes de OpenCode dedicado y revalida bajo gate antes de lanzar supervisor; watcher diagnóstico sigue fail-closed sin señales/proc. Docs actualizan promesa de update diag, status agregado exit 1 con diagnostics blocked y límites.",
         "criteria": [
           {
-            "id": "AC-PARENT-GATE-WATCHER-FAILCLOSED",
-            "expected": "Tests: begin/guardedReleaseSpawn con directorio requerido ausente (y si aparece luego con marcador) bloquean sin spawn/lock; diUpWatcherRotationGuard/ensureWatcher no autorizan ni ejecutan preview/spawn diagnóstico aunque el estado esté limpio; carrera de marcador durante await bloquea; docs reflejan impacto y limitación.",
+            "id": "AC-DIUP-OPENCODE-DOCS",
+            "expected": "Tests: withDiUpRotationGate bloquea antes de prepare/OpenCode en BUSY y sostiene gate durante prepare/action; di-up falta de release bloquea; docs/diagnostics corrige promesa update/worker y documenta status exit 1; docs/diagnostic-rotation refleja gate fd, BUSY diferido y estado recuperable.",
             "checks": [
               "scope",
               "test",
@@ -73,34 +95,8 @@
             ],
             "paths": [
               ".github/di-change-scope.json",
-              ".github/scripts/di-rotation-startup-guard.mjs",
-              ".github/scripts/di-rotation-startup-guard.test.mjs",
-              ".github/scripts/di-release-supervisor.mjs",
-              ".github/scripts/di-release-supervisor.test.mjs",
               ".github/scripts/di-up.mjs",
               ".github/scripts/di-up.test.mjs",
-              "docs/diagnostic-rotation.md",
-              "docs/diagnostics.md"
-            ]
-          }
-        ]
-      },
-      {
-        "id": "REQ-CONSERVATIVE-DOCS",
-        "statement": "Documentación actualizada al cierre conservador: BUSY siempre bloquea, sin coordinación proc/PID ni evento; padre ausente bloquea gate; watcher diagnóstico sin auto-arranque verificado; impacto operativo (parada manual autenticada) y decisión pendiente para Rubén sobre protocolo/rediseño.",
-        "criteria": [
-          {
-            "id": "AC-CONSERVATIVE-DOCS",
-            "expected": "docs/diagnostic-rotation.md y docs/diagnostics.md describen cierre conservador, retiran garantías proc/evento/fallback, documentan bloqueo de padres ausentes, watcher no verificable y decisión única pendiente sin autorizar rotación real.",
-            "checks": [
-              "scope",
-              "test",
-              "lint",
-              "build",
-              "secrets"
-            ],
-            "paths": [
-              ".github/di-change-scope.json",
               "docs/diagnostic-rotation.md",
               "docs/diagnostics.md"
             ]
