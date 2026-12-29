@@ -156,7 +156,7 @@ export async function pollDiagnosticInbox(transport,retries){
   return {inbox:undefined,delay,retries:next};
  }
 }
-function args(values){
+export function parseRelayArgs(values){
  if(values.length===0||(values.length===1&&values[0]==='--help'))return null;
  const flags=['--agent-observation-dir','--agent-observation-base-ref','--agent-observation-head-ref'];
  const pinFlags=['--agent-observation-grant-id','--agent-observation-expected-digest','--agent-observation-state-digest'];
@@ -164,7 +164,7 @@ function args(values){
  for(let i=0;i<values.length;i++){
   const k=values[i];if(m.has(k))throw invalid();
   if(['--execute','--preview-agent-observation'].includes(k)){m.set(k,true);continue;}
-  if(!['--config','--state-dir','--expect',...flags,...pinFlags].includes(k)||!values[i+1]||values[i+1].startsWith('--'))throw invalid();
+  if(!['--config','--state-dir','--doctor-state-dir','--expect',...flags,...pinFlags].includes(k)||!values[i+1]||values[i+1].startsWith('--'))throw invalid();
   m.set(k,values[++i]);
  }
  const preview=m.has('--preview-agent-observation');
@@ -176,12 +176,21 @@ function args(values){
  const agentGrant=m.has(flags[0])?{directory:m.get(flags[0]),refs:relayAgentObservationRefsSchema.parse({
   baseRef:m.get(flags[1]),headRef:m.get(flags[2])}),pin}:null;
  if(preview&&!agentGrant)throw invalid();
- return {config:m.get('--config'),dir:m.get('--state-dir'),expected:expectedServicesSchema.parse(m.has('--expect')?m.get('--expect').split(','):[]),agentGrant,preview};
+ const dir=m.get('--state-dir'),doctorDir=m.get('--doctor-state-dir');
+ return {config:m.get('--config'),dir,doctorDir:doctorDir??dir,doctorDirExplicit:doctorDir!==undefined,expected:expectedServicesSchema.parse(m.has('--expect')?m.get('--expect').split(','):[]),agentGrant,preview};
+}
+export function doctorCollector(root,opts,options={}){
+ return ()=>collectDoctor(root,{...options,stateDir:opts.doctorDir??opts.dir});
 }
 async function main(){
- const opts=args(process.argv.slice(2));
- if(!opts){console.log(JSON.stringify({mode:'preview',usage:'--config /absolute/private/relay.json --state-dir /absolute/private/di-diagnostics [--expect api,web] [--agent-observation-dir /absolute/private/registry --agent-observation-base-ref BASE --agent-observation-head-ref HEAD] --execute | --preview-agent-observation',capabilities:{persistentAgentObservation:1},externalNetworkUsed:false,executionAuthorized:false}));return;}
+ const opts=parseRelayArgs(process.argv.slice(2));
+ if(!opts){console.log(JSON.stringify({mode:'preview',usage:'--config /absolute/private/relay.json --state-dir /absolute/private/di-diagnostics [--doctor-state-dir /absolute/private/di-doctor-state] [--expect api,web] [--agent-observation-dir /absolute/private/registry --agent-observation-base-ref BASE --agent-observation-head-ref HEAD] --execute | --preview-agent-observation',capabilities:{persistentAgentObservation:1},externalNetworkUsed:false,executionAuthorized:false}));return;}
  const root=realpathSync(ROOT);directory(opts.dir,root);const cfg=localRelayConfig(opts.config);
+ if(opts.doctorDirExplicit||opts.doctorDir!==opts.dir){
+  directory(opts.doctorDir,root);
+  const reserved=[opts.dir,dirname(opts.config),dirname(cfg.privateKeyPath),...(opts.agentGrant?[opts.agentGrant.directory]:[])];
+  if(reserved.some(dir=>inside(dir,opts.doctorDir)||inside(opts.doctorDir,dir)))throw invalid();
+ }
  if(opts.preview){console.log(JSON.stringify(previewAgentObservation(opts,root,cfg)));return;}
  assertDiagnosticRuntimeNotRetired(opts.dir);
  // Standalone manual start still requires three explicit flags. Managed
@@ -277,7 +286,7 @@ async function main(){
     }
     inbox={...inbox,messages:inbox.messages.filter(row=>row.envelope.schemaVersion!==4)};
     const r=pilotHandled?{state:'pilot-handled',sent:false}:await diagnosticTick({binding:cfg.github.binding,expectedServices:opts.expected,journal,inbox,signal:control.signal,
-     collect:()=>collectDoctor(root,{stateDir:opts.dir}),collectAgentObservations:collectAgents,
+     collect:doctorCollector(root,opts),collectAgentObservations:collectAgents,
      withSendGate:withDiagnosticSendGate,
      send:(body,confirm)=>{
       if(!activeGate)throw invalid();

@@ -17,17 +17,20 @@ test('ready and terminal evidence only matches exact SHA/new observed attempt',(
 });
 
 
-test('pilot provisions explicit mandatory anchor/control/relay supervisor flags',()=>{
- const base={configPath:'/p/r.json',stateDir:'/p/state',diagnosticDir:'/p/diag',controlDir:'/p/control',
+test('pilot provisions explicit mandatory anchor/control/relay/journal supervisor flags',()=>{
+ const base={configPath:'/p/r.json',stateDir:'/p/state',diagnosticDir:'/p/doctor',
+  journalDir:'/p/journal',controlDir:'/p/control',
   relayConfig:'/p/relay/relay.json',rotationAnchor:'/p/rotation-anchor',pnpmPath:'/bin/pnpm'};
  const args=supervisorPilotArgs(base);
  assert.equal(args[0],new URL('./di-release-supervisor.mjs',import.meta.url).pathname);
  for(const [flag,value] of [['--config',base.configPath],['--state-dir',base.stateDir],
-  ['--diagnostic-dir',base.diagnosticDir],['--relay-config',base.relayConfig],
-  ['--control-dir',base.controlDir],['--rotation-anchor',base.rotationAnchor],['--pnpm',base.pnpmPath]]){
+  ['--diagnostic-dir',base.diagnosticDir],['--journal-dir',base.journalDir],
+  ['--relay-config',base.relayConfig],['--control-dir',base.controlDir],
+  ['--rotation-anchor',base.rotationAnchor],['--pnpm',base.pnpmPath]]){
   assert.equal(args[args.indexOf(flag)+1],value);
  }
- for(const missing of ['controlDir','relayConfig','rotationAnchor']){
+ assert.equal(supervisorPilotArgs({...base,journalDir:undefined})[args.indexOf('--journal-dir')+1],base.diagnosticDir);
+ for(const missing of ['controlDir','relayConfig','rotationAnchor','journalDir']){
   assert.throws(()=>supervisorPilotArgs({...base,[missing]:'relative/path'}));
  }
 });

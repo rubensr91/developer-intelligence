@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, writeFileSync, readFileSync, chmodSync, symlinkSync, rmSync, realpathSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, writeFileSync, readFileSync, chmodSync, symlinkSync, rmSync, realpathSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { tmpdir } from 'node:os';
 import { spawnSync } from 'node:child_process';
@@ -32,6 +32,25 @@ test('private file evidence owner-only, strict projection, bound to service and 
   assert.throws(()=>writeDiagnosticRecord(dir,root,{...r,raw:'unsafe'}));assert.throws(()=>writeDiagnosticRecord(root,root,r));chmodSync(join(dir,'di-web-diagnostics.json'),0o644);assert.equal(readDiagnosticRecord(dir,root,'web',now).status,'unavailable');assert.throws(()=>writeDiagnosticRecord(dir,root,r));
   rmSync(join(dir,'di-web-diagnostics.json'));write(root,'fixture.json','{}');symlinkSync(join(root,'fixture.json'),join(dir,'di-web-diagnostics.json'));assert.equal(readDiagnosticRecord(dir,root,'web',now).status,'unavailable');assert.throws(()=>writeDiagnosticRecord(dir,root,r));
  }finally{rmSync(root,{recursive:true,force:true});rmSync(dir,{recursive:true,force:true});}
+});
+test('separate doctor state remains writable and readable while journal dir is 0500',async()=>{
+ const root=setup(),journal=setup(),doctor=setup();
+ try{
+  const l=logProjector();l.push('stdout',Buffer.from('Application bundle generation complete\n'));l.finish();
+  const r=record(l.snapshot(),'web');
+  writeDiagnosticRecord(doctor,root,r);
+  assert.equal(existsSync(join(journal,'di-web-diagnostics.json')),false);
+  writeFileSync(join(doctor,'di-web-diagnostics.json.lock'),'',{mode:0o600});
+  chmodSync(journal,0o500);
+  try{
+   assert.deepEqual(readDiagnosticRecord(doctor,root,'web',now),{status:'observed',record:r});
+   const report=await collectDoctor(root,{stateDir:doctor,node:'24.24.0',probe:async()=> 'not-listening',now,git:()=>({sha:null,trackedChanges:'unknown'})});
+   assert.equal(report.logs.web.status,'observed');
+   writeDiagnosticRecord(doctor,root,{...r,attempt:'00000000-0000-4000-8000-000000000002'});
+   assert.equal(readDiagnosticRecord(doctor,root,'web',now).status,'observed');
+   assert.equal(existsSync(join(journal,'di-web-diagnostics.json.lock')),false);
+  }finally{chmodSync(journal,0o700);}
+ }finally{for(const dir of [root,journal,doctor])rmSync(dir,{recursive:true,force:true});}
 });
 test('without explicit execute CLI previews; unknown flags and unsafe run scope fail closed',()=>{
  const script=new URL('./di-doctor.mjs',import.meta.url);const run=args=>spawnSync(process.execPath,[script.pathname,...args],{encoding:'utf8',timeout:3000});

@@ -4,7 +4,7 @@ import { existsSync,lstatSync,mkdtempSync,mkdirSync,rmSync,readFileSync,writeFil
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
-import { failedActivationOutcome, failedStopDisposition, guardedReleaseSpawn, markRecoverableStop, operatorStopExitCode, parseSupervisorArgs, ownedCommand, recordMatches,releasePollAction,selectCandidate,signalOwnedChildren,supervisorFailureReport,supervisorRotationGuard,switchGatePreflight,validateObservationDirs,waitReadyWithLease } from './di-release-supervisor.mjs';
+import { failedActivationOutcome, failedStopDisposition, guardedReleaseSpawn, markRecoverableStop, operatorStopExitCode, parseSupervisorArgs, ownedCommand, recordMatches,releasePollAction,selectCandidate,signalOwnedChildren,supervisorFailureReport,supervisorRotationGuard,switchGatePreflight,validateObservationDirs,validateSupervisorDirectories,waitReadyWithLease } from './di-release-supervisor.mjs';
 import { openSupervisorJournal,withSupervisorLock } from './di-release-state.mjs';
 import { beginRotationStartupGuard, probeRotationStartupGuard, revalidateRotationStartupAfter } from './di-rotation-startup-guard.mjs';
 import { provisionRotationAnchor, spawnRotationBootstrapped } from './di-rotation-startup-bootstrap.mjs';
@@ -17,6 +17,7 @@ test('explicit flags and fixed local no-provider environment',()=>{
  assert.equal(parseSupervisorArgs([]),null);assert.throws(()=>parseSupervisorArgs(values.slice(0,-1)));assert.throws(()=>parseSupervisorArgs([...values,'--command','bad']));assert.throws(()=>parseSupervisorArgs([...values,'--execute']));
  assert.deepEqual(parseSupervisorArgs(values),{configPath:'/a',stateDir:'/b',diagnosticDir:'/c',pnpmPath:'/d',relayConfig:'/e',controlDir:'/f',rotationAnchor:'/g'});
  assert.equal(parseSupervisorArgs([...values,'--allow-journal-rotation']).allowJournalRotation,true);assert.throws(()=>parseSupervisorArgs([...values,'--allow-journal-rotation','--allow-journal-rotation']));
+ assert.equal(parseSupervisorArgs([...values,'--journal-dir','/h']).journalDir,'/h');assert.throws(()=>parseSupervisorArgs([...values,'--journal-dir']));assert.throws(()=>parseSupervisorArgs([...values,'--journal-dir','/h','--journal-dir','/i']));
  assert.throws(()=>parseSupervisorArgs([...values,'--relay-config','/e']));
  assert.throws(()=>parseSupervisorArgs([...values,'--control-dir','/f']));
  assert.throws(()=>parseSupervisorArgs([...values,'--rotation-anchor','/g']));
@@ -50,6 +51,54 @@ test('supervisor guard covers controlDir when passed; direct CLI omission is exp
  const omittedRelay=supervisorRotationGuard({stateDir:f.stateDir,diagnosticDir:f.diagnosticDir,controlDir:f.controlDir,rotationAnchor:f.rotationAnchor});
  assert.equal(omittedRelay.state,'blocked');
  assert.equal(omittedRelay.reason,'rotation-state-unverified');
+});
+
+test('supervisor rotation guard scans journal dir while doctor records use diagnostic dir', t => {
+ const f=guardFixture(t),doctorDir=join(f.base,'doctor'),historyDir=join(f.base,'history');
+ mkdirSync(doctorDir,{mode:0o700});mkdirSync(historyDir,{mode:0o700});
+ const opts={...f.opts,diagnosticDir:doctorDir,journalDir:f.diagnosticDir};
+ assert.equal(supervisorRotationGuard(opts).state,'clear');
+ writeFileSync(join(doctorDir,'di-relay-diagnostic-retired.json'),'{}',{mode:0o600});
+ assert.equal(supervisorRotationGuard(opts).state,'clear');
+ validateObservationDirs({...opts,historyDir},process.cwd());
+ assert.throws(()=>validateObservationDirs({...opts,historyDir:doctorDir},process.cwd()));
+ assert.throws(()=>validateObservationDirs({...opts,historyDir:f.diagnosticDir},process.cwd()));
+ writeFileSync(join(f.diagnosticDir,'di-relay-diagnostic-retired.json'),'{}',{mode:0o600});
+ assert.equal(supervisorRotationGuard(opts).reason,'rotation-retired');
+});
+
+test('supervisor runtime rejects journal-dir overlap and legacy diagnostic/state overlap before journals', async t => {
+ const f=guardFixture(t),root=process.cwd(),doctor=join(f.base,'doctor'),nested=join(f.stateDir,'nested');
+ mkdirSync(doctor,{mode:0o700});mkdirSync(nested,{mode:0o700});
+ const split={...f.opts,diagnosticDir:doctor,journalDir:f.diagnosticDir};
+ assert.deepEqual(validateSupervisorDirectories(split,root),{stateDir:f.stateDir,diagnosticDir:doctor,journalDir:f.diagnosticDir});
+ for(const bad of [f.stateDir,nested,doctor,f.base])assert.throws(()=>validateSupervisorDirectories({...split,journalDir:bad},root));
+ assert.doesNotThrow(()=>validateSupervisorDirectories({stateDir:f.stateDir,diagnosticDir:f.diagnosticDir},root));
+ for(const bad of [f.stateDir,nested])assert.throws(()=>validateSupervisorDirectories({stateDir:f.stateDir,diagnosticDir:bad},root));
+ rmSync(nested,{recursive:true,force:true});
+ const configPath=join(f.base,'config.json');writeFileSync(configPath,'{}',{mode:0o600});
+ const input={stateDir:f.stateDir,diagnosticDir:f.stateDir,controlDir:f.controlDir,relayConfig:f.relayConfig,rotationAnchor:f.rotationAnchor};
+ const script=new URL('./di-release-supervisor.mjs',import.meta.url).pathname;
+ const spawned=await spawnRotationBootstrapped({
+  input,
+  args:[script,'--config',configPath,'--state-dir',f.stateDir,'--diagnostic-dir',doctor,
+   '--journal-dir',f.stateDir,'--relay-config',f.relayConfig,'--control-dir',f.controlDir,
+   '--rotation-anchor',f.rotationAnchor,'--pnpm','/bin/true','--allow-network-install','--allow-start','--execute'],
+  timeoutMs:3000
+ });
+ assert.equal(spawned.started,true,spawned.decision?.reason);
+ spawned.child.stdout.resume();
+ let error='';spawned.child.stderr.setEncoding('utf8');spawned.child.stderr.on('data',chunk=>{error+=chunk;});
+ const closed=await new Promise(resolve=>{
+  if(spawned.child.exitCode!==null||spawned.child.signalCode!==null)return resolve({code:spawned.child.exitCode,signal:spawned.child.signalCode});
+  spawned.child.once('close',(code,signal)=>resolve({code,signal}));
+  setTimeout(()=>resolve({code:'timeout',signal:null}),5000);
+ });
+ assert.equal(closed.code,1);
+ assert.equal(JSON.parse(error.trim().split('\n').at(-1)).reason,'state-or-configuration-unverified');
+ assert.equal(existsSync(join(f.stateDir,'di-release-supervisor.json')),false);
+ assert.equal(existsSync(join(f.stateDir,'di-release-stage.json')),false);
+ try{spawned.gate.release();}catch{/* gate already released */}
 });
 
 test('markers during ports/verify/stop await deny spawn and rollback without mock children launched', async t => {

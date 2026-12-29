@@ -14,7 +14,7 @@ import { archivePreviousBootLock, rotationCandidate } from './di-release-state.m
 import { portsFree } from './di-release-supervisor.mjs';
 import { beginRotationStartupGuard } from './di-rotation-startup-guard.mjs';
 import {
-  cleanupProvisionalOpenCodeHandle, diagnosticCapacityStatus, diagnosticWorkerPlan,
+  cleanupProvisionalOpenCodeHandle, diagnosticCapacityStatus, diagnosticWorkerPlan, layout,
   diUpPreflightRotation, diUpRotationGuard, diUpStartPreflight, diUpSupervisorLaunch,
   diUpWatcherRotationGuard, grantMutationRequiresConfirmedStop, ownsLoopbackListener,
   probeDiUpRotationGuard, registryEvidence, relayEvidence, releaseStatusFromEvent,
@@ -67,6 +67,16 @@ async function invoke(dir, command) {
     return { code: error.code, value: JSON.parse(error.stdout) };
   }
 }
+
+test('di-up layout separates private doctor state from diagnostic journal', async t => {
+  const dir = await stateDir(t);
+  const paths = layout(join(dir, 'state'));
+  assert.equal(paths.diagnostics, join(dir, 'state', 'di-diagnostics'));
+  assert.equal(paths.doctorState, join(dir, 'state', 'di-doctor-state'));
+  assert.notEqual(paths.diagnostics, paths.doctorState);
+  const legacy = { ...paths, doctorState: undefined };
+  assert.equal(diagnosticWorkerPlan(legacy, null, undefined, false).args[5], paths.diagnostics);
+});
 
 test('cold preflight and simultaneous Bash entry points share one private controller', async t => {
   if (!await portsFree([3000, 4200, 49166])) return t.skip('requires unused DI ports');
@@ -425,7 +435,7 @@ test('diagnostic watcher auto-start fails closed without gate-to-worker protocol
 });
 
 test('persistent agent observation is explicit, strict and scoped to fixed managed paths', async t => {
-  const dir=await stateDir(t),paths={control:dir,registry:join(dir,'registry'),relayConfig:join(dir,'relay.json'),diagnostics:join(dir,'diagnostics')};
+  const dir=await stateDir(t),paths={control:dir,registry:join(dir,'registry'),relayConfig:join(dir,'relay.json'),diagnostics:join(dir,'diagnostics'),doctorState:join(dir,'doctor-state')};
   const file=join(dir,'settings.json');
   const pin={baseRef:'develop',headRef:'relay/private',grantId:'11111111-2222-4333-8444-555555555555',grantDigest:'a'.repeat(64),stateDigest:'c'.repeat(64)};
   const put=agentObservation=>writeFile(file,JSON.stringify({observerSource:'shared',agentObservation}),{mode:0o600});
@@ -434,6 +444,8 @@ test('persistent agent observation is explicit, strict and scoped to fixed manag
   const old=diagnosticWorkerPlan(paths,'release-a',undefined,true);
   assert.equal(old.observation.state,'not-configured');
   assert(!old.args.some(arg=>arg.startsWith('--agent-observation')));
+  assert.equal(old.args[old.args.indexOf('--state-dir')+1],paths.diagnostics);
+  assert.equal(old.args[old.args.indexOf('--doctor-state-dir')+1],paths.doctorState);
   const unsupported=diagnosticWorkerPlan(paths,'release-a',pin,false);
   assert.deepEqual(unsupported.args,old.args);
   assert.equal(unsupported.observation.reason,'agent-observation-release-unavailable');

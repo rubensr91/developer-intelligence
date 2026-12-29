@@ -45,14 +45,32 @@ El transporte de diagnóstico no depende de OpenCode. Tras preparar y verificar 
 D=$(realpath "$HOME/.local/state/di-diagnostics")
 R=$(realpath "$HOME/.local/state/di-relay/relay.json")
 pnpm --silent relay:diagnostics --config "$R" --state-dir "$D" --expect api,web --execute
+# Variante con estado de snapshots del doctor separado (layout de di-up):
+DS=$(realpath "$HOME/.local/state/di-doctor-state")
+pnpm --silent relay:diagnostics --config "$R" --state-dir "$D" \
+  --doctor-state-dir "$DS" --expect api,web --execute
 ```
 
-`--expect api,web` indica que el operador espera esos servicios activos: envía un estado inicial y posteriores cambios significativos, no cada lectura. Omitir `--expect` para responder únicamente a solicitudes de diagnóstico autenticadas. No arranca ni reinicia servicios, ni ejecuta código de comentarios, ni llama a un LLM. Usa el doctor local en el mismo proceso, con consultas fijas loopback, y transmite únicamente la proyección cerrada de categorías, recuentos, SHA y estado; los indicadores de configuración pertenecen al entorno de observación y no demuestran configuración efectiva de otro proceso. Los registros históricos no certifican salud actual. Un puerto no disponible no demuestra por sí solo fallo de DI; distinguir parada deliberada o instalación pendiente del estado esperado. No se envían logs brutos, rutas, CV o secretos.
+`--expect api,web` indica que el operador espera esos servicios activos: envía un estado inicial y posteriores cambios significativos, no cada lectura. Omitir `--expect` para responder únicamente a solicitudes de diagnóstico autenticadas. El worker lee los snapshots del doctor desde `--doctor-state-dir` si se indica (por defecto, `--state-dir` para compatibilidad); el diario, sus locks, marcadores y estado/revocaciones del grant siguen siempre en `--state-dir`. En el layout de `di-up`, los snapshots propios van a `$STATE/di-doctor-state` (0700) y `$STATE/di-diagnostics` conserva diario/marcadores/grant; el supervisor recibe `--diagnostic-dir` para los snapshots y `--journal-dir` para la guardia de rotación. No arranca ni reinicia servicios, ni ejecuta código de comentarios, ni llama a un LLM. Usa el doctor local en el mismo proceso, con consultas fijas loopback, y transmite únicamente la proyección cerrada de categorías, recuentos, SHA y estado; los indicadores de configuración pertenecen al entorno de observación y no demuestran configuración efectiva de otro proceso. Los registros históricos no certifican salud actual. Un puerto no disponible no demuestra por sí solo fallo de DI; distinguir parada deliberada o instalación pendiente del estado esperado. No se envían logs brutos, rutas, CV o secretos.
 
 El protocolo versión 2 admite solo `diagnostic-request` (Dot, literal `di-health`), `diagnostic-result` (agente, respuesta correlacionada) y `diagnostic-status` (agente, estado observado). La App verifica identidad, privacidad y binding como en v1. El modo normal de MCP/watcher solo recibe v1; el worker recibe v2 y no interpreta preguntas de texto. Caducidad máxima 15 min, reportes recientes ≤2 min, tamaño máximo 4 KiB, sin claves adicionales. El ledger privado mantiene reservas antes de POST y no reintenta automáticamente una petición incierta, incluso tras reinicio; nueva consulta con ID nuevo solo tras reconciliar. Una respuesta como máximo por solicitud, intervalo mínimo 60 s entre envíos y 5 min entre avisos de cambio; desde #169 no hay cuota independiente de 20 publicaciones: se conserva el ledger de la misma vinculación y se limita a la capacidad de su buzón verificado (100 comentarios en una página completa, incluyendo los descartados, y hasta 100 reservas durables para no reutilizar intentos inciertos). El worker avisa `mailbox-near-capacity` con huecos restantes cuando quedan 20 o menos, y se detiene antes de recopilar o publicar cuando no quedan huecos. El transport revalida la capacidad antes del POST. Rotación de mailbox explícita, no borrar el ledger para saltar límites. Una excepción POST detiene el worker como estado desconocido; fallos temporales de lectura tienen backoff acotado. Ctrl+C detiene el worker sin parar DI ni OpenCode; revocar la App si se necesita desconectar.
 
 El aviso de salud es una observación, no una orden de reparación. Dot debe verificar el actor/fecha, correlación y alcance, identificar causa con evidencia, hacer PR/CI y fusionar únicamente el SHA validado en develop según el permiso del propietario. El mismo worker puede verificar la salud y versión del checkout tras una actualización previamente autorizada; no aplica git pull, instala dependencias ni reinicia por recibir un mensaje. Un git pull del usuario sin reiniciar no demuestra que cambió el binario en ejecución. La prueba real sin intervención después de activar el worker, y la corrección + nueva observación en la instalación del operador, quedan pendientes hasta ejecutar el piloto. No atribuir el fallo actual a una causa sin evidencia local.
 
+
+### Reubicación de snapshots del doctor (#169)
+
+Al actualizar desde una versión que usaba `di-diagnostics` para todo, los
+snapshots antiguos `di-api-diagnostics.json`/`di-web-diagnostics.json` de ese
+directorio **no se migran ni se borran automáticamente**; el siguiente arranque
+del supervisor en `di-up` crea y escribe los nuevos en
+`$STATE/di-doctor-state`. El worker con `--doctor-state-dir` lee solo esos
+snapshots nuevos (sin flag conserva el default legacy `--state-dir`), así que
+los antiguos quedarán como histórico no leído hasta una limpieza manual con
+supervisores detenidos. El lease de rotación y su `guardInput` **todavía no
+incluyen `di-doctor-state`**: la guardia solo retiene/escanea los directorios
+del diario/marcadores, control, config y ancla ya existentes; esta separación
+no promete aislamiento ni protección de rotación para el estado del doctor.
 
 ### Continuidad de diagnósticos tras la cuota del piloto (#169)
 
@@ -339,7 +357,11 @@ worker en vez de iniciar un journal nuevo o borrar un lock ajeno. Un
 envío ya iniciado no se puede retirar; no se repite una reserva incierta.
 La revocación se registra de forma durable en el estado privado de
 diagnóstico, bajo el lock existente; restaurar la selección original o
-reiniciar no renueva ese permiso. El máximo de 100 marcadores de revocación
+reiniciar no renueva ese permiso. Si el directorio del diario quedó en modo
+`0500` durante una transición de rotación, los snapshots y locks del doctor en
+`di-doctor-state` siguen operativos, pero la revocación/grant en
+`di-diagnostics` no puede escribirse y se degrada a no verificada hasta
+reconciliar el directorio; no se mueven esos marcadores al estado del doctor. El máximo de 100 marcadores de revocación
 bloquea nuevos permisos V3 sin descartar historial ni afectar reservas V2.
 No borres marcadores ni journal. Para renovar tras cambiar de selección o
 buzón, repite el preview local y aprueba el nuevo objeto; nunca actualices

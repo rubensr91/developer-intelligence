@@ -97,7 +97,7 @@ function withPrivateFile(path, limit, optional, use) {
   } finally { closeSync(fd); }
 }
 
-function layout(base) {
+export function layout(base) {
   const control = join(base, 'di-up');
   const relay = join(base, 'di-relay');
   const registry = join(base, 'di-agent-registry');
@@ -106,7 +106,7 @@ function layout(base) {
     base, control, socket: join(control, 'control.sock'), lock: join(control, 'control.lock'),
     anchor: join(base, 'di-rotation-anchor'),
     release: join(base, 'di-releases'), localRelease: join(base, 'di-releases-local'), releaseConfig: join(base, 'di-release-control', 'release.json'),
-    diagnostics: join(base, 'di-diagnostics'), history: join(base, 'di-relay-history'),
+    diagnostics: join(base, 'di-diagnostics'), doctorState: join(base, 'di-doctor-state'), history: join(base, 'di-relay-history'),
     registry, selection: join(registry, 'opencode-observer.json'), manifest: join(registry, 'registry.json'),
     relay, relayConfig: join(relay, 'relay.json'), spool: join(relay, 'relay-inbox.json'),
     opencode, password: join(opencode, 'password'), serverData: join(opencode, 'server'),
@@ -372,7 +372,7 @@ export function diUpWatcherRotationGuard(paths, config) {
 
 export function diagnosticWorkerPlan(paths, active, grant, supported) {
   if (grant !== undefined && !validAgentObservation(grant)) blocked('settings-invalid');
-  const args = ['--config', paths.relayConfig, '--state-dir', paths.diagnostics, '--expect', 'api,web', '--execute'];
+  const args = ['--config', paths.relayConfig, '--state-dir', paths.diagnostics, '--doctor-state-dir', paths.doctorState ?? paths.diagnostics, '--expect', 'api,web', '--execute'];
   const key = JSON.stringify([active,grant ? [grant.baseRef,grant.headRef,grant.grantId,grant.grantDigest,grant.stateDigest] : null]);
   if (!grant) return {key,args,observation:status('not-configured','optional-agent-observation')};
   if (!supported) return {key,args,observation:status('degraded','agent-observation-release-unavailable')};
@@ -1059,7 +1059,7 @@ function startController(paths) {
     }
     const localMode = config.releaseMode === 'local-head';
     if (localMode) {
-      try { verifyLocalHeadRepo(root, [paths.localRelease, paths.diagnostics, paths.history, paths.registry]); }
+      try { verifyLocalHeadRepo(root, [paths.localRelease, paths.diagnostics, paths.doctorState, paths.history, paths.registry]); }
       catch { return status('blocked', 'local-head-source-invalid'); }
     } else {
       if (!privateFile(paths.releaseConfig, 8192, true)) return status('not-configured', 'set-up-release-config');
@@ -1074,10 +1074,11 @@ function startController(paths) {
       return status('blocked', 'rotation-startup-guard');
     }
     const releaseDir = localMode ? paths.localRelease : paths.release;
-    for (const dir of [releaseDir, paths.diagnostics, paths.history, paths.registry, paths.relay]) privateDirectory(dir, true);
+    for (const dir of [releaseDir, paths.diagnostics, paths.doctorState, paths.history, paths.registry, paths.relay]) privateDirectory(dir, true);
     if (config.taskMetricsDir) verifyReleaseDirectory(privateDirectory(config.taskMetricsDir), root);
     const args = [...(localMode ? ['--local-head-repo', root, '--state-dir', releaseDir]
-      : ['--config', paths.releaseConfig, '--state-dir', releaseDir]), '--diagnostic-dir', paths.diagnostics,
+      : ['--config', paths.releaseConfig, '--state-dir', releaseDir]), '--diagnostic-dir', paths.doctorState ?? paths.diagnostics,
+      '--journal-dir', paths.diagnostics,
       '--relay-config', paths.relayConfig, '--control-dir', paths.control,
       '--rotation-anchor', paths.anchor,
       '--agent-registry-dir', paths.registry, '--history-dir', paths.history,
