@@ -117,7 +117,7 @@ function sendMessage(send, message) {
   });
 }
 
-const waitForChannelMessage = (request, send) => new Promise(resolve => {
+const waitForChannelMessage = request => new Promise(resolve => {
   let finished = false;
   const finish = value => {
     if (finished) return;
@@ -145,7 +145,7 @@ const waitForChannelMessage = (request, send) => new Promise(resolve => {
 
 export async function runRotationStartupBootstrapChild(request, io = {}) {
   const send = io.send ?? (typeof process.send === 'function' ? process.send.bind(process) : null);
-  const wait = io.waitForMessage ?? (() => waitForChannelMessage(request, send));
+  const wait = io.waitForMessage ?? (() => waitForChannelMessage(request));
   if (!send) return { ok: false, decision: blockedDecision('rotation-state-unverified') };
   const initial = validateInheritedRotationLease(request.input, request.expected, request.fd);
   if (initial.state !== 'clear') {

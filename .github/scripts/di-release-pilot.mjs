@@ -80,7 +80,13 @@ async function launch(args){
   });
   child.stderr.resume();
   child.once('error',()=>{owned.errored=true;});
-  child.once('close',(code,signal)=>{owned.finished=true;owned.code=code;owned.signal=signal;releasePilotGate(owned);});
+  let completed=false;
+  const finalize=(code,signal)=>{
+    if(completed)return;
+    completed=true;owned.finished=true;owned.code=code;owned.signal=signal;releasePilotGate(owned);
+  };
+  child.once('close',finalize);
+  if(child.exitCode!==null||child.signalCode!==null)setImmediate(()=>finalize(child.exitCode,child.signalCode));
   return owned;
 }
 async function waitExit(owned,ms){

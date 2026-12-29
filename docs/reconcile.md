@@ -62,9 +62,21 @@ Después de comprobar el inspector y preparar directorios privados, el operador 
 
 ```bash
 node .github/scripts/di-release-supervisor.mjs --help
-node .github/scripts/di-release-supervisor.mjs --config "$C" --state-dir "$R" \
-  --diagnostic-dir "$D" --pnpm "$P" --allow-network-install --allow-start --execute
+# El arranque real se hace desde el bootstrap de confianza (di-up/piloto), no
+# invocando el entrypoint aislado: requiere --config/--local-head-repo,
+# --state-dir, --diagnostic-dir, --relay-config, --control-dir y
+# --rotation-anchor preaprovisionado 0600 fuera del layout sustituible.
 ```
+
+El CLI directo sin bootstrap/lease falla cerrado `rotation-startup-guard`; el
+bootstrap hereda el lease FD por stdio y hace `VALIDATED→GO` con nonce/timeout,
+valida FD/lock real/marcadores antes de GO y no propaga el lease a nietos. El
+supervisor retiene ese mismo lease desde antes de `journal.set(stopping,switch)`
+hasta parada/preflight/spawn/readiness/rollback; un BUSY previo no toca
+par/journal. `flock` no protege renombres de un mismo UID no cooperante; todos
+los escritores DI deben usar el ancla común y los legacy/no verificables
+bloquean. El watcher diagnóstico no se autoarranca en este corte y un
+`diagnostics` bloqueado hace que `di-up.sh status` salga con código 1.
 
 `D` es un directorio dedicado 0700, canónico, fuera del checkout y separado de `R`; puede ser el directorio del worker #144 si **no** hay otros wrappers que escriban los registros. Los dos puertos deben estar libres; si ya está ejecutándose la instancia del usuario no la adopta ni detiene. El supervisor no se autoarranca por haber actualizado Git. Antes de una primera activación o nueva versión verifica evidencia real de CI, stage/árbol/dependencias y attestation fresca del SHA; si cambia ref o no hay CI verde, conserva la instancia sana. Consulta cada 15 min (la API pública no autenticada tiene límite; no usa tokens ni reintentos agresivos). Hasta cuatro stages en la ventana activa por directorio delegado; desde #167 es posible archivar evidencia de releases históricos con opt-in explícito (abajo). Sin limpieza automática de releases.
 
@@ -76,9 +88,9 @@ Las pruebas de este corte son sintéticas del journal, selección, CLI y correla
 
 ### Prueba de integración CI (#156)
 
-La validación de la fase local no debe depender del PC del usuario. La prueba opt-in de release ejecuta el inspector público exacto y el supervisor real en un runner GitHub desechable y sin datos privados. El step solo se aplica en PR de rama propia de este repositorio, Node 24, cuando se modifican scripts release/doctor; no se ejecuta en forks, cambios ajenos al ciclo, ni en CI push que se pretende certificar. El SHA esperado es exactamente la base de esa PR en develop, cuyo CI push debe estar finalizado correctamente. Si el ref cambia o no se pueden obtener las pruebas reales, falla; no se recurre a fixtures ni a tokens.
+La validación de la fase local no debe depender del PC del usuario. La prueba opt-in de release ejecuta el inspector público exacto y el supervisor real en un runner GitHub desechable y sin datos privados. El step solo se aplica en PR de rama propia de este repositorio, Node 24, cuando se modifican scripts release/doctor/rotation-startup/di-up; no se ejecuta en forks, cambios ajenos al ciclo, ni en CI push que se pretende certificar. El SHA esperado es exactamente la base de esa PR en develop, cuyo CI push debe estar finalizado correctamente. Si el ref cambia o no se pueden obtener las pruebas reales, falla; no se recurre a fixtures ni a tokens.
 
-El harness usa el CLI real y directorios privados nuevos con configuración pública del proyecto, pnpm fijado, entorno sin credenciales y permisos de solo lectura del workflow. Antes de stage comprueba que un puerto ocupado por su propio listener benigno provoca rechazo sin crear release; después cierra ese listener y arranca el supervisor. Requiere journal de stage listo y SHA/run exactos, recheck del árbol/lock/dependencias, nuevos intentos de ambos servicios con marcas ready, salud API/web/proxy y posterior stop por handle propio. Comprueba los mismos intentos terminales, journal detenido y capacidad de enlazar ambos puertos. Si el stop es incierto, conserva evidencia y deja al runner desechable su limpieza; no fuerza procesos ajenos.
+El harness usa el CLI real y directorios privados nuevos con configuración pública del proyecto, pnpm fijado, entorno sin credenciales y permisos de solo lectura del workflow. Provisiona en el fixture el ancla preaprovisionada 0600, directorio de control y `relay.json`, y pasa los flags obligatorios `--rotation-anchor`, `--control-dir` y `--relay-config` mediante el bootstrap con lease heredado. Antes de stage comprueba que un puerto ocupado por su propio listener benigno provoca el rechazo exacto `foreign-or-unknown-port` sin crear journals ni tocar el listener; después cierra ese listener y arranca el supervisor. Requiere journal de stage listo y SHA/run exactos, recheck del árbol/lock/dependencias, nuevos intentos de ambos servicios con marcas ready, salud API/web/proxy y posterior stop por handle propio con liberación del lease. Comprueba los mismos intentos terminales, journal detenido y capacidad de enlazar ambos puertos. Si el stop es incierto, conserva evidencia y deja al runner desechable su limpieza; no fuerza procesos ajenos. El piloto es offline/disponible solo en CI desechable: no activa el watcher diagnóstico ni una rotación real.
 
 El artefacto `di-release-pilot-<head SHA>` contiene solo metadatos de CI y resultado cerrado; no se publica la salida de los hijos. **No es una prueba del PC de Rubén, ni del cambio de una versión activa a otra/rollback real**. Para esos casos sigue abierto #151/#148 y se requiere activación local explícita, sin credenciales ni datos de producción.
 

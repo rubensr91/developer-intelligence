@@ -7,8 +7,8 @@ import {
 import { join, relative } from 'node:path';
 import { tmpdir } from 'node:os';
 import {
-  beginRotationStartupGuard, probeRotationStartupGuard, revalidateRotationStartupAfter,
-  rotationStartupGuard, withRotationStartupAfterAwait
+  ROTATION_LAYOUT_WRITERS, beginRotationStartupGuard, probeRotationStartupGuard,
+  revalidateRotationStartupAfter, rotationStartupGuard, withRotationStartupAfterAwait
 } from './di-rotation-startup-guard.mjs';
 
 const LEGACY_JOURNAL = {
@@ -503,4 +503,42 @@ test('held gate rejects replacement or absence under lock before any spawn', t =
   assert.throws(() => absent.assertCurrent());
   assert.equal(absent.recheck().reason, 'rotation-state-unverified');
   assert.throws(() => absent.release());
+});
+
+
+test('missing, non-private or replaced anchor fails closed without creating or changing it', t => {
+  const f = fixture(t);
+  rmSync(f.rotationAnchor);
+  const missing = beginRotationStartupGuard(guardInput(f));
+  assert.equal(missing.decision.state, 'blocked');
+  assert.equal(missing.decision.reason, 'rotation-state-unverified');
+  assert.equal(missing.locked, false);
+  assert.throws(() => lstatSync(f.rotationAnchor), { code: 'ENOENT' });
+  writeFileSync(f.rotationAnchor, '', { mode: 0o644 });
+  const exposed = beginRotationStartupGuard(guardInput(f));
+  assert.equal(exposed.decision.reason, 'rotation-state-unverified');
+  assert.equal(lstatSync(f.rotationAnchor).mode & 0o777, 0o644);
+  chmodSync(f.rotationAnchor, 0o600);
+  const gate = beginRotationStartupGuard(guardInput(f));
+  assert.equal(gate.decision.state, 'clear');
+  renameSync(f.rotationAnchor, `${f.rotationAnchor}-old`);
+  writeFileSync(f.rotationAnchor, '', { mode: 0o600 });
+  assert.throws(() => gate.assertCurrent());
+  assert.equal(gate.recheck().reason, 'rotation-state-unverified');
+  assert.throws(() => gate.release());
+});
+
+test('writer inventory marks migrated and legacy writers explicitly and legacy artifacts block', t => {
+  const migrated = ROTATION_LAYOUT_WRITERS.filter(item => item.anchorBound === true).map(item => item.path);
+  const legacy = ROTATION_LAYOUT_WRITERS.filter(item => item.anchorBound === false);
+  assert.ok(migrated.includes('.github/scripts/di-rotation-startup-bootstrap.mjs'));
+  assert.ok(migrated.includes('.github/scripts/di-release-supervisor.mjs'));
+  assert.ok(migrated.includes('.github/scripts/di-up.mjs'));
+  assert.ok(legacy.length > 0 && legacy.every(item => item.status === 'legacy-unverified'));
+  const f = fixture(t);
+  writeFileSync(join(f.diagnosticDir, 'di-relay-diagnostic-journal.lock'), 'legacy', { mode: 0o600 });
+  const blocked = beginRotationStartupGuard(guardInput(f));
+  assert.equal(blocked.decision.state, 'blocked');
+  assert.equal(blocked.decision.reason, 'rotation-legacy-lock');
+  assert.equal(readFileSync(join(f.diagnosticDir, 'di-relay-diagnostic-journal.lock'), 'utf8'), 'legacy');
 });

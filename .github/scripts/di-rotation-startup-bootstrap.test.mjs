@@ -79,7 +79,6 @@ test('bootstrap handshake keeps child silent until GO, blocks cooperative writer
   const script = childScript(t, 'write');
   const started = join(f.base, 'started');
   let writerDecision = null;
-  let seeded = null;
   const spawned = await spawnRotationBootstrapped({
     input: f.input,
     args: [script],
@@ -103,7 +102,6 @@ test('bootstrap handshake keeps child silent until GO, blocks cooperative writer
     }
   });
   assert.equal(spawned.started, true, spawned.decision?.reason);
-  seeded = true;
   const output = await waitLine(spawned.child, 'STARTED');
   assert.match(output, /STARTED/);
   assert.equal(existsSync(started), true);
@@ -113,7 +111,6 @@ test('bootstrap handshake keeps child silent until GO, blocks cooperative writer
   assert.equal(spawned.gate.assertCurrent(), true);
   assert.equal(spawned.gate.recheck().state, 'clear');
   spawned.gate.release();
-  assert.equal(seeded, true);
   const after = beginRotationStartupGuard(f.input);
   assert.equal(after.decision.state, 'clear');
   after.release();
@@ -276,4 +273,51 @@ test('provided parent lease is reused without self-block and released by owner',
   const free = beginRotationStartupGuard(f.input);
   assert.equal(free.decision.state, 'clear');
   free.release();
+});
+
+
+test('real supervisor entrypoint completes bootstrap before configuration rejection without journals', async t => {
+  const f = fixture(t);
+  const configPath = join(f.base, 'release.json');
+  writeFileSync(configPath, '{}', { mode: 0o600 });
+  const supervisor = new URL('./di-release-supervisor.mjs', import.meta.url).pathname;
+  const spawned = await spawnRotationBootstrapped({
+    input: f.input,
+    args: [supervisor, '--config', configPath, '--state-dir', f.input.stateDir,
+      '--diagnostic-dir', f.input.diagnosticDir, '--relay-config', f.input.relayConfig,
+      '--control-dir', f.input.controlDir, '--rotation-anchor', f.input.rotationAnchor,
+      '--pnpm', '/bin/true', '--allow-network-install', '--allow-start', '--execute'],
+    timeoutMs: 3000
+  });
+  assert.equal(spawned.started, true, spawned.decision?.reason);
+  spawned.child.stdout.resume();
+  let error = '';
+  spawned.child.stderr.setEncoding('utf8');
+  spawned.child.stderr.on('data', chunk => { error += chunk; });
+  const exited = await waitExit(spawned.child);
+  assert.equal(exited.code, 1);
+  assert.equal(existsSync(join(f.input.stateDir, 'di-release-supervisor.json')), false);
+  assert.equal(JSON.parse(error.trim().split('\n').at(-1)).reason, 'state-or-configuration-unverified');
+  assert.equal(spawned.gate.assertCurrent(), true);
+  spawned.gate.release();
+});
+
+
+test('parent revalidation before GO aborts on marker or layout absence without starting child', async t => {
+  for (const mutate of [
+    f => writeFileSync(join(f.input.diagnosticDir, 'di-relay-diagnostic-retired.json'), '{}', { mode: 0o600 }),
+    f => rmSync(f.input.diagnosticDir, { recursive: true, force: true })
+  ]) {
+    const f = fixture(t);
+    const script = childScript(t, 'write');
+    const started = join(f.base, 'started');
+    const result = await spawnRotationBootstrapped({
+      input: f.input, args: [script], env: { ...process.env, CHILD_STARTED: started }, timeoutMs: 2000,
+      onValidated: async () => { mutate(f); }
+    });
+    assert.equal(result.started, false);
+    assert.equal(result.decision.state, 'blocked');
+    assert.equal(existsSync(started), false);
+    assert.equal(result.stopUnconfirmed, false);
+  }
 });

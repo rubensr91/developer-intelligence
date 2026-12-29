@@ -4,7 +4,6 @@ import { mkdtempSync,mkdirSync,rmSync,readFileSync,writeFileSync,chmodSync,symli
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
-import directoryLock from '../../apps/api/src/delivery/directory-lock.js';
 import { failedStopDisposition, guardedReleaseSpawn, markRecoverableStop, parseSupervisorArgs, ownedCommand, recordMatches,releasePollAction,selectCandidate,signalOwnedChildren,supervisorFailureReport,supervisorRotationGuard,switchGatePreflight,validateObservationDirs } from './di-release-supervisor.mjs';
 import { openSupervisorJournal,withSupervisorLock } from './di-release-state.mjs';
 import { beginRotationStartupGuard, probeRotationStartupGuard, revalidateRotationStartupAfter } from './di-rotation-startup-guard.mjs';

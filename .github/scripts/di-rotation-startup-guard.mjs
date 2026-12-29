@@ -77,10 +77,6 @@ function guardInput(input) {
   return { directories: [...directories].sort(), anchor: canonicalPath(input.rotationAnchor) };
 }
 
-function collectDirectories(input) {
-  return guardInput(input).directories;
-}
-
 function validUnicode(value) {
   for (const char of value) {
     const point = char.codePointAt(0);

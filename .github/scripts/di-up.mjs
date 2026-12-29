@@ -473,7 +473,10 @@ function startController(paths) {
     });
     owned.done = new Promise(done => {
       child.once('error', () => {});
-      child.once('close', (code, signal) => {
+      let finalized = false;
+      const finalize = (code, signal) => {
+        if (finalized) return;
+        finalized = true;
         log(name, 'exited');
         if (!owned.closing && name === 'supervisor') {
           if (releaseState.state !== 'blocked') releaseState = status('blocked', 'supervisor-exited');
@@ -482,7 +485,11 @@ function startController(paths) {
         if (name === 'supervisor') releaseSupervisorLease();
         if (children.get(name) === owned) children.delete(name);
         done({code, signal});
-      });
+      };
+      child.once('close', finalize);
+      if (child.exitCode !== null || child.signalCode !== null) {
+        setImmediate(() => finalize(child.exitCode, child.signalCode));
+      }
     });
     log(name, 'started');
     return owned;
