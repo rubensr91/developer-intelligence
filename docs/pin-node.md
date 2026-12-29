@@ -20,16 +20,27 @@ indicar otro directorio absoluto con `--state-dir`; se aplican las mismas
 comprobaciones. `umask 077` es recomendable en la sesión del operador. No
 copiar la BD a Git, logs, chat, backups compartidos ni servicios no confiables.
 
-Las rutas se anclan validando la cadena de ancestros: sin symlinks, directorios
-del operador o de root, sin escritura para grupo/otros salvo directorios sticky
-de root como `/tmp` (que sí se admiten para fixtures seguros). El directorio
-de credenciales debe ser `0700` del operador y el archivo se crea con `O_EXCL`
-y `O_NOFOLLOW`; la BD se abre anclando su identidad `dev/ino` y se compara con
-`lstat` en cada operación. Si la BD o su ruta cambian en caliente el nodo falla
-cerrado con `503 unavailable` y queda bloqueado en ese proceso: **restaurar la
-BD solo con el nodo detenido**, nunca sustituirla o renombrarla con el proceso
-en marcha. La identidad de la BD no se reabre automáticamente; reiniciar el
-nodo tras detenerlo es la única recuperación.
+Las rutas se anclan validando la cadena de ancestros componente a componente:
+sin symlinks, directorios del operador o de root, sin escritura para
+grupo/otros salvo directorios sticky de root como `/tmp` (que sí se admiten
+para fixtures seguros). Si el directorio de estado no existe, se crean sus
+componentes faltantes **de uno en uno y sin `mkdir` recursivo**, validando el
+ancestro antes de descender y solo bajo un padre ya confiable del operador o
+un directorio sticky de root; si un ancestro no es confiable se rechaza antes
+de crear cualquier componente. Así se conserva el alta por defecto con
+`HOME`/`XDG_STATE_HOME` sin efectos laterales fuera de la ruta validada. El
+directorio de credenciales debe existir ya como `0700` del operador y el
+archivo se crea con `O_EXCL` y `O_NOFOLLOW`. La BD la crea/abre SQLite bajo
+el directorio de estado ya validado `0700`, con `umask` temporal `077` para que
+un archivo nuevo nazca `0600` antes de cualquier `PRAGMA`, esquema u operación;
+no se mantiene ningún descriptor independiente sobre el archivo SQLite, para no
+liberar al cerrarlo locks POSIX de otras conexiones del mismo proceso. Se
+valida la identidad `dev/ino` antes y después de abrir SQLite y con `lstat` en
+cada operación. Si la BD o su ruta cambian en caliente el nodo falla cerrado
+con `503 unavailable` y queda bloqueado en ese proceso: **restaurar la BD solo
+con el nodo detenido**, nunca sustituirla o renombrarla con el proceso en
+marcha. La identidad de la BD no se reabre automáticamente; reiniciar el nodo
+tras detenerlo es la única recuperación.
 
 No existe API de administración HTTP. El alta y la revocación son locales:
 

@@ -593,6 +593,31 @@ test('defensive path validation: trusted sticky temp allowed, group-writable anc
   assert.deepEqual(readdirSync(f.credentials), []);
 });
 
+test('state directory creation validates each ancestor before descending and creates no component under untrusted paths', t => {
+  const f = fixture(t);
+  const unsafe = join(f.parent, 'unsafe-ancestor');
+  mkdirSync(unsafe, { mode: 0o700 });
+  chmodSync(unsafe, 0o770);
+  assert.throws(() => ensurePrivateStateDir(join(unsafe, 'a', 'b', 'state')), (error: unknown) =>
+    error instanceof PinNodeError && error.code === 'storage');
+  assert.deepEqual(readdirSync(unsafe), []);
+
+  const linked = join(f.parent, 'linked-ancestor');
+  symlinkSync(f.credentials, linked);
+  assert.throws(() => ensurePrivateStateDir(join(linked, 'new', 'state')), (error: unknown) =>
+    error instanceof PinNodeError && error.code === 'storage');
+  assert.deepEqual(readdirSync(f.credentials), []);
+
+  const safeParent = join(f.parent, 'safe-new-parent');
+  const created = ensurePrivateStateDir(join(safeParent, 'nested', 'state'));
+  assert.equal(created, join(safeParent, 'nested', 'state'));
+  for (const component of [safeParent, join(safeParent, 'nested'), created]) {
+    const stat = lstatSync(component, { bigint: true });
+    assert.equal(stat.isDirectory(), true);
+    assert.equal(Number(stat.mode & 0o7777n), 0o700);
+  }
+});
+
 test('hot SQLite substitution fails closed, stays latched while running and restores only with node stopped', async t => {
   const f = fixture(t);
   const alpha = enrollCli(f, 'INST-ALPHA', 'writer', selectionA);
@@ -701,6 +726,52 @@ test('bounded SQLITE_BUSY returns 503 unavailable without partial write and retr
   assert.deepEqual(retried.json.pin, {
     selectionDigest: selectionA, sequence: 1, head: head('busy-retry'),
   });
+});
+
+test('closing another store in the process does not release an active SQLite write lock or let process B write', t => {
+  const f = fixture(t);
+  const alpha = enrollCli(f, 'INST-ALPHA', 'writer', selectionA);
+  const dbPath = join(f.stateDir, 'pin-node.sqlite3');
+  const storeToClose = new PinNodeStore(f.stateDir);
+  const connA = new DatabaseSync(dbPath);
+  try {
+    connA.exec('PRAGMA busy_timeout = 0; BEGIN IMMEDIATE;');
+    storeToClose.close();
+    const probe = (expectBusy: boolean) => {
+      const script = `
+        const { DatabaseSync } = require('node:sqlite');
+        const db = new DatabaseSync(process.argv[1]);
+        db.exec('PRAGMA busy_timeout = 0;');
+        try {
+          db.exec('BEGIN IMMEDIATE');
+          db.exec('ROLLBACK');
+          db.close();
+          process.stdout.write('acquired');
+          process.exit(0);
+        } catch (error) {
+          db.close();
+          process.stdout.write('busy');
+          process.exit(error?.errcode === 5 || error?.errcode === 517 ? 0 : 3);
+        }
+      `;
+      const result = spawnSync(process.execPath, [
+        '--disable-warning=ExperimentalWarning', '-e', script, dbPath,
+      ], { encoding: 'utf8', timeout: 15_000 });
+      assert.ifError(result.error);
+      assert.equal(result.status, 0, result.stderr);
+      assert.equal(result.stdout, expectBusy ? 'busy' : 'acquired');
+    };
+    probe(true);
+    connA.exec('ROLLBACK');
+    connA.close();
+    probe(false);
+  } finally {
+    try { connA.close(); } catch { /* already closed */ }
+  }
+  const store = new PinNodeStore(f.stateDir);
+  try {
+    assert.equal(store.readPin(alpha.credential, 'INST-ALPHA').pin.sequence, 0);
+  } finally { store.close(); }
 });
 
 test('concurrent cold open by two real processes yields one winner and one valid database', async t => {

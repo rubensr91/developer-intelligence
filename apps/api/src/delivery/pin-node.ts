@@ -137,6 +137,8 @@ const identityOf = (stat: BigIntStats): FileIdentity => ({
 });
 const sameIdentity = (a: FileIdentity, b: FileIdentity): boolean =>
   a.dev === b.dev && a.ino === b.ino && a.uid === b.uid && a.mode === b.mode;
+const sameNode = (a: FileIdentity, b: FileIdentity): boolean =>
+  a.dev === b.dev && a.ino === b.ino && a.uid === b.uid;
 
 function assertTrustedDirectoryStat(stat: BigIntStats): void {
   const uid = BigInt(currentUid());
@@ -165,28 +167,6 @@ function assertTrustedDirectoryChain(path: string): void {
   }
 }
 
-function assertTrustedExistingAncestors(path: string): void {
-  assertNoControl(path);
-  if (!isAbsolute(path) || resolve(path) !== path) throw new PinNodeError('invalid-input');
-  let current = '/';
-  try {
-    assertTrustedDirectoryStat(lstatSync(current, { bigint: true }));
-  } catch (error) {
-    if (error instanceof PinNodeError) throw error;
-    throw new PinNodeError('storage');
-  }
-  for (const part of path.split('/').filter(Boolean)) {
-    current = current === '/' ? `/${part}` : `${current}/${part}`;
-    let stat: BigIntStats;
-    try { stat = lstatSync(current, { bigint: true }); }
-    catch (error) {
-      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return;
-      throw new PinNodeError('storage');
-    }
-    assertTrustedDirectoryStat(stat);
-  }
-}
-
 function assertPrivateDir(path: string): void {
   try { assertTrustedDirectoryChain(path); }
   catch (error) {
@@ -209,13 +189,37 @@ function assertPrivateDir(path: string): void {
 export function ensurePrivateStateDir(path: string): string {
   assertNoControl(path);
   if (!isAbsolute(path) || resolve(path) !== path) throw new PinNodeError('invalid-input');
-  assertTrustedExistingAncestors(path);
-  try {
-    lstatSync(path);
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw new PinNodeError('storage');
-    try { mkdirSync(path, { recursive: true, mode: 0o700 }); }
+  const uid = BigInt(currentUid());
+  let rootStat: BigIntStats;
+  try { rootStat = lstatSync('/', { bigint: true }); }
+  catch { throw new PinNodeError('storage'); }
+  assertTrustedDirectoryStat(rootStat);
+  let current = '/';
+  for (const part of path.split('/').filter(Boolean)) {
+    let parentStat: BigIntStats;
+    try { parentStat = lstatSync(current, { bigint: true }); }
     catch { throw new PinNodeError('storage'); }
+    assertTrustedDirectoryStat(parentStat);
+    const next = current === '/' ? `/${part}` : `${current}/${part}`;
+    let nextStat: BigIntStats | null = null;
+    try { nextStat = lstatSync(next, { bigint: true }); }
+    catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw new PinNodeError('storage');
+    }
+    if (nextStat === null) {
+      const rootSticky = parentStat.uid === 0n && (parentStat.mode & 0o1000n) !== 0n;
+      if (parentStat.uid !== uid && !rootSticky) throw new PinNodeError('storage');
+      try { mkdirSync(next, { mode: 0o700 }); }
+      catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== 'EEXIST') {
+          throw new PinNodeError('storage');
+        }
+      }
+      try { nextStat = lstatSync(next, { bigint: true }); }
+      catch { throw new PinNodeError('storage'); }
+    }
+    assertTrustedDirectoryStat(nextStat);
+    current = next;
   }
   assertPrivateDir(path);
   return path;
@@ -291,7 +295,6 @@ export class PinNodeStore {
   readonly stateDir: string;
   readonly dbPath: string;
   private readonly db: DatabaseSync;
-  private readonly anchorFd: number;
   private readonly dbIdentity: FileIdentity;
   private readonly dirIdentity: FileIdentity;
   private closed = false;
@@ -304,63 +307,43 @@ export class PinNodeStore {
     catch { throw new PinNodeError('storage'); }
     this.dirIdentity = identityOf(dirStat);
     this.dbPath = join(this.stateDir, PIN_NODE_DB_FILENAME);
-    let dbStat: BigIntStats | null = null;
-    try { dbStat = privateDatabaseStat(this.dbPath); }
+    let existingStat: BigIntStats | null = null;
+    try { existingStat = privateDatabaseStat(this.dbPath); }
     catch (error) {
       if (error instanceof PinNodeError) throw error;
       if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw new PinNodeError('storage');
     }
-    if (dbStat === null) {
+    let db: DatabaseSync | undefined;
+    let identity: FileIdentity | undefined;
+    try {
+      // Let SQLite create the database under the already validated 0700 state
+      // directory. A temporary umask keeps a freshly created file 0600 from
+      // the first byte, without holding or closing an independent descriptor
+      // on the SQLite file (which could release POSIX locks of other
+      // connections in this process).
+      const previousUmask = process.umask(0o077);
       try {
-        const createFd = openSync(this.dbPath,
-          constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW, 0o600);
-        try { fsyncSync(createFd); } finally { closeSync(createFd); }
-        fsyncVerifiedDirectory(this.stateDir, this.dirIdentity);
-      } catch (error) {
-        if ((error as NodeJS.ErrnoException).code !== 'EEXIST') {
+        db = new DatabaseSync(this.dbPath, { enableForeignKeyConstraints: true });
+      } finally {
+        process.umask(previousUmask);
+      }
+      let opened: BigIntStats;
+      try { opened = privateDatabaseStat(this.dbPath); }
+      catch (error) {
+        if (error instanceof PinNodeError) throw error;
+        throw new PinNodeError('storage');
+      }
+      if (existingStat !== null) {
+        if (!sameNode(identityOf(opened), identityOf(existingStat))) {
           throw new PinNodeError('storage');
         }
-        // Another authorized initializer won the cold-open race; revalidate
-        // the exact private regular file before anchoring it.
+      } else {
+        fsyncVerifiedDirectory(this.stateDir, this.dirIdentity);
       }
-      try { dbStat = privateDatabaseStat(this.dbPath); }
-      catch (error) {
-        if (error instanceof PinNodeError) throw error;
-        throw new PinNodeError('storage');
-      }
-    }
-    let anchorFd: number;
-    try { anchorFd = openSync(this.dbPath, constants.O_RDWR | constants.O_NOFOLLOW); }
-    catch { throw new PinNodeError('storage'); }
-    let anchorStat: BigIntStats;
-    try { anchorStat = fstatSync(anchorFd, { bigint: true }); }
-    catch { try { closeSync(anchorFd); } catch { /* cleanup */ } throw new PinNodeError('storage'); }
-    if (!anchorStat.isFile() || anchorStat.isSymbolicLink() ||
-      anchorStat.uid !== BigInt(currentUid()) || (anchorStat.mode & 0o7777n) !== 0o600n ||
-      anchorStat.nlink !== 1n || !sameIdentity(identityOf(anchorStat), identityOf(dbStat))) {
-      try { closeSync(anchorFd); } catch { /* cleanup */ }
-      throw new PinNodeError('storage');
-    }
-    this.anchorFd = anchorFd;
-    this.dbIdentity = identityOf(anchorStat);
-    let db: DatabaseSync;
-    try { db = new DatabaseSync(this.dbPath, { enableForeignKeyConstraints: true }); }
-    catch {
-      try { closeSync(anchorFd); } catch { /* cleanup */ }
-      throw new PinNodeError('storage');
-    }
-    this.db = db;
-    try {
-      let after: BigIntStats;
-      try { after = privateDatabaseStat(this.dbPath); }
-      catch (error) {
-        if (error instanceof PinNodeError) throw error;
-        throw new PinNodeError('storage');
-      }
-      if (!sameIdentity(identityOf(after), this.dbIdentity)) throw new PinNodeError('storage');
-      this.db.exec(`PRAGMA busy_timeout = ${PIN_NODE_BUSY_TIMEOUT_MS};`);
-      this.db.exec('PRAGMA journal_mode = DELETE; PRAGMA synchronous = FULL; PRAGMA foreign_keys = ON; PRAGMA trusted_schema = OFF;');
-      this.db.exec(`
+      identity = identityOf(opened);
+      db.exec(`PRAGMA busy_timeout = ${PIN_NODE_BUSY_TIMEOUT_MS};`);
+      db.exec('PRAGMA journal_mode = DELETE; PRAGMA synchronous = FULL; PRAGMA foreign_keys = ON; PRAGMA trusted_schema = OFF;');
+      db.exec(`
         CREATE TABLE IF NOT EXISTS installations (
           installation_id TEXT PRIMARY KEY,
           role TEXT NOT NULL CHECK (role IN ('reader', 'writer')),
@@ -390,12 +373,21 @@ export class PinNodeStore {
         ) STRICT;
         CREATE INDEX IF NOT EXISTS audit_installation ON audit(installation_id, audit_id);
       `);
+      let after: BigIntStats;
+      try { after = privateDatabaseStat(this.dbPath); }
+      catch (error) {
+        if (error instanceof PinNodeError) throw error;
+        throw new PinNodeError('storage');
+      }
+      if (!sameIdentity(identityOf(after), identity)) throw new PinNodeError('storage');
     } catch (error) {
-      try { this.db.close(); } catch { /* cleanup */ }
-      try { closeSync(anchorFd); } catch { /* cleanup */ }
+      if (db !== undefined) { try { db.close(); } catch { /* cleanup */ } }
       if (error instanceof PinNodeError) throw error;
       throw new PinNodeError('storage');
     }
+    if (db === undefined || identity === undefined) throw new PinNodeError('storage');
+    this.db = db;
+    this.dbIdentity = identity;
   }
 
   private assertStorage(): void {
@@ -415,12 +407,6 @@ export class PinNodeStore {
         throw new PinNodeError('storage');
       }
       if (!sameIdentity(identityOf(dbStat), this.dbIdentity)) throw new PinNodeError('storage');
-      const anchorStat = fstatSync(this.anchorFd, { bigint: true });
-      if (!anchorStat.isFile() || anchorStat.isSymbolicLink() || anchorStat.nlink !== 1n ||
-        (anchorStat.mode & 0o7777n) !== 0o600n ||
-        !sameIdentity(identityOf(anchorStat), this.dbIdentity)) {
-        throw new PinNodeError('storage');
-      }
     } catch {
       this.storageFailed = true;
       throw new PinNodeError('storage');
@@ -656,7 +642,6 @@ export class PinNodeStore {
     if (this.closed) return;
     this.closed = true;
     try { this.db.close(); } catch { /* fail closed */ }
-    try { closeSync(this.anchorFd); } catch { /* fail closed */ }
   }
 }
 
