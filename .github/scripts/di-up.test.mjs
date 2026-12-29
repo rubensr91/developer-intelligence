@@ -15,9 +15,12 @@ import { beginRotationStartupGuard } from './di-rotation-startup-guard.mjs';
 import {
   cleanupProvisionalOpenCodeHandle, diagnosticCapacityStatus, diagnosticWorkerPlan,
   diUpPreflightRotation, diUpRotationGuard, diUpStartPreflight, diUpSupervisorLaunch,
-  diUpWatcherRotationGuard, ownsLoopbackListener, probeDiUpRotationGuard, registryEvidence,
-  relayEvidence, releaseStatusFromEvent, settings, supervisorReadinessConfirmed, withDiUpRotationGate
+  diUpWatcherRotationGuard, grantMutationRequiresConfirmedStop, ownsLoopbackListener,
+  probeDiUpRotationGuard, registryEvidence, relayEvidence, releaseStatusFromEvent,
+  settleProvisionalOpenCode, settings, supervisorReadinessConfirmed, waitForAuthenticatedOpenCode,
+  withDiUpRotationGate
 } from './di-up.mjs';
+import { openAgentObservationState, revokeStoppedAgentObservation } from './di-agent-observation-grant.mjs';
 import { dependencyEvidence } from './di-doctor.mjs';
 
 const bash = fileURLToPath(new URL('./di-up.sh', import.meta.url));
@@ -479,4 +482,89 @@ test('OpenCode provisional consolidates only on real readiness event, not on GO'
   assert.equal(supervisorReadinessConfirmed({ state: 'running', sha: 'invalid' }), false);
   assert.equal(supervisorReadinessConfirmed({ state: 'running', sha }), true);
   assert.equal(supervisorReadinessConfirmed({ state: 'rolled-back', sha }), true);
+});
+
+
+test('grant mutation with live supervisor requires confirmed stop; busy lock never succeeds', async t => {
+  const dir = await stateDir(t);
+  const paths = {
+    control: join(dir, 'di-up'), diagnostics: join(dir, 'di-diagnostics'),
+    relay: join(dir, 'di-relay'), release: join(dir, 'di-releases'), localRelease: join(dir, 'di-releases-local'),
+    relayConfig: join(dir, 'di-relay', 'relay.json'), anchor: await provisionAnchor(dir)
+  };
+  await mkdir(paths.control, { mode: 0o700 });
+  await mkdir(paths.diagnostics, { mode: 0o700 });
+  await mkdir(paths.relay, { mode: 0o700 });
+  await mkdir(paths.release, { mode: 0o700 });
+  const state = openAgentObservationState(paths.diagnostics);
+  const grant = { grantId: '11111111-2222-4333-8444-555555555555', stateDigest: state.stateDigest };
+  assert.equal(grantMutationRequiresConfirmedStop({ previousGrant: grant, supervisorAlive: true }), true);
+  assert.equal(grantMutationRequiresConfirmedStop({ previousGrant: grant, supervisorAlive: false }), false);
+  const gate = beginRotationStartupGuard({
+    stateDir: paths.release, diagnosticDir: paths.diagnostics, controlDir: paths.control,
+    relayConfig: paths.relayConfig, rotationAnchor: paths.anchor
+  });
+  assert.equal(gate.decision.state, 'clear');
+  try {
+    assert.throws(() => revokeStoppedAgentObservation(paths.diagnostics, grant),
+      error => error && error.code === 'DI_EXCLUSION_BUSY');
+    assert.equal(state.revoked(grant.grantId), false);
+    assert.equal(gate.assertCurrent(), true);
+  } finally {
+    gate.release();
+  }
+  revokeStoppedAgentObservation(paths.diagnostics, grant);
+  assert.equal(state.revoked(grant.grantId), true);
+});
+
+test('provisional OpenCode settles by authenticated health deadline even on same-SHA update', async () => {
+  let now = 0;
+  const sleep = async ms => { now += ms; };
+  const healthSeq = [
+    { state: 'degraded', reason: 'server-not-running' },
+    { state: 'degraded', reason: 'server-auth-or-version-unverified' },
+    { state: 'healthy', reason: 'authenticated-loopback', version: '2.6.6' }
+  ];
+  let healthCalls = 0;
+  const healthy = await waitForAuthenticatedOpenCode({
+    health: async () => healthSeq[Math.min(healthCalls++, healthSeq.length - 1)],
+    deadline: 500, now: () => now, sleep
+  });
+  assert.equal(healthy.state, 'healthy');
+  assert.equal(healthCalls, 3);
+  assert.equal(supervisorReadinessConfirmed({ state: 'up-to-date', sha: 'a'.repeat(40) }), true);
+
+  let cleaned = 0;
+  const provisional = { child: { pid: 2 } };
+  const existing = { child: { pid: 1 } };
+  let notOwnedHealth = 0;
+  const notOwned = await settleProvisionalOpenCode({
+    provisional, current: existing, health: async () => { notOwnedHealth++; return { state: 'healthy' }; },
+    cleanup: async () => { cleaned++; return true; }, timeoutMs: 100, now: () => now, sleep
+  });
+  assert.equal(notOwned.reason, 'not-owned');
+  assert.equal(notOwnedHealth, 0);
+  assert.equal(cleaned, 0);
+  const ready = await settleProvisionalOpenCode({
+    provisional, current: provisional, health: async () => ({ state: 'healthy' }),
+    cleanup: async () => { cleaned++; return true; }, timeoutMs: 100, now: () => now, sleep
+  });
+  assert.equal(ready.ready, true);
+  assert.equal(ready.reason, 'authenticated-health');
+  assert.equal(cleaned, 0);
+  const timedOut = await settleProvisionalOpenCode({
+    provisional, current: provisional,
+    health: async () => ({ state: 'degraded', reason: 'server-auth-or-version-unverified' }),
+    cleanup: async () => { cleaned++; return true; }, timeoutMs: 200, now: () => now, sleep
+  });
+  assert.equal(timedOut.ready, false);
+  assert.equal(timedOut.cleaned, true);
+  assert.equal(timedOut.stopUnconfirmed, false);
+  const failedCleanup = await settleProvisionalOpenCode({
+    provisional, current: provisional,
+    health: async () => ({ state: 'degraded', reason: 'server-auth-or-version-unverified' }),
+    cleanup: async () => false, timeoutMs: 200, now: () => now, sleep
+  });
+  assert.equal(failedCleanup.cleaned, false);
+  assert.equal(failedCleanup.stopUnconfirmed, true);
 });

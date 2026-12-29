@@ -59,12 +59,20 @@ async function launch(args){
     env:{PATH:dirname(process.execPath)+':/usr/bin:/bin',HOME:args.home,LC_ALL:'C',CI:'true'},timeoutMs:10000
   });
   if(!spawned.started){
-    return {started:false,finished:true,code:null,signal:null,errored:true,stopRequested:false,gate:null,
-      gateReleased:false,gateReleaseFailed:false,stopUnconfirmed:spawned.stopUnconfirmed===true,decision:spawned.decision,lastState:null};
+    const retained=spawned.child??null;
+    const stopUnconfirmed=spawned.stopUnconfirmed===true&&Boolean(retained);
+    const owned={started:false,child:retained,finished:retained===null,code:null,signal:null,errored:true,
+      stopRequested:false,gate:null,gateReleased:false,gateReleaseFailed:false,stopUnconfirmed,
+      decision:spawned.decision,lastState:null};
+    if(retained){
+      retained.stdout?.resume();retained.stderr?.resume();
+      retained.once('close',()=>{owned.finished=true;owned.stopUnconfirmed=false;});
+    }
+    return owned;
   }
   const child=spawned.child;
   const owned={started:true,child,finished:false,code:null,signal:null,errored:false,stopRequested:false,
-    gate:spawned.gate,gateReleased:false,gateReleaseFailed:false,lastState:null};
+    gate:spawned.gate,gateReleased:false,gateReleaseFailed:false,stopUnconfirmed:false,lastState:null};
   // Child output is not evidence and is not published. Only fixed journal/health
   // projections below are reported, even on failure.
   let pending='';
@@ -94,10 +102,15 @@ async function waitExit(owned,ms){
   releasePilotGate(owned);
   return owned.finished&&!owned.errored;
 }
+export function pilotStopVerified(owned,exited){
+  return Boolean(owned&&exited&&owned.code===0&&owned.signal===null&&owned.gateReleased===true&&
+    owned.gateReleaseFailed!==true&&owned.stopUnconfirmed!==true);
+}
 async function stop(owned){
+  if(!owned.child)return true;
   if(!owned.finished&&!owned.stopRequested){owned.stopRequested=true;try{if(!owned.child.kill('SIGINT'))return false;}catch{return false;}}
   const exited=await waitExit(owned,40000);
-  return exited&&owned.code===0&&owned.signal===null&&owned.gateReleased===true&&owned.gateReleaseFailed!==true;
+  return pilotStopVerified(owned,exited);
 }
 function safeState(dir){
   try{const j=openStageJournal(dir,ROOT,CONFIG).read().records.at(-1),s=openSupervisorJournal(dir,ROOT,CONFIG).read();
@@ -158,9 +171,13 @@ async function runPilot(opts,signal){
   }catch(e){
     // No forced shutdown. If abort/stop is uncertain, leave evidence to runner
     // disposal; never target another process or claim successful cancellation.
-    if(owned&&!owned.finished&&!owned.stopRequested)await stop(owned);
+    let stopUnconfirmed=owned?.stopUnconfirmed===true;
+    if(owned&&!owned.finished&&!owned.stopRequested){
+      const stopped=await stop(owned);
+      if(!stopped)stopUnconfirmed=true;
+    }
     releasePilotGate(owned);
-    console.error(JSON.stringify({schemaVersion:1,mode:'real-ci-disposable-release-pilot',verified:false,phase,reason:REASONS.has(e?.message)?e.message:'transport-or-policy',...safeState(stateDir),rollbackVerified:false,userPcUsed:false}));
+    console.error(JSON.stringify({schemaVersion:1,mode:'real-ci-disposable-release-pilot',verified:false,phase,reason:REASONS.has(e?.message)?e.message:'transport-or-policy',...safeState(stateDir),stopUnconfirmed,rollbackVerified:false,userPcUsed:false}));
     throw bad('pilot-failed');
   }finally{releasePilotGate(owned);if(clean)rmSync(base,{recursive:true,force:true});}
 }

@@ -586,7 +586,9 @@ El **bootstrap de confianza** ocurre antes del entrypoint del supervisor:
 `di-rotation-startup-bootstrap.mjs` adquiere el lease del ancla **y los FD de
 directorio necesarios** (los que respetan los escritores DI), los hereda por
 stdio (`DI_ROTATION_BOOTSTRAP`, FDs explícitos) y abre un IPC privado versionado
-con `VALIDATED→GO→ACK` más nonce y timeout. El hijo valida cada FD heredado
+con `VALIDATED→GO→ACK` más nonce y deadline monotónico común verificable en
+Linux (`/proc/uptime`), comprobado antes de emitir GO y antes de aceptar/arrancar
+en el hijo. El hijo valida cada FD heredado
 contra ancla/layout y comprueba posesión no mutante por `/proc/self/fdinfo`
 (`FLOCK` asociado al descriptor) sin adquirir locks que estaban libres; tras
 ello confirma con apertura independiente BUSY, reescanea marcadores bajo el

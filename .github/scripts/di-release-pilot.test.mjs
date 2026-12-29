@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { parsePilotArgs,readyEvidence,stoppedEvidence,supervisorPilotArgs } from './di-release-pilot.mjs';
+import { parsePilotArgs,pilotStopVerified,readyEvidence,stoppedEvidence,supervisorPilotArgs } from './di-release-pilot.mjs';
 const a='a'.repeat(40),b='b'.repeat(40);
 test('integration pilot requires an exact SHA and explicit execution, no arbitrary command',()=>{
  assert.equal(parsePilotArgs([]),null);
@@ -30,4 +30,15 @@ test('pilot provisions explicit mandatory anchor/control/relay supervisor flags'
  for(const missing of ['controlDir','relayConfig','rotationAnchor']){
   assert.throws(()=>supervisorPilotArgs({...base,[missing]:'relative/path'}));
  }
+});
+
+
+test('pilot stop confirmation rejects uncertain closure and stopUnconfirmed outcomes',()=>{
+ const base={finished:true,code:0,signal:null,gateReleased:true,gateReleaseFailed:false,stopUnconfirmed:false};
+ assert.equal(pilotStopVerified(base,true),true);
+ assert.equal(pilotStopVerified({...base,stopUnconfirmed:true},true),false);
+ assert.equal(pilotStopVerified({...base,gateReleased:false},true),false);
+ assert.equal(pilotStopVerified({...base,gateReleaseFailed:true},true),false);
+ assert.equal(pilotStopVerified({...base,code:1},true),false);
+ assert.equal(pilotStopVerified(base,false),false);
 });

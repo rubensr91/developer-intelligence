@@ -69,8 +69,9 @@ node .github/scripts/di-release-supervisor.mjs --help
 ```
 
 El CLI directo sin bootstrap/lease falla cerrado `rotation-startup-guard`; el
-bootstrap hereda el lease FD por stdio y hace `VALIDATED→GO` con nonce/timeout,
-valida FD/lock real/marcadores antes de GO y no propaga el lease a nietos. El
+bootstrap hereda el lease y los FD de directorios por stdio y hace
+`VALIDATED→GO→ACK` con nonce y deadline monotónico Linux común comprobado antes
+de GO/ACK; valida posesión por fdinfo, marcadores y no propaga los FD a nietos. El
 supervisor retiene ese mismo lease desde antes de `journal.set(stopping,switch)`
 hasta parada/preflight/spawn/readiness/rollback; un BUSY previo no toca
 par/journal. `flock` no protege renombres de un mismo UID no cooperante; todos

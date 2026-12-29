@@ -75,7 +75,8 @@ propios); mientras siga vivo los arranques/actualizaciones quedan bloqueados.
 
 El supervisor se lanza mediante el bootstrap de confianza: lease y FD de
 directorios necesarios heredados por stdio e IPC privado versionado
-`VALIDATED→GO→ACK` con nonce/timeout; el hijo valida los FD contra ancla/layout,
+`VALIDATED→GO→ACK` con nonce y deadline monotónico Linux común comprobado antes
+de GO/ACK; el hijo valida los FD contra ancla/layout,
 posesión no mutante por `/proc/self/fdinfo`, apertura independiente BUSY y
 reescaneo de marcadores, sin servicios ni escrituras antes de GO; el padre
 revalida antes de GO y espera ACK; los FDs se conservan hasta la frontera de
@@ -86,9 +87,12 @@ lease vigente registra el SHA fallido y revierte; `stopped/candidate-failed`
 recuperable solo aplica si el gate quedó inválido y no hay hijos tras parada
 probada, y parada incierta bloquea sin adopción ni replay. `di-up` sincroniza
 sin autobloquearse, registra el OpenCode dedicado provisional al spawn, lo
-conserva hasta readiness real (no con el GO) y limpia solo su handle en
-rechazo/salida/timeout, conservando existentes/compartido, y reporta
-`stop-unconfirmed` sin prueba de parada. El watcher diagnóstico sigue **sin auto-arranque** (no valida
+conserva hasta confirmación autenticada de salud dentro de deadline (no con GO
+ni con `up-to-date`, también en actualización sin cambio de SHA) y limpia solo
+su handle en rechazo/salida/timeout, conservando existentes/compartido; `stop`
+espera la limpieza o reporta `stop-unconfirmed`. Un cambio/retiro de grant con
+supervisor vivo y lease bloquea antes de efectos hasta parada autenticada
+confirmada; BUSY nunca es éxito. El watcher diagnóstico sigue **sin auto-arranque** (no valida
 marcadores de `controlDir` y un piloto offline no lo activa), y un
 `diagnostics` bloqueado hace que `di-up.sh status` salga con código 1. Es
 offline y negativa: no autoriza rotación real, no lee claves, no usa red/pin y

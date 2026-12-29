@@ -3,11 +3,11 @@ import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, openSync, closeSync, readFileSync, rmSync, renameSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { randomBytes } from 'node:crypto';
 import {
-  bootstrapEntryFromEnv, leaseExpectation, parseBootstrapRequest, provisionRotationAnchor,
-  spawnRotationBootstrapped
+  bootstrapEntryFromEnv, leaseExpectation, linuxMonotonicMs, parseBootstrapRequest,
+  provisionRotationAnchor, runRotationStartupBootstrapChild, spawnRotationBootstrapped
 } from './di-rotation-startup-bootstrap.mjs';
 import { beginRotationStartupGuard } from './di-rotation-startup-guard.mjs';
 import directoryLock from '../../apps/api/src/delivery/directory-lock.js';
@@ -191,7 +191,8 @@ test('separate or incorrect inherited FD is rejected before GO', async t => {
     const layoutFds = [...gate.layoutFds].sort((a, b) => a.path.localeCompare(b.path));
     const request = {
       version: 1, fd: 4, directoryFds: layoutFds.map((_, index) => 5 + index),
-      nonce, timeoutMs: 1000, input: f.input, expected: leaseExpectation(gate)
+      nonce, deadlineMs: linuxMonotonicMs() + 1000, timeoutMs: 1000,
+      input: f.input, expected: leaseExpectation(gate)
     };
     let wrongFd;
     if (kind === 'separate') wrongFd = openSync(f.input.rotationAnchor, 'r');
@@ -224,7 +225,9 @@ test('lease copy closes without unlocking and does not propagate to grandchildre
   assert.equal(spawned.started, true, spawned.decision?.reason);
   await waitLine(spawned.child, 'STARTED');
   const links = JSON.parse(readFileSync(grandchild, 'utf8'));
-  assert.equal(links.some(link => link === f.input.rotationAnchor), false);
+  const forbidden = [f.input.rotationAnchor, f.input.stateDir, f.input.diagnosticDir,
+    f.input.controlDir, dirname(f.input.relayConfig)];
+  assert.equal(links.some(link => forbidden.includes(link)), false);
   await waitExit(spawned.child);
   assert.equal(spawned.gate.assertCurrent(), true);
   spawned.gate.release();
@@ -235,7 +238,7 @@ test('lease copy closes without unlocking and does not propagate to grandchildre
 
 test('bootstrap request parser rejects invalid version, nonce, fd, timeout or shape', () => {
   const valid = {
-    version: 1, fd: 4, directoryFds: [], nonce: 'a'.repeat(32), timeoutMs: 1000,
+    version: 1, fd: 4, directoryFds: [], nonce: 'a'.repeat(32), deadlineMs: 5000, timeoutMs: 1000,
     input: {
       stateDir: '/a', diagnosticDir: '/b', controlDir: '/c',
       relayConfig: '/d/relay.json', rotationAnchor: '/e/anchor'
@@ -370,7 +373,7 @@ test('correct anchor FD but unlocked is rejected without acquiring lock', async 
   const nonce = randomBytes(16).toString('hex');
   const request = {
     version: 1, fd: 4, directoryFds: openDirs.map((_, index) => 5 + index),
-    nonce, timeoutMs: 1000, input: f.input, expected
+    nonce, deadlineMs: linuxMonotonicMs() + 1000, timeoutMs: 1000, input: f.input, expected
   };
   const child = spawn(process.execPath, [script], {
     env: { ...process.env, CHILD_STARTED: started, DI_ROTATION_BOOTSTRAP: JSON.stringify(request) },
@@ -424,3 +427,62 @@ setInterval(()=>{},1000);
     }
   }
 });
+
+
+test('parent recheck consuming monotonic deadline prevents GO and child effects', async t => {
+  const f = fixture(t);
+  const script = childScript(t, 'write');
+  const started = join(f.base, 'started');
+  const realGate = beginRotationStartupGuard(f.input);
+  assert.equal(realGate.decision.state, 'clear');
+  let now = 1000;
+  let consume = false;
+  const gate = {
+    ...realGate,
+    assertCurrent: () => realGate.assertCurrent(),
+    recheck: () => {
+      const decision = realGate.recheck();
+      if (consume) now += 10000;
+      return decision;
+    }
+  };
+  const result = await spawnRotationBootstrapped({
+    input: f.input, gate, args: [script], env: { ...process.env, CHILD_STARTED: started },
+    timeoutMs: 500, monotonicMs: () => now,
+    onValidated: () => { consume = true; }
+  });
+  assert.equal(result.started, false);
+  assert.equal(result.decision.state, 'blocked');
+  assert.equal(existsSync(started), false);
+  assert.equal(result.stopUnconfirmed, false);
+  realGate.release();
+});
+
+test('child deadline after recheck rejects without ACK or effects', async t => {
+  const f = fixture(t);
+  const gate = beginRotationStartupGuard(f.input);
+  assert.equal(gate.decision.state, 'clear');
+  try {
+    const layoutFds = [...gate.layoutFds].sort((a, b) => a.path.localeCompare(b.path));
+    const request = {
+      version: 1, fd: gate.leaseFd, directoryFds: layoutFds.map(item => item.fd),
+      nonce: 'b'.repeat(32), deadlineMs: 1500, timeoutMs: 1000,
+      input: f.input, expected: leaseExpectation(gate)
+    };
+    const messages = [];
+    let clock = 0;
+    const result = await runRotationStartupBootstrapChild(request, {
+      send: (message, done) => { messages.push(message); done?.(); },
+      waitForMessage: async () => ({ ok: true }),
+      monotonicMs: () => { clock++; return clock <= 3 ? 1000 : 5000; }
+    });
+    assert.equal(result.ok, false);
+    assert.equal(messageTypes(messages).includes('VALIDATED'), true);
+    assert.equal(messageTypes(messages).includes('ACK'), false);
+    assert.equal(messageTypes(messages).join(',').includes('REJECTED'), true);
+  } finally {
+    gate.release();
+  }
+});
+
+function messageTypes(messages) { return messages.map(message => message.type); }

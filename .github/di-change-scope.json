@@ -38,15 +38,15 @@
   ],
   "trace": {
     "revision": 1,
-    "objective": "Protocolo #169: ancla y FDs de directorios heredados por stdio; posesion no mutante fdinfo, IPC VALIDATED→GO→ACK, sin servicios antes GO; supervisor retiene lease y readiness fallido revierte; di-up conserva OpenCode provisional hasta readiness real; piloto/CI/docs actualizados.",
+    "objective": "Protocolo #169: ancla y FDs de directorios heredados por stdio; posesion no mutante fdinfo, IPC VALIDATED\u2192GO\u2192ACK, sin servicios antes GO; supervisor retiene lease y readiness fallido revierte; di-up conserva OpenCode provisional hasta readiness real; piloto/CI/docs actualizados.",
     "requirements": [
       {
         "id": "REQ-ANCHOR-LEASE",
-        "statement": "Ancla Linux flock privada preprovisionada fuera del layout, sin crear/borrar en gate; identidad layout/ancla (dev,ino,UID,permisos) antes y después, escaneo sobre objetos retenidos, BUSY previo sin tocar par/journal; inventario escritores DI y legacy no verificable bloquea; flock no protege renombres UID no cooperante.",
+        "statement": "Ancla Linux flock privada preprovisionada fuera del layout, sin crear/borrar en gate; identidad layout/ancla (dev,ino,UID,permisos) antes y despu\u00e9s, escaneo sobre objetos retenidos, BUSY previo sin tocar par/journal; inventario escritores DI y legacy no verificable bloquea; flock no protege renombres UID no cooperante.",
         "criteria": [
           {
             "id": "AC-ANCHOR-LEASE",
-            "expected": "Tests: ancla faltante/no privada/sustituida bloquea sin crear/borrar; BUSY previo no muta journal/par; reemplazo/ausencia de layout o ancla bajo lease detectado antes de spawn; inventario de escritores y límite de renombres no cooperantes documentado y probado.",
+            "expected": "Tests: ancla faltante/no privada/sustituida bloquea sin crear/borrar; BUSY previo no muta journal/par; reemplazo/ausencia de layout o ancla bajo lease detectado antes de spawn; inventario de escritores y l\u00edmite de renombres no cooperantes documentado y probado.",
             "checks": [
               "scope",
               "test",
@@ -68,11 +68,11 @@
       },
       {
         "id": "REQ-BOOTSTRAP-IPC",
-        "statement": "Bootstrap antes del entrypoint: ChildProcess propio, lease y FDs de directorios heredados por stdio, IPC VALIDATED→GO→ACK con nonce/timeout; hijo valida FDs/ancla/layout y posesion no mutante fdinfo, apertura independiente BUSY, reescanea marcadores, sin servicios/escrituras antes GO; padre revalida y espera ACK, retiene handle incierto; copias sin LOCK_UN ni nietos.",
+        "statement": "Bootstrap antes del entrypoint: ChildProcess propio, lease y FDs de directorios heredados por stdio, IPC VALIDATED\u2192GO\u2192ACK con nonce/timeout; hijo valida FDs/ancla/layout y posesion no mutante fdinfo, apertura independiente BUSY, reescanea marcadores, sin servicios/escrituras antes GO; padre revalida y espera ACK, retiene handle incierto; copias sin LOCK_UN ni nietos.",
         "criteria": [
           {
             "id": "AC-BOOTSTRAP-IPC",
-            "expected": "Tests Linux con barreras IPC: BUSY previo, escritor cooperante impedido, ausencia/sustitucion antes GO, FD ausente/separado/incorrecto/libre rechazado sin adquirir lock, manual no senalado, sin escrituras antes GO, FD no propagado, directorios retenidos tras padre bloquean flock real, rechazo/exit/timeout/ACK y handle retenido.",
+            "expected": "Tests Linux con barreras IPC: BUSY previo, escritor cooperante impedido, ausencia/sustitucion antes GO, FD ausente/separado/incorrecto/libre rechazado sin adquirir lock, manual no senalado, sin escrituras antes GO, FD no propagado ni directorios, directorios retenidos tras padre bloquean flock real, rechazo/exit/timeout/ACK, deadline monotono antes GO/ACK y handle retenido.",
             "checks": [
               "scope",
               "test",
@@ -100,7 +100,7 @@
         "criteria": [
           {
             "id": "AC-SUPERVISOR-LEASE-DIUP",
-            "expected": "Tests: BUSY previo no toca par/journal; spawn bajo lease; readiness fallido revierte con failed SHA; segundo hijo fallido/rollback/parada incierta; di-up no autobloquea, OpenCode provisional solo confirma con readiness real y limpia solo su handle; CLI sin control/relay/anchor falla cerrado; watcher no autoarranca.",
+            "expected": "Tests: BUSY previo no toca par/journal; spawn bajo lease; readiness fallido revierte con failed SHA; rollback y parada incierta; di-up no autobloquea, OpenCode provisional consolida solo con salud autenticada/deadline (mismo SHA), stop espera limpieza o stop-unconfirmed; grant con supervisor vivo bloquea revocacion; BUSY real no es exito; CLI sin flags falla cerrado.",
             "checks": [
               "scope",
               "test",
@@ -122,11 +122,11 @@
       },
       {
         "id": "REQ-PILOT-CI-DOCS",
-        "statement": "Piloto CI provisiona ancla/control/relay en fixture y flags obligatorios; negativo exacto foreign-or-unknown-port conserva listener y sin journals; positivo readiness/stop reales fixture; CI ejecuta tests nuevos y trigger relevante; docs/reconcile, rotation y diagnostics documentan protocolo, impacto watcher, límites flock/renombres y reconciliación.",
+        "statement": "Piloto CI provisiona ancla/control/relay en fixture y flags obligatorios; negativo exacto foreign-or-unknown-port conserva listener y sin journals; positivo readiness/stop reales fixture; CI ejecuta tests nuevos y trigger relevante; docs/reconcile, rotation y diagnostics documentan protocolo, impacto watcher, l\u00edmites flock/renombres y reconciliaci\u00f3n.",
         "criteria": [
           {
             "id": "AC-PILOT-CI-DOCS",
-            "expected": "Tests pilot parseo flags obligatorios/fixture y negativos/positivos; CI incluye bootstrap tests y trigger actualizado; docs actualizadas sin prometer activación runtime del watcher ni ocultar límites de renombres UID no cooperante.",
+            "expected": "Tests pilot parseo flags obligatorios/fixture y negativos/positivos; CI incluye bootstrap tests y trigger actualizado; docs actualizadas sin prometer activaci\u00f3n runtime del watcher ni ocultar l\u00edmites de renombres UID no cooperante.",
             "checks": [
               "scope",
               "test",
