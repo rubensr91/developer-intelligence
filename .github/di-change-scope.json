@@ -27,6 +27,10 @@
   "sensitivePrefixes": [
     ".github",
     ".github/scripts/di-epoch-pointer-fixture.mjs",
+    ".github/scripts/di-release-supervisor.test.mjs",
+    ".github/scripts/di-rotation-startup-bootstrap.test.mjs",
+    ".github/scripts/di-rotation-startup-guard.test.mjs",
+    ".github/scripts/di-up.test.mjs",
     "apps/api/src/delivery-diagnostic-epoch-pointer.test.ts",
     "apps/api/src/delivery/diagnostic-epoch-pointer-core.js",
     "apps/api/src/delivery/diagnostic-epoch-pointer.ts"
