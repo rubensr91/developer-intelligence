@@ -175,6 +175,11 @@ function blockedRotationDecision(reason = 'rotation-state-unverified') {
   });
 }
 
+export function supervisorReadinessConfirmed(event) {
+  return Boolean(event && typeof event === 'object' &&
+    ['running', 'rolled-back'].includes(event.state) && releaseSha(event.sha));
+}
+
 export async function cleanupProvisionalOpenCodeHandle(provisional, current, stop) {
   if (!provisional) return { cleaned: true, stopped: false, reason: 'none' };
   if (current !== provisional) return { cleaned: true, stopped: false, reason: 'not-owned' };
@@ -482,7 +487,14 @@ function startController(paths) {
           if (releaseState.state !== 'blocked') releaseState = status('blocked', 'supervisor-exited');
           updatePending = false;
         }
-        if (name === 'supervisor') releaseSupervisorLease();
+        if (name === 'supervisor') {
+          releaseSupervisorLease();
+          if (provisionalOpencode) {
+            void cleanupProvisionalOpencode().then(cleaned => {
+              if (!cleaned) outcomes.set('opencode', status('blocked', 'stop-unconfirmed'));
+            });
+          }
+        }
         if (children.get(name) === owned) children.delete(name);
         done({code, signal});
       };
@@ -701,7 +713,6 @@ function startController(paths) {
         const cleaned = await cleanupProvisionalOpencode();
         return status('blocked', cleaned ? 'rotation-startup-guard' : 'stop-unconfirmed');
       }
-      provisionalOpencode = null;
       if (!updatePending) {
         updatePending = true;
         children.get('supervisor').child.kill('SIGHUP');
@@ -796,11 +807,17 @@ function startController(paths) {
         updatePending = false;
         const stoppedOk = cleaned && spawned.stopUnconfirmed !== true;
         releaseState = status('blocked', stoppedOk ? 'rotation-startup-guard' : 'stop-unconfirmed');
+        if (!stoppedOk && spawned.child) {
+          spawned.child.stdout?.resume();
+          spawned.child.stderr?.resume();
+          const retained = registerOwned('supervisor', spawned.child, null);
+          retained.closing = true;
+        }
         return status('blocked', stoppedOk ? 'rotation-startup-guard' : 'stop-unconfirmed');
       }
       supervisorLease = gate;
-      provisionalOpencode = null;
       registerOwned('supervisor', spawned.child, event => {
+        if (provisionalOpencode && supervisorReadinessConfirmed(event)) provisionalOpencode = null;
         releaseEvent(event);
         if (first && event.state === 'running') {
           first = false;

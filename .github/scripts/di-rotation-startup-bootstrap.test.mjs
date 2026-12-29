@@ -10,6 +10,7 @@ import {
   spawnRotationBootstrapped
 } from './di-rotation-startup-bootstrap.mjs';
 import { beginRotationStartupGuard } from './di-rotation-startup-guard.mjs';
+import directoryLock from '../../apps/api/src/delivery/directory-lock.js';
 
 const bootstrapUrl = new URL('./di-rotation-startup-bootstrap.mjs', import.meta.url).href;
 
@@ -49,6 +50,9 @@ if (${JSON.stringify(mode)} === 'grandchild') {
   writeFileSync(process.env.CHILD_GRANDCHILD, probe.stdout);
 }
 process.stdout.write('STARTED\\n');
+if (${JSON.stringify(mode)} === 'hold') {
+  setInterval(() => {}, 1000);
+}
 `;
   writeFileSync(path, source, { mode: 0o600 });
   return path;
@@ -184,9 +188,10 @@ test('separate or incorrect inherited FD is rejected before GO', async t => {
     const gate = beginRotationStartupGuard(f.input);
     assert.equal(gate.decision.state, 'clear');
     const nonce = randomBytes(16).toString('hex');
+    const layoutFds = [...gate.layoutFds].sort((a, b) => a.path.localeCompare(b.path));
     const request = {
-      version: 1, fd: 4, nonce, timeoutMs: 1000,
-      input: f.input, expected: leaseExpectation(gate)
+      version: 1, fd: 4, directoryFds: layoutFds.map((_, index) => 5 + index),
+      nonce, timeoutMs: 1000, input: f.input, expected: leaseExpectation(gate)
     };
     let wrongFd;
     if (kind === 'separate') wrongFd = openSync(f.input.rotationAnchor, 'r');
@@ -195,7 +200,7 @@ test('separate or incorrect inherited FD is rejected before GO', async t => {
     }
     const child = spawn(process.execPath, [script], {
       env: { ...process.env, CHILD_STARTED: started, DI_ROTATION_BOOTSTRAP: JSON.stringify(request) },
-      stdio: ['ignore', 'pipe', 'pipe', 'ipc', wrongFd]
+      stdio: ['ignore', 'pipe', 'pipe', 'ipc', wrongFd, ...layoutFds.map(item => item.fd)]
     });
     const exited = await waitExit(child);
     assert.notEqual(exited.code, 0);
@@ -230,7 +235,7 @@ test('lease copy closes without unlocking and does not propagate to grandchildre
 
 test('bootstrap request parser rejects invalid version, nonce, fd, timeout or shape', () => {
   const valid = {
-    version: 1, fd: 4, nonce: 'a'.repeat(32), timeoutMs: 1000,
+    version: 1, fd: 4, directoryFds: [], nonce: 'a'.repeat(32), timeoutMs: 1000,
     input: {
       stateDir: '/a', diagnosticDir: '/b', controlDir: '/c',
       relayConfig: '/d/relay.json', rotationAnchor: '/e/anchor'
@@ -245,6 +250,8 @@ test('bootstrap request parser rejects invalid version, nonce, fd, timeout or sh
     { ...valid, version: 2 },
     { ...valid, nonce: 'short' },
     { ...valid, fd: 2 },
+    { ...valid, directoryFds: [4] },
+    { ...valid, directoryFds: [5, 5] },
     { ...valid, timeoutMs: 1 },
     { ...valid, extra: true },
     { ...valid, input: { ...valid.input, extra: '/x' } },
@@ -319,5 +326,101 @@ test('parent revalidation before GO aborts on marker or layout absence without s
     assert.equal(result.decision.state, 'blocked');
     assert.equal(existsSync(started), false);
     assert.equal(result.stopUnconfirmed, false);
+  }
+});
+
+
+test('child holds inherited directory locks after parent loss and blocks real writer flock', async t => {
+  const f = fixture(t);
+  const script = childScript(t, 'hold');
+  const gate = beginRotationStartupGuard(f.input);
+  assert.equal(gate.decision.state, 'clear');
+  const spawned = await spawnRotationBootstrapped({
+    input: f.input, gate, args: [script], env: { ...process.env }, timeoutMs: 3000
+  });
+  assert.equal(spawned.started, true, spawned.decision?.reason);
+  await waitLine(spawned.child, 'STARTED');
+  gate.release();
+  assert.equal(spawned.child.exitCode, null);
+  assert.throws(() => directoryLock.acquireDirectoryLocks([f.input.diagnosticDir]),
+    error => error && error.code === 'DI_EXCLUSION_BUSY');
+  const busy = beginRotationStartupGuard(f.input);
+  assert.equal(busy.decision.state, 'blocked');
+  assert.equal(busy.decision.reason, 'rotation-state-busy');
+  spawned.child.kill('SIGTERM');
+  await waitExit(spawned.child);
+  const acquired = directoryLock.acquireDirectoryLocks([f.input.diagnosticDir]);
+  acquired.releaseAll();
+  const free = beginRotationStartupGuard(f.input);
+  assert.equal(free.decision.state, 'clear');
+  free.release();
+});
+
+test('correct anchor FD but unlocked is rejected without acquiring lock', async t => {
+  const f = fixture(t);
+  const script = childScript(t, 'write');
+  const started = join(f.base, 'started');
+  const setup = beginRotationStartupGuard(f.input);
+  assert.equal(setup.decision.state, 'clear');
+  const expected = leaseExpectation(setup);
+  const freeAnchor = openSync(f.input.rotationAnchor, 'r');
+  const expectedPaths = [...expected.layoutIdentities].sort((a, b) => a.path.localeCompare(b.path));
+  const openDirs = expectedPaths.map(item => openSync(item.path, 'r'));
+  setup.release();
+  const nonce = randomBytes(16).toString('hex');
+  const request = {
+    version: 1, fd: 4, directoryFds: openDirs.map((_, index) => 5 + index),
+    nonce, timeoutMs: 1000, input: f.input, expected
+  };
+  const child = spawn(process.execPath, [script], {
+    env: { ...process.env, CHILD_STARTED: started, DI_ROTATION_BOOTSTRAP: JSON.stringify(request) },
+    stdio: ['ignore', 'pipe', 'pipe', 'ipc', freeAnchor, ...openDirs]
+  });
+  child.on('message', message => {
+    if (message?.type === 'VALIDATED') child.send({ version: 1, type: 'GO', nonce });
+  });
+  const exited = await waitExit(child);
+  assert.notEqual(exited.code, 0);
+  assert.equal(existsSync(started), false);
+  closeSync(freeAnchor);
+  for (const fd of openDirs) { try { closeSync(fd); } catch { /* already closed */ } }
+  const free = beginRotationStartupGuard(f.input);
+  assert.equal(free.decision.state, 'clear');
+  free.release();
+});
+
+test('parent waits for child ACK after GO and treats late reject, exit or timeout as failure', async t => {
+  for (const behavior of ['late-reject', 'exit-without-ack', 'hang', 'ignore-term']) {
+    const f = fixture(t);
+    const script = join(f.base, `protocol-${behavior}.mjs`);
+    writeFileSync(script, `const raw=process.env.DI_ROTATION_BOOTSTRAP;
+const request=JSON.parse(raw);
+process.send({version:1,type:'VALIDATED',nonce:request.nonce});
+if (${JSON.stringify(behavior)} === 'ignore-term') process.on('SIGTERM',()=>{});
+process.on('message',message=>{
+  if(!message||message.type!=='GO'||message.nonce!==request.nonce)return;
+  if (${JSON.stringify(behavior)} === 'late-reject') {
+    process.send({version:1,type:'REJECTED',nonce:request.nonce,reason:'rotation-retired'},()=>process.exit(1));
+  } else if (${JSON.stringify(behavior)} === 'exit-without-ack') {
+    process.exit(0);
+  }
+});
+setInterval(()=>{},1000);
+`, { mode: 0o600 });
+    const startedFile = join(f.base, 'started');
+    const result = await spawnRotationBootstrapped({
+      input: f.input, args: [script], env: { ...process.env, CHILD_STARTED: startedFile }, timeoutMs: 150
+    });
+    assert.equal(result.started, false, behavior);
+    assert.equal(result.decision.state, 'blocked', behavior);
+    assert.equal(existsSync(startedFile), false, behavior);
+    if (behavior === 'ignore-term') {
+      assert.equal(result.stopUnconfirmed, true, behavior);
+      assert.ok(result.child, 'uncertain handle retained');
+      result.child.kill('SIGKILL');
+      await waitExit(result.child);
+    } else {
+      assert.equal(result.stopUnconfirmed, false, behavior);
+    }
   }
 });

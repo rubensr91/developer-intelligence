@@ -16,7 +16,7 @@ import {
   cleanupProvisionalOpenCodeHandle, diagnosticCapacityStatus, diagnosticWorkerPlan,
   diUpPreflightRotation, diUpRotationGuard, diUpStartPreflight, diUpSupervisorLaunch,
   diUpWatcherRotationGuard, ownsLoopbackListener, probeDiUpRotationGuard, registryEvidence,
-  relayEvidence, releaseStatusFromEvent, settings, withDiUpRotationGate
+  relayEvidence, releaseStatusFromEvent, settings, supervisorReadinessConfirmed, withDiUpRotationGate
 } from './di-up.mjs';
 import { dependencyEvidence } from './di-doctor.mjs';
 
@@ -469,4 +469,14 @@ test('provisional dedicated OpenCode cleanup only touches its own handle and rep
   assert.deepEqual(failed, { cleaned: false, stopped: false, reason: 'stop-unconfirmed' });
   assert.equal(stops, 2);
   assert.equal(existing.child.pid, 1);
+});
+
+
+test('OpenCode provisional consolidates only on real readiness event, not on GO', () => {
+  const sha = 'a'.repeat(40);
+  assert.equal(supervisorReadinessConfirmed({ state: 'blocked', sha }), false);
+  assert.equal(supervisorReadinessConfirmed({ state: 'stopped', sha }), false);
+  assert.equal(supervisorReadinessConfirmed({ state: 'running', sha: 'invalid' }), false);
+  assert.equal(supervisorReadinessConfirmed({ state: 'running', sha }), true);
+  assert.equal(supervisorReadinessConfirmed({ state: 'rolled-back', sha }), true);
 });

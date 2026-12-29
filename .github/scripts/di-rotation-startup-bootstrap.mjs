@@ -89,17 +89,22 @@ export function parseBootstrapRequest(raw) {
   if (typeof raw !== 'string' || raw.length === 0 || raw.length > 32768) throw new Error('invalid bootstrap request');
   const value = JSON.parse(raw);
   if (!value || typeof value !== 'object' || Array.isArray(value) ||
-      Object.keys(value).sort().join(',') !== 'expected,fd,input,nonce,timeoutMs,version' ||
+      Object.keys(value).sort().join(',') !== 'directoryFds,expected,fd,input,nonce,timeoutMs,version' ||
       value.version !== 1 || !Number.isSafeInteger(value.fd) || value.fd < 3 ||
       typeof value.nonce !== 'string' || !/^[a-f0-9]{32,128}$/.test(value.nonce) ||
-      !validTimeout(value.timeoutMs)) throw new Error('invalid bootstrap request');
+      !validTimeout(value.timeoutMs) || !Array.isArray(value.directoryFds) || value.directoryFds.length > 32 ||
+      value.directoryFds.some(fd => !Number.isSafeInteger(fd) || fd < 3 || fd === value.fd) ||
+      new Set(value.directoryFds).size !== value.directoryFds.length) throw new Error('invalid bootstrap request');
+  const expected = parseExpected(value.expected);
+  if (value.directoryFds.length !== expected.layoutIdentities.length) throw new Error('invalid bootstrap request');
   return {
     version: 1,
     fd: value.fd,
+    directoryFds: [...value.directoryFds],
     nonce: value.nonce,
     timeoutMs: value.timeoutMs,
     input: parseInput(value.input),
-    expected: parseExpected(value.expected)
+    expected
   };
 }
 
@@ -147,7 +152,7 @@ export async function runRotationStartupBootstrapChild(request, io = {}) {
   const send = io.send ?? (typeof process.send === 'function' ? process.send.bind(process) : null);
   const wait = io.waitForMessage ?? (() => waitForChannelMessage(request));
   if (!send) return { ok: false, decision: blockedDecision('rotation-state-unverified') };
-  const initial = validateInheritedRotationLease(request.input, request.expected, request.fd);
+  const initial = validateInheritedRotationLease(request.input, request.expected, request.fd, request.directoryFds);
   if (initial.state !== 'clear') {
     try { await sendMessage(send, { version: 1, type: 'REJECTED', nonce: request.nonce, reason: initial.reason }); }
     catch { /* channel closed */ }
@@ -157,13 +162,18 @@ export async function runRotationStartupBootstrapChild(request, io = {}) {
   catch { return { ok: false, decision: blockedDecision('rotation-state-unverified') }; }
   const reply = await wait();
   if (!reply?.ok) return { ok: false, decision: blockedDecision('rotation-state-unverified') };
-  const recheck = validateInheritedRotationLease(request.input, request.expected, request.fd);
+  const recheck = validateInheritedRotationLease(request.input, request.expected, request.fd, request.directoryFds);
   if (recheck.state !== 'clear') {
     try { await sendMessage(send, { version: 1, type: 'REJECTED', nonce: request.nonce, reason: recheck.reason }); }
     catch { /* channel closed */ }
     return { ok: false, decision: recheck };
   }
-  return { ok: true, decision: clearDecision(), lease: { fd: request.fd, input: request.input, expected: request.expected } };
+  try { await sendMessage(send, { version: 1, type: 'ACK', nonce: request.nonce }); }
+  catch { return { ok: false, decision: blockedDecision('rotation-state-unverified') }; }
+  return {
+    ok: true, decision: clearDecision(),
+    lease: { fd: request.fd, directoryFds: [...request.directoryFds], input: request.input, expected: request.expected }
+  };
 }
 
 export async function bootstrapEntryFromEnv(env = process.env) {
@@ -173,8 +183,8 @@ export async function bootstrapEntryFromEnv(env = process.env) {
   return runRotationStartupBootstrapChild(request);
 }
 
-function waitForExit(child, timeoutMs) {
-  if (child.exitCode !== null || child.signalCode !== null) return Promise.resolve(true);
+function waitForClose(child, timeoutMs, alreadyClosed = () => false) {
+  if (alreadyClosed()) return Promise.resolve(true);
   return new Promise(resolve => {
     let settled = false;
     const finish = value => {
@@ -186,19 +196,20 @@ function waitForExit(child, timeoutMs) {
     };
     const onClose = () => finish(true);
     const timer = setTimeout(() => finish(false), timeoutMs);
+    if (alreadyClosed()) { finish(true); return; }
     child.once('close', onClose);
   });
 }
 
-async function abortBootstrappedChild(child, nonce) {
+async function abortBootstrappedChild(child, nonce, isClosed) {
   if (!child) return true;
-  if (child.exitCode !== null || child.signalCode !== null) return true;
+  if (isClosed()) return true;
   try {
     if (child.connected) child.send({ version: 1, type: 'ABORT', nonce });
   } catch { /* channel already closed */ }
-  if (await waitForExit(child, 500)) return true;
+  if (await waitForClose(child, 500, isClosed)) return true;
   try { child.kill('SIGTERM'); } catch { return false; }
-  return await waitForExit(child, 2000);
+  return await waitForClose(child, 2000, isClosed);
 }
 
 export async function spawnRotationBootstrapped({
@@ -239,21 +250,38 @@ export async function spawnRotationBootstrapped({
   }
   const nonce = randomBytes(16).toString('hex');
   const expected = leaseExpectation(gate);
-  const request = { version: 1, fd: 4, nonce, timeoutMs, input: parsedInput, expected };
+  if (!Array.isArray(gate.layoutFds) || gate.layoutFds.length !== expected.layoutIdentities.length) {
+    if (ownsGate) { try { gate.release(); } catch { /* invalidated */ } }
+    return { started: false, decision: blockedDecision('rotation-state-unverified'), child: null, gate: null, stopUnconfirmed: false };
+  }
+  const layoutFds = [...gate.layoutFds].sort((a, b) => a.path.localeCompare(b.path));
+  for (let index = 0; index < layoutFds.length; index++) {
+    if (layoutFds[index].path !== [...expected.layoutIdentities].sort((a, b) => a.path.localeCompare(b.path))[index].path) {
+      if (ownsGate) { try { gate.release(); } catch { /* invalidated */ } }
+      return { started: false, decision: blockedDecision('rotation-state-unverified'), child: null, gate: null, stopUnconfirmed: false };
+    }
+  }
+  const request = {
+    version: 1, fd: 4, directoryFds: layoutFds.map((_, index) => 5 + index),
+    nonce, timeoutMs, input: parsedInput, expected
+  };
   let child;
   try {
     child = spawn(process.execPath, args, {
       cwd,
       env: { ...env, [BOOTSTRAP_ENV]: JSON.stringify(request) },
-      stdio: ['ignore', 'pipe', 'pipe', 'ipc', gate.leaseFd],
+      stdio: ['ignore', 'pipe', 'pipe', 'ipc', gate.leaseFd, ...layoutFds.map(item => item.fd)],
       detached: false
     });
   } catch {
     if (ownsGate) gate.release();
     return { started: false, decision: blockedDecision('rotation-state-unverified'), child: null, gate: null, stopUnconfirmed: false };
   }
+  let closeConfirmed = false;
+  child.once('close', () => { closeConfirmed = true; });
   return await new Promise(resolve => {
     let settled = false;
+    const isClosed = () => closeConfirmed;
     const finish = async result => {
       if (settled) return;
       settled = true;
@@ -262,11 +290,11 @@ export async function spawnRotationBootstrapped({
       child.off('error', onError);
       child.off('exit', onExit);
       if (!result.started) {
-        const closed = await abortBootstrappedChild(child, nonce);
+        const closed = await abortBootstrappedChild(child, nonce, isClosed);
         if (ownsGate) {
           try { gate.release(); } catch { /* invalidated before release */ }
         }
-        resolve({ ...result, gate: null, stopUnconfirmed: !closed });
+        resolve({ ...result, gate: null, child: closed ? null : child, stopUnconfirmed: !closed });
         return;
       }
       resolve(result);
@@ -278,6 +306,8 @@ export async function spawnRotationBootstrapped({
       gate: null
     });
     let validated = false;
+    let goSent = false;
+    let acceptedDecision = null;
     const timer = setTimeout(() => { void fail(blockedDecision('rotation-state-unverified')); }, timeoutMs);
     const onError = () => { void fail(blockedDecision('rotation-state-unverified')); };
     const onExit = () => { void fail(blockedDecision('rotation-state-unverified')); };
@@ -293,7 +323,15 @@ export async function spawnRotationBootstrapped({
           ? message.reason : 'rotation-state-unverified'));
         return;
       }
-      if (message.type !== 'VALIDATED' || validated) {
+      if (message.type === 'ACK') {
+        if (!goSent || !acceptedDecision) {
+          void fail(blockedDecision('rotation-state-unverified'));
+          return;
+        }
+        await finish({ started: true, decision: acceptedDecision, child, gate, nonce });
+        return;
+      }
+      if (message.type !== 'VALIDATED' || validated || goSent) {
         void fail(blockedDecision('rotation-state-unverified'));
         return;
       }
@@ -307,13 +345,13 @@ export async function spawnRotationBootstrapped({
           void fail(recheck);
           return;
         }
+        acceptedDecision = recheck;
+        goSent = true;
         await new Promise((resolveSend, rejectSend) => {
           try {
             child.send({ version: 1, type: 'GO', nonce }, error => error ? rejectSend(error) : resolveSend());
           } catch (error) { rejectSend(error); }
         });
-        if (settled) return;
-        await finish({ started: true, decision: recheck, child, gate, nonce });
       } catch {
         void fail(blockedDecision('rotation-state-unverified'));
       }
@@ -325,9 +363,10 @@ export async function spawnRotationBootstrapped({
 }
 
 export function verifiedLeaseView(lease) {
-  const check = () => validateInheritedRotationLease(lease.input, lease.expected, lease.fd);
+  const check = () => validateInheritedRotationLease(lease.input, lease.expected, lease.fd, lease.directoryFds);
   return Object.freeze({
     fd: lease.fd,
+    directoryFds: [...lease.directoryFds],
     input: lease.input,
     expected: lease.expected,
     recheck: check,

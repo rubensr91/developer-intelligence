@@ -583,27 +583,35 @@ identidad provisional antes del spawn bloquea sin lanzar; la validación no se
 posterga sólo al `release` tras el spawn.
 
 El **bootstrap de confianza** ocurre antes del entrypoint del supervisor:
-`di-rotation-startup-bootstrap.mjs` adquiere el lease del ancla, lo hereda por
-stdio (`DI_ROTATION_BOOTSTRAP`, FD explícito) y abre un IPC privado versionado
-con `VALIDATED→GO` más nonce y timeout. El hijo valida el FD contra ancla y
-layout, comprueba que una apertura independiente del ancla falla BUSY y que
-reaplicar `flock` al FD heredado tiene éxito, reescanea marcadores bajo el
+`di-rotation-startup-bootstrap.mjs` adquiere el lease del ancla **y los FD de
+directorio necesarios** (los que respetan los escritores DI), los hereda por
+stdio (`DI_ROTATION_BOOTSTRAP`, FDs explícitos) y abre un IPC privado versionado
+con `VALIDATED→GO→ACK` más nonce y timeout. El hijo valida cada FD heredado
+contra ancla/layout y comprueba posesión no mutante por `/proc/self/fdinfo`
+(`FLOCK` asociado al descriptor) sin adquirir locks que estaban libres; tras
+ello confirma con apertura independiente BUSY, reescanea marcadores bajo el
 lease y **no inicia servicios ni escribe** antes de GO; el padre revalida
-layout/marcadores antes de enviar GO. Las copias se cierran sin `LOCK_UN` y el
-FD del lease no se propaga a nietos/servidores. `di-up` sincroniza con el
-supervisor sin autobloquearse reutilizando el lease retenido; el OpenCode
-dedicado provisional se registra en el momento del spawn y solo se limpia su
-propio handle en rechazo, salida o timeout, conservando OpenCode existente o
-compartido; la señalización es solo sobre handles propios y sin prueba de
-parada se reporta `stop-unconfirmed`.
+layout/marcadores antes de enviar GO y solo considera aceptado tras el ACK del
+hijo posterior a la revalidación. Las copias se cierran sin `LOCK_UN` y los FDs
+no se propagan a nietos/servidores; el hijo mantiene los FDs de directorio
+hasta la frontera de salida para que la muerte del padre no libere la exclusión
+de escritores. Un resultado incierto retiene el handle propio hasta cierre
+confirmado. `di-up` sincroniza con el supervisor sin autobloquearse reutilizando
+el lease retenido; el OpenCode dedicado provisional se registra en el momento
+del spawn y solo se limpia su propio handle en rechazo, salida o timeout,
+conservando OpenCode existente o compartido; no se consolida con GO sino con
+readiness real del supervisor. La señalización es solo sobre handles propios y
+sin prueba de parada se reporta `stop-unconfirmed`.
 
 El supervisor retiene el mismo lease desde antes de `journal.set(stopping,
 switch)` hasta parada confirmada, preflight, spawn bajo ese lease, readiness
 acotado y rollback, sin readquirirlo en el switch. Si el lease está BUSY antes
 del switch no se para el par ni se toca el diario. Ante incertidumbre no se
-adoptan procesos ni se reintenta/replay: parada probada y sin hijos deja
-`stopped/candidate-failed` recuperable; parada incierta o no probada bloquea
-(`blocked/stop-unknown` o `state-unknown`). `guardedReleaseSpawn` sostiene la
+adoptan procesos ni se reintenta/replay: un fallo real de readiness con lease
+vigente registra el SHA fallido y revierte sin readquirir el lease; parada
+probada y sin hijos deja `stopped/candidate-failed` recuperable solo si el gate
+quedó inválido; parada incierta o no probada bloquea (`blocked/stop-unknown` o
+`state-unknown`). `guardedReleaseSpawn` sostiene la
 sección crítica y registra cada handle propio inmediatamente; si el primer hijo
 arranca y el segundo falla conserva y limpia solo lo propio (nunca por
 PID/nombre/puerto ni procesos ajenos). Supervisor y `di-up` revalidan bajo el

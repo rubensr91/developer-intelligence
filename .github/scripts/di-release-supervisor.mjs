@@ -60,6 +60,12 @@ export function switchGatePreflight(opts,rotationLease){
 export function failedStopDisposition(stopConfirmed,noChildren){
   return stopConfirmed===true&&noChildren===true?'recoverable-stopped':'blocked';
 }
+export function failedActivationOutcome({leaseState,stopConfirmed,noChildren,denied=null}){
+  if(stopConfirmed!==true)return 'blocked';
+  if(leaseState!=='clear')return noChildren===true?'recoverable-stopped':'blocked';
+  if(denied)return 'blocked';
+  return 'rollback';
+}
 export function markRecoverableStop(journal,active){
   try{
     if(journal.read().phase==='rollback')journal.set('stopping','candidate-failed');
@@ -250,10 +256,12 @@ async function supervise(opts,signal,requested,rotationLease){
       }catch{/* no authority to retry */}
       const stopped=await revalidateLeaseAfter(rotationLease,stop());
       if(!stopped.value){block('stop-unknown');return false;}
-      if(failedStopDisposition(true,pair===null)==='recoverable-stopped'&&markRecoverableStop(journal,previousSha)){
+      const outcome=failedActivationOutcome({leaseState:stopped.decision.state,stopConfirmed:stopped.value,
+        noChildren:pair===null,denied:rotationDenied});
+      if(outcome==='recoverable-stopped'&&markRecoverableStop(journal,previousSha)){
         emit('stopped',previousSha);return false;
       }
-      if(stopped.decision.state!=='clear'||rotationDenied)return blockRotation(previousSha);
+      if(outcome==='blocked')return blockRotation(previousSha);
       block('candidate-failed');return false;
     }
     async function activate(release,previousSha){
@@ -264,10 +272,12 @@ async function supervise(opts,signal,requested,rotationLease){
       const stopped=await revalidateLeaseAfter(rotationLease,stop());
       if(!stopped.value){block('stop-unknown');return false;}
       const fallbackActive=previousSha===release.sha?null:previousSha;
-      if(failedStopDisposition(true,pair===null)==='recoverable-stopped'&&markRecoverableStop(journal,previousSha)){
+      const outcome=failedActivationOutcome({leaseState:stopped.decision.state,stopConfirmed:stopped.value,
+        noChildren:pair===null,denied:rotationDenied});
+      if(outcome==='recoverable-stopped'&&markRecoverableStop(journal,previousSha)){
         emit('stopped',previousSha);return false;
       }
-      if(stopped.decision.state!=='clear'||rotationDenied)return blockRotation(fallbackActive);
+      if(outcome==='blocked')return blockRotation(fallbackActive);
       if(signal.aborted){journal.set('stopped','operator-stop',{active:previousSha,previous:null,candidate:null});emit('stopped',previousSha);return false;}
       return rollback(previousSha===release.sha?null:previousSha,release.sha);
     }

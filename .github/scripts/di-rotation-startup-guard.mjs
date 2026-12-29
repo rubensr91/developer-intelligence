@@ -1,4 +1,4 @@
-import { closeSync, constants, fstatSync, lstatSync, openSync, opendirSync, readSync, realpathSync } from 'node:fs';
+import { closeSync, constants, fstatSync, lstatSync, openSync, opendirSync, readFileSync, readSync, realpathSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { dirname, isAbsolute, join, resolve } from 'node:path';
 
@@ -358,6 +358,39 @@ function flockFd(fd) {
   throw blockedError();
 }
 
+function deviceParts(dev) {
+  const major = ((dev >> 8n) & 0xfffn) | ((dev >> 32n) & ~0xfffn);
+  const minor = (dev & 0xffn) | ((dev >> 12n) & ~0xfffn);
+  return { major: Number(major), minor: Number(minor) };
+}
+
+function fdHoldsFlock(fd, dev, ino) {
+  let raw;
+  try { raw = readFileSync(`/proc/self/fdinfo/${fd}`, 'utf8'); } catch { return false; }
+  const expected = deviceParts(dev);
+  for (const line of raw.split('\n')) {
+    if (!line.startsWith('lock:')) continue;
+    const tokens = line.slice(5).trim().split(/\s+/);
+    if (tokens.length < 8 || !tokens[0].endsWith(':') || tokens[1] !== 'FLOCK' || tokens[3] !== 'WRITE') continue;
+    const parts = tokens[5].split(':');
+    if (parts.length !== 3 || !/^[0-9a-f]+$/i.test(parts[0]) || !/^[0-9a-f]+$/i.test(parts[1]) ||
+        !/^\d+$/.test(parts[2])) continue;
+    if (parseInt(parts[0], 16) === expected.major && parseInt(parts[1], 16) === expected.minor &&
+        BigInt(parts[2]) === ino) return true;
+  }
+  return false;
+}
+
+function assertIndependentLockBusy(path, directory) {
+  const flags = constants.O_RDONLY | constants.O_NOFOLLOW | (directory ? constants.O_DIRECTORY : 0);
+  const probe = openSync(path, flags);
+  try {
+    if (flockFd(probe)) throw blockedError();
+  } finally {
+    closeSync(probe);
+  }
+}
+
 function validateAnchorInfo(info, path) {
   if (!info.isFile() || info.isSymbolicLink() || process.getuid === undefined ||
       info.uid !== BigInt(process.getuid()) || (info.mode & 0o7777n) !== 0o600n || info.nlink !== 1n) {
@@ -387,7 +420,8 @@ function verifyAnchorLease(lease) {
     return false;
   }
   return sameIdentity(linked, opened) && sameIdentity(linked, lease) &&
-    linked.mode === lease.mode && opened.mode === lease.mode;
+    linked.mode === lease.mode && opened.mode === lease.mode &&
+    fdHoldsFlock(lease.fd, opened.dev, opened.ino);
 }
 
 function acquireAnchorLease(anchor) {
@@ -455,7 +489,8 @@ function verifyHeldDirectory(held) {
     return false;
   }
   return sameIdentity(linked, opened) && sameIdentity(linked, held) &&
-    linked.mode === held.mode && opened.mode === held.mode;
+    linked.mode === held.mode && opened.mode === held.mode &&
+    fdHoldsFlock(held.fd, opened.dev, opened.ino);
 }
 
 function closeHeldDirectories(helds) {
@@ -578,7 +613,8 @@ export function beginRotationStartupGuard(input) {
       anchorIdentity: { path: lease.path, dev: lease.dev, ino: lease.ino, uid: lease.uid, mode: lease.mode },
       layoutIdentities: ownedDirs.map(held => ({
         path: held.path, dev: held.dev, ino: held.ino, uid: held.uid, mode: held.mode
-      }))
+      })),
+      layoutFds: ownedDirs.map(held => ({ path: held.path, fd: held.fd }))
     };
   } catch (error) {
     closeHeldDirectories(helds);
@@ -644,10 +680,10 @@ export async function withRotationStartupAfterAwait(input, awaited, action) {
 }
 
 
-export function validateInheritedRotationLease(input, expected, fd) {
-  let layoutHeld = [];
+export function validateInheritedRotationLease(input, expected, fd, directoryFds) {
   try {
-    if (!Number.isSafeInteger(fd) || fd < 0) throw blockedError();
+    if (!Number.isSafeInteger(fd) || fd < 3 || !Array.isArray(directoryFds) ||
+        directoryFds.length !== expected?.layoutIdentities?.length) throw blockedError();
     const { directories, anchor } = guardInput(input);
     if (!expected || typeof expected !== 'object' ||
         !expected.anchorIdentity || !Array.isArray(expected.layoutIdentities)) throw blockedError();
@@ -664,44 +700,38 @@ export function validateInheritedRotationLease(input, expected, fd) {
       validateAnchorInfo(fdInfo, anchor);
       if (!sameIdentity(pathInfo, fdInfo) || !matchesExpected(pathInfo, expectedAnchor) ||
           !matchesExpected(fdInfo, expectedAnchor)) throw blockedError();
+      if (!fdHoldsFlock(fd, fdInfo.dev, fdInfo.ino)) throw blockedError();
     };
     verifyAnchor();
-    if (!flockFd(fd)) throw blockedError();
-    const probe = openSync(anchor, constants.O_RDONLY | constants.O_NOFOLLOW);
-    try {
-      if (flockFd(probe)) throw blockedError();
-    } finally {
-      closeSync(probe);
-    }
+    assertIndependentLockBusy(anchor, false);
     const sortedExpected = [...expectedLayout].sort((a, b) => a.path.localeCompare(b.path));
-    for (let index = 0; index < directories.length; index++) {
-      const directory = directories[index];
+    const inherited = [];
+    for (let index = 0; index < sortedExpected.length; index++) {
       const item = sortedExpected[index];
+      const directory = directories[index];
       if (!item || item.path !== directory) throw blockedError();
+      const dirFd = directoryFds[index];
+      if (!Number.isSafeInteger(dirFd) || dirFd < 3 || dirFd === fd || directoryFds.indexOf(dirFd) !== index) {
+        throw blockedError();
+      }
       const pathInfo = lstatSync(directory, { bigint: true });
       validateDirectory(pathInfo, directory);
       if (!matchesExpected(pathInfo, item)) throw blockedError();
-      const dirFd = openSync(directory, constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW);
-      try {
-        const dirInfo = fstatSync(dirFd, { bigint: true });
-        validateDirectory(dirInfo, directory);
-        if (!sameIdentity(pathInfo, dirInfo) || !matchesExpected(dirInfo, item)) throw blockedError();
-        layoutHeld.push({ path: directory, fd: dirFd, dev: dirInfo.dev, ino: dirInfo.ino,
-          uid: dirInfo.uid, mode: dirInfo.mode });
-      } catch (error) {
-        try { closeSync(dirFd); } catch { /* already closed */ }
-        throw error;
-      }
+      const dirInfo = fstatSync(dirFd, { bigint: true });
+      validateDirectory(dirInfo, directory);
+      if (!sameIdentity(pathInfo, dirInfo) || !matchesExpected(dirInfo, item)) throw blockedError();
+      if (!fdHoldsFlock(dirFd, dirInfo.dev, dirInfo.ino)) throw blockedError();
+      assertIndependentLockBusy(directory, true);
+      inherited.push({ path: directory, fd: dirFd, dev: dirInfo.dev, ino: dirInfo.ino,
+        uid: dirInfo.uid, mode: dirInfo.mode });
     }
-    const findings = scanHeldAll(layoutHeld);
-    for (const held of layoutHeld) if (!verifyHeldDirectory(held)) findings.add('unverified');
+    const findings = scanHeldAll(inherited);
+    for (const held of inherited) if (!verifyHeldDirectory(held)) findings.add('unverified');
     verifyAnchor();
     if (findings.size > 0) return fromFindings(findings);
     return decision('clear', 'legacy-no-rotation', false);
   } catch (error) {
     if (error && error.code === 'DI_EXCLUSION_BUSY') return decision('blocked', 'rotation-state-busy', true);
     return decision('blocked', 'rotation-state-unverified', true);
-  } finally {
-    closeHeldDirectories(layoutHeld);
   }
 }

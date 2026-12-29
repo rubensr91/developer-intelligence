@@ -73,19 +73,22 @@ par/journal. Un operador con control DI autenticado prepara la parada offline
 del watcher con el procedimiento existente (`di-up stop`/parada de hijos
 propios); mientras siga vivo los arranques/actualizaciones quedan bloqueados.
 
-El supervisor se lanza mediante el bootstrap de confianza: lease FD heredado
-por stdio e IPC privado versionado `VALIDATED→GO` con nonce/timeout; el hijo
-valida FD contra ancla/layout, apertura independiente BUSY, reaplicación de
-`flock` al FD heredado y reescaneo de marcadores, sin servicios ni escrituras
-antes de GO; el padre revalida antes de GO; las copias cierran sin `LOCK_UN` y
-no se propagan a nietos. El supervisor retiene el mismo lease desde antes de
+El supervisor se lanza mediante el bootstrap de confianza: lease y FD de
+directorios necesarios heredados por stdio e IPC privado versionado
+`VALIDATED→GO→ACK` con nonce/timeout; el hijo valida los FD contra ancla/layout,
+posesión no mutante por `/proc/self/fdinfo`, apertura independiente BUSY y
+reescaneo de marcadores, sin servicios ni escrituras antes de GO; el padre
+revalida antes de GO y espera ACK; los FDs se conservan hasta la frontera de
+salida, las copias cierran sin `LOCK_UN` y no se propagan a nietos. El supervisor retiene el mismo lease desde antes de
 `journal.set(stopping,switch)` hasta parada/preflight/spawn/readiness/rollback
-sin readquirirlo; BUSY previo no toca par/journal; parada probada sin hijos deja
-`stopped/candidate-failed` recuperable y parada incierta bloquea sin adopción
-ni replay. `di-up` sincroniza sin autobloquearse, registra el OpenCode dedicado
-provisional al spawn y limpia solo su handle en rechazo/salida/timeout,
-conservando existentes/compartido, y reporta `stop-unconfirmed` sin prueba de
-parada. El watcher diagnóstico sigue **sin auto-arranque** (no valida
+sin readquirirlo; BUSY previo no toca par/journal; un readiness fallido con
+lease vigente registra el SHA fallido y revierte; `stopped/candidate-failed`
+recuperable solo aplica si el gate quedó inválido y no hay hijos tras parada
+probada, y parada incierta bloquea sin adopción ni replay. `di-up` sincroniza
+sin autobloquearse, registra el OpenCode dedicado provisional al spawn, lo
+conserva hasta readiness real (no con el GO) y limpia solo su handle en
+rechazo/salida/timeout, conservando existentes/compartido, y reporta
+`stop-unconfirmed` sin prueba de parada. El watcher diagnóstico sigue **sin auto-arranque** (no valida
 marcadores de `controlDir` y un piloto offline no lo activa), y un
 `diagnostics` bloqueado hace que `di-up.sh status` salga con código 1. Es
 offline y negativa: no autoriza rotación real, no lee claves, no usa red/pin y

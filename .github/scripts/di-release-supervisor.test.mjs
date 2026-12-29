@@ -4,7 +4,7 @@ import { mkdtempSync,mkdirSync,rmSync,readFileSync,writeFileSync,chmodSync,symli
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
-import { failedStopDisposition, guardedReleaseSpawn, markRecoverableStop, parseSupervisorArgs, ownedCommand, recordMatches,releasePollAction,selectCandidate,signalOwnedChildren,supervisorFailureReport,supervisorRotationGuard,switchGatePreflight,validateObservationDirs } from './di-release-supervisor.mjs';
+import { failedActivationOutcome, failedStopDisposition, guardedReleaseSpawn, markRecoverableStop, parseSupervisorArgs, ownedCommand, recordMatches,releasePollAction,selectCandidate,signalOwnedChildren,supervisorFailureReport,supervisorRotationGuard,switchGatePreflight,validateObservationDirs } from './di-release-supervisor.mjs';
 import { openSupervisorJournal,withSupervisorLock } from './di-release-state.mjs';
 import { beginRotationStartupGuard, probeRotationStartupGuard, revalidateRotationStartupAfter } from './di-rotation-startup-guard.mjs';
 import './di-rotation-startup-guard.test.mjs';
@@ -359,4 +359,25 @@ test('stop uncertainty is blocked while proven stop without children is recovera
   assert.equal(failedStopDisposition(true, false), 'blocked');
   assert.equal(failedStopDisposition(false, false), 'blocked');
   assert.equal(failedStopDisposition(true, true), 'recoverable-stopped');
+});
+
+
+test('readiness failure with valid lease rolls back and records failed SHA; invalid lease stop is recoverable only without children', (t) => {
+  assert.equal(failedActivationOutcome({ leaseState: 'clear', stopConfirmed: true, noChildren: true }), 'rollback');
+  assert.equal(failedActivationOutcome({ leaseState: 'blocked', stopConfirmed: true, noChildren: true }), 'recoverable-stopped');
+  assert.equal(failedActivationOutcome({ leaseState: 'blocked', stopConfirmed: true, noChildren: false }), 'blocked');
+  assert.equal(failedActivationOutcome({ leaseState: 'clear', stopConfirmed: false, noChildren: true }), 'blocked');
+  assert.equal(failedActivationOutcome({ leaseState: 'blocked', stopConfirmed: true, noChildren: true, denied: 'rotation-retired' }), 'recoverable-stopped');
+  const { root, dir } = fixture(t);
+  const j = openSupervisorJournal(dir, root, config);
+  j.set('starting', 'starting', { candidate: a });
+  j.set('running', 'verified', { active: a, candidate: null });
+  j.set('stopping', 'switch', { candidate: b });
+  j.set('starting', 'starting', { candidate: b, active: a });
+  j.set('stopping', 'candidate-failed');
+  j.set('rollback', 'rollback', { candidate: a, active: null, previous: null, failed: [b] });
+  j.set('running', 'verified', { active: a, candidate: null, previous: null });
+  assert.deepEqual(j.read().failed, [b]);
+  assert.equal(j.read().active, a);
+  assert.equal(j.read().phase, 'running');
 });
