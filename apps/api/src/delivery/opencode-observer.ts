@@ -9,6 +9,7 @@ import {
   sanitizeObservedTitle, type AgentRegistry, type AgentSession
 } from './agent-registry';
 import { OpenCodeInterruptJournal, type InterruptJournalCandidate, type InterruptOutcome } from './opencode-interrupt-journal';
+import { autoOpenCodeSessionKey } from './opencode-session-key';
 import { canonicalDeliveryJson } from './snapshots';
 
 const supportedVersions = ['2.6.6', '2.6.7'] as const;
@@ -143,8 +144,7 @@ function sessionKey(instanceId:string, openCodeSessionId:string) {
   return `SESSION-${digest.slice(0, 40).toUpperCase()}`;
 }
 function autoSessionKey(instanceId:string, openCodeSessionId:string) {
-  const digest = createHash('sha256').update(`di-opencode-auto-session-v1\0${instanceId}:${openCodeSessionId}`).digest('hex');
-  return `SESSION-${digest.slice(0, 40).toUpperCase()}`;
+  return autoOpenCodeSessionKey(instanceId, openCodeSessionId);
 }
 function autoAgentKey(instanceId:string, openCodeSessionId:string) {
   const digest = createHash('sha256').update(`di-opencode-auto-agent-v1\0${instanceId}:${openCodeSessionId}`).digest('hex');
@@ -224,6 +224,19 @@ function registeredSelection(directory:string) {
     throw new Error('Unsupported OpenCode retention mode');
   }
   return {root, selection, source};
+}
+
+export function isAuthorizedOpenCodeAutoSource(manifestInput: unknown, selectionInput: unknown, instanceId: string): boolean {
+  try {
+    const { sources } = agentManifestSchema.parse(manifestInput);
+    const selection = selectionSchema.parse(selectionInput);
+    if ('sessions' in selection || selection.instanceId !== instanceId) return false;
+    const matches = sources.filter(source => source.instanceId === instanceId);
+    if (matches.length !== 1) return false;
+    const [source] = matches;
+    return source.adapter === 'opencode' && source.mode === 'external' && source.retention === 'live' &&
+      (supportedVersions as readonly string[]).includes(source.version);
+  } catch { return false; }
 }
 
 // Local grant projection; no provider session ID leaves this boundary. The

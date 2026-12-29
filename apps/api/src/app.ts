@@ -17,6 +17,7 @@ import { OpenCodeInterrupt } from './delivery/opencode-observer';
 import { projectAgentAttention } from './delivery/agent-attention';
 import { HISTORY_READER, RelayConversationHistoryModule, type RelayHistoryReader } from './delivery/relay-conversation-history-http';
 import { AgentConsoleHealth } from './delivery/agent-console-health';
+import { McpUsageEvidence } from './delivery/mcp-usage-evidence';
 import { TaskUsageModule } from './metrics/task-usage-http';
 import { TaskUsageLinkModule } from './metrics/task-usage-link-http';
 import { CvStore } from './cv-store';
@@ -37,18 +38,25 @@ export class IntelligenceController {
     @Inject(OpenCodeInterrupt) private readonly openCodeInterrupt: OpenCodeInterrupt,
     @Inject(CvStore) private readonly cvStore: CvStore,
     @Inject(AGENT_TITLE_LOCAL) private readonly agentTitleLocal: boolean,
+    @Inject(McpUsageEvidence) private readonly mcpUsageEvidence: McpUsageEvidence,
   ) {}
   @Get('health') health() { return { status: 'ok' }; }
   @Get('agents')
   @Header('Cache-Control', 'no-store')
   agents() {
     const snapshot = this.agentRegistry.snapshot();
-    const sessions = this.agentTitleLocal ? snapshot.sessions :
-      snapshot.sessions.map(row => {
-        const copy = {...row};
-        if (copy.observedTitle !== undefined) delete copy.observedTitle;
-        return copy;
-      });
+    const usage = this.mcpUsageEvidence.fresh();
+    const usageInstance = usage && snapshot.sources.some(source => source.instanceId === usage.instanceId &&
+      source.mode === 'external' && source.adapter === 'opencode' &&
+      (source as { retention?: string }).retention === 'live') ? usage.instanceId : null;
+    const sessions = snapshot.sessions.map(row => {
+      const copy = {...row} as typeof row & { mcpUsageObserved?: boolean };
+      if (!this.agentTitleLocal && copy.observedTitle !== undefined) delete copy.observedTitle;
+      if (usageInstance && copy.mode === 'external' && copy.adapter === 'opencode' && copy.instanceId === usageInstance) {
+        copy.mcpUsageObserved = usage!.sessionIds.has(copy.sessionId);
+      }
+      return copy;
+    });
     return {...snapshot, sessions, attention:projectAgentAttention(snapshot),
       interruptible:this.openCodeInterrupt.available(snapshot.sessions)};
   }
@@ -136,6 +144,7 @@ export class AppModule {
     const taskLinkEnabled=authenticated&&!!env.DI_TASK_USAGE_LINK_DIR;
     const interruptTransport = new OpenCodeInterrupt(authenticated ? env.DI_AGENT_REGISTRY_DIR : undefined,
       Number(env.DI_OPENCODE_INTERRUPT_PORT),env.OPENCODE_SERVER_PASSWORD);
+    const agentLocal = config.mode === 'local' || config.origin === null;
     return {
       module: AppModule,
       imports: [RelayConversationHistoryModule.register(env),TaskUsageModule.register(env),TaskUsageLinkModule.register(env)],
@@ -143,11 +152,13 @@ export class AppModule {
       providers: [
         { provide: APP_GUARD, useValue: new ApiSecurityGuard(config,Date.now,{questions:writable,control:controlWritable,profile:profileEnabled,interrupt:interruptTransport.enabled,taskLink:taskLinkEnabled}) },
         { provide: PUBLIC_CONFIG, useValue: deployment.public },
-        { provide: AGENT_TITLE_LOCAL, useValue: config.mode === 'local' || config.origin === null },
+        { provide: AGENT_TITLE_LOCAL, useValue: agentLocal },
+        { provide: McpUsageEvidence, useFactory: () => new McpUsageEvidence(
+          agentLocal ? env.DI_MCP_USAGE_EVIDENCE_DIR : undefined, Date.now, agentLocal ? env.DI_AGENT_REGISTRY_DIR : undefined) },
         { provide: CvStore, useFactory: () => new CvStore(env.DI_CV_PROFILE_DIR,profileEnabled) },
         { provide: AgentRegistry, useFactory: () => new AgentRegistry(env.DI_AGENT_REGISTRY_DIR) },
         { provide: AgentConsoleHealth, inject:[AgentRegistry,HISTORY_READER], useFactory:(registry:AgentRegistry,history:RelayHistoryReader)=>
-          new AgentConsoleHealth(registry,history,config.mode==='local'||config.origin===null) },
+          new AgentConsoleHealth(registry,history,agentLocal) },
         { provide: AgentInteraction, inject:[AgentRegistry], useFactory:(registry:AgentRegistry)=>new AgentInteraction(registry,questionFixture?new QuestionFixture():null,writable) },
         { provide: AgentControl, useFactory:()=>new AgentControl(controlFixture?new ControlFixture():null,controlWritable) },
         { provide: OpenCodeInterrupt, useValue:interruptTransport },

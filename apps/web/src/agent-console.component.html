@@ -97,6 +97,9 @@
                       @if (agent.effectiveState==='active' && agent.executionStartedAt; as startedAt) {
                         <p class="meta number">{{ durationLabel(startedAt, agent.heartbeatAt) }} en ejecución</p>
                       }
+                      @if (mcpUsageLabel(agent); as usageLabel) {
+                        <p class="meta mcp-usage" [class.observed]="agent.mcpUsageObserved">{{ usageLabel }}</p>
+                      }
                     </div>
                     <div class="row-actions">
                       <button #detailButton type="button" class="secondary" [attr.aria-label]="'Detalle de '+agent.agentId"
@@ -131,6 +134,9 @@
           <dl class="facts">
             <div><dt>Título observado en OpenCode</dt><dd>{{ titleLabel(agent) }}</dd></div>
             <div><dt>Proyecto</dt><dd>{{ projectLabel(agent) }}</dd></div>
+            @if (mcpUsageLabel(agent); as usageLabel) {
+              <div><dt>Uso de herramientas DI</dt><dd>{{ usageLabel }}</dd></div>
+            }
             @if (agent.binding; as binding) {
               <div><dt>Tarea</dt><dd>{{ binding.taskId }}</dd></div>
               <div><dt>Rol</dt><dd>{{ roleLabel(agent) }}</dd></div>

@@ -1,62 +1,122 @@
 {
   "schemaVersion": 1,
-  "taskId": "TASK-DI-169",
+  "taskId": "TASK-DI-276",
   "base": {
     "algorithm": "sha1",
-    "hash": "d81fc7671b422941c21d0d476f6a67a2b388ad6e"
+    "hash": "9157d2deaf4d8d6625022556cea0c005865acf2b"
   },
   "allowedPrefixes": [
     ".github/di-change-scope.json",
-    "apps/api/src/delivery/relay-destination-preflight.ts",
-    "apps/api/src/delivery/relay-github.ts",
-    "apps/api/src/delivery-relay-destination-preflight.test.ts",
-    "apps/api/src/delivery-relay-github.test.ts",
-    "docs/relay-destination-preflight.md"
+    "apps/api/src/delivery/opencode-session-key.ts",
+    "apps/api/src/delivery/mcp-usage-evidence.ts",
+    "apps/api/src/delivery/opencode-observer.ts",
+    "apps/api/src/mcp/server.ts",
+    "apps/api/src/app.ts",
+    "apps/api/src/delivery-mcp-usage-evidence.test.ts",
+    "apps/api/src/mcp-usage-evidence.test.ts",
+    "apps/web/src/agent-console.component.ts",
+    "apps/web/src/agent-console.component.html",
+    "apps/web/src/agent-console.component.css",
+    "apps/web/e2e/agent-console.spec.ts",
+    "docs/agent-console.md",
+    "docs/mcp.md"
   ],
   "sensitivePrefixes": [
     ".github",
-    "apps/api/src/delivery/relay-github.ts",
-    "apps/api/src/delivery-relay-destination-preflight.test.ts",
-    "apps/api/src/delivery-relay-github.test.ts"
+    "apps/api/src/delivery/opencode-session-key.ts",
+    "apps/api/src/delivery/mcp-usage-evidence.ts",
+    "apps/api/src/delivery/opencode-observer.ts",
+    "apps/api/src/mcp/server.ts",
+    "apps/api/src/app.ts",
+    "apps/api/src/delivery-mcp-usage-evidence.test.ts",
+    "apps/api/src/mcp-usage-evidence.test.ts",
+    "apps/web/src/agent-console.component.ts",
+    "apps/web/src/agent-console.component.html",
+    "apps/web/src/agent-console.component.css",
+    "apps/web/e2e/agent-console.spec.ts"
   ],
   "trace": {
     "revision": 1,
-    "objective": "Add an offline read-only destination provider preflight reusing the existing GitHub App relay adapter and history observer contract, with bounded transport fixtures and fail-closed capacity/identity checks.",
+    "objective": "Add opt-in local OpenCode-to-DI MCP usage evidence: exact opaque session correlation, bounded fresh local overlay, local-only API boolean, console labels and docs; no connectivity, multi-CLI, work, auth, health, MCP tool or relay expansion.",
     "requirements": [
       {
-        "id": "REQ-DESTINATION-PREFLIGHT",
-        "statement": "Destination preflight reuses the existing GitHub App adapter and history observer with a pull_requests:read installation credential to verify App, installation, private repo, draft PR and exact base/head refs, requires an empty mailbox within complete 100-comment capacity, fails closed, never POSTs messages, and makes no write-capability or automatic-activation claim.",
+        "id": "REQ-MCP-USAGE-EVIDENCE",
+        "statement": "Opt-in local overlay captures declared OpenCode session metadata only in existing DI MCP tool handlers, correlates the exact opaque auto session key with an authorized external live OpenCode source, isolates sessions, expires evidence and never blocks tools or logs raw IDs.",
         "criteria": [
           {
-            "id": "AC-PREFLIGHT-TRANSPORT",
-            "expected": "HTTP fixtures preserve 512 KiB JSON boundary and ignored fields, allow unique constructor/prototype/__proto__ keys without prototype mutation, reject duplicate/escaped keys, bad UTF-8 and >512 KiB, classify 429/5xx Retry-After first, keep 206/malformed Link closed, cover 200 comments/identity/refs/privacy/capacity/credentials; only token POST, no message POST, writeCapabilityVerified:false.",
-            "checks": [
-              "scope",
-              "test",
-              "lint",
-              "build",
-              "secrets"
-            ],
+            "id": "AC-EVIDENCE-CAPTURE",
+            "expected": "Real stdio SDK fixture covers valid/invalid _meta, two isolated sessions on one transport, local instance config, unavailable/expired overlay and unchanged tool results, no raw IDs/titles/args in overlay, no new tools, HTTP, health or relay fields, failures never block tools.",
+            "checks": ["scope", "secrets", "lint", "test", "build"],
             "paths": [
               ".github/di-change-scope.json",
-              "apps/api/src/delivery/relay-destination-preflight.ts",
-              "apps/api/src/delivery/relay-github.ts",
-              "apps/api/src/delivery-relay-destination-preflight.test.ts",
-              "apps/api/src/delivery-relay-github.test.ts"
+              "apps/api/src/delivery/mcp-usage-evidence.ts",
+              "apps/api/src/mcp/server.ts",
+              "apps/api/src/delivery-mcp-usage-evidence.test.ts",
+              "apps/api/src/mcp-usage-evidence.test.ts"
             ]
           },
           {
-            "id": "AC-PREFLIGHT-DOCS",
-            "expected": "Documentation distinguishes installation token from installation scope, exact post-read revalidation, 512 KiB JSON boundary rejecting duplicate keys/UTF-8, accepted unique ignored keys without prototype mutation, no write credential for preflight, fixture-only verification, no write-capability/automatic-activation claim, and pending real activation.",
-            "checks": [
-              "scope",
-              "lint",
-              "build",
-              "secrets"
-            ],
+            "id": "AC-EVIDENCE-KEY",
+            "expected": "Shared session-key helper derives the same opaque autoSessionKey as the live OpenCode observer, rejects arbitrary IDs, never trusts clientInfo or payload instanceId, and validates private config and external live selection without modifying observer snapshots.",
+            "checks": ["scope", "secrets", "lint", "test", "build"],
             "paths": [
               ".github/di-change-scope.json",
-              "docs/relay-destination-preflight.md"
+              "apps/api/src/delivery/opencode-session-key.ts",
+              "apps/api/src/delivery/opencode-observer.ts",
+              "apps/api/src/delivery-mcp-usage-evidence.test.ts"
+            ]
+          }
+        ]
+      },
+      {
+        "id": "REQ-LOCAL-API-PROJECTION",
+        "statement": "GET /api/agents exposes only a fresh boolean usage marker in local mode for the exact correlated OpenCode session, omits it when remote HTTPS origin is configured or opt-in config is invalid, and leaves health, MCP and relay contracts unchanged.",
+        "criteria": [
+          {
+            "id": "AC-API-LOCAL-MARK",
+            "expected": "Authenticated/loopback tests assert true only for fresh exact evidence and false without evidence, expired/invalid/unavailable overlay, remote HTTPS omission, invalid config disabled, existing authentication preserved, and health/MCP/relay unchanged.",
+            "checks": ["scope", "secrets", "lint", "test", "build"],
+            "paths": [
+              ".github/di-change-scope.json",
+              "apps/api/src/delivery/mcp-usage-evidence.ts",
+              "apps/api/src/app.ts",
+              "apps/api/src/delivery-mcp-usage-evidence.test.ts",
+              "apps/api/src/mcp-usage-evidence.test.ts"
+            ]
+          }
+        ]
+      },
+      {
+        "id": "REQ-CONSOLE-LABELS",
+        "statement": "The Angular local console renders Uso de DI observado only for a true API marker and No verificado for false, only when the local feature marker is present, without altering existing tiles, states, layout or accessibility.",
+        "criteria": [
+          {
+            "id": "AC-UI-LABELS",
+            "expected": "Playwright fixture verifies both Spanish labels, multiple rows and session isolation, absence when field omitted, existing state tiles and controls regressions, keyboard and axe checks, and no external requests.",
+            "checks": ["scope", "secrets", "lint", "test", "build", "browser"],
+            "paths": [
+              ".github/di-change-scope.json",
+              "apps/web/src/agent-console.component.ts",
+              "apps/web/src/agent-console.component.html",
+              "apps/web/src/agent-console.component.css",
+              "apps/web/e2e/agent-console.spec.ts",
+              "docs/agent-console.md"
+            ]
+          }
+        ]
+      },
+      {
+        "id": "REQ-DOCS-LOCAL-LIMITS",
+        "statement": "Documentation describes local-only opt-in setup for both ends, the private overlay and config permissions, freshness bounds, and the explicit non-claims about declared metadata, authentication, connectivity, multi-CLI coverage and work evidence.",
+        "criteria": [
+          {
+            "id": "AC-DOCS-LIMITS",
+            "expected": "Docs describe local-only enabling without touching a real host, private dir/config setup, exact env/config contract, TTL and bounded loading, no raw IDs/titles/args/logs, HTTPS omission and explicit limits; no claim of connected state, OpenCode authentication, work evidence or multi-CLI coverage.",
+            "checks": ["scope", "secrets", "lint", "build"],
+            "paths": [
+              ".github/di-change-scope.json",
+              "docs/agent-console.md",
+              "docs/mcp.md"
             ]
           }
         ]

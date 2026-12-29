@@ -338,6 +338,109 @@ test('agent console shows mutable observed titles and explicit project labels wi
   expect(mock.unexpectedApiRequests).toEqual([]);expect(mock.externalRequests).toEqual([]);
 });
 
+test('agent console shows MCP DI usage labels with OpenCode title, null binding, row and inspector open, and keyboard refresh true to false',async({page})=>{
+  const local={...source,adapter:'opencode',mode:'external' as const};
+  const usageRow=(observed:boolean):AgentRow=>({...waiting,instanceId:local.instanceId,mode:'external',adapter:local.adapter,
+    sessionId:'SESSION-USAGE-YES',agentId:'AGENT-USAGE-YES',binding:null,model:null,usage:null,
+    observedTitle:'Título sintético observado',effectiveState:'idle',revision:1,mcpUsageObserved:observed,
+    events:[{revision:1,at:CHECKED_AT,state:'idle',kind:'registered',referenceId:null}]});
+  const unverified:AgentRow={...stale,instanceId:local.instanceId,mode:'external',adapter:local.adapter,
+    sessionId:'SESSION-USAGE-NO',agentId:'AGENT-USAGE-NO',mcpUsageObserved:false};
+  const fixtureSource={...source,instanceId:'INSTANCE-FIXTURE',status:'observed' as const,observedAt:CHECKED_AT};
+  const fixtureRow:AgentRow={...waiting,instanceId:fixtureSource.instanceId,sessionId:'SESSION-USAGE-FIXTURE',agentId:'AGENT-USAGE-FIXTURE'};
+  const mock=await installApiMocks(page,{agents:(_url,n)=>({...feed([usageRow(n===1),unverified,fixtureRow]),sources:[local,fixtureSource]})});
+  await page.goto('/#agentes');
+  const panel=page.getByRole('region',{name:'Centro de control de agentes'});
+  const row=(agentId:string)=>panel.locator('li.session-row').filter({has:page.getByRole('heading',{name:agentId,exact:true})});
+  await expect(row('AGENT-USAGE-YES').getByText('Inactivo',{exact:true})).toBeVisible();
+  await expect(row('AGENT-USAGE-YES').getByText('Título sintético observado',{exact:true})).toBeVisible();
+  await expect(row('AGENT-USAGE-YES').getByText('Sin tarea asignada',{exact:true})).toBeVisible();
+  await expect(row('AGENT-USAGE-YES').getByText('Proyecto no observado',{exact:true})).toBeVisible();
+  await expect(row('AGENT-USAGE-YES').getByText('Uso de DI observado',{exact:true})).toBeVisible();
+  await expect(row('AGENT-USAGE-YES').getByText('No verificado',{exact:true})).toHaveCount(0);
+  await expect(row('AGENT-USAGE-NO').getByText('No verificado',{exact:true})).toBeVisible();
+  await expect(row('AGENT-USAGE-NO').getByText('Uso de DI observado',{exact:true})).toHaveCount(0);
+  await expect(row('AGENT-USAGE-NO').getByText('Desconectado',{exact:true})).toBeVisible();
+  await expect(row('AGENT-USAGE-FIXTURE').getByText(/Uso de DI observado|No verificado/)).toHaveCount(0);
+  await panel.getByRole('button',{name:'Detalle de AGENT-USAGE-YES'}).click();
+  const inspector=panel.getByRole('complementary',{name:'AGENT-USAGE-YES'});
+  await expect(inspector.getByText('Título observado en OpenCode',{exact:true})).toBeVisible();
+  await expect(inspector.getByText('Título sintético observado',{exact:true})).toBeVisible();
+  await expect(inspector.getByText('Proyecto no observado',{exact:true})).toBeVisible();
+  await expect(inspector.getByText('Sin atribución explícita a un plan o tarea.',{exact:true})).toBeVisible();
+  await expect(inspector.getByText('Uso de herramientas DI',{exact:true})).toBeVisible();
+  await expect(inspector.getByText('Uso de DI observado',{exact:true})).toBeVisible();
+  await expect(inspector.getByText('Rol no observado',{exact:true})).toBeVisible();
+  const refresh=panel.getByRole('button',{name:'Actualizar ahora'});
+  await refresh.focus();
+  await page.keyboard.press('Enter');
+  await expect(row('AGENT-USAGE-YES').getByText('No verificado',{exact:true})).toBeVisible();
+  await expect(row('AGENT-USAGE-YES').getByText('Uso de DI observado',{exact:true})).toHaveCount(0);
+  await expect(inspector.getByText('Uso de herramientas DI',{exact:true})).toBeVisible();
+  await expect(inspector.getByText('No verificado',{exact:true})).toBeVisible();
+  await expect(inspector.getByText('Uso de DI observado',{exact:true})).toHaveCount(0);
+  await expect(inspector.getByText('Título sintético observado',{exact:true})).toBeVisible();
+  await expect(row('AGENT-USAGE-YES').getByText('Inactivo',{exact:true})).toBeVisible();
+  await expect(row('AGENT-USAGE-YES').getByText('Sin tarea asignada',{exact:true})).toBeVisible();
+  await expect(row('AGENT-USAGE-NO').getByText('No verificado',{exact:true})).toBeVisible();
+  await expect(row('AGENT-USAGE-FIXTURE').getByText(/Uso de DI observado|No verificado/)).toHaveCount(0);
+  const axe=await new AxeBuilder({page}).withTags(['wcag2a','wcag2aa','wcag21a','wcag21aa','wcag22aa']).analyze();
+  expect(axe.violations).toEqual([]);
+  expect(mock.agentsRequests).toHaveLength(2);
+  expect(mock.unexpectedApiRequests).toEqual([]);expect(mock.externalRequests).toEqual([]);
+});
+
+test('agent console degrades a true MCP usage label to unverified on refresh error and preserves independent fields',async({page})=>{
+  const local={...source,adapter:'opencode',mode:'external' as const};
+  const observed:AgentRow={...waiting,instanceId:local.instanceId,mode:'external',adapter:local.adapter,
+    sessionId:'SESSION-USAGE-ERROR',agentId:'AGENT-USAGE-ERROR',binding:null,observedTitle:'Título sintético de error',
+    mcpUsageObserved:true};
+  const mock=await installApiMocks(page,{agents:(_url,n)=>n===1?{...feed([observed]),sources:[local]}:{httpStatus:503}});
+  await page.goto('/#agentes');
+  const panel=page.getByRole('region',{name:'Centro de control de agentes'});
+  const row=()=>panel.locator('li.session-row').filter({has:page.getByRole('heading',{name:'AGENT-USAGE-ERROR',exact:true})});
+  await expect(row().getByText('Uso de DI observado',{exact:true})).toBeVisible();
+  await panel.getByRole('button',{name:'Detalle de AGENT-USAGE-ERROR'}).click();
+  const inspector=panel.getByRole('complementary',{name:'AGENT-USAGE-ERROR'});
+  await expect(inspector.getByText('Uso de DI observado',{exact:true})).toBeVisible();
+  const refresh=panel.getByRole('button',{name:'Actualizar ahora'});
+  await refresh.focus();
+  await page.keyboard.press('Enter');
+  await expect(panel.getByRole('status',{name:'Estado del registro'})).toHaveText('No se pudo actualizar; conexión desconocida');
+  await expect(row().getByText('No verificado',{exact:true})).toBeVisible();
+  await expect(row().getByText('Uso de DI observado',{exact:true})).toHaveCount(0);
+  await expect(inspector.getByText('Uso de herramientas DI',{exact:true})).toBeVisible();
+  await expect(inspector.getByText('No verificado',{exact:true})).toBeVisible();
+  await expect(inspector.getByText('Uso de DI observado',{exact:true})).toHaveCount(0);
+  await expect(row().getByText('Título sintético de error',{exact:true})).toBeVisible();
+  await expect(row().getByText('Desconocido',{exact:true})).toBeVisible();
+  await expect(row().getByText('Sin tarea asignada',{exact:true})).toBeVisible();
+  expect(mock.agentsRequests).toHaveLength(2);
+  expect(mock.unexpectedApiRequests).toEqual([]);expect(mock.externalRequests).toEqual([]);
+});
+
+test('agent console omits MCP usage labels for an older OpenCode feed and never adds the field on refresh error',async({page})=>{
+  const local={...source,adapter:'opencode',mode:'external' as const};
+  const oldOpenCode:AgentRow={...waiting,instanceId:local.instanceId,mode:'external',adapter:local.adapter,
+    sessionId:'SESSION-OLD-OPENCODE',agentId:'AGENT-OLD-OPENCODE',binding:null,observedTitle:'Título sintético antiguo'};
+  const mock=await installApiMocks(page,{agents:(_url,n)=>n===1?{...feed([oldOpenCode]),sources:[local]}:{httpStatus:503}});
+  await page.goto('/#agentes');
+  const panel=page.getByRole('region',{name:'Centro de control de agentes'});
+  const row=()=>panel.locator('li.session-row').filter({has:page.getByRole('heading',{name:'AGENT-OLD-OPENCODE',exact:true})});
+  await expect(panel.getByText(/Uso de DI observado|No verificado/)).toHaveCount(0);
+  await panel.getByRole('button',{name:'Detalle de AGENT-OLD-OPENCODE'}).click();
+  const inspector=panel.getByRole('complementary',{name:'AGENT-OLD-OPENCODE'});
+  await expect(inspector.getByText('Uso de herramientas DI',{exact:true})).toHaveCount(0);
+  await panel.getByRole('button',{name:'Actualizar ahora'}).click();
+  await expect(panel.getByRole('status',{name:'Estado del registro'})).toHaveText('No se pudo actualizar; conexión desconocida');
+  await expect(panel.getByText(/Uso de DI observado|No verificado/)).toHaveCount(0);
+  await expect(inspector.getByText('Uso de herramientas DI',{exact:true})).toHaveCount(0);
+  await expect(row().getByText('Título sintético antiguo',{exact:true})).toBeVisible();
+  await expect(row().getByText('Desconocido',{exact:true})).toBeVisible();
+  expect(mock.agentsRequests).toHaveLength(2);
+  expect(mock.unexpectedApiRequests).toEqual([]);expect(mock.externalRequests).toEqual([]);
+});
+
 test('agent console empty and not configured, keyboard and mobile',async({page},info)=>{
   await page.setViewportSize({width:390,height:844});
   const mock=await installApiMocks(page,{agents:(_u,n)=>n===1?{...feed([]),status:'not-configured',sources:[]}:n===2?feed([]):feed()});
