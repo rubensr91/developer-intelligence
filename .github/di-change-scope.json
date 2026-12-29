@@ -99,11 +99,11 @@
       },
       {
         "id": "REQ-EPOCH-OFFLINE-DOCS",
-        "statement": "Docs y mensajes fijan alcance offline: escritura ejecutable retirada, sin presentar el puntero como operativo ni afirmar parada segura; gate reserva->verify->stop->nuevo start queda separado.",
+        "statement": "Documentacion de checkpoint #169: baseline #282, CLI read-only, retirada de escritor/owner, gates siguientes (reserva->verify->stop->nuevo arranque, evidencia sellada, pin externo, V2 real) y limites offline.",
         "criteria": [
           {
             "id": "AC-EPOCH-OFFLINE-DOCS",
-            "expected": "Docs describen retirada de escritura ejecutable, limites S3/pin externo pendientes, owner retirado, #38/#250 intactos y prueba de frontera tras primera reserva.",
+            "expected": "docs/diagnostic-rotation.md incluye seccion breve retomable con baseline #282, comandos read-only, retirada del escritor y owner, gates/aceptacion pendientes, evidencia offline y limites, sin rutas personales, IDs privados, credenciales ni prompts.",
             "checks": [
               "scope",
               "test",
