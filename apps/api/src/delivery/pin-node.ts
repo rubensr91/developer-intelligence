@@ -1,7 +1,7 @@
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import {
-  closeSync, constants, fsyncSync, lstatSync, mkdirSync, openSync,
-  realpathSync, writeSync,
+  closeSync, constants, fstatSync, fsyncSync, lstatSync, mkdirSync, openSync,
+  realpathSync, writeSync, type BigIntStats,
 } from 'node:fs';
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import { dirname, isAbsolute, join, resolve } from 'node:path';
@@ -17,6 +17,7 @@ export const PIN_NODE_MAX_BODY_BYTES = 4096;
 export const PIN_NODE_DB_FILENAME = 'pin-node.sqlite3';
 export const PIN_NODE_DEFAULT_HOST = '127.0.0.1';
 export const PIN_NODE_DEFAULT_PORT = 8787;
+export const PIN_NODE_BUSY_TIMEOUT_MS = 250;
 
 export type PinNodeErrorCode =
   | 'invalid-input'
@@ -130,10 +131,77 @@ export function resolveInstallationStateDir(env: NodeJS.ProcessEnv = process.env
   return dir;
 }
 
+type FileIdentity = { dev: bigint; ino: bigint; uid: bigint; mode: bigint };
+const identityOf = (stat: BigIntStats): FileIdentity => ({
+  dev: stat.dev, ino: stat.ino, uid: stat.uid, mode: stat.mode & 0o7777n,
+});
+const sameIdentity = (a: FileIdentity, b: FileIdentity): boolean =>
+  a.dev === b.dev && a.ino === b.ino && a.uid === b.uid && a.mode === b.mode;
+
+function assertTrustedDirectoryStat(stat: BigIntStats): void {
+  const uid = BigInt(currentUid());
+  if (!stat.isDirectory() || stat.isSymbolicLink()) throw new PinNodeError('storage');
+  if (stat.uid !== uid && stat.uid !== 0n) throw new PinNodeError('storage');
+  const rootSticky = stat.uid === 0n && (stat.mode & 0o1000n) !== 0n;
+  if (!rootSticky && (stat.mode & 0o022n) !== 0n) throw new PinNodeError('storage');
+}
+
+function assertTrustedDirectoryChain(path: string): void {
+  assertNoControl(path);
+  if (!isAbsolute(path) || resolve(path) !== path) throw new PinNodeError('storage');
+  let current = '/';
+  try {
+    assertTrustedDirectoryStat(lstatSync(current, { bigint: true }));
+  } catch (error) {
+    if (error instanceof PinNodeError) throw error;
+    throw new PinNodeError('storage');
+  }
+  for (const part of path.split('/').filter(Boolean)) {
+    current = current === '/' ? `/${part}` : `${current}/${part}`;
+    let stat: BigIntStats;
+    try { stat = lstatSync(current, { bigint: true }); }
+    catch { throw new PinNodeError('storage'); }
+    assertTrustedDirectoryStat(stat);
+  }
+}
+
+function assertTrustedExistingAncestors(path: string): void {
+  assertNoControl(path);
+  if (!isAbsolute(path) || resolve(path) !== path) throw new PinNodeError('invalid-input');
+  let current = '/';
+  try {
+    assertTrustedDirectoryStat(lstatSync(current, { bigint: true }));
+  } catch (error) {
+    if (error instanceof PinNodeError) throw error;
+    throw new PinNodeError('storage');
+  }
+  for (const part of path.split('/').filter(Boolean)) {
+    current = current === '/' ? `/${part}` : `${current}/${part}`;
+    let stat: BigIntStats;
+    try { stat = lstatSync(current, { bigint: true }); }
+    catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return;
+      throw new PinNodeError('storage');
+    }
+    assertTrustedDirectoryStat(stat);
+  }
+}
+
 function assertPrivateDir(path: string): void {
-  const stat = lstatSync(path, { bigint: true });
+  try { assertTrustedDirectoryChain(path); }
+  catch (error) {
+    if (error instanceof PinNodeError) throw error;
+    throw new PinNodeError('storage');
+  }
+  let stat: BigIntStats;
+  try { stat = lstatSync(path, { bigint: true }); }
+  catch { throw new PinNodeError('storage'); }
   if (!stat.isDirectory() || stat.isSymbolicLink() || stat.uid !== BigInt(currentUid()) ||
-    (stat.mode & 0o7777n) !== 0o700n || realpathSync(path) !== path) {
+    (stat.mode & 0o7777n) !== 0o700n) throw new PinNodeError('storage');
+  try {
+    if (realpathSync(path) !== path) throw new PinNodeError('storage');
+  } catch (error) {
+    if (error instanceof PinNodeError) throw error;
     throw new PinNodeError('storage');
   }
 }
@@ -141,27 +209,50 @@ function assertPrivateDir(path: string): void {
 export function ensurePrivateStateDir(path: string): string {
   assertNoControl(path);
   if (!isAbsolute(path) || resolve(path) !== path) throw new PinNodeError('invalid-input');
+  assertTrustedExistingAncestors(path);
   try {
     lstatSync(path);
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw new PinNodeError('storage');
-    mkdirSync(path, { recursive: true, mode: 0o700 });
+    try { mkdirSync(path, { recursive: true, mode: 0o700 }); }
+    catch { throw new PinNodeError('storage'); }
   }
   assertPrivateDir(path);
   return path;
 }
 
-function fsyncDirectory(path: string): void {
-  const fd = openSync(path, constants.O_RDONLY | constants.O_DIRECTORY);
+function openVerifiedDirectory(path: string, expected: FileIdentity): number {
+  let fd: number;
+  try { fd = openSync(path, constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW); }
+  catch { throw new PinNodeError('storage'); }
+  try {
+    const opened = fstatSync(fd, { bigint: true });
+    const linked = lstatSync(path, { bigint: true });
+    if (!opened.isDirectory() || opened.isSymbolicLink() ||
+      !sameIdentity(identityOf(opened), expected) ||
+      !sameIdentity(identityOf(linked), expected)) {
+      throw new PinNodeError('storage');
+    }
+    return fd;
+  } catch (error) {
+    try { closeSync(fd); } catch { /* close best effort */ }
+    if (error instanceof PinNodeError) throw error;
+    throw new PinNodeError('storage');
+  }
+}
+
+function fsyncVerifiedDirectory(path: string, expected: FileIdentity): void {
+  const fd = openVerifiedDirectory(path, expected);
   try { fsyncSync(fd); } finally { closeSync(fd); }
 }
 
-function assertPrivateDatabase(path: string): void {
+function privateDatabaseStat(path: string): BigIntStats {
   const stat = lstatSync(path, { bigint: true });
   if (!stat.isFile() || stat.isSymbolicLink() || stat.uid !== BigInt(currentUid()) ||
     (stat.mode & 0o7777n) !== 0o600n || stat.nlink !== 1n) {
     throw new PinNodeError('storage');
   }
+  return stat;
 }
 
 export function generateInstallationCredential(): string {
@@ -200,82 +291,155 @@ export class PinNodeStore {
   readonly stateDir: string;
   readonly dbPath: string;
   private readonly db: DatabaseSync;
+  private readonly anchorFd: number;
+  private readonly dbIdentity: FileIdentity;
+  private readonly dirIdentity: FileIdentity;
   private closed = false;
-  private readonly dirIdentity: { dev: bigint; ino: bigint; uid: bigint; mode: bigint };
+  private storageFailed = false;
 
   constructor(stateDir: string) {
     this.stateDir = ensurePrivateStateDir(stateDir);
-    const dirStat = lstatSync(this.stateDir, { bigint: true });
-    this.dirIdentity = { dev: dirStat.dev, ino: dirStat.ino, uid: dirStat.uid, mode: dirStat.mode };
+    let dirStat: BigIntStats;
+    try { dirStat = lstatSync(this.stateDir, { bigint: true }); }
+    catch { throw new PinNodeError('storage'); }
+    this.dirIdentity = identityOf(dirStat);
     this.dbPath = join(this.stateDir, PIN_NODE_DB_FILENAME);
-    try {
-      lstatSync(this.dbPath);
-      assertPrivateDatabase(this.dbPath);
-    } catch (error) {
+    let dbStat: BigIntStats | null = null;
+    try { dbStat = privateDatabaseStat(this.dbPath); }
+    catch (error) {
       if (error instanceof PinNodeError) throw error;
       if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw new PinNodeError('storage');
-      const fd = openSync(this.dbPath,
-        constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW, 0o600);
-      try { fsyncSync(fd); } finally { closeSync(fd); }
-      fsyncDirectory(this.stateDir);
-      assertPrivateDatabase(this.dbPath);
     }
-    this.db = new DatabaseSync(this.dbPath, { enableForeignKeyConstraints: true });
-    this.db.exec('PRAGMA journal_mode = DELETE; PRAGMA synchronous = FULL; PRAGMA busy_timeout = 5000; PRAGMA foreign_keys = ON; PRAGMA trusted_schema = OFF;');
-    this.db.exec(`
-      CREATE TABLE IF NOT EXISTS installations (
-        installation_id TEXT PRIMARY KEY,
-        role TEXT NOT NULL CHECK (role IN ('reader', 'writer')),
-        credential_digest TEXT NOT NULL UNIQUE CHECK (length(credential_digest) = 64),
-        selection_digest TEXT NOT NULL CHECK (length(selection_digest) = 64),
-        created_at TEXT NOT NULL,
-        revoked_at TEXT
-      ) STRICT;
-      CREATE TABLE IF NOT EXISTS pins (
-        installation_id TEXT PRIMARY KEY REFERENCES installations(installation_id) ON DELETE RESTRICT,
-        selection_digest TEXT NOT NULL CHECK (length(selection_digest) = 64),
-        sequence INTEGER NOT NULL CHECK (sequence >= 0 AND sequence <= ${PIN_NODE_MAX_SEQUENCE}),
-        head TEXT CHECK (head IS NULL OR length(head) = 64),
-        updated_at TEXT NOT NULL,
-        CHECK ((sequence = 0 AND head IS NULL) OR (sequence > 0 AND head IS NOT NULL))
-      ) STRICT;
-      CREATE TABLE IF NOT EXISTS audit (
-        audit_id INTEGER PRIMARY KEY AUTOINCREMENT,
-        installation_id TEXT NOT NULL REFERENCES installations(installation_id) ON DELETE RESTRICT,
-        event TEXT NOT NULL CHECK (event IN ('enroll', 'revoke', 'pin.cas')),
-        previous_sequence INTEGER,
-        previous_head TEXT,
-        next_sequence INTEGER,
-        next_head TEXT,
-        selection_digest TEXT,
-        created_at TEXT NOT NULL
-      ) STRICT;
-      CREATE INDEX IF NOT EXISTS audit_installation ON audit(installation_id, audit_id);
-    `);
+    if (dbStat === null) {
+      try {
+        const createFd = openSync(this.dbPath,
+          constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW, 0o600);
+        try { fsyncSync(createFd); } finally { closeSync(createFd); }
+        fsyncVerifiedDirectory(this.stateDir, this.dirIdentity);
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== 'EEXIST') {
+          throw new PinNodeError('storage');
+        }
+        // Another authorized initializer won the cold-open race; revalidate
+        // the exact private regular file before anchoring it.
+      }
+      try { dbStat = privateDatabaseStat(this.dbPath); }
+      catch (error) {
+        if (error instanceof PinNodeError) throw error;
+        throw new PinNodeError('storage');
+      }
+    }
+    let anchorFd: number;
+    try { anchorFd = openSync(this.dbPath, constants.O_RDWR | constants.O_NOFOLLOW); }
+    catch { throw new PinNodeError('storage'); }
+    let anchorStat: BigIntStats;
+    try { anchorStat = fstatSync(anchorFd, { bigint: true }); }
+    catch { try { closeSync(anchorFd); } catch { /* cleanup */ } throw new PinNodeError('storage'); }
+    if (!anchorStat.isFile() || anchorStat.isSymbolicLink() ||
+      anchorStat.uid !== BigInt(currentUid()) || (anchorStat.mode & 0o7777n) !== 0o600n ||
+      anchorStat.nlink !== 1n || !sameIdentity(identityOf(anchorStat), identityOf(dbStat))) {
+      try { closeSync(anchorFd); } catch { /* cleanup */ }
+      throw new PinNodeError('storage');
+    }
+    this.anchorFd = anchorFd;
+    this.dbIdentity = identityOf(anchorStat);
+    let db: DatabaseSync;
+    try { db = new DatabaseSync(this.dbPath, { enableForeignKeyConstraints: true }); }
+    catch {
+      try { closeSync(anchorFd); } catch { /* cleanup */ }
+      throw new PinNodeError('storage');
+    }
+    this.db = db;
+    try {
+      let after: BigIntStats;
+      try { after = privateDatabaseStat(this.dbPath); }
+      catch (error) {
+        if (error instanceof PinNodeError) throw error;
+        throw new PinNodeError('storage');
+      }
+      if (!sameIdentity(identityOf(after), this.dbIdentity)) throw new PinNodeError('storage');
+      this.db.exec(`PRAGMA busy_timeout = ${PIN_NODE_BUSY_TIMEOUT_MS};`);
+      this.db.exec('PRAGMA journal_mode = DELETE; PRAGMA synchronous = FULL; PRAGMA foreign_keys = ON; PRAGMA trusted_schema = OFF;');
+      this.db.exec(`
+        CREATE TABLE IF NOT EXISTS installations (
+          installation_id TEXT PRIMARY KEY,
+          role TEXT NOT NULL CHECK (role IN ('reader', 'writer')),
+          credential_digest TEXT NOT NULL UNIQUE CHECK (length(credential_digest) = 64),
+          selection_digest TEXT NOT NULL CHECK (length(selection_digest) = 64),
+          created_at TEXT NOT NULL,
+          revoked_at TEXT
+        ) STRICT;
+        CREATE TABLE IF NOT EXISTS pins (
+          installation_id TEXT PRIMARY KEY REFERENCES installations(installation_id) ON DELETE RESTRICT,
+          selection_digest TEXT NOT NULL CHECK (length(selection_digest) = 64),
+          sequence INTEGER NOT NULL CHECK (sequence >= 0 AND sequence <= ${PIN_NODE_MAX_SEQUENCE}),
+          head TEXT CHECK (head IS NULL OR length(head) = 64),
+          updated_at TEXT NOT NULL,
+          CHECK ((sequence = 0 AND head IS NULL) OR (sequence > 0 AND head IS NOT NULL))
+        ) STRICT;
+        CREATE TABLE IF NOT EXISTS audit (
+          audit_id INTEGER PRIMARY KEY AUTOINCREMENT,
+          installation_id TEXT NOT NULL REFERENCES installations(installation_id) ON DELETE RESTRICT,
+          event TEXT NOT NULL CHECK (event IN ('enroll', 'revoke', 'pin.cas')),
+          previous_sequence INTEGER,
+          previous_head TEXT,
+          next_sequence INTEGER,
+          next_head TEXT,
+          selection_digest TEXT,
+          created_at TEXT NOT NULL
+        ) STRICT;
+        CREATE INDEX IF NOT EXISTS audit_installation ON audit(installation_id, audit_id);
+      `);
+    } catch (error) {
+      try { this.db.close(); } catch { /* cleanup */ }
+      try { closeSync(anchorFd); } catch { /* cleanup */ }
+      if (error instanceof PinNodeError) throw error;
+      throw new PinNodeError('storage');
+    }
   }
 
   private assertStorage(): void {
-    if (this.closed) throw new PinNodeError('storage');
-    let stat;
-    try { stat = lstatSync(this.stateDir, { bigint: true }); }
-    catch { throw new PinNodeError('storage'); }
-    if (!stat.isDirectory() || stat.isSymbolicLink() || stat.uid !== this.dirIdentity.uid ||
-      stat.dev !== this.dirIdentity.dev || stat.ino !== this.dirIdentity.ino ||
-      (stat.mode & 0o7777n) !== 0o700n) {
+    if (this.closed || this.storageFailed) throw new PinNodeError('storage');
+    try {
+      assertTrustedDirectoryChain(this.stateDir);
+      const dirStat = lstatSync(this.stateDir, { bigint: true });
+      if (!dirStat.isDirectory() || dirStat.isSymbolicLink() ||
+        !sameIdentity(identityOf(dirStat), this.dirIdentity) ||
+        (dirStat.mode & 0o7777n) !== 0o700n) {
+        throw new PinNodeError('storage');
+      }
+      let dbStat: BigIntStats;
+      try { dbStat = privateDatabaseStat(this.dbPath); }
+      catch (error) {
+        if (error instanceof PinNodeError) throw error;
+        throw new PinNodeError('storage');
+      }
+      if (!sameIdentity(identityOf(dbStat), this.dbIdentity)) throw new PinNodeError('storage');
+      const anchorStat = fstatSync(this.anchorFd, { bigint: true });
+      if (!anchorStat.isFile() || anchorStat.isSymbolicLink() || anchorStat.nlink !== 1n ||
+        (anchorStat.mode & 0o7777n) !== 0o600n ||
+        !sameIdentity(identityOf(anchorStat), this.dbIdentity)) {
+        throw new PinNodeError('storage');
+      }
+    } catch {
+      this.storageFailed = true;
       throw new PinNodeError('storage');
     }
-    assertPrivateDatabase(this.dbPath);
   }
 
   private writeTransaction<T>(fn: () => T): T {
     this.assertStorage();
-    this.db.exec('BEGIN IMMEDIATE');
+    let began = false;
     try {
+      this.db.exec('BEGIN IMMEDIATE');
+      began = true;
       const result = fn();
       this.db.exec('COMMIT');
       return result;
     } catch (error) {
-      try { this.db.exec('ROLLBACK'); } catch { /* transaction already closed */ }
+      if (began) {
+        try { this.db.exec('ROLLBACK'); } catch { /* transaction already closed */ }
+      }
       if (error instanceof PinNodeError) throw error;
       throw new PinNodeError('storage');
     }
@@ -342,10 +506,15 @@ export class PinNodeStore {
       throw new PinNodeError('unauthenticated');
     }
     const digest = credentialDigest(credential);
-    const row = this.db.prepare(`SELECT i.installation_id, i.role, i.credential_digest,
-        i.selection_digest, i.revoked_at, p.sequence, p.head
-      FROM installations i JOIN pins p ON p.installation_id = i.installation_id
-      WHERE i.credential_digest = ?`).get(digest) as unknown as InstallationRow | undefined;
+    let row: InstallationRow | undefined;
+    try {
+      row = this.db.prepare(`SELECT i.installation_id, i.role, i.credential_digest,
+          i.selection_digest, i.revoked_at, p.sequence, p.head
+        FROM installations i JOIN pins p ON p.installation_id = i.installation_id
+        WHERE i.credential_digest = ?`).get(digest) as unknown as InstallationRow | undefined;
+    } catch {
+      throw new PinNodeError('storage');
+    }
     if (row === undefined) throw new PinNodeError('unauthenticated');
     const stored = Buffer.from(row.credential_digest, 'hex');
     const actual = Buffer.from(digest, 'hex');
@@ -370,19 +539,33 @@ export class PinNodeStore {
     };
   }
 
+  private writerRow(credential: unknown, requestedInstallationId: string): InstallationRow {
+    const row = this.authenticateRow(credential);
+    if (row.installation_id !== requestedInstallationId) throw new PinNodeError('forbidden');
+    if (row.role !== 'reader' && row.role !== 'writer') throw new PinNodeError('storage');
+    if (row.role !== 'writer') throw new PinNodeError('forbidden');
+    return row;
+  }
+
+  authorizeWriter(credential: unknown, requestedInstallationId: string): void {
+    if (!installationIdSchema.safeParse(requestedInstallationId).success) {
+      throw new PinNodeError('invalid-input');
+    }
+    this.assertStorage();
+    this.writerRow(credential, requestedInstallationId);
+  }
+
   casPin(credential: unknown, requestedInstallationId: string, input: unknown): PinCasResult {
     if (!installationIdSchema.safeParse(requestedInstallationId).success) {
       throw new PinNodeError('invalid-input');
     }
+    this.authorizeWriter(credential, requestedInstallationId);
     const parsed = PinCasRequestSchema.safeParse(input);
     if (!parsed.success) throw new PinNodeError('invalid-input');
     const request = parsed.data;
     const now = new Date().toISOString();
     return this.writeTransaction(() => {
-      const row = this.authenticateRow(credential);
-      if (row.installation_id !== requestedInstallationId) throw new PinNodeError('forbidden');
-      if (row.role !== 'reader' && row.role !== 'writer') throw new PinNodeError('storage');
-      if (row.role !== 'writer') throw new PinNodeError('forbidden');
+      const row = this.writerRow(credential, requestedInstallationId);
       const current = rowPin(row);
       const reject = (reason: string): never => {
         throw new PinNodeError('conflict', reason, current);
@@ -412,16 +595,21 @@ export class PinNodeStore {
           },
         };
       }
-      if (request.next.sequence === current.sequence && request.next.head === current.head &&
-        request.next.sequence === request.expected.sequence + 1) {
+      if (request.next.sequence === request.expected.sequence + 1 &&
+        request.next.sequence <= current.sequence) {
         const replay = this.db.prepare(`SELECT 1 AS found FROM audit
           WHERE installation_id = ? AND event = 'pin.cas'
             AND previous_sequence = ? AND previous_head IS ?
             AND next_sequence = ? AND next_head = ? AND selection_digest = ?
           LIMIT 1`).get(row.installation_id, request.expected.sequence, request.expected.head,
           request.next.sequence, request.next.head, request.selectionDigest);
-        if (replay !== undefined) return { applied: false, idempotent: true, pin: current };
-        return reject('conflicting-duplicate');
+        if (replay !== undefined) {
+          if (current.sequence === request.next.sequence && current.head === request.next.head) {
+            return { applied: false, idempotent: true, pin: current };
+          }
+          if (current.sequence > request.next.sequence) return reject('stale-history');
+          return reject('conflicting-duplicate');
+        }
       }
       if (current.sequence === request.next.sequence) return reject('conflicting-duplicate');
       if (current.sequence < request.expected.sequence) return reject('sequence-gap');
@@ -438,14 +626,19 @@ export class PinNodeStore {
       throw new PinNodeError('invalid-input');
     }
     this.assertStorage();
-    const rows = this.db.prepare(`SELECT audit_id, installation_id, event,
-        previous_sequence, previous_head, next_sequence, next_head, selection_digest, created_at
-      FROM audit WHERE installation_id = ? ORDER BY audit_id`).all(installationId) as unknown as Array<{
-        audit_id: number; installation_id: string; event: 'enroll' | 'revoke' | 'pin.cas';
-        previous_sequence: number | null; previous_head: string | null;
-        next_sequence: number | null; next_head: string | null;
-        selection_digest: string | null; created_at: string;
-      }>;
+    let rows: Array<{
+      audit_id: number; installation_id: string; event: 'enroll' | 'revoke' | 'pin.cas';
+      previous_sequence: number | null; previous_head: string | null;
+      next_sequence: number | null; next_head: string | null;
+      selection_digest: string | null; created_at: string;
+    }>;
+    try {
+      rows = this.db.prepare(`SELECT audit_id, installation_id, event,
+          previous_sequence, previous_head, next_sequence, next_head, selection_digest, created_at
+        FROM audit WHERE installation_id = ? ORDER BY audit_id`).all(installationId) as unknown as typeof rows;
+    } catch {
+      throw new PinNodeError('storage');
+    }
     return rows.map(row => ({
       auditId: Number(row.audit_id),
       installationId: row.installation_id,
@@ -462,7 +655,8 @@ export class PinNodeStore {
   close(): void {
     if (this.closed) return;
     this.closed = true;
-    this.db.close();
+    try { this.db.close(); } catch { /* fail closed */ }
+    try { closeSync(this.anchorFd); } catch { /* fail closed */ }
   }
 }
 
@@ -470,39 +664,71 @@ export function writePrivateCredentialFile(path: string, content: string): void 
   assertNoControl(path);
   if (!isAbsolute(path) || resolve(path) !== path) throw new PinNodeError('invalid-input');
   const parent = dirname(path);
-  let parentStat;
+  let parentStat: BigIntStats;
   try { parentStat = lstatSync(parent, { bigint: true }); }
   catch { throw new PinNodeError('invalid-input'); }
-  if (!parentStat.isDirectory() || parentStat.isSymbolicLink() ||
-    parentStat.uid !== BigInt(currentUid()) || (parentStat.mode & 0o7777n) !== 0o700n ||
-    realpathSync(parent) !== parent) {
+  if (parentStat.isSymbolicLink()) throw new PinNodeError('storage');
+  if (!parentStat.isDirectory() ||
+    parentStat.uid !== BigInt(currentUid()) || (parentStat.mode & 0o7777n) !== 0o700n) {
     throw new PinNodeError('invalid-input');
   }
-  let fd: number;
-  try {
-    fd = openSync(path, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW, 0o600);
-  } catch {
-    throw new PinNodeError('invalid-input');
+  try { assertTrustedDirectoryChain(parent); }
+  catch (error) {
+    if (error instanceof PinNodeError && error.code === 'invalid-input') throw error;
+    throw new PinNodeError('storage');
   }
   try {
+    if (realpathSync(parent) !== parent) throw new PinNodeError('invalid-input');
+  } catch (error) {
+    if (error instanceof PinNodeError) throw error;
+    throw new PinNodeError('storage');
+  }
+  const parentIdentity = identityOf(parentStat);
+  let parentFd: number;
+  try { parentFd = openVerifiedDirectory(parent, parentIdentity); }
+  catch { throw new PinNodeError('storage'); }
+  let fd = -1;
+  try {
+    try {
+      fd = openSync(path,
+        constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW, 0o600);
+    } catch { throw new PinNodeError('invalid-input'); }
     const bytes = Buffer.from(content, 'utf8');
     let offset = 0;
     while (offset < bytes.length) {
       offset += writeSync(fd, bytes, offset, bytes.length - offset);
     }
     fsyncSync(fd);
-  } catch {
-    try { closeSync(fd); } catch { /* already closed */ }
+    const fileStat = fstatSync(fd, { bigint: true });
+    if (!fileStat.isFile() || fileStat.isSymbolicLink() || fileStat.nlink !== 1n ||
+      fileStat.uid !== BigInt(currentUid()) || (fileStat.mode & 0o7777n) !== 0o600n ||
+      fileStat.size !== BigInt(bytes.length)) {
+      throw new PinNodeError('storage');
+    }
+    closeSync(fd);
+    fd = -1;
+    const linked = lstatSync(path, { bigint: true });
+    if (!linked.isFile() || linked.isSymbolicLink() ||
+      !sameIdentity(identityOf(linked), identityOf(fileStat)) ||
+      linked.size !== BigInt(bytes.length)) {
+      throw new PinNodeError('storage');
+    }
+    const linkedParent = lstatSync(parent, { bigint: true });
+    const openedParent = fstatSync(parentFd, { bigint: true });
+    if (!sameIdentity(identityOf(linkedParent), parentIdentity) ||
+      !sameIdentity(identityOf(openedParent), parentIdentity)) {
+      throw new PinNodeError('storage');
+    }
+    fsyncSync(parentFd);
+  } catch (error) {
+    if (fd !== -1) {
+      try { closeSync(fd); } catch { /* cleanup */ }
+    }
+    if (error instanceof PinNodeError) throw error;
     throw new PinNodeError('storage');
+  } finally {
+    try { closeSync(parentFd); } catch { /* cleanup */ }
   }
-  closeSync(fd);
-  const stat = lstatSync(path, { bigint: true });
-  if (!stat.isFile() || stat.isSymbolicLink() || stat.nlink !== 1n ||
-    stat.uid !== BigInt(currentUid()) || (stat.mode & 0o7777n) !== 0o600n ||
-    stat.size !== BigInt(Buffer.byteLength(content, 'utf8'))) {
-    throw new PinNodeError('storage');
-  }
-  fsyncDirectory(parent);
 }
 
 export function assertLoopbackHost(host: string): void {
@@ -616,6 +842,10 @@ export function createPinNodeHttpServer(store: PinNodeStore): Server {
           sendJson(response, 405, { error: 'method-not-allowed' });
           return;
         }
+        // Authorize credential, installation and writer role before reading
+        // an untrusted body or entering any write transaction. casPin
+        // revalidates them inside the transaction for revocation races.
+        store.authorizeWriter(credential, casPath![1]);
         const body = await readLimitedBody(request, PIN_NODE_MAX_BODY_BYTES);
         let decoded: unknown;
         try { decoded = decodeDeliveryJson(body); }
@@ -631,6 +861,7 @@ export function createPinNodeHttpServer(store: PinNodeStore): Server {
           pin: result.pin,
         });
       } catch (error) {
+        try { if (!request.readableEnded) request.resume(); } catch { /* drain best effort */ }
         if (error instanceof PinNodeError) {
           const status = httpStatus(error);
           sendJson(response, status, {
@@ -649,4 +880,3 @@ export function createPinNodeHttpServer(store: PinNodeStore): Server {
   server.keepAliveTimeout = 5_000;
   return server;
 }
-

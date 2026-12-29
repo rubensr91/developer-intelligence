@@ -15,11 +15,21 @@ otra máquina ni del repositorio:
 - Si no, con `HOME` absoluto: `$HOME/.local/state/di-pin-node`.
 
 El directorio de estado debe ser privado `0700` y propiedad del operador; la
-base `pin-node.sqlite3` se crea regular `0600` sin enlaces. Un directorio
-público, un symlink o permisos más amplios bloquean la apertura. El operador
-puede indicar otro directorio absoluto con `--state-dir`; se aplican las mismas
+base `pin-node.sqlite3` se crea regular `0600` sin enlaces. El operador puede
+indicar otro directorio absoluto con `--state-dir`; se aplican las mismas
 comprobaciones. `umask 077` es recomendable en la sesión del operador. No
 copiar la BD a Git, logs, chat, backups compartidos ni servicios no confiables.
+
+Las rutas se anclan validando la cadena de ancestros: sin symlinks, directorios
+del operador o de root, sin escritura para grupo/otros salvo directorios sticky
+de root como `/tmp` (que sí se admiten para fixtures seguros). El directorio
+de credenciales debe ser `0700` del operador y el archivo se crea con `O_EXCL`
+y `O_NOFOLLOW`; la BD se abre anclando su identidad `dev/ino` y se compara con
+`lstat` en cada operación. Si la BD o su ruta cambian en caliente el nodo falla
+cerrado con `503 unavailable` y queda bloqueado en ese proceso: **restaurar la
+BD solo con el nodo detenido**, nunca sustituirla o renombrarla con el proceso
+en marcha. La identidad de la BD no se reabre automáticamente; reiniciar el
+nodo tras detenerlo es la única recuperación.
 
 No existe API de administración HTTP. El alta y la revocación son locales:
 
@@ -42,9 +52,9 @@ archivo de credencial no debe compartirse ni reutilizarse entre instalaciones.
 Repetir el alta de un ID existente (incluso revocado) se rechaza.
 
 `revoke` marca la instalación como revocada en la BD y añade auditoría; no hay
-API remota de revocación. La revocación se comprueba en cada petición HTTP, por
-lo que una petición posterior con esa credencial recibe `403 revoked` y no lee
-ni modifica el pin:
+API remota de revocación. La revocación se comprueba en cada petición HTTP y se
+revalida dentro de la transacción CAS, por lo que una petición posterior (o en
+vuelo) con esa credencial recibe `403 revoked` y no lee ni modifica el pin:
 
 ```bash
 pnpm --silent pin:node revoke --id INST-FICTICIA-B
@@ -69,9 +79,13 @@ con la credencial de una instalación:
 
 La identidad y el rol se derivan de la credencial. Un ID ajeno, aunque exista,
 devuelve `403` sin exponer datos; credencial ausente/inválida devuelve `401`;
-una instalación revocada devuelve `403 revoked`. No hay rutas de terminal,
-shell, ejecución, datos de DI ni buzones: el resto responde `404`, y los
-cuerpos y errores son JSON acotado sin trazas, rutas ni credenciales.
+una instalación revocada devuelve `403 revoked`. En `POST .../pin/cas` la
+autorización de credencial, ID y rol `writer` ocurre **antes** de leer o
+parsear el cuerpo y antes de tomar el lock de escritura; la autenticación se
+revalida dentro de la transacción para cubrir una revocación concurrente. No
+hay rutas de terminal, shell, ejecución, datos de DI ni buzones: el resto
+responde `404`, y los cuerpos y errores son JSON acotado sin trazas, rutas ni
+credenciales.
 
 Contrato CAS (JSON estricto, cuerpo máximo 4 KiB):
 
@@ -92,11 +106,18 @@ Contrato CAS (JSON estricto, cuerpo máximo 4 KiB):
   `409 conflicting-duplicate`; un `expected.head` que no coincide con la
   secuencia actual se rechaza con `409 head-mismatch`.
 - Repetir **exactamente** una transición ya aplicada devuelve `200` con
-  `applied:false, idempotent:true` y el mismo pin, sin volver a escribir.
+  `applied:false, idempotent:true` y el pin actual **solo mientras ese pin
+  actual siga coincidiendo con `next`** (misma secuencia y `head`). Si el pin
+  ya avanzó, reintentar una transición histórica devuelve `409 stale-history`
+  con el pin vigente en `current`, sin modificar nada y nunca presentando el
+  `head` antiguo como actual; el mismo comportamiento se mantiene tras
+  reiniciar el nodo. Para reconciliar tras una respuesta incierta, leer el pin
+  con `GET` y decidir; no se inventa un rollback.
 - Una transición aceptada actualiza el pin y añade una fila a la auditoría
   append-only (`enroll`, `revoke`, `pin.cas`) en la misma transacción SQLite.
 - Ante una respuesta incierta, reconciliar leyendo el pin propio con `GET` o
-  reintentando exactamente la misma petición; no se inventa un rollback.
+  reintentando exactamente la misma petición mientras siga siendo el head
+  vigente; si ya avanzó, el `409 stale-history` incluye el pin actual.
 
 ## Demostración con dos instalaciones ficticias
 
@@ -123,9 +144,15 @@ argumentos ni URL) y la envía como `Authorization: Bearer` solo a
 `127.0.0.1`; lo mismo aplica a un segundo cliente con su propia credencial.
 Las pruebas de `apps/api/src/delivery-pin-node.test.ts` levantan un servidor
 loopback efímero con fixtures temporales y cubren alta/revocación por rol,
-dos instalaciones, ACL cruzada, CAS concurrente, conflictos, idempotencia,
-persistencia tras reinicio, reconciliación por lectura y rechazo de entradas
-inválidas/no autenticadas.
+dos instalaciones, ACL cruzada, CAS concurrente, conflictos, idempotencia
+mientras el head sigue vigente, `409 stale-history` tras reapertura,
+persistencia, reconciliación por lectura, autorización previa al cuerpo,
+revalidación de revocación, sustitución en caliente de la BD, `SQLITE_BUSY`
+acotado, apertura fría concurrente con un único ganador, ancestros/symlinks y
+rechazo de entradas inválidas/no autenticadas. La CLI se ejecuta con el
+launcher real (`pnpm --silent pin:node`) que incluye
+`--disable-warning=ExperimentalWarning` para que Node 22 no contamine la salida
+JSON con el aviso experimental de `node:sqlite`.
 
 ## Acceso desde otros PCs y límites honestos
 
@@ -138,6 +165,21 @@ inválidas/no autenticadas.
   del cliente se revierten **conjuntamente** en la misma máquina o disco, el
   nodo no puede detectarlo. Para antirrollback real hace falta un almacén
   externo independiente, durable y monotónico; este nodo no lo promete.
+- `node:sqlite` es síncrono y la API de `node:fs` de Node 22/24/26 no ofrece
+  `openat` relativo a un descriptor de directorio. La protección de rutas es
+  por anclaje de identidad (`dev/ino`), `O_NOFOLLOW`/`O_EXCL`, cadena de
+  ancestros confiable y comparación de `fstat`/`lstat` antes y después; cubre
+  sustituciones y symlinks normales, pero un proceso hostil con el mismo UID
+  (o root) puede competir en ventanas estrechas o modificar la BD directamente.
+  El límite de confianza es el UID/operador local y su disco; no hay sandbox
+  adicional, no se admite NFS/SQLite multi-host y no se promete defensa frente
+  a un operador o kernel comprometidos. Para no bloquear el event loop HTTP,
+  `busy_timeout` está acotado a 250 ms: un `SQLITE_BUSY` o error de SQLite se
+  traduce en `503 unavailable` fail-closed sin escritura parcial ni cola larga;
+  el cliente reconcilia por `GET` o reintento exacto, sin reintentos internos.
+- El HTTP es solo loopback y sin TLS/autenticación de transporte propia; no
+  hay rate limiting ni API de administración. El operador debe controlar la
+  sesión, el archivo de credenciales `0600` y cualquier túnel/TLS delante.
 - No demuestra activación real de épocas, de #241 ni de #250, ni sustituye
   los gates de esos trabajos. Tampoco autentica personas dentro del mismo
   UID del operador, no protege frente a un proceso hostil con ese UID, y no

@@ -1,19 +1,19 @@
 import { test, type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { once } from 'node:events';
 import {
   chmodSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync,
-  realpathSync, rmSync, symlinkSync, writeFileSync,
+  realpathSync, renameSync, rmSync, symlinkSync, unlinkSync, writeFileSync,
 } from 'node:fs';
 import { request as httpRequest } from 'node:http';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import {
-  assertLoopbackHost, createPinNodeHttpServer, PinNodeError, PinNodeStore,
-  resolveInstallationStateDir, type PinNodeRole,
+  assertLoopbackHost, createPinNodeHttpServer, ensurePrivateStateDir, PinNodeError,
+  PinNodeStore, resolveInstallationStateDir, type PinNodeRole,
 } from './delivery/pin-node';
 
 const apiRoot = join(__dirname, '..');
@@ -22,16 +22,38 @@ const selectionB = 'b'.repeat(64);
 const selectionOther = 'c'.repeat(64);
 const head = (seed: string) => createHash('sha256').update(seed).digest('hex');
 
+const launcherEnv = (env: NodeJS.ProcessEnv = {}): NodeJS.ProcessEnv => ({
+  ...process.env,
+  ...env,
+  PATH: `${dirname(process.execPath)}:${process.env.PATH ?? ''}`,
+});
+
 function runCli(args: string[], options: { env?: NodeJS.ProcessEnv } = {}) {
-  const result = spawnSync(process.execPath, ['--import', 'tsx', 'src/pin-node-cli.ts', ...args], {
+  const result = spawnSync('pnpm', ['--silent', 'run', 'pin:node', ...args], {
     cwd: apiRoot,
-    env: { ...process.env, ...options.env },
+    env: launcherEnv(options.env),
     encoding: 'utf8',
     timeout: 20_000,
   });
   assert.ifError(result.error);
   assert.equal(result.signal, null);
   return result;
+}
+
+function runCliAsync(args: string[], options: { env?: NodeJS.ProcessEnv } = {}) {
+  return new Promise<{ status: number | null; stdout: string; stderr: string }>((resolveResult, rejectResult) => {
+    const child = spawn('pnpm', ['--silent', 'run', 'pin:node', ...args], {
+      cwd: apiRoot,
+      env: launcherEnv(options.env),
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
+    let stdout = '';
+    let stderr = '';
+    child.stdout.on('data', (chunk: Buffer) => { stdout += chunk.toString('utf8'); });
+    child.stderr.on('data', (chunk: Buffer) => { stderr += chunk.toString('utf8'); });
+    child.on('error', rejectResult);
+    child.on('close', code => resolveResult({ status: code, stdout, stderr }));
+  });
 }
 
 function cliOk(args: string[], options: { env?: NodeJS.ProcessEnv } = {}) {
@@ -140,6 +162,11 @@ test('operator CLI enroll/revoke: private files, digest-only DB, loopback constr
   assert.equal(help.executionAuthorized, false);
   assert.equal(help.networkAuthorized, false);
   assert.equal(help.adminApi, false);
+  const apiPackage = JSON.parse(readFileSync(join(apiRoot, 'package.json'), 'utf8')) as {
+    scripts: Record<string, string>;
+  };
+  assert.equal(apiPackage.scripts['pin:node'],
+    'node --disable-warning=ExperimentalWarning --import tsx src/pin-node-cli.ts');
 
   const a = enrollCli(f, 'INST-ALPHA', 'writer', selectionA);
   assert.equal(a.output && JSON.stringify(a.output).includes(a.credential), false);
@@ -331,6 +358,16 @@ test('CAS: immutable selection, exact idempotent repeat, conflict reasons, audit
   const second = await httpJson(server, 'POST', path, alpha.credential, mk(1, head('one'), 2, head('two')));
   assert.equal(second.status, 200);
   assert.equal(second.json.applied, true);
+  const repeatSecond = await httpJson(server, 'POST', path, alpha.credential, mk(1, head('one'), 2, head('two')));
+  assert.equal(repeatSecond.status, 200);
+  assert.equal(repeatSecond.json.applied, false);
+  assert.equal(repeatSecond.json.idempotent, true);
+  const staleHistory = await httpJson(server, 'POST', path, alpha.credential, mk(0, null, 1, head('one')));
+  assert.equal(staleHistory.status, 409);
+  assert.equal(staleHistory.json.reason, 'stale-history');
+  assert.deepEqual(staleHistory.json.current, {
+    selectionDigest: selectionA, sequence: 2, head: head('two'),
+  });
   const stale = await httpJson(server, 'POST', path, alpha.credential, mk(1, head('one'), 2, head('other')));
   assert.equal(stale.status, 409);
   assert.equal(stale.json.reason, 'conflicting-duplicate');
@@ -420,14 +457,34 @@ test('persistence across restart reconciles an uncertain response by reading the
   assert.equal(retried.status, 200);
   assert.equal(retried.json.applied, false);
   assert.equal(retried.json.idempotent, true);
+  const secondCas = {
+    schemaVersion: 1,
+    expected: { sequence: 1, head: head('persisted') },
+    selectionDigest: selectionA,
+    next: { sequence: 2, head: head('persisted-two') },
+  };
+  assert.equal((await httpJson(secondServer, 'POST', '/v1/installations/INST-ALPHA/pin/cas',
+    alpha.credential, secondCas)).status, 200);
 
   // A second installation survives independently across the same restart.
   const beta = enrollCli(f, 'INST-BETA', 'reader', selectionB);
   await secondServer.close();
   const thirdServer = await startServer(t, f.stateDir);
   assert.equal((await httpJson(thirdServer, 'GET', '/v1/installations/INST-BETA/pin', beta.credential)).status, 200);
-  assert.equal((await httpJson(thirdServer, 'GET', '/v1/installations/INST-ALPHA/pin', alpha.credential))
-    .json.pin !== undefined, true);
+  const persisted = await httpJson(thirdServer, 'GET', '/v1/installations/INST-ALPHA/pin', alpha.credential);
+  assert.deepEqual(persisted.json.pin, {
+    selectionDigest: selectionA, sequence: 2, head: head('persisted-two'),
+  });
+  const staleAfterRestart = await httpJson(thirdServer, 'POST',
+    '/v1/installations/INST-ALPHA/pin/cas', alpha.credential, cas);
+  assert.equal(staleAfterRestart.status, 409);
+  assert.equal(staleAfterRestart.json.reason, 'stale-history');
+  assert.deepEqual(staleAfterRestart.json.current, persisted.json.pin);
+  const repeatAfterRestart = await httpJson(thirdServer, 'POST',
+    '/v1/installations/INST-ALPHA/pin/cas', alpha.credential, secondCas);
+  assert.equal(repeatAfterRestart.status, 200);
+  assert.equal(repeatAfterRestart.json.applied, false);
+  assert.equal(repeatAfterRestart.json.idempotent, true);
 });
 
 test('private storage rejects unsafe directories, permissions, symlinks and malformed CLI credentials', t => {
@@ -504,4 +561,182 @@ test('HTTP server does not expose a terminal, shell, admin API or DI data and ha
   assert.equal(raw, 0);
   const read = await httpJson(server, 'GET', '/v1/installations/INST-ALPHA/pin', alpha.credential);
   assert.deepEqual(read.json.pin, { selectionDigest: selectionA, sequence: 0, head: null });
+});
+
+test('defensive path validation: trusted sticky temp allowed, group-writable ancestors and symlinks rejected', t => {
+  const f = fixture(t);
+  const groupDir = join(f.parent, 'group-ancestor');
+  mkdirSync(groupDir, { mode: 0o700 });
+  chmodSync(groupDir, 0o770);
+  assert.throws(() => ensurePrivateStateDir(join(groupDir, 'state')), (error: unknown) =>
+    error instanceof PinNodeError && error.code === 'storage');
+  const nestedPrivate = join(groupDir, 'private');
+  mkdirSync(nestedPrivate, { mode: 0o700 });
+  assert.throws(() => new PinNodeStore(join(nestedPrivate, 'state')), (error: unknown) =>
+    error instanceof PinNodeError && error.code === 'storage');
+  const result = runCli([
+    'enroll', '--id', 'INST-GROUP', '--role', 'writer', '--selection-digest', selectionA,
+    '--credential-file', join(nestedPrivate, 'credential.json'),
+  ], { env: f.env });
+  assert.equal(result.status, 1);
+  assert.equal(JSON.parse(result.stderr).error, 'storage');
+  assert.deepEqual(readdirSync(nestedPrivate), []);
+
+  const linkParent = join(f.parent, 'link-parent');
+  symlinkSync(f.credentials, linkParent);
+  const viaLink = runCli([
+    'enroll', '--id', 'INST-LINK', '--role', 'writer', '--selection-digest', selectionA,
+    '--credential-file', join(linkParent, 'credential.json'),
+  ], { env: f.env });
+  assert.equal(viaLink.status, 1);
+  assert.equal(JSON.parse(viaLink.stderr).error, 'storage');
+  assert.deepEqual(readdirSync(f.credentials), []);
+});
+
+test('hot SQLite substitution fails closed, stays latched while running and restores only with node stopped', async t => {
+  const f = fixture(t);
+  const alpha = enrollCli(f, 'INST-ALPHA', 'writer', selectionA);
+  const first = await startServer(t, f.stateDir);
+  const readPath = '/v1/installations/INST-ALPHA/pin';
+  assert.equal((await httpJson(first, 'GET', readPath, alpha.credential)).status, 200);
+  const dbPath = join(f.stateDir, 'pin-node.sqlite3');
+  const backup = join(f.parent, 'pin-node-original.sqlite3');
+  renameSync(dbPath, backup);
+  writeFileSync(dbPath, readFileSync(backup), { mode: 0o600 });
+  const substituted = await httpJson(first, 'GET', readPath, alpha.credential);
+  assert.equal(substituted.status, 503);
+  assert.deepEqual(substituted.json, { error: 'unavailable' });
+  unlinkSync(dbPath);
+  renameSync(backup, dbPath);
+  const restoredWhileRunning = await httpJson(first, 'GET', readPath, alpha.credential);
+  assert.equal(restoredWhileRunning.status, 503);
+  assert.deepEqual(restoredWhileRunning.json, { error: 'unavailable' });
+  await first.close();
+  const restarted = await startServer(t, f.stateDir);
+  const afterRestart = await httpJson(restarted, 'GET', readPath, alpha.credential);
+  assert.equal(afterRestart.status, 200);
+  assert.deepEqual(afterRestart.json.pin, { selectionDigest: selectionA, sequence: 0, head: null });
+});
+
+test('authorization runs before body parsing and CAS revalidates revocation inside the transaction', async t => {
+  const f = fixture(t);
+  const alpha = enrollCli(f, 'INST-ALPHA', 'writer', selectionA);
+  const beta = enrollCli(f, 'INST-BETA', 'reader', selectionB);
+  const server = await startServer(t, f.stateDir);
+  const huge = 'x'.repeat(5000);
+  assert.equal((await httpJson(server, 'POST', '/v1/installations/INST-BETA/pin/cas',
+    beta.credential, huge)).status, 403);
+  assert.equal((await httpJson(server, 'POST', '/v1/installations/INST-BETA/pin/cas',
+    alpha.credential, huge)).status, 403);
+  assert.equal((await httpJson(server, 'POST', '/v1/installations/INST-ALPHA/pin/cas',
+    null, huge)).status, 401);
+  assert.equal((await httpJson(server, 'POST', '/v1/installations/INST-ALPHA/pin/cas',
+    'A'.repeat(43), huge)).status, 401);
+  assert.equal((await httpJson(server, 'POST', '/v1/installations/INST-BETA/pin/cas',
+    beta.credential, {
+      schemaVersion: 1,
+      expected: { sequence: 0, head: null },
+      selectionDigest: selectionB,
+      next: { sequence: 1, head: head('reader-forbidden') },
+    })).status, 403);
+
+  const preflightStore = new PinNodeStore(f.stateDir);
+  const revokeStore = new PinNodeStore(f.stateDir);
+  t.after(() => { preflightStore.close(); revokeStore.close(); });
+  preflightStore.authorizeWriter(alpha.credential, 'INST-ALPHA');
+  revokeStore.revoke('INST-ALPHA');
+  const cas = {
+    schemaVersion: 1,
+    expected: { sequence: 0, head: null },
+    selectionDigest: selectionA,
+    next: { sequence: 1, head: head('after-revoke') },
+  };
+  assert.throws(() => preflightStore.casPin(alpha.credential, 'INST-ALPHA', cas), (error: unknown) =>
+    error instanceof PinNodeError && error.code === 'revoked');
+  assert.throws(() => preflightStore.authorizeWriter(alpha.credential, 'INST-ALPHA'), (error: unknown) =>
+    error instanceof PinNodeError && error.code === 'revoked');
+  const postRevoke = await httpJson(server, 'POST', '/v1/installations/INST-ALPHA/pin/cas',
+    alpha.credential, huge);
+  assert.equal(postRevoke.status, 403);
+  assert.deepEqual(postRevoke.json, { error: 'revoked' });
+  const raw = new DatabaseSync(join(f.stateDir, 'pin-node.sqlite3'), { readOnly: true });
+  try {
+    const row = raw.prepare('SELECT sequence, head FROM pins WHERE installation_id = ?')
+      .get('INST-ALPHA') as { sequence: number; head: string | null };
+    assert.equal(Number(row.sequence), 0);
+    assert.equal(row.head, null);
+  } finally { raw.close(); }
+});
+
+test('bounded SQLITE_BUSY returns 503 unavailable without partial write and retry succeeds', async t => {
+  const f = fixture(t);
+  const alpha = enrollCli(f, 'INST-ALPHA', 'writer', selectionA);
+  const server = await startServer(t, f.stateDir);
+  const cas = {
+    schemaVersion: 1,
+    expected: { sequence: 0, head: null },
+    selectionDigest: selectionA,
+    next: { sequence: 1, head: head('busy-retry') },
+  };
+  const blocker = new DatabaseSync(join(f.stateDir, 'pin-node.sqlite3'));
+  try {
+    blocker.exec('PRAGMA busy_timeout = 0; BEGIN IMMEDIATE;');
+    const started = Date.now();
+    const busy = await httpJson(server, 'POST', '/v1/installations/INST-ALPHA/pin/cas',
+      alpha.credential, cas);
+    const elapsed = Date.now() - started;
+    assert.equal(busy.status, 503);
+    assert.deepEqual(busy.json, { error: 'unavailable' });
+    assert.ok(elapsed < 2000, `busy wait too long: ${elapsed}ms`);
+    const unchanged = await httpJson(server, 'GET', '/v1/installations/INST-ALPHA/pin', alpha.credential);
+    assert.deepEqual(unchanged.json.pin, { selectionDigest: selectionA, sequence: 0, head: null });
+    blocker.exec('ROLLBACK');
+  } finally {
+    try { blocker.close(); } catch { /* already closed */ }
+  }
+  const retried = await httpJson(server, 'POST', '/v1/installations/INST-ALPHA/pin/cas',
+    alpha.credential, cas);
+  assert.equal(retried.status, 200);
+  assert.equal(retried.json.applied, true);
+  assert.deepEqual(retried.json.pin, {
+    selectionDigest: selectionA, sequence: 1, head: head('busy-retry'),
+  });
+});
+
+test('concurrent cold open by two real processes yields one winner and one valid database', async t => {
+  const f = fixture(t);
+  const credentialA = join(f.credentials, 'race-a.json');
+  const credentialB = join(f.credentials, 'race-b.json');
+  const args = (credentialFile: string) => [
+    'enroll', '--id', 'INST-RACE', '--role', 'writer', '--selection-digest', selectionA,
+    '--credential-file', credentialFile,
+  ];
+  const [left, right] = await Promise.all([
+    runCliAsync(args(credentialA), { env: f.env }),
+    runCliAsync(args(credentialB), { env: f.env }),
+  ]);
+  const results = [left, right];
+  const winners = results.filter(result => result.status === 0);
+  const losers = results.filter(result => result.status !== 0);
+  assert.equal(winners.length, 1);
+  assert.equal(losers.length, 1);
+  assert.equal(JSON.parse(losers[0].stderr).error, 'already-enrolled');
+  assert.equal(winners[0].stderr.includes('ExperimentalWarning'), false);
+  const winnerCredentialFile = left.status === 0 ? credentialA : credentialB;
+  // The failed process removes its own credential file.
+  assert.deepEqual(readdirSync(f.credentials), [winnerCredentialFile.split('/').pop()]);
+  const credential = (JSON.parse(readFileSync(winnerCredentialFile, 'utf8')) as CredentialFile).credential;
+  const db = new DatabaseSync(join(f.stateDir, 'pin-node.sqlite3'), { readOnly: true });
+  try {
+    const installs = db.prepare('SELECT COUNT(*) AS count FROM installations').get() as { count: number };
+    const audit = db.prepare("SELECT COUNT(*) AS count FROM audit WHERE event = 'enroll'").get() as { count: number };
+    assert.equal(Number(installs.count), 1);
+    assert.equal(Number(audit.count), 1);
+  } finally { db.close(); }
+  const store = new PinNodeStore(f.stateDir);
+  try {
+    assert.deepEqual(store.readPin(credential, 'INST-RACE').pin, {
+      selectionDigest: selectionA, sequence: 0, head: null,
+    });
+  } finally { store.close(); }
 });
