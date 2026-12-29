@@ -20,7 +20,11 @@
     ".github/workflows/ci.yml",
     "docs/diagnostic-rotation.md",
     "docs/diagnostics.md",
-    "docs/reconcile.md"
+    "docs/reconcile.md",
+    ".github/scripts/di-release-local.test.mjs",
+    "README.md",
+    "apps/api/src/delivery/directory-lock.js",
+    "apps/api/src/delivery-diagnostic-rotation-activation.test.ts"
   ],
   "sensitivePrefixes": [
     ".github",
@@ -34,7 +38,9 @@
     ".github/scripts/di-up.test.mjs",
     ".github/scripts/di-release-pilot.mjs",
     ".github/scripts/di-release-pilot.test.mjs",
-    ".github/workflows/ci.yml"
+    ".github/workflows/ci.yml",
+    "apps/api/src/delivery/directory-lock.js",
+    "apps/api/src/delivery-diagnostic-rotation-activation.test.ts"
   ],
   "trace": {
     "revision": 1,
@@ -61,7 +67,9 @@
               ".github/scripts/di-rotation-startup-bootstrap.mjs",
               ".github/scripts/di-rotation-startup-bootstrap.test.mjs",
               "docs/diagnostic-rotation.md",
-              "docs/diagnostics.md"
+              "docs/diagnostics.md",
+              "apps/api/src/delivery/directory-lock.js",
+              "apps/api/src/delivery-diagnostic-rotation-activation.test.ts"
             ]
           }
         ]
@@ -117,7 +125,8 @@
               ".github/scripts/di-rotation-startup-bootstrap.mjs",
               ".github/scripts/di-rotation-startup-bootstrap.test.mjs",
               ".github/scripts/di-rotation-startup-guard.mjs",
-              ".github/scripts/di-rotation-startup-guard.test.mjs"
+              ".github/scripts/di-rotation-startup-guard.test.mjs",
+              ".github/scripts/di-release-local.test.mjs"
             ]
           }
         ]
@@ -143,7 +152,8 @@
               ".github/workflows/ci.yml",
               "docs/diagnostic-rotation.md",
               "docs/diagnostics.md",
-              "docs/reconcile.md"
+              "docs/reconcile.md",
+              "README.md"
             ]
           }
         ]

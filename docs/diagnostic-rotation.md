@@ -517,7 +517,10 @@ La guardia usa un **ancla Linux `flock` privada preaprovisionada** (archivo
 0600 fuera de los directorios sustituibles del layout) y exige los flags
 obligatorios `--relay-config`, `--control-dir` y `--rotation-anchor`; un CLI
 directo sin ellos o sin el bootstrap de confianza falla cerrado con
-`rotation-startup-guard`. El gate **no crea, borra ni renombra** el ancla ni
+`rotation-startup-guard`. Se aprovisiona explícitamente una sola vez fuera del
+gate con `node .github/scripts/di-rotation-startup-bootstrap.mjs --provision-anchor "$STATE/di-rotation-anchor" --execute`;
+sin `--execute` solo muestra ayuda y falla si el ancla ya existe. El gate
+**no crea, borra ni renombra** el ancla ni
 los directorios: valida layout y ancla con dev+ino+UID/permisos antes y después,
 retiene descriptores para escanear el objeto retenido y detecta ausencia o
 sustitución antes de cualquier spawn. El inventario de escritores DI
@@ -600,19 +603,24 @@ no se propagan a nietos/servidores; el hijo mantiene los FDs de directorio
 hasta la frontera de salida para que la muerte del padre no libere la exclusión
 de escritores. Un resultado incierto retiene el handle propio hasta cierre
 confirmado. `di-up` sincroniza con el supervisor sin autobloquearse reutilizando
-el lease retenido; el OpenCode dedicado provisional se registra al crearlo y
-solo se limpia su propio handle en error, rechazo, salida o timeout, conservando
-OpenCode existente o compartido; el deadline se cuenta desde la creación del
-proceso provisional, no desde el readiness ni GO, y no se consolida hasta
-verificar salud autenticada dentro de ese plazo y revalidar por última vez la
-identidad del lease/directorios. La señalización es solo sobre handles propios y
-cualquier parada no confirmada se reporta como `stop-unconfirmed`, persiste el
-marcador privado de parada incierta y bloquea el siguiente arranque/update hasta
-reconciliación explícita (sin tocar locks, diarios o procesos ajenos). La
-revocación durable de una concesión previa también cubre la retirada o cambio
-de `agentObservation` con el controlador detenido: el contexto privado de la
-última concesión se persiste y el siguiente arranque revoca bajo el lock antes
-de aplicar nada; restaurar la configuración antigua no la reactiva.
+el lease retenido; el OpenCode dedicado provisional se registra al crearlo,
+valida su salud con temporizador independiente del evento de readiness desde la
+creación del proceso y solo se limpia su propio handle en error, rechazo,
+salida o timeout, conservando OpenCode existente o compartido; si confirma
+salud dentro del plazo no se mata por un `running` tardío, no se consolida sin
+readiness real y revalida por última vez la identidad del lease/directorios
+antes de consolidar. La señalización es solo sobre handles propios y cualquier
+parada no confirmada se reporta como `stop-unconfirmed`, persiste el marcador
+privado de parada incierta y bloquea el siguiente arranque/update/stop hasta
+reconciliación explícita (sin tocar locks, diarios o procesos ajenos); si falla
+la escritura, el bloqueo en memoria y la comprobación previa del directorio de
+control mantienen el fallo cerrado. La revocación durable de una concesión
+previa cubre la retirada o cambio de `agentObservation` con el controlador
+detenido (con supervisor vivo el `update` bloquea
+`agent-observation-revocation-requires-stop` y exige parada confirmada): el
+contexto privado de la última concesión se persiste y el siguiente arranque
+valida `stateDigest`/revocaciones y revoca bajo el lock antes de aplicar nada;
+restaurar la configuración antigua no la reactiva.
 
 El supervisor retiene el mismo lease desde antes de `journal.set(stopping,
 switch)` hasta parada confirmada, preflight, spawn bajo ese lease, readiness

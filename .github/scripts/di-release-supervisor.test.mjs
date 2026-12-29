@@ -1,12 +1,13 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync,mkdirSync,rmSync,readFileSync,writeFileSync,chmodSync,symlinkSync } from 'node:fs';
+import { existsSync,lstatSync,mkdtempSync,mkdirSync,rmSync,readFileSync,writeFileSync,chmodSync,symlinkSync } from 'node:fs';
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
-import { failedActivationOutcome, failedStopDisposition, guardedReleaseSpawn, markRecoverableStop, parseSupervisorArgs, ownedCommand, recordMatches,releasePollAction,selectCandidate,signalOwnedChildren,supervisorFailureReport,supervisorRotationGuard,switchGatePreflight,validateObservationDirs } from './di-release-supervisor.mjs';
+import { failedActivationOutcome, failedStopDisposition, guardedReleaseSpawn, markRecoverableStop, parseSupervisorArgs, ownedCommand, recordMatches,releasePollAction,selectCandidate,signalOwnedChildren,supervisorFailureReport,supervisorRotationGuard,switchGatePreflight,validateObservationDirs,waitReadyWithLease } from './di-release-supervisor.mjs';
 import { openSupervisorJournal,withSupervisorLock } from './di-release-state.mjs';
 import { beginRotationStartupGuard, probeRotationStartupGuard, revalidateRotationStartupAfter } from './di-rotation-startup-guard.mjs';
+import { provisionRotationAnchor, spawnRotationBootstrapped } from './di-rotation-startup-bootstrap.mjs';
 import './di-rotation-startup-guard.test.mjs';
 const a='a'.repeat(40),b='b'.repeat(40),c='c'.repeat(40);
 const config={schemaVersion:1,repository:'example/di',repositoryId:'1234',origin:'https://github.com/example/di.git',branch:'develop',workflowId:'5678'};
@@ -380,4 +381,114 @@ test('readiness failure with valid lease rolls back and records failed SHA; inva
   assert.deepEqual(j.read().failed, [b]);
   assert.equal(j.read().active, a);
   assert.equal(j.read().phase, 'running');
+});
+
+
+test('readiness loop revalidates lease each round and marker introduced during readiness blocks running', async t => {
+  const f = guardFixture(t);
+  const lease = beginRotationStartupGuard(f.opts);
+  assert.equal(lease.decision.state, 'clear');
+  let calls = 0;
+  let ticks = 0;
+  try {
+    const ready = await waitReadyWithLease({
+      healthy: async () => {
+        calls++;
+        if (calls === 2) writeFileSync(join(f.diagnosticDir, 'di-relay-diagnostic-retired.json'), '{}', { mode: 0o600 });
+        return true;
+      },
+      lease,
+      signal: new AbortController().signal,
+      timeoutMs: 5000,
+      sleepFn: async () => { ticks++; },
+      now: () => ticks * 1000
+    });
+    assert.equal(ready, false);
+    assert.equal(calls, 2);
+    assert.equal(lease.recheck().state, 'blocked');
+    assert.equal(lease.recheck().reason, 'rotation-retired');
+  } finally {
+    lease.release();
+  }
+});
+
+
+test('real supervisor exits cleanly on operator stop during initial staging without uncertain stop', async t => {
+  const gitOwner = lstatSync('/usr/bin/git').uid;
+  if (process.getuid() === 0 && gitOwner !== 0 && gitOwner !== process.getuid()) return t.skip('requires host-visible git ownership');
+  const base = mkdtempSync(join(tmpdir(), 'di-supervisor-staging-'));
+  t.after(() => rmSync(base, { recursive: true, force: true }));
+  const repo = join(base, 'repo'), stateDir = join(base, 'state'), diagnosticDir = join(base, 'diagnostic'),
+    controlDir = join(base, 'control'), relayDir = join(base, 'relay'), relayConfig = join(relayDir, 'relay.json'),
+    rotationAnchor = join(base, 'anchor'), bin = join(base, 'bin'), marker = join(base, 'pnpm-started');
+  for (const dir of [repo, stateDir, diagnosticDir, controlDir, relayDir, bin,
+    join(repo, 'apps', 'api'), join(repo, 'apps', 'web')]) mkdirSync(dir, { recursive: true, mode: 0o700 });
+  writeFileSync(join(repo, 'package.json'), JSON.stringify({
+    name: 'developer-intelligence', packageManager: 'pnpm@10.28.0', scripts: { build: 'pnpm -r build' }
+  }));
+  writeFileSync(join(repo, 'apps', 'api', 'package.json'), JSON.stringify({ name: '@di/api', scripts: { build: 'tsc' } }));
+  writeFileSync(join(repo, 'apps', 'web', 'package.json'), JSON.stringify({ name: '@di/web', scripts: { build: 'ng build' } }));
+  writeFileSync(join(repo, 'pnpm-workspace.yaml'), 'packages:\n  - apps/*\n');
+  writeFileSync(join(repo, 'pnpm-lock.yaml'), "lockfileVersion: '9.0'\n");
+  const git = args => spawnSync('/usr/bin/git', args, {
+    cwd: repo, encoding: 'utf8', env: { PATH: '/usr/bin:/bin', LC_ALL: 'C', GIT_CONFIG_NOSYSTEM: '1',
+      GIT_CONFIG_GLOBAL: '/dev/null', GIT_AUTHOR_NAME: 'Fixture', GIT_AUTHOR_EMAIL: 'fixture@example.invalid',
+      GIT_COMMITTER_NAME: 'Fixture', GIT_COMMITTER_EMAIL: 'fixture@example.invalid' }
+  });
+  assert.equal(git(['init', '-q']).status, 0);
+  assert.equal(git(['add', '.']).status, 0);
+  assert.equal(git(['commit', '-q', '-m', 'fixture']).status, 0);
+  const pnpm = join(bin, 'pnpm');
+  writeFileSync(pnpm, `#!/bin/sh\nprintf started > ${JSON.stringify(marker)}\nsleep 30\n`, { mode: 0o700 });
+  writeFileSync(relayConfig, '{}', { mode: 0o600 });
+  provisionRotationAnchor(rotationAnchor);
+  if (!await (async () => {
+    const { portsFree } = await import('./di-release-supervisor.mjs');
+    return await portsFree();
+  })()) return t.skip('requires unused DI ports');
+  const input = { stateDir, diagnosticDir, controlDir, relayConfig, rotationAnchor };
+  const spawned = await spawnRotationBootstrapped({
+    input,
+    args: [new URL('./di-release-supervisor.mjs', import.meta.url).pathname,
+      '--local-head-repo', repo, '--state-dir', stateDir, '--diagnostic-dir', diagnosticDir,
+      '--relay-config', relayConfig, '--control-dir', controlDir, '--rotation-anchor', rotationAnchor,
+      '--pnpm', pnpm, '--allow-network-install', '--allow-start', '--execute'],
+    timeoutMs: 3000
+  });
+  assert.equal(spawned.started, true, spawned.decision?.reason);
+  try {
+    const until = Date.now() + 5000;
+    while (!existsSync(marker) && Date.now() < until) await new Promise(resolve => setTimeout(resolve, 25));
+    assert.equal(existsSync(marker), true, 'staging reached pnpm before operator stop');
+    spawned.child.kill('SIGTERM');
+    const closed = await new Promise(resolve => {
+      if (spawned.child.exitCode !== null || spawned.child.signalCode !== null) resolve({ code: spawned.child.exitCode, signal: spawned.child.signalCode });
+      else spawned.child.once('close', (code, signal) => resolve({ code, signal }));
+      setTimeout(() => resolve({ code: 'timeout', signal: null }), 5000);
+    });
+    assert.deepEqual(closed, { code: 0, signal: null });
+    assert.equal(existsSync(join(stateDir, 'di-release-supervisor.json')), false);
+  } finally {
+    try { spawned.gate.release(); } catch { /* already invalidated */ }
+  }
+});
+
+
+test('readiness wait sleep is abortable on operator stop instead of waiting full interval', async t => {
+  const f = guardFixture(t);
+  const lease = beginRotationStartupGuard(f.opts);
+  assert.equal(lease.decision.state, 'clear');
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 40);
+  const started = Date.now();
+  try {
+    const ready = await waitReadyWithLease({
+      healthy: async () => false, lease, signal: controller.signal, timeoutMs: 5000
+    });
+    assert.equal(ready, false);
+    assert.equal(Date.now() - started < 600, true);
+  } finally {
+    clearTimeout(timer);
+    lease.release();
+  }
 });

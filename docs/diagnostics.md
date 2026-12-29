@@ -82,26 +82,37 @@ el hijo valida los FD contra ancla/layout,
 posesión no mutante por `/proc/self/fdinfo`, apertura independiente BUSY y
 reescaneo de marcadores, sin servicios ni escrituras antes de GO; el padre
 revalida antes de GO y espera ACK; los FDs se conservan hasta la frontera de
-salida, las copias cierran sin `LOCK_UN` y no se propagan a nietos. El supervisor retiene el mismo lease desde antes de
+salida, las copias cierran sin `LOCK_UN` y no se propagan a nietos y el bucle de
+readiness revalida el lease antes de marcar `running`/emitir. El ancla privada
+se preaprovisiona una sola vez fuera del gate con
+`node .github/scripts/di-rotation-startup-bootstrap.mjs --provision-anchor "$STATE/di-rotation-anchor" --execute`
+(no crea/borra carpetas ni se ejecuta desde el gate). El supervisor retiene el mismo lease desde antes de
 `journal.set(stopping,switch)` hasta parada/preflight/spawn/readiness/rollback
 sin readquirirlo; BUSY previo no toca par/journal; un readiness fallido con
 lease vigente registra el SHA fallido y revierte; `stopped/candidate-failed`
 recuperable solo aplica si el gate quedó inválido y no hay hijos tras parada
 probada, y parada incierta bloquea sin adopción ni replay. `di-up` sincroniza
 sin autobloquearse, registra el OpenCode dedicado provisional en el momento de
-crearlo y lo conserva hasta confirmación autenticada de salud dentro del
-deadline contado desde esa creación (no desde readiness, ni con GO, ni con
-`up-to-date`; también en actualización sin cambio de SHA), revalidando por
-última vez el lease/identidad de directorios antes de consolidarlo y limpiando
-solo su handle en rechazo/salida/timeout/error, conservando existentes o
-compartido; `stop` espera la limpieza o reporta `stop-unconfirmed`. Cualquier
-parada no confirmada persiste `$STATE/di-up/stop-unconfirmed.json` (0600) y
-bloquea el siguiente arranque/update; el marcador no se retira automáticamente
-ni con un `stop` posterior, y requiere reconciliación explícita del operador
-tras verificar que no quedan procesos DI propios (sin borrar locks ni diarios
-ajenos ni señalizar procesos no propios). Un cambio/retiro de grant con
-supervisor vivo y lease bloquea antes de efectos hasta parada autenticada
-confirmada; BUSY nunca es éxito. El watcher diagnóstico sigue **sin auto-arranque** (no valida
+crearlo y valida su salud con un temporizador independiente del evento de
+readiness, contando el deadline desde la creación del proceso: si no confirma
+salud autenticada dentro del plazo, limpia solo su handle propio; si la salud
+quedó confirmada dentro del plazo, conserva el proceso aunque el stage real o
+`running` lleguen después de 15 s. Solo consolida tras readiness real y último
+recheck del lease/identidad de directorios, limpiando únicamente handles
+propios en rechazo/salida/timeout/error, conservando existentes o compartido;
+`stop` espera la limpieza o reporta `stop-unconfirmed`. Cualquier parada no
+confirmada persiste `$STATE/di-up/stop-unconfirmed.json` (0600) y bloquea el
+siguiente arranque/update/stop; si falla la escritura, el bloqueo en memoria
+consultado por `start/update/stop` y la comprobación previa de capacidad del
+directorio de control mantienen el fallo cerrado. El marcador general no se
+retira automáticamente ni con un `stop` posterior: requiere reconciliación
+explícita del operador tras verificar que no quedan procesos DI propios (sin
+borrar locks ni diarios ajenos ni señalizar procesos no propios); solo un fallo
+verificado de limpieza del OpenCode provisional propio puede reconciliarse con
+un `stop` posterior que confirme el cierre de ese handle. Un cambio/retiro de
+grant con supervisor vivo bloquea antes de efectos; el siguiente arranque o
+update tras parada confirmada revoca la concesión previa. BUSY nunca es éxito.
+El watcher diagnóstico sigue **sin auto-arranque** (no valida
 marcadores de `controlDir` y un piloto offline no lo activa), y un
 `diagnostics` bloqueado hace que `di-up.sh status` salga con código 1. Es
 offline y negativa: no autoriza rotación real, no lee claves, no usa red/pin y
@@ -278,16 +289,20 @@ parada del worker; conserva intactos journal, lock, cooldown y capacidad
 existentes, y `diagnostics=blocked` hace que el estado agregado de
 `di-up.sh status` salga con código 1. No se fabrican nuevos permisos
 automáticamente.
-Para revocar de forma durable, elimina el campo completo
-`agentObservation` y aplica `update` (o detén e inicia de nuevo si el
-controlador no estaba vivo): tras confirmar la parada de su worker, DI marca
-esa concesión revocada bajo el lock de diagnóstico. El controlador conserva
-en `$STATE/di-up/agent-observation-grant.json` (0600) la referencia de la
-última concesión aplicada, de modo que la retirada o cambio de configuración
-con DI detenido también produce revocación durable en el siguiente
-arranque/update; no depende del estado en memoria ni de que el controlador
-anterior siga vivo. Restaurar el objeto antiguo no la reactiva y el arranque
-queda bloqueado como `agent-observation-revoked`. Detener DI normalmente
+Para revocar de forma durable, si hay supervisor vivo detén primero **solo DI**
+con `bash .github/scripts/di-up.sh stop` y confirma estado saludable; un
+`update` con el supervisor aún vivo y retirada/cambio de grant responde
+bloqueado `agent-observation-revocation-requires-stop` sin efectos. Después
+elimina el campo completo `agentObservation` y arranca o aplica `update`: tras
+confirmar la parada de su worker, DI marca esa concesión revocada bajo el lock
+de diagnóstico. El controlador conserva en
+`$STATE/di-up/agent-observation-grant.json` (0600) la referencia de la última
+concesión aplicada, de modo que la retirada o cambio de configuración con DI
+detenido también produce revocación durable en el siguiente arranque/update y
+reinicio; no depende del estado en memoria ni de que el controlador anterior
+siga vivo. Restaurar el objeto antiguo no la reactiva y el arranque queda
+bloqueado como `agent-observation-revoked`; en cada arranque se valida también
+el `stateDigest` físico del directorio de diagnóstico. Detener DI normalmente
 **no** revoca un permiso que siga configurado. Si la identidad del estado
 privado no coincide o el lock sigue ocupado, no se puede certificar la
 revocación, no se actualiza el contexto y se bloquea sin iniciar otro worker.

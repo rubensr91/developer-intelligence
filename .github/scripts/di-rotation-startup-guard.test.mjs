@@ -542,3 +542,45 @@ test('writer inventory marks migrated and legacy writers explicitly and legacy a
   assert.equal(blocked.decision.reason, 'rotation-legacy-lock');
   assert.equal(readFileSync(join(f.diagnosticDir, 'di-relay-diagnostic-journal.lock'), 'utf8'), 'legacy');
 });
+
+
+test('guard resolves flock from verified absolute path, ignoring writable PATH spoof and directory lock too', async t => {
+  const f = fixture(t);
+  const bin = join(f.base, 'fake-bin');
+  mkdirSync(bin, { mode: 0o700 });
+  const marker = join(f.base, 'spoof-used');
+  writeFileSync(join(bin, 'flock'), `#!/bin/sh\nprintf spoof > ${JSON.stringify(marker)}\nexit 75\n`, { mode: 0o755 });
+  const previous = process.env.PATH;
+  process.env.PATH = bin;
+  try {
+    const gate = beginRotationStartupGuard(guardInput(f));
+    assert.equal(gate.decision.state, 'clear');
+    gate.release();
+    assert.throws(() => lstatSync(marker), { code: 'ENOENT' });
+    const { default: directoryLock } = await import('../../apps/api/src/delivery/directory-lock.js');
+    const held = directoryLock.acquireDirectoryLocks([f.diagnosticDir]);
+    held.releaseAll();
+    assert.throws(() => lstatSync(marker), { code: 'ENOENT' });
+  } finally {
+    process.env.PATH = previous;
+  }
+});
+
+
+test('clean supervisor CLI without bootstrap fails closed before journals or config effects', t => {
+  const f = fixture(t);
+  const script = new URL('./di-release-supervisor.mjs', import.meta.url).pathname;
+  const before = snapshot(f.base);
+  const run = spawnSync(process.execPath, [script,
+    '--config', f.releaseConfig, '--state-dir', f.stateDir, '--diagnostic-dir', f.diagnosticDir,
+    '--relay-config', f.relayConfig, '--control-dir', f.controlDir, '--rotation-anchor', f.rotationAnchor,
+    '--pnpm', '/bin/true', '--allow-network-install', '--allow-start', '--execute'],
+  { cwd: f.base, encoding: 'utf8', timeout: 10000,
+    env: { PATH: process.env.PATH ?? '/usr/bin:/bin', HOME: f.base, LC_ALL: 'C' } });
+  assert.equal(run.status, 1);
+  const report = JSON.parse(run.stdout.trim().split('\n').at(-1));
+  assert.equal(report.state, 'blocked');
+  assert.equal(report.reason, 'rotation-startup-guard');
+  assert.equal(run.stdout.includes(f.base), false);
+  assert.deepEqual(snapshot(f.base), before);
+});

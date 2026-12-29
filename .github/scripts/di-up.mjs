@@ -1,6 +1,6 @@
 import { spawn, spawnSync } from 'node:child_process';
 import {
-  appendFileSync, closeSync, constants, fstatSync, fsyncSync, lstatSync, mkdirSync, openSync,
+  accessSync, appendFileSync, closeSync, constants, fstatSync, fsyncSync, lstatSync, mkdirSync, openSync,
   readFileSync, readlinkSync, readSync, readdirSync, realpathSync, renameSync, rmSync, unlinkSync, writeFileSync
 } from 'node:fs';
 import { randomUUID } from 'node:crypto';
@@ -29,6 +29,7 @@ const opencodeVersions = ['2.6.6', '2.6.7'];
 const serverCredentialKey = 'OPENCODE_SERVER_PASSWORD';
 const interval = 5000;
 const PROVISIONAL_OPENCODE_TIMEOUT_MS = 15000;
+const STOP_OWNED_TIMEOUT_MS = 30000;
 const snapshotLimit = 256 * 1024;
 const commands = ['start', 'update', 'status', 'stop', 'logs'];
 const processNames = ['supervisor', 'opencode', 'observer', 'history', 'inbox', 'diagnostics'];
@@ -164,11 +165,17 @@ function writeGrantContext(paths, grant) {
   writePrivateJson(paths.control, GRANT_CONTEXT, { schemaVersion: 1, agentObservation: grant ?? null });
 }
 
-function grantAlreadyRevoked(paths, grant) {
+function grantState(paths, grant) {
   try {
     const state = openAgentObservationState(paths.diagnostics);
-    return state.stateDigest === grant.stateDigest && state.revoked(grant.grantId);
-  } catch { return false; }
+    if (state.stateDigest !== grant.stateDigest || state.revoked(grant.grantId)) return 'agent-observation-revoked';
+    return null;
+  } catch { return 'agent-observation-state-unverified'; }
+}
+
+function controlStorageReady(paths) {
+  privateDirectory(paths.control);
+  accessSync(paths.control, constants.W_OK);
 }
 
 function readStopUnconfirmed(paths) {
@@ -187,7 +194,8 @@ function readStopUnconfirmed(paths) {
 function markStopUnconfirmed(paths, component, token) {
   try {
     writePrivateJson(paths.control, STOP_UNCONFIRMED, { schemaVersion: 1, component, token });
-  } catch { /* the in-memory block still fails closed */ }
+    return true;
+  } catch { return false; }
 }
 
 function diUpGuardInput(paths, config = {}) {
@@ -257,6 +265,7 @@ export async function waitForAuthenticatedOpenCode({ health, deadline, now = Dat
   for (;;) {
     observed = await health();
     if (observed?.state === 'healthy' && now() <= deadline) return observed;
+    if (observed?.state === 'degraded' && observed.reason === 'provisional-exited') return observed;
     const remaining = deadline - now();
     if (remaining <= 0) {
       return observed?.state === 'healthy' ? status('degraded', 'opencode-health-unverified')
@@ -272,7 +281,7 @@ export async function settleProvisionalOpenCode({
 }) {
   if (!provisional) return { ready: false, cleaned: false, stopUnconfirmed: false, reason: 'none' };
   if (current !== provisional) {
-    return { ready: false, cleaned: false, stopUnconfirmed: false, reason: 'not-owned' };
+    return { ready: false, cleaned: true, stopUnconfirmed: false, reason: 'not-owned' };
   }
   const created = Number.isFinite(startedAt) ? startedAt : now();
   const deadline = created + timeoutMs;
@@ -283,7 +292,7 @@ export async function settleProvisionalOpenCode({
   const cleaned = await cleanup();
   return {
     ready: false, cleaned, stopUnconfirmed: !cleaned,
-    reason: cleaned ? 'timeout-cleaned' : 'stop-unconfirmed'
+    reason: cleaned ? (observed?.reason === 'provisional-exited' ? 'provisional-absent' : 'timeout-cleaned') : 'stop-unconfirmed'
   };
 }
 
@@ -555,9 +564,10 @@ function startController(paths) {
   let config = {};
   let supervisorLease = null;
   let provisionalOpencode = null;
+  let provisionalHealth = null;
   let provisionalCleanupPromise = null;
-  let provisionalCoordination = null;
   let provisionalCleanupFailed = false;
+  let stopUnconfirmedBlock = null;
   let agentObservation = status('not-configured','optional-agent-observation');
   const controllerId = randomUUID();
   const log = (name, event, reason) => {
@@ -565,9 +575,11 @@ function startController(paths) {
     catch { outcomes.set('logs', status('blocked', 'logs-unavailable')); }
   };
   function recordStopUnconfirmed(name) {
-    markStopUnconfirmed(paths, name, controllerId);
+    const persisted = markStopUnconfirmed(paths, name, controllerId);
+    stopUnconfirmedBlock = { component: name, token: String(controllerId), persisted };
     outcomes.set(name, status('blocked', 'stop-unconfirmed'));
     log(name, 'stop-unconfirmed');
+    return persisted;
   }
   const alive = name => {
     const owned = children.get(name);
@@ -646,15 +658,17 @@ function startController(paths) {
   async function cleanupProvisionalOpencode() {
     if (provisionalCleanupPromise) return provisionalCleanupPromise;
     const provisional = provisionalOpencode;
-    provisionalOpencode = null;
     if (!provisional) return true;
     const pending = cleanupProvisionalOpenCodeHandle(
       provisional, children.get('opencode'), () => stopOwned('opencode')).then(result => {
-      if (!result.cleaned) {
-        provisionalCleanupFailed = true;
-        recordStopUnconfirmed('opencode');
+      if (result.cleaned) {
+        if (provisionalOpencode === provisional) provisionalOpencode = null;
+        if (provisionalHealth?.provisional === provisional) provisionalHealth = null;
+        return true;
       }
-      return result.cleaned;
+      provisionalCleanupFailed = true;
+      recordStopUnconfirmed('opencode');
+      return false;
     }).finally(() => {
       if (provisionalCleanupPromise === pending) provisionalCleanupPromise = null;
     });
@@ -662,28 +676,33 @@ function startController(paths) {
     return pending;
   }
 
-  function settleCurrentProvisional() {
-    if (provisionalCoordination) return provisionalCoordination;
-    const provisional = provisionalOpencode;
-    if (!provisional) return Promise.resolve({ ready: false, cleaned: false, stopUnconfirmed: false, reason: 'none' });
-    const pending = settleProvisionalOpenCode({
+  function startProvisionalHealth(provisional) {
+    if (provisionalHealth?.provisional === provisional) return provisionalHealth;
+    const entry = { provisional, state: 'pending', result: null, promise: null };
+    entry.promise = settleProvisionalOpenCode({
       provisional,
       current: children.get('opencode'),
-      health: () => openCodeHealth(),
+      health: () => children.get('opencode') === provisional ? openCodeHealth()
+        : status('degraded', 'provisional-exited'),
       cleanup: () => cleanupProvisionalOpencode(),
       timeoutMs: PROVISIONAL_OPENCODE_TIMEOUT_MS,
       startedAt: provisional.startedAt
     }).then(result => {
-      if (!result.ready && !result.cleaned) {
+      entry.result = result;
+      if (result.ready) { entry.state = 'ready'; return result; }
+      entry.state = 'failed';
+      if (provisionalOpencode === provisional && result.cleaned) provisionalOpencode = null;
+      if (provisionalHealth === entry) provisionalHealth = null;
+      if (!result.cleaned) {
         provisionalCleanupFailed = true;
         recordStopUnconfirmed('opencode');
+      } else if (result.reason !== 'rotation-startup-guard') {
+        outcomes.set('opencode', status('blocked', 'opencode-health-unverified'));
       }
       return result;
-    }).finally(() => {
-      if (provisionalCoordination === pending) provisionalCoordination = null;
     });
-    provisionalCoordination = pending;
-    return pending;
+    provisionalHealth = entry;
+    return entry;
   }
 
   function leaseDecisionFor(lease) {
@@ -693,8 +712,12 @@ function startController(paths) {
   }
 
   async function finalizeProvisionalReadiness(provisional, lease) {
-    const settled = await settleCurrentProvisional();
-    if (!settled.ready) return settled;
+    const entry = startProvisionalHealth(provisional);
+    const settled = await entry.promise;
+    if (!settled.ready) {
+      if (provisionalOpencode === provisional && settled.cleaned) provisionalOpencode = null;
+      return settled;
+    }
     const checked = leaseDecisionFor(lease);
     if (checked.state !== 'clear') {
       const cleaned = await cleanupProvisionalOpencode();
@@ -705,6 +728,7 @@ function startController(paths) {
       return { ready: false, cleaned, stopUnconfirmed: !cleaned, reason: cleaned ? 'rotation-startup-guard' : 'stop-unconfirmed' };
     }
     if (provisionalOpencode === provisional) provisionalOpencode = null;
+    if (provisionalHealth?.provisional === provisional) provisionalHealth = null;
     return settled;
   }
 
@@ -715,7 +739,7 @@ function startController(paths) {
     if (alive(name)) {
       try { owned.child.kill('SIGTERM'); } catch { /* close is the only proof */ }
     }
-    const result = await Promise.race([owned.done, sleep(15000, null, { ref: false })]);
+    const result = await Promise.race([owned.done, sleep(STOP_OWNED_TIMEOUT_MS, null, { ref: false })]);
     if (result === null) {
       recordStopUnconfirmed(name);
       return false;
@@ -798,6 +822,7 @@ function startController(paths) {
 
   async function ensureDedicatedOpenCode() {
     if (config.observerSource === 'shared') return { provisional: null, failed: false };
+    const previous = children.get('opencode') ?? null;
     try {
       if (privateFile(paths.password, 1024, true) === null) {
         outcomes.set('opencode', status('not-configured', 'set-up-opencode-password'));
@@ -808,7 +833,7 @@ function startController(paths) {
     } catch (error) {
       outcomes.set('opencode', status('blocked', error instanceof LocalError ? error.message : 'opencode-configuration-invalid'));
       const owned = children.get('opencode') ?? null;
-      return { provisional: owned, failed: true };
+      return { provisional: owned && owned !== previous ? owned : null, failed: true };
     }
   }
 
@@ -822,12 +847,19 @@ function startController(paths) {
       releaseState=status('blocked','stop-unconfirmed');
       return status('blocked','stop-unconfirmed');
     }
-    if (stopMarker || provisionalCleanupFailed) {
-      const component = stopMarker && stopMarker.component !== 'unknown' ? stopMarker.component : 'opencode';
-      if (!stopMarker) recordStopUnconfirmed(component);
+    if (stopUnconfirmedBlock || stopMarker || provisionalCleanupFailed) {
+      const component = stopUnconfirmedBlock?.component
+        ?? (stopMarker && stopMarker.component !== 'unknown' ? stopMarker.component : 'opencode');
+      if (!stopMarker && !stopUnconfirmedBlock) recordStopUnconfirmed(component);
       else if (component !== 'supervisor') outcomes.set(component, status('blocked','stop-unconfirmed'));
       releaseState=status('blocked','stop-unconfirmed');
       return status('blocked','stop-unconfirmed');
+    }
+    try { controlStorageReady(paths); }
+    catch {
+      outcomes.set('logs',status('blocked','logs-unavailable'));
+      releaseState=status('blocked','control-state-unavailable');
+      return status('blocked','control-state-unavailable');
     }
     let priorContext;
     try { priorContext=readGrantContext(paths); }
@@ -901,10 +933,13 @@ function startController(paths) {
           return status('blocked','agent-observation-revocation-unverified');
         }
       }
-      if (nextConfig.agentObservation && grantAlreadyRevoked(paths,nextConfig.agentObservation)) {
-        outcomes.set('diagnostics',status('blocked','agent-observation-revoked'));
-        agentObservation=status('blocked','agent-observation-revoked');
-        return status('blocked','agent-observation-revoked');
+      if (nextConfig.agentObservation) {
+        const blocker=grantState(paths,nextConfig.agentObservation);
+        if (blocker) {
+          outcomes.set('diagnostics',status('blocked',blocker));
+          agentObservation=status('blocked',blocker);
+          return status('blocked',blocker);
+        }
       }
       try { writeGrantContext(paths,nextConfig.agentObservation ?? null); }
       catch {
@@ -918,10 +953,16 @@ function startController(paths) {
       capacity=null;
       agentObservation=diagnosticWorkerPlan(paths,null,nextConfig.agentObservation,true).observation;
     }
-    if (nextConfig.agentObservation && grantAlreadyRevoked(paths,nextConfig.agentObservation)) {
-      outcomes.set('diagnostics',status('blocked','agent-observation-revoked'));
-      agentObservation=status('blocked','agent-observation-revoked');
-      return status('blocked','agent-observation-revoked');
+    if (nextConfig.agentObservation) {
+      const blocker=grantState(paths,nextConfig.agentObservation);
+      if (blocker) {
+        outcomes.set('diagnostics',status('blocked',blocker));
+        agentObservation=status('blocked',blocker);
+        return status('blocked',blocker);
+      }
+      if (before===after) {
+        agentObservation=diagnosticWorkerPlan(paths,null,nextConfig.agentObservation,true).observation;
+      }
     }
     const existing = nextConfig.observerSource === 'shared' ? null : opencodePid();
     const portCheck=await revalidateRotationStartupAfter(diUpGuardInput(paths,nextConfig),portsFree([...(alive('supervisor') ? [] : [3000, 4200]),
@@ -945,30 +986,32 @@ function startController(paths) {
     if (alive('supervisor')) {
       const held = supervisorLease;
       if (!held) return status('blocked', 'rotation-startup-guard');
-      let checked;
-      try { held.assertCurrent(); checked = held.recheck(); }
-      catch { checked = blockedRotationDecision(); }
-      if (checked.state !== 'clear') return status('blocked', 'rotation-startup-guard');
+      if (leaseDecisionFor(held).state !== 'clear') {
+        return status('blocked', 'rotation-startup-guard');
+      }
       const opencode = await ensureDedicatedOpenCode();
+      if (opencode.failed) {
+        if (opencode.provisional) provisionalOpencode = opencode.provisional;
+        const cleaned = await cleanupProvisionalOpencode();
+        return status('blocked', cleaned ? (outcomes.get('opencode')?.reason ?? 'configuration-or-state-invalid') : 'stop-unconfirmed');
+      }
+      let provisional = null;
       if (opencode.provisional) {
-        provisionalOpencode = opencode.provisional;
-        provisionalCleanupFailed = false;
-        const settled = await finalizeProvisionalReadiness(opencode.provisional, held);
+        provisional = opencode.provisional;
+        provisionalOpencode = provisional;
+        startProvisionalHealth(provisional);
+      }
+      if (leaseDecisionFor(held).state !== 'clear') {
+        const cleaned = await cleanupProvisionalOpencode();
+        return status('blocked', cleaned ? 'rotation-startup-guard' : 'stop-unconfirmed');
+      }
+      if (provisional) {
+        const settled = await finalizeProvisionalReadiness(provisional, held);
         if (!settled.ready) {
           const reason = settled.reason === 'rotation-startup-guard' ? 'rotation-startup-guard'
             : settled.cleaned ? 'opencode-health-unverified' : 'stop-unconfirmed';
           return status('blocked', reason);
         }
-      }
-      if (opencode.failed) {
-        const cleaned = await cleanupProvisionalOpencode();
-        return status('blocked', cleaned ? (outcomes.get('opencode')?.reason ?? 'configuration-or-state-invalid') : 'stop-unconfirmed');
-      }
-      try { held.assertCurrent(); checked = held.recheck(); }
-      catch { checked = blockedRotationDecision(); }
-      if (checked.state !== 'clear') {
-        const cleaned = await cleanupProvisionalOpencode();
-        return status('blocked', cleaned ? 'rotation-startup-guard' : 'stop-unconfirmed');
       }
       if (!updatePending) {
         updatePending = true;
@@ -1032,11 +1075,15 @@ function startController(paths) {
         return status('blocked', 'rotation-startup-guard');
       }
       const opencode = await ensureDedicatedOpenCode();
-      if (opencode.provisional) { provisionalOpencode = opencode.provisional; provisionalCleanupFailed = false; }
       if (opencode.failed) {
+        if (opencode.provisional) provisionalOpencode = opencode.provisional;
         const cleaned = await cleanupProvisionalOpencode();
         try { gate.release(); } catch { /* gate invalidated */ }
         return status('blocked', cleaned ? (outcomes.get('opencode')?.reason ?? 'configuration-or-state-invalid') : 'stop-unconfirmed');
+      }
+      if (opencode.provisional) {
+        provisionalOpencode = opencode.provisional;
+        startProvisionalHealth(opencode.provisional);
       }
       gate.assertCurrent();
       checked = gate.recheck();
@@ -1083,6 +1130,12 @@ function startController(paths) {
                 : settled.cleaned ? 'opencode-health-unverified' : 'stop-unconfirmed';
               outcomes.set('opencode', status('blocked', reason));
             }
+          });
+        } else if (provisionalOpencode && ['blocked','release-unverified','foreign-or-unknown-port',
+          'stopped','journal-capacity','candidate-blocked'].includes(event.state)) {
+          void cleanupProvisionalOpencode().then(cleaned => {
+            if (cleaned) outcomes.set('opencode', status('blocked', 'opencode-health-unverified'));
+            else outcomes.set('opencode', status('blocked', 'stop-unconfirmed'));
           });
         }
         releaseEvent(event);
@@ -1242,8 +1295,9 @@ function startController(paths) {
     const stopped = status('degraded', 'not-running');
     let stopMarker;
     try { stopMarker = readStopUnconfirmed(paths); } catch { stopMarker = { component: 'unknown' }; }
-    if (stopMarker) {
-      const component = stopMarker.component !== 'unknown' ? stopMarker.component : 'supervisor';
+    if (stopUnconfirmedBlock || stopMarker) {
+      const component = stopUnconfirmedBlock?.component
+        ?? (stopMarker.component !== 'unknown' ? stopMarker.component : 'supervisor');
       outcomes.set(component, status('blocked','stop-unconfirmed'));
       releaseState = status('blocked','stop-unconfirmed');
     }
@@ -1291,7 +1345,12 @@ function startController(paths) {
       usage.value.status === 'ok' && Number.isSafeInteger(totalTasks) && totalTasks >= 0 ?
         status('healthy', 'local-task-snapshot-readable', { tasks: totalTasks }) : status('degraded', 'task-metrics-unverified');
     const provenance = config.releaseMode === 'local-head' ? { provenance: 'local-head' } : {};
-    const observedOpenCode = provisionalOpencode ? status('degraded', 'opencode-provisional-pending') : oc;
+    const observedOpenCode = stopUnconfirmedBlock?.component === 'opencode'
+      ? outcomes.get('opencode') ?? status('blocked','stop-unconfirmed')
+      : provisionalOpencode
+        ? status('degraded', provisionalHealth?.provisional === provisionalOpencode && provisionalHealth.state === 'ready'
+          ? 'opencode-provisional-ready' : 'opencode-provisional-pending')
+        : oc;
     return { enabled, updatePending, release: { ...releaseState, sha: active, ...provenance }, ui, opencode: observedOpenCode,
       observer: {...observer,source:config.observerSource??'dedicated'}, history, inbox,
       diagnostics, agentObservation:observation, relay: inbox.state === 'not-configured' ? inbox : relay, metrics,
@@ -1322,6 +1381,14 @@ function startController(paths) {
     let provisionalCleaned = true;
     if (provisionalCleanupPromise || provisionalOpencode) {
       provisionalCleaned = await (provisionalCleanupPromise ?? cleanupProvisionalOpencode());
+    } else if (provisionalCleanupFailed || stopUnconfirmedBlock?.component === 'opencode') {
+      const retried = await stopOwned('opencode');
+      if (retried) {
+        provisionalCleanupFailed = false;
+        provisionalOpencode = null;
+        provisionalHealth = null;
+      }
+      provisionalCleaned = retried;
     }
     active = null;
     updatePending = false;
@@ -1331,12 +1398,32 @@ function startController(paths) {
     try { priorMarker = readStopUnconfirmed(paths); } catch { priorMarker = { component: 'unknown', token: null }; }
     if (stopFailed.length > 0 || !provisionalCleaned || provisionalCleanupFailed) {
       releaseState = status('blocked', 'stop-unconfirmed');
-      if (!priorMarker && stopFailed.length > 0) recordStopUnconfirmed(stopFailed[0]);
+      if (!priorMarker && !stopUnconfirmedBlock && stopFailed.length > 0) recordStopUnconfirmed(stopFailed[0]);
       return status('blocked', 'stop-unconfirmed');
     }
-    if (priorMarker) {
-      releaseState = status('blocked', 'stop-unconfirmed');
-      return status('blocked', 'stop-unconfirmed');
+    if (stopUnconfirmedBlock || priorMarker) {
+      const block = stopUnconfirmedBlock;
+      const ownOpenCodeFailure = Boolean(block && block.token === controllerId && block.component === 'opencode' &&
+        provisionalCleaned && (!priorMarker || (priorMarker.token === controllerId && priorMarker.component === 'opencode')));
+      if (!ownOpenCodeFailure) {
+        releaseState = status('blocked', 'stop-unconfirmed');
+        return status('blocked', 'stop-unconfirmed');
+      }
+      let cleared = true;
+      if (priorMarker) {
+        try {
+          privateFile(join(paths.control, STOP_UNCONFIRMED), 1024, true);
+          unlinkSync(join(paths.control, STOP_UNCONFIRMED));
+        } catch { cleared = false; }
+      }
+      if (!cleared) {
+        releaseState = status('blocked', 'stop-unconfirmed');
+        return status('blocked', 'stop-unconfirmed');
+      }
+      stopUnconfirmedBlock = null;
+      provisionalCleanupFailed = false;
+      outcomes.delete('opencode');
+      releaseState = status('degraded', 'stopped');
     }
     if (config.observerSource==='shared') return status('healthy','di-stopped-shared-opencode-untouched');
     if (opencodePid()) return status('healthy', 'di-stopped-opencode-retained');
@@ -1464,7 +1551,7 @@ async function main(command) {
       result = await controlRequest(paths, 'status');
       const pendingReasons = ['server-auth-or-version-unverified', 'server-listener-unverified',
         'inbox-unverified', 'history-stale-or-unavailable', 'registry-observation-unverified',
-        'diagnostic-mailbox-unverified', 'opencode-provisional-pending', 'opencode-health-unverified',
+        'diagnostic-mailbox-unverified', 'opencode-provisional-pending', 'opencode-provisional-ready', 'opencode-health-unverified',
         'stop-unconfirmed'];
       const componentsReady = result.ui.state === 'healthy' && !result.updatePending &&
         !pendingReasons.some(reason => [result.opencode, result.inbox, result.history,

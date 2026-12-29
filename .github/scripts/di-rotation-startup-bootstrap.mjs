@@ -2,6 +2,7 @@ import { spawn } from 'node:child_process';
 import { closeSync, constants, fstatSync, openSync, readFileSync, realpathSync } from 'node:fs';
 import { randomBytes } from 'node:crypto';
 import { isAbsolute, resolve } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { beginRotationStartupGuard, validateInheritedRotationLease } from './di-rotation-startup-guard.mjs';
 
 const BOOTSTRAP_ENV = 'DI_ROTATION_BOOTSTRAP';
@@ -277,9 +278,10 @@ export async function spawnRotationBootstrapped({
     if (ownsGate) { try { gate.release(); } catch { /* invalidated */ } }
     return { started: false, decision: blockedDecision('rotation-state-unverified'), child: null, gate: null, stopUnconfirmed: false };
   }
-  const layoutFds = [...gate.layoutFds].sort((a, b) => a.path.localeCompare(b.path));
+  const byPath = (left, right) => left.path < right.path ? -1 : left.path > right.path ? 1 : 0;
+  const layoutFds = [...gate.layoutFds].sort(byPath);
   for (let index = 0; index < layoutFds.length; index++) {
-    if (layoutFds[index].path !== [...expected.layoutIdentities].sort((a, b) => a.path.localeCompare(b.path))[index].path) {
+    if (layoutFds[index].path !== [...expected.layoutIdentities].sort(byPath)[index].path) {
       if (ownsGate) { try { gate.release(); } catch { /* invalidated */ } }
       return { started: false, decision: blockedDecision('rotation-state-unverified'), child: null, gate: null, stopUnconfirmed: false };
     }
@@ -411,4 +413,27 @@ export function verifiedLeaseView(lease) {
       return true;
     }
   });
+}
+
+export function parseProvisionAnchorArgs(args) {
+  if (!Array.isArray(args) || args.length === 0 || (args.length === 1 && args[0] === '--help')) return null;
+  if (args.length !== 3 || args[0] !== '--provision-anchor' || args[2] !== '--execute' ||
+      typeof args[1] !== 'string' || args[1].length === 0 || args[1].length > 4096 ||
+      !isAbsolute(args[1]) || resolve(args[1]) !== args[1]) throw new Error('invalid anchor provisioning arguments');
+  return { anchorPath: args[1] };
+}
+
+if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) {
+  try {
+    const opts = parseProvisionAnchorArgs(process.argv.slice(2));
+    if (!opts) {
+      console.log(JSON.stringify({ mode: 'preview', usage: '--provision-anchor /absolute/private/di-rotation-anchor --execute', executionAuthorized: false }));
+    } else {
+      provisionRotationAnchor(opts.anchorPath);
+      console.log(JSON.stringify({ schemaVersion: 1, mode: 'local-anchor-provision', state: 'provisioned', executionAuthorized: false }));
+    }
+  } catch {
+    console.error('DI rotation anchor provisioning blocked.');
+    process.exitCode = 1;
+  }
 }

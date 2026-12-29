@@ -66,19 +66,27 @@ node .github/scripts/di-release-supervisor.mjs --help
 # invocando el entrypoint aislado: requiere --config/--local-head-repo,
 # --state-dir, --diagnostic-dir, --relay-config, --control-dir y
 # --rotation-anchor preaprovisionado 0600 fuera del layout sustituible.
+# Aprovisionamiento explícito una sola vez, fuera del gate:
+#   node .github/scripts/di-rotation-startup-bootstrap.mjs \
+#     --provision-anchor "$STATE/di-rotation-anchor" --execute
 ```
 
-El CLI directo sin bootstrap/lease falla cerrado `rotation-startup-guard`; el
+El ancla no se crea ni borra durante el gate; si falta, el arranque falla
+cerrado y hay que ejecutar el comando anterior con DI detenido. El CLI directo
+sin bootstrap/lease falla cerrado `rotation-startup-guard`; el
 bootstrap hereda el lease y los FD de directorios por stdio y hace
 `VALIDATED→GO→ACK` con nonce y deadline monotónico Linux común comprobado antes
 de GO/ACK; valida posesión por fdinfo, marcadores y no propaga los FD a nietos. El
 supervisor retiene ese mismo lease desde antes de `journal.set(stopping,switch)`
 hasta parada/preflight/spawn/readiness/rollback; un BUSY previo no toca
 par/journal. El deadline del bootstrap se fija al crear el proceso y se
-mantiene tras `VALIDATED`; `di-up` cuenta el deadline del OpenCode provisional
-desde su creación y no lo consolida sin revalidar el lease, limpiando solo
-handles propios. Cualquier parada incierta reporta `stop-unconfirmed`, persiste
-el bloqueo local y evita el siguiente arranque hasta reconciliación explícita.
+mantiene tras `VALIDATED`; `di-up` valida el OpenCode provisional con un
+temporizador desde su creación independiente de readiness, no lo consolida sin
+revalidar el lease, conserva el proceso si la salud se confirmó en plazo aunque
+el `running` llegue tarde y limpia solo handles propios. Cualquier parada
+incierta reporta `stop-unconfirmed`, persiste el bloqueo local (o bloqueo en
+memoria si falla la escritura) y evita el siguiente arranque/update/stop hasta
+reconciliación explícita.
 La revocación durable de una concesión previa incluye retirar o cambiar su
 configuración con DI detenido; reiniciar o restaurar el objeto antiguo no la
 reactiva. `flock` no protege renombres de un mismo UID no cooperante; todos

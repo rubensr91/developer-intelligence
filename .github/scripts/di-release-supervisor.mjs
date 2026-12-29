@@ -142,13 +142,27 @@ async function healthy(pair){
   if(pair.children.length!==2||pair.children.some(c=>c.closed||c.errored||c.child.exitCode!==null||c.child.signalCode!==null||!exactRecord(pair,c,'running')))return false;
   return (await Promise.all(['api','web','proxy'].map(loopbackProbe))).every(s=>s==='healthy')&&pair.children.every(c=>!c.closed&&!c.errored&&c.child.exitCode===null&&c.child.signalCode===null);
 }
-async function waitReady(pair,signal){
-  let consecutive=0;const until=Date.now()+START;
-  while(Date.now()<until&&!signal.aborted){
-    if(pair.children.some(c=>c.closed||c.errored))return false;
-    consecutive=await healthy(pair)?consecutive+1:0;if(consecutive>=3)return true;
-    await sleep(1000);
-  }return false;
+export async function waitReadyWithLease({ healthy, lease, signal, timeoutMs = START, sleepFn = sleep, now = Date.now }) {
+  let consecutive = 0;
+  const until = now() + timeoutMs;
+  while (now() < until && !signal?.aborted) {
+    if (leaseDecision(lease).state !== 'clear') return false;
+    consecutive = await healthy() ? consecutive + 1 : 0;
+    if (leaseDecision(lease).state !== 'clear') return false;
+    if (consecutive >= 3) return true;
+    try { await sleepFn(1000, undefined, signal ? { signal } : undefined); }
+    catch (error) { if (signal?.aborted) return false; throw error; }
+  }
+  return false;
+}
+async function waitReady(pair,signal,lease){
+  return await waitReadyWithLease({
+    healthy: async () => {
+      if (pair.children.some(c => c.closed || c.errored)) return false;
+      return await healthy(pair);
+    },
+    lease, signal
+  });
 }
 export function signalOwnedChildren(children,kill=(child,signal)=>child.kill(signal)){
   let signalled=true;
@@ -237,8 +251,15 @@ async function supervise(opts,signal,requested,rotationLease){
         }
       }
       if(!spawned.started)return false;
-      try{return await waitReady(pair,signal);}
+      let ready;
+      try{ready=await waitReady(pair,signal,rotationLease);}
       catch{return false;}
+      if(!ready){
+        const finalDecision=leaseDecision(rotationLease);
+        if(finalDecision.state!=='clear')rotationDenied=finalDecision.reason;
+        return false;
+      }
+      return true;
     }
     async function stop(){
       if(pair===null)return await portsFree();
@@ -256,6 +277,12 @@ async function supervise(opts,signal,requested,rotationLease){
       }catch{/* no authority to retry */}
       const stopped=await revalidateLeaseAfter(rotationLease,stop());
       if(!stopped.value){block('stop-unknown');return false;}
+      if(signal.aborted){
+        const currentPhase=journal.read().phase;
+        if(currentPhase==='rollback')journal.set('stopping','operator-stop');
+        if(journal.read().phase==='stopping')journal.set('stopped','operator-stop',{active:previousSha??null,previous:null,candidate:null});
+        emit('stopped',previousSha??null);return false;
+      }
       const outcome=failedActivationOutcome({leaseState:stopped.decision.state,stopConfirmed:stopped.value,
         noChildren:pair===null,denied:rotationDenied});
       if(outcome==='recoverable-stopped'&&markRecoverableStop(journal,previousSha)){
@@ -327,17 +354,26 @@ async function supervise(opts,signal,requested,rotationLease){
       // Do not touch pre-existing services, even when they return expected HTTP.
       if(!await portsFree()){emit('foreign-or-unknown-port');return 1;}
       const initial=journal.read();
+      const cleanOperatorStop=()=>signal.aborted&&pair===null&&journal.read().phase==='stopped';
       if(initial.active){
-        let previous;try{previous=await verify(initial.active,opts.recoverAfterBoot?pnpmPath:null);}catch(e){emit('release-unverified',initial.active,e);return 1;}
-        if(!await activate(previous,initial.active))return 1;
+        let previous;try{previous=await verify(initial.active,opts.recoverAfterBoot?pnpmPath:null);}
+        catch(e){if(cleanOperatorStop()){emit('stopped',initial.active);return 0;}emit('release-unverified',initial.active,e);return 1;}
+        if(!await activate(previous,initial.active))return cleanOperatorStop()?0:1;
       }else{
-        let first;try{first=await newRelease();if(first&&!localMode)requireFreshPublicRelease(first.proof,config);}catch(e){emit('update-unverified',null,e);return 1;}
-        if(!first||!await activate(first.release,null))return 1;
+        let first;try{first=await newRelease();if(first&&!localMode)requireFreshPublicRelease(first.proof,config);}
+        catch(e){if(cleanOperatorStop()){emit('stopped',journal.read().active);return 0;}emit('update-unverified',null,e);return 1;}
+        if(!first){
+          if(signal.aborted&&pair===null){emit('stopped',journal.read().active);return 0;}
+          return 1;
+        }
+        if(!await activate(first.release,null))return cleanOperatorStop()?0:1;
       }
       const poll=localMode?LOCAL_POLL:POLL;
       let next=Date.now()+(opts.allowJournalRotation?0:poll),failures=0,deferred=null;
       while(!signal.aborted){
-        await sleep(HEALTH);if(signal.aborted)break;
+        try{await sleep(HEALTH,undefined,{signal});}
+        catch(error){if(!signal.aborted)throw error;break;}
+        if(signal.aborted)break;
         const j=journal.read();
         if(!await healthy(pair)){
           if(++failures<3)continue;

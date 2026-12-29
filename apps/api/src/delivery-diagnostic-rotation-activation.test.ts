@@ -374,24 +374,29 @@ test('live activation rejects reconciliation and sends, and abrupt termination r
   }
 });
 
-test('missing or non-exclusive OS lock primitive blocks before any mutation',t=>{
+test('PATH-spoofed flock cannot replace the verified absolute OS lock primitive',t=>{
+  const parent=realpathSync(mkdtempSync(join(tmpdir(),'di-lock-bin-')));
+  t.after(()=>rmSync(parent,{recursive:true,force:true}));
+  const dir=join(parent,'locked');
+  mkdirSync(dir,{mode:0o700});
+  const marker=join(parent,'spoof-used');
   for(const scenario of ['missing','noop'] as const){
-    const f=fixture(t);
-    const bin=realpathSync(mkdtempSync(join(tmpdir(),'di-lock-bin-')));
-    t.after(()=>rmSync(bin,{recursive:true,force:true}));
+    const bin=join(parent,`bin-${scenario}`);
+    mkdirSync(bin,{mode:0o700});
     if(scenario==='noop'){
-      writeFileSync(join(bin,'flock'),'#!/bin/sh\nexit 0\n',{mode:0o755});
+      writeFileSync(join(bin,'flock'),`#!/bin/sh\nprintf spoof > ${JSON.stringify(marker)}\nexit 0\n`,{mode:0o755});
     }
-    const env={...process.env,PATH:bin};
-    const before={prior:snap(f.prior),next:snap(f.next),control:snap(f.control)};
-    for(const action of ['activate','reconcile'] as const){
-      const input=childInput(f,undefined,action==='reconcile'?{action:'reconcile'}:{});
-      const result=spawnSync(process.execPath,childArgs,{input,encoding:'utf8',timeout:12000,env});
-      assert.notEqual(result.status,0);
-      assert.deepEqual(snap(f.prior),before.prior);
-      assert.deepEqual(snap(f.next),before.next);
-      assert.deepEqual(snap(f.control),before.control);
+    const previous=process.env.PATH;
+    process.env.PATH=bin;
+    try{
+      const held=acquireDirectoryLocks([dir]);
+      assert.throws(()=>acquireDirectoryLocks([dir]));
+      held.releaseAll();
+    }finally{
+      if(previous===undefined)delete process.env.PATH;
+      else process.env.PATH=previous;
     }
+    assert.equal(existsSync(marker),false);
   }
 });
 

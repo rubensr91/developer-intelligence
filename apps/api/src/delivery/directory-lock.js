@@ -1,11 +1,12 @@
 'use strict';
 
 const { spawnSync } = require('node:child_process');
-const { closeSync, constants, fstatSync, lstatSync, openSync, realpathSync } = require('node:fs');
+const { accessSync, closeSync, constants, fstatSync, lstatSync, openSync, realpathSync } = require('node:fs');
 const { isAbsolute, resolve } = require('node:path');
 
 const CONFLICT = 75;
 const TIMEOUT_MS = 5000;
+const FLOCK_BINARY = '/usr/bin/flock';
 
 const blocked = () => new Error('DI directory exclusion blocked');
 const busy = () => {
@@ -24,8 +25,21 @@ function validDirectory(stat, path) {
   if (!isAbsolute(path) || resolve(path) !== path || realpathSync(path) !== path) throw blocked();
 }
 
+function verifiedFlockBinary() {
+  let real;
+  let info;
+  try { real = realpathSync(FLOCK_BINARY); info = lstatSync(FLOCK_BINARY); }
+  catch { throw blocked(); }
+  if (real !== FLOCK_BINARY || !info.isFile() || info.isSymbolicLink() ||
+    (info.mode & 0o022) !== 0 || (info.mode & 0o100) === 0) throw blocked();
+  if (process.getuid !== undefined && process.getuid() !== 0 &&
+    info.uid !== 0 && info.uid !== process.getuid()) throw blocked();
+  try { accessSync(FLOCK_BINARY, constants.X_OK); } catch { throw blocked(); }
+  return FLOCK_BINARY;
+}
+
 function flock(fd) {
-  const result = spawnSync('flock', ['-n', '-E', String(CONFLICT), '3'], {
+  const result = spawnSync(verifiedFlockBinary(), ['-n', '-E', String(CONFLICT), '3'], {
     stdio: ['ignore', 'ignore', 'pipe', fd],
     encoding: 'utf8',
     timeout: TIMEOUT_MS,

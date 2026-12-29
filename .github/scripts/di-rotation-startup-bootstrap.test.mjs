@@ -1,12 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, openSync, closeSync, readFileSync, rmSync, renameSync, writeFileSync } from 'node:fs';
+import { spawn, spawnSync } from 'node:child_process';
+import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, openSync, closeSync, readFileSync, rmSync, renameSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { randomBytes } from 'node:crypto';
 import {
-  bootstrapEntryFromEnv, leaseExpectation, linuxMonotonicMs, parseBootstrapRequest,
+  bootstrapEntryFromEnv, leaseExpectation, linuxMonotonicMs, parseBootstrapRequest, parseProvisionAnchorArgs,
   provisionRotationAnchor, runRotationStartupBootstrapChild, spawnRotationBootstrapped
 } from './di-rotation-startup-bootstrap.mjs';
 import { beginRotationStartupGuard } from './di-rotation-startup-guard.mjs';
@@ -489,3 +489,29 @@ test('child deadline after recheck rejects without ACK or effects', async t => {
 });
 
 function messageTypes(messages) { return messages.map(message => message.type); }
+
+
+test('explicit anchor provisioning CLI is opt-in, creates once and never runs without execute', async t => {
+  const f = fixture(t);
+  const anchor = join(f.base, 'operator-anchor');
+  const script = new URL('./di-rotation-startup-bootstrap.mjs', import.meta.url).pathname;
+  const call = args => spawnSync(process.execPath, [script, ...args], { encoding: 'utf8' });
+  assert.equal(parseProvisionAnchorArgs([]), null);
+  assert.deepEqual(parseProvisionAnchorArgs(['--provision-anchor', anchor, '--execute']), { anchorPath: anchor });
+  for (const args of [['--provision-anchor', anchor], ['--provision-anchor', 'relative', '--execute'],
+    ['--provision-anchor', anchor, '--execute', '--extra']]) assert.throws(() => parseProvisionAnchorArgs(args));
+  const preview = call(['--help']);
+  assert.equal(preview.status, 0);
+  assert.equal(JSON.parse(preview.stdout).executionAuthorized, false);
+  const missing = call(['--provision-anchor', anchor]);
+  assert.equal(missing.status, 1);
+  assert.throws(() => lstatSync(anchor), { code: 'ENOENT' });
+  const created = call(['--provision-anchor', anchor, '--execute']);
+  assert.equal(created.status, 0, created.stderr);
+  assert.equal(JSON.parse(created.stdout).state, 'provisioned');
+  assert.equal(lstatSync(anchor).mode & 0o777, 0o600);
+  assert.equal(lstatSync(anchor).size, 0);
+  const again = call(['--provision-anchor', anchor, '--execute']);
+  assert.equal(again.status, 1);
+  assert.equal(lstatSync(anchor).mode & 0o777, 0o600);
+});

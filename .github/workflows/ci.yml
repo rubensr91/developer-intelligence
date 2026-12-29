@@ -63,6 +63,8 @@ jobs:
         run: node --test .github/scripts/di-release-stage.test.mjs
       - name: DI rotation startup bootstrap synthetic tests
         run: node --test .github/scripts/di-rotation-startup-bootstrap.test.mjs
+      - name: DI rotation startup guard synthetic tests
+        run: node --test .github/scripts/di-rotation-startup-guard.test.mjs
       - name: DI owned release supervisor synthetic tests
         run: node --test .github/scripts/di-release-supervisor.test.mjs
       - name: DI local head release synthetic tests
@@ -161,7 +163,7 @@ jobs:
         run: |
           set -euo pipefail
           changes="$(git diff --name-only "$DI_BASE_SHA" "$DI_HEAD_SHA")"
-          if ! grep -Eq '^\.github/scripts/(di-release-[^/]+|di-doctor\.mjs|di-rotation-startup-[^/]+|di-up\.mjs)$' <<< "$changes"; then
+          if ! grep -Eq '^\.github/scripts/(di-release-[^/]+|di-doctor\.mjs|di-rotation-startup-[^/]+|di-up\.(?:mjs|sh))$' <<< "$changes"; then
             echo "Pilot not applicable: no release lifecycle scripts changed."
             exit 0
           fi

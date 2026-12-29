@@ -1,4 +1,4 @@
-import { closeSync, constants, fstatSync, lstatSync, openSync, opendirSync, readFileSync, readSync, realpathSync } from 'node:fs';
+import { accessSync, closeSync, constants, fstatSync, lstatSync, openSync, opendirSync, readFileSync, readSync, realpathSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { dirname, isAbsolute, join, resolve } from 'node:path';
 
@@ -326,6 +326,20 @@ function scanAll(directories) {
 
 const CONFLICT = 75;
 const FLOCK_TIMEOUT_MS = 5000;
+const FLOCK_BINARY = '/usr/bin/flock';
+
+function verifiedFlockBinary() {
+  let real;
+  let info;
+  try { real = realpathSync(FLOCK_BINARY); info = lstatSync(FLOCK_BINARY); }
+  catch { throw blockedError(); }
+  if (real !== FLOCK_BINARY || !info.isFile() || info.isSymbolicLink() ||
+      (info.mode & 0o022) !== 0 || (info.mode & 0o100) === 0) throw blockedError();
+  if (process.getuid !== undefined && process.getuid() !== 0 &&
+      info.uid !== 0 && info.uid !== process.getuid()) throw blockedError();
+  try { accessSync(FLOCK_BINARY, constants.X_OK); } catch { throw blockedError(); }
+  return FLOCK_BINARY;
+}
 
 function blockedError() {
   return new Error('DI startup exclusion blocked');
@@ -348,7 +362,7 @@ function validateDirectory(info, path) {
 }
 
 function flockFd(fd) {
-  const result = spawnSync('flock', ['-n', '-E', String(CONFLICT), '3'], {
+  const result = spawnSync(verifiedFlockBinary(), ['-n', '-E', String(CONFLICT), '3'], {
     stdio: ['ignore', 'ignore', 'pipe', fd], encoding: 'utf8',
     timeout: FLOCK_TIMEOUT_MS, maxBuffer: 4096
   });
