@@ -905,3 +905,55 @@ pendiente; no se verifica proveedor real ni adaptador de activación; `#38`
 sigue congelado; `history`/`inbox` mantienen su contrato C39; `#250` intacto.
 Este corte no promete operación con worker real y sus pruebas son offline
 negativas antes de efectos.
+
+## Checkpoint #169: corte offline read-only (base #282)
+
+**Baseline y comandos.** Este checkpoint parte de la base de #282
+(`8297c22f5c765fe99a8b0eb1fd03ef10d061917b`) en la rama
+`feature/169-epoch-offline`. Es un corte **offline y read-only** de
+verificación/preparación previa al primer arranque, no una habilitación de
+operación. `epoch-pointer verify` valida el puntero canónico y sus pins;
+`epoch-pointer write` solo funciona como preview sin efectos; `di-up status`
+expone `diagnosticsEpoch` conservador (`preSpawnOnly`, `ownerState` y
+`workerState` en `unverified`, `stopConfirmed:false`). La escritura ejecutable
+(`--execute`), el worker y el owner/socket/token están retirados y se rechazan
+bloqueados antes de mutar ficheros o procesos. No se afirma readiness del
+worker sucesor ni activación real.
+
+**Retirada del escritor y del owner.** El owner/socket se retiró porque no
+ofrecía evidencia positiva de cierre ni exclusión verificable frente a
+mutadores. El escritor ejecutable se retiró por ventanas no resueltas:
+sustitución del ancla durante el `fsync` del temporal podía reportar bloqueo
+con puntero ya publicado, un fallo de `fsync` podía dejar temporal residual,
+el lease no coordinaba de forma demostrada con mutadores de
+evidencia/supervisor/destino, no había monotonicidad segura frente a
+retrocesos del ledger sin pin externo y un `ACK`/timeout no probaba ausencia
+de spawn ni parada confirmada. Mientras exista un puntero abierto, el
+verificador solo lo admite con el diario destino virgen (`posts:0`,
+`requests:[]`); en cuanto la operación hace la primera reserva, el puntero
+deja de verificar y queda bloqueado. **No restaurar, descartar ni reescribir
+el diario/ledger ni inventar un stop** para forzar el avance.
+
+**Siguientes gates.** Antes de reactivar cualquier escritura o worker se
+requiere, como mínimo: prueba offline completa `reserva -> verify -> stop ->
+nuevo arranque` con evidencia positiva de handle propio; separación clara
+entre evidencia sellada y diario vivo; pin independiente/antirrollback
+(almacén externo pendiente; S3 no está autorizado y no se implementa aquí);
+ronda real V2 con reinicio/reapertura que conserve ancestros y cooldown sin
+replay ni descarte de reservas; y revisión funcional independiente. `#38`
+permanece congelado y no se reabre; `#39`/`#250` y el runtime real no se
+tocan. Cualquier publicación futura del puntero debe coordinarse con todos
+los mutadores admitidos y demostrar monotonicidad anclada al puntero
+publicado (sin secuencia menor, mismo sequence con mismo head y avance que
+extienda el head anterior).
+
+**Evidencia offline y límites.** Las pruebas de este corte son sintéticas/
+offline: puntero cerrado y `start` abierto pre-first-start con diario virgen,
+negativos de esquema/pines, retirada de superficie `worker`/owner y
+`--execute` sin efectos, frontera tras primera reserva sin reparar ledger,
+`di-up status` sin inferir `running`/`stopped`/`alreadyStopped`, y regresión de
+guardia/bootstrap. No usan red, proveedor real, S3 ni modelos externos, y no
+sustituyen la prueba operativa ni la revisión independiente. Mientras siga
+este checkpoint, el estado seguro es offline: cualquier resultado `blocked`,
+`open-start-unconfirmed`, `unverified` o `stopUnconfirmed` debe tratarse como
+no verificado y no como permiso de avance.
