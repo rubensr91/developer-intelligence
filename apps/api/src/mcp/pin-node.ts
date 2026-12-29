@@ -1,7 +1,7 @@
 import { constants } from 'node:fs';
 import { lstat, open, realpath } from 'node:fs/promises';
 import { request as httpRequest, type ClientRequest } from 'node:http';
-import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { z } from 'zod';
 import { decodeDeliveryJson } from '../delivery/snapshots';
 
@@ -18,6 +18,7 @@ export class PinNodeStatusError extends Error {
 const MAX_CREDENTIAL_BYTES = 2048;
 const MAX_RESPONSE_BYTES = 4096;
 const PIN_NODE_TIMEOUT_MS = 1500;
+const repository = resolve(__dirname, '../../../..');
 const installationIdSchema = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/);
 const credentialSchema = z.string().regex(/^[A-Za-z0-9_-]{43}$/);
 const digestSchema = z.string().regex(/^[a-f0-9]{64}$/);
@@ -44,6 +45,10 @@ type Credential = { installationId: string; credential: string };
 type CredentialLocation = { directory: string; path: string };
 
 const unavailable = (): PinNodeStatusError => new PinNodeStatusError('unavailable');
+function inside(parent: string, child: string): boolean {
+  const rel = relative(parent, child);
+  return rel === '' || (!isAbsolute(rel) && rel !== '..' && !rel.startsWith(`..${sep}`));
+}
 const hasControl = (value: string): boolean =>
   [...value].some(char => char.codePointAt(0)! < 32 || char.codePointAt(0) === 127);
 
@@ -102,7 +107,7 @@ async function assertTrustedAncestors(path: string): Promise<void> {
 }
 
 async function privateCredentialDirectory(path: string): Promise<void> {
-  if (!isAbsolute(path) || resolve(path) !== path) throw unavailable();
+  if (!isAbsolute(path) || resolve(path) !== path || inside(repository, path) || inside(path, repository)) throw unavailable();
   await assertTrustedAncestors(path);
   try {
     const info = await lstat(path);

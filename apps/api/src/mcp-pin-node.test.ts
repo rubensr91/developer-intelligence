@@ -5,7 +5,7 @@ import { createHash } from 'node:crypto';
 import { once } from 'node:events';
 import { createServer as createHttpServer, type RequestListener } from 'node:http';
 import {
-  chmodSync, copyFileSync, mkdirSync, mkdtempSync, readFileSync, readdirSync,
+  chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync,
   realpathSync, rmSync, symlinkSync, unlinkSync, writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -324,6 +324,48 @@ test('MCP pin tool disabled without config and rejects invalid private configura
     assert.deepEqual(tools.map(tool => tool.name), ['learning_plan']);
   } finally { await legacyPlanClient.close(); }
   chmodSync(planDir, 0o700);
+});
+
+test('MCP pin credential inside checkout rejected without contacting node while external credential still works', { timeout: 30000 }, async t => {
+  const f = fixture(t);
+  const { credentialFile, credential } = enroll(f, 'INST-READER-CHECKOUT', 'reader');
+  const node = await startNode(t, f.stateDir);
+  const external = await openClient(pinEnv(node.origin, credentialFile));
+  try {
+    const verified = await callPin(external);
+    assert.equal(verified.isError, undefined);
+    assert.deepEqual(verified.structuredContent, { status: 'verified', sequence: 0 });
+  } finally { await external.close(); }
+
+  let hits = 0;
+  const watcher = await startHttp(t, (_request, response) => {
+    hits++;
+    response.writeHead(200, { 'content-type': 'application/json' });
+    response.end(JSON.stringify({
+      schemaVersion: 1, installationId: credential.installationId, role: 'reader',
+      pin: { selectionDigest: selectionA, sequence: 0, head: null },
+    }));
+  });
+  const tempDir = mkdtempSync(join(apiRoot, '.mcp-pin-checkout-'));
+  try {
+    chmodSync(tempDir, 0o700);
+    const insideFile = join(tempDir, 'reader.json');
+    copyFileSync(credentialFile, insideFile);
+    chmodSync(insideFile, 0o600);
+    assert.equal(readFileSync(insideFile).equals(readFileSync(credentialFile)), true);
+    await assert.rejects(openClient(pinEnv(watcher.origin, insideFile)));
+    assert.equal(hits, 0);
+  } finally {
+    rmSync(tempDir, { recursive: true, force: true });
+  }
+  assert.equal(existsSync(tempDir), false);
+
+  const externalAfter = await openClient(pinEnv(node.origin, credentialFile));
+  try {
+    const verified = await callPin(externalAfter);
+    assert.equal(verified.isError, undefined);
+    assert.deepEqual(verified.structuredContent, { status: 'verified', sequence: 0 });
+  } finally { await externalAfter.close(); }
 });
 
 test('real MCP stdio pin_node_status follows delegated reader grant and writer CAS sequence without mutating SQLite', { timeout: 45000 }, async t => {

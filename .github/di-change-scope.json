@@ -27,7 +27,7 @@
   ],
   "trace": {
     "revision": 1,
-    "objective": "Retrabajo #169: MCP stdio opt-in solo lee con credencial reader delegada y revocable sobre el pin de una instalación writer, manteniendo compatibilidad de esquema/CLI y la frontera sin escritura ni autoridad.",
+    "objective": "Retrabajo #169: MCP stdio opt-in solo lee con credencial reader delegada y revocable sobre el pin de una instalación writer, manteniendo compatibilidad de esquema/CLI y la frontera sin escritura ni autoridad; cierre de regresión de exclusión del checkout para la credencial MCP pin.",
     "requirements": [
       {
         "id": "REQ-PIN-MCP-OPTIN",
@@ -173,6 +173,28 @@
               "apps/api/src/mcp-pin-node.test.ts",
               "docs/mcp.md",
               "docs/pin-node.md"
+            ]
+          }
+        ]
+      },
+      {
+        "id": "REQ-MCP-PIN-CHECKOUT",
+        "statement": "La credencial MCP de pin mantiene el rechazo bidireccional fuera del checkout sin alterar permisos 0700/0600, ancestros confiables ni otras concesiones MCP.",
+        "criteria": [
+          {
+            "id": "AC-MCP-PIN-CHECKOUT",
+            "expected": "Pruebas demuestran rechazo fail-closed sin petición al nodo de una credencial reader sintética válida 0600 en directorio 0700 dentro del checkout, el caso externo sigue funcionando y no se modifica el comportamiento de otras herramientas.",
+            "checks": [
+              "scope",
+              "test",
+              "lint",
+              "build",
+              "secrets"
+            ],
+            "paths": [
+              ".github/di-change-scope.json",
+              "apps/api/src/mcp/pin-node.ts",
+              "apps/api/src/mcp-pin-node.test.ts"
             ]
           }
         ]
