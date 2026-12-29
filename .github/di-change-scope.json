@@ -24,7 +24,8 @@
     ".github/scripts/di-release-local.test.mjs",
     "README.md",
     "apps/api/src/delivery/directory-lock.js",
-    "apps/api/src/delivery-diagnostic-rotation-activation.test.ts"
+    "apps/api/src/delivery-diagnostic-rotation-activation.test.ts",
+    ".github/scripts/di-opencode-service.test.mjs"
   ],
   "sensitivePrefixes": [
     ".github",
@@ -40,7 +41,8 @@
     ".github/scripts/di-release-pilot.test.mjs",
     ".github/workflows/ci.yml",
     "apps/api/src/delivery/directory-lock.js",
-    "apps/api/src/delivery-diagnostic-rotation-activation.test.ts"
+    "apps/api/src/delivery-diagnostic-rotation-activation.test.ts",
+    ".github/scripts/di-opencode-service.test.mjs"
   ],
   "trace": {
     "revision": 1,
@@ -153,7 +155,8 @@
               "docs/diagnostic-rotation.md",
               "docs/diagnostics.md",
               "docs/reconcile.md",
-              "README.md"
+              "README.md",
+              ".github/scripts/di-opencode-service.test.mjs"
             ]
           }
         ]

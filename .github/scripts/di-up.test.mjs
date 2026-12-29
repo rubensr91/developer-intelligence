@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { execFile, spawn } from 'node:child_process';
+import { execFile, spawn, spawnSync } from 'node:child_process';
 import { copyFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { request } from 'node:http';
 import { chmod, mkdir, mkdtemp, readFile, rm, stat, unlink, writeFile } from 'node:fs/promises';
@@ -27,6 +27,10 @@ import { dependencyEvidence } from './di-doctor.mjs';
 const bash = fileURLToPath(new URL('./di-up.sh', import.meta.url));
 const diUpScript = fileURLToPath(new URL('./di-up.mjs', import.meta.url));
 const run = promisify(execFile);
+for (const ip of ['/usr/sbin/ip', '/sbin/ip', '/usr/bin/ip']) {
+  const result = spawnSync(ip, ['link', 'set', 'lo', 'up'], { stdio: 'ignore' });
+  if (!result.error && result.status === 0) break;
+}
 const now = Date.parse('2026-01-01T12:00:00Z');
 const iso = offset => new Date(now + offset).toISOString();
 
