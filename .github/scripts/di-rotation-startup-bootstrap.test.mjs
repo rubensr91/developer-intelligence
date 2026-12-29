@@ -515,3 +515,28 @@ test('explicit anchor provisioning CLI is opt-in, creates once and never runs wi
   assert.equal(again.status, 1);
   assert.equal(lstatSync(anchor).mode & 0o777, 0o600);
 });
+
+
+test('guard and bootstrap share code-unit path ordering for mixed-case directories', async t => {
+  const base = mkdtempSync(join(tmpdir(), 'di-order-'));
+  chmodSync(base, 0o700);
+  t.after(() => rmSync(base, { recursive: true, force: true }));
+  const stateDir = join(base, 'a-state'), diagnosticDir = join(base, 'B-diagnostic'),
+    controlDir = join(base, 'C-control'), relayDir = join(base, 'd-relay');
+  for (const dir of [stateDir, diagnosticDir, controlDir, relayDir]) mkdirSync(dir, { mode: 0o700 });
+  const relayConfig = join(relayDir, 'relay.json');
+  writeFileSync(relayConfig, '{}', { mode: 0o600 });
+  const rotationAnchor = join(base, 'anchor');
+  provisionRotationAnchor(rotationAnchor);
+  const input = { stateDir, diagnosticDir, controlDir, relayConfig, rotationAnchor };
+  const script = childScript(t, 'write');
+  const started = join(base, 'started');
+  const spawned = await spawnRotationBootstrapped({
+    input, args: [script], env: { ...process.env, CHILD_STARTED: started }, timeoutMs: 3000
+  });
+  assert.equal(spawned.started, true, spawned.decision?.reason);
+  await waitLine(spawned.child, 'STARTED');
+  await waitExit(spawned.child);
+  assert.equal(existsSync(started), true);
+  spawned.gate.release();
+});

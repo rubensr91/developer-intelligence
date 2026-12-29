@@ -97,21 +97,32 @@ crearlo y valida su salud con un temporizador independiente del evento de
 readiness, contando el deadline desde la creación del proceso: si no confirma
 salud autenticada dentro del plazo, limpia solo su handle propio; si la salud
 quedó confirmada dentro del plazo, conserva el proceso aunque el stage real o
-`running` lleguen después de 15 s. Solo consolida tras readiness real y último
-recheck del lease/identidad de directorios, limpiando únicamente handles
-propios en rechazo/salida/timeout/error, conservando existentes o compartido;
-`stop` espera la limpieza o reporta `stop-unconfirmed`. Cualquier parada no
-confirmada persiste `$STATE/di-up/stop-unconfirmed.json` (0600) y bloquea el
-siguiente arranque/update/stop; si falla la escritura, el bloqueo en memoria
-consultado por `start/update/stop` y la comprobación previa de capacidad del
-directorio de control mantienen el fallo cerrado. El marcador general no se
-retira automáticamente ni con un `stop` posterior: requiere reconciliación
-explícita del operador tras verificar que no quedan procesos DI propios (sin
-borrar locks ni diarios ajenos ni señalizar procesos no propios); solo un fallo
-verificado de limpieza del OpenCode provisional propio puede reconciliarse con
-un `stop` posterior que confirme el cierre de ese handle. Un cambio/retiro de
-grant con supervisor vivo bloquea antes de efectos; el siguiente arranque o
-update tras parada confirmada revoca la concesión previa. BUSY nunca es éxito.
+`running` lleguen después de 15 s, pero **revalida salud/proceso vivo** antes de
+consolidar y no consolida un proceso muerto. Solo consolida tras readiness real
+y último recheck del lease/identidad de directorios, limpiando únicamente
+handles propios en rechazo/salida/timeout/error, conservando existentes o
+compartido; `stop` espera la limpieza o reporta `stop-unconfirmed`. Límite
+explícito: si el supervisor nunca emite readiness ni termina tras quedar sano
+el provisional, este puede permanecer `opencode-provisional-ready` sin segundo
+límite de consolidación; no se promete limpieza automática en ese caso.
+
+Cualquier parada no confirmada persiste `$STATE/di-up/stop-unconfirmed.json`
+(0600) y bloquea el siguiente arranque/update/stop; si falla la escritura, el
+bloqueo en memoria consultado por `start/update/stop` se mantiene y
+`controlStorageReady` comprueba antes de lanzar una creación real `O_EXCL` +
+fsync archivo/directorio + rename + limpieza en el directorio de control (no
+solo `W_OK`), sin adoptar ni relanzar OpenCode previo si no puede garantizar el
+marcador. Reconciliación explícita: con el operador habiendo verificado que no
+quedan procesos DI propios, retira el marcador si existe (sin borrar locks ni
+diarios ajenos) y ejecuta `di-up stop`; el controlador revalida handles propios
+cerrados, ausencia de provisional pendiente y, para fallo de supervisor,
+puertos 3000/4200 libres, y solo entonces limpia el bloque en memoria. Mientras
+el marcador siga presente o quede proceso/puerto incierto, `start`/`stop`
+siguen bloqueados. Un fallo verificado de limpieza del OpenCode provisional
+propio se reconcilia en un único `stop` posterior que confirme el cierre de ese
+handle. Un cambio/retiro de grant con supervisor vivo bloquea antes de efectos;
+el siguiente arranque o update tras parada confirmada revoca la concesión
+previa. BUSY nunca es éxito.
 El watcher diagnóstico sigue **sin auto-arranque** (no valida
 marcadores de `controlDir` y un piloto offline no lo activa), y un
 `diagnostics` bloqueado hace que `di-up.sh status` salga con código 1. Es

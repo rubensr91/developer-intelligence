@@ -44,6 +44,8 @@ function decision(state, reason, observed) {
   });
 }
 
+const comparePath = (left, right) => left < right ? -1 : left > right ? 1 : 0;
+
 function canonicalPath(value) {
   if (typeof value !== 'string' || value.length === 0 || value.length > 4096 ||
       !isAbsolute(value) || resolve(value) !== value) throw new Error('invalid path');
@@ -74,7 +76,7 @@ function guardInput(input) {
     canonicalPath(input.controlDir),
     dirname(canonicalPath(input.relayConfig))
   ]);
-  return { directories: [...directories].sort(), anchor: canonicalPath(input.rotationAnchor) };
+  return { directories: [...directories].sort(comparePath), anchor: canonicalPath(input.rotationAnchor) };
 }
 
 function validUnicode(value) {
@@ -718,7 +720,7 @@ export function validateInheritedRotationLease(input, expected, fd, directoryFds
     };
     verifyAnchor();
     assertIndependentLockBusy(anchor, false);
-    const sortedExpected = [...expectedLayout].sort((a, b) => a.path.localeCompare(b.path));
+    const sortedExpected = [...expectedLayout].sort((a, b) => comparePath(a.path, b.path));
     const inherited = [];
     for (let index = 0; index < sortedExpected.length; index++) {
       const item = sortedExpected[index];

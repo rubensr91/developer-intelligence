@@ -53,6 +53,9 @@ async function revalidateLeaseAfter(lease,awaited){
   const value=await awaited;
   return {value,decision:leaseDecision(lease)};
 }
+export function operatorStopExitCode({aborted,pair,journalPhase}){
+  return aborted===true&&pair===null&&journalPhase==='stopped'?0:1;
+}
 export function switchGatePreflight(opts,rotationLease){
   const observed=leaseDecision(rotationLease);
   return observed.state==='clear'?{allowed:true,decision:observed}:{allowed:false,decision:observed};
@@ -265,10 +268,17 @@ async function supervise(opts,signal,requested,rotationLease){
       if(pair===null)return await portsFree();
       const ok=await stopOwned(pair);if(ok)pair=null;return ok;
     }
+    function markOperatorStopped(activeSha){
+      const phase=journal.read().phase;
+      if(phase==='rollback')journal.set('stopping','operator-stop');
+      if(journal.read().phase==='stopping')journal.set('stopped','operator-stop',{active:activeSha??null,previous:null,candidate:null});
+      emit('stopped',activeSha??null);
+    }
     async function rollback(previousSha,failedSha){
       if(leaseDecision(rotationLease).state!=='clear')return blockRotation(failedSha);
       const j=journal.read(),failed=[...new Set([...j.failed,failedSha])];
-      if(!previousSha||j.failed.includes(previousSha)||signal.aborted){journal.set('blocked','candidate-failed',{failed});emit('blocked',failedSha);return false;}
+      if(signal.aborted){markOperatorStopped(previousSha);return false;}
+      if(!previousSha||j.failed.includes(previousSha)){journal.set('blocked','candidate-failed',{failed});emit('blocked',failedSha);return false;}
       journal.set('rollback','rollback',{candidate:previousSha,active:null,previous:null,failed});
       try{
         const verified=await revalidateLeaseAfter(rotationLease,verify(previousSha));
@@ -277,12 +287,7 @@ async function supervise(opts,signal,requested,rotationLease){
       }catch{/* no authority to retry */}
       const stopped=await revalidateLeaseAfter(rotationLease,stop());
       if(!stopped.value){block('stop-unknown');return false;}
-      if(signal.aborted){
-        const currentPhase=journal.read().phase;
-        if(currentPhase==='rollback')journal.set('stopping','operator-stop');
-        if(journal.read().phase==='stopping')journal.set('stopped','operator-stop',{active:previousSha??null,previous:null,candidate:null});
-        emit('stopped',previousSha??null);return false;
-      }
+      if(signal.aborted){markOperatorStopped(previousSha);return false;}
       const outcome=failedActivationOutcome({leaseState:stopped.decision.state,stopConfirmed:stopped.value,
         noChildren:pair===null,denied:rotationDenied});
       if(outcome==='recoverable-stopped'&&markRecoverableStop(journal,previousSha)){
@@ -354,7 +359,7 @@ async function supervise(opts,signal,requested,rotationLease){
       // Do not touch pre-existing services, even when they return expected HTTP.
       if(!await portsFree()){emit('foreign-or-unknown-port');return 1;}
       const initial=journal.read();
-      const cleanOperatorStop=()=>signal.aborted&&pair===null&&journal.read().phase==='stopped';
+      const cleanOperatorStop=()=>operatorStopExitCode({aborted:signal.aborted,pair,journalPhase:journal.read().phase})===0;
       if(initial.active){
         let previous;try{previous=await verify(initial.active,opts.recoverAfterBoot?pnpmPath:null);}
         catch(e){if(cleanOperatorStop()){emit('stopped',initial.active);return 0;}emit('release-unverified',initial.active,e);return 1;}
@@ -382,10 +387,10 @@ async function supervise(opts,signal,requested,rotationLease){
           const stopped=await revalidateLeaseAfter(rotationLease,stop());
           if(!stopped.value){block('stop-unknown');return 1;}
           if(preStop.state!=='clear'||stopped.decision.state!=='clear'){
-            if(failedStopDisposition(true,pair===null)==='recoverable-stopped'&&markRecoverableStop(journal,j.active)){emit('stopped',j.active);return 1;}
+            if(failedStopDisposition(true,pair===null)==='recoverable-stopped'&&markRecoverableStop(journal,j.active)){emit('stopped',j.active);return cleanOperatorStop()?0:1;}
             blockRotation(j.active);return 1;
           }
-          if(!await rollback(j.previous,j.active))return 1;
+          if(!await rollback(j.previous,j.active))return cleanOperatorStop()?0:1;
           failures=0;next=Date.now()+poll;continue;
         }
         failures=0;
@@ -425,7 +430,7 @@ async function supervise(opts,signal,requested,rotationLease){
         if(!stopped.value){block('stop-unknown');return 1;}
         if(signal.aborted){journal.set('stopped','operator-stop',{candidate:null});return 0;}
         if(stopped.decision.state!=='clear'){
-          if(failedStopDisposition(true,pair===null)==='recoverable-stopped'&&markRecoverableStop(journal,j.active)){emit('stopped',j.active);return 1;}
+          if(failedStopDisposition(true,pair===null)==='recoverable-stopped'&&markRecoverableStop(journal,j.active)){emit('stopped',j.active);return cleanOperatorStop()?0:1;}
           blockRotation(j.active);return 1;
         }
         let refreshed;
@@ -433,17 +438,17 @@ async function supervise(opts,signal,requested,rotationLease){
           refreshed=await revalidateLeaseAfter(rotationLease,freshRelease(release.proof));
         }catch{
           if(leaseDecision(rotationLease).state!=='clear'){
-            if(failedStopDisposition(true,pair===null)==='recoverable-stopped'&&markRecoverableStop(journal,j.active)){emit('stopped',j.active);return 1;}
+            if(failedStopDisposition(true,pair===null)==='recoverable-stopped'&&markRecoverableStop(journal,j.active)){emit('stopped',j.active);return cleanOperatorStop()?0:1;}
             blockRotation(j.active);return 1;
           }
-          if(!await rollback(j.active,release.release.sha))return 1;
+          if(!await rollback(j.active,release.release.sha))return cleanOperatorStop()?0:1;
           continue;
         }
         if(refreshed.decision.state!=='clear'){
-          if(failedStopDisposition(true,pair===null)==='recoverable-stopped'&&markRecoverableStop(journal,j.active)){emit('stopped',j.active);return 1;}
+          if(failedStopDisposition(true,pair===null)==='recoverable-stopped'&&markRecoverableStop(journal,j.active)){emit('stopped',j.active);return cleanOperatorStop()?0:1;}
           blockRotation(j.active);return 1;
         }
-        if(!await activate(release.release,j.active))return 1;
+        if(!await activate(release.release,j.active))return cleanOperatorStop()?0:1;
       }
       await stopForOperator();return journal.read().phase==='stopped'?0:1;
     }catch{

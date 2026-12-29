@@ -81,12 +81,17 @@ supervisor retiene ese mismo lease desde antes de `journal.set(stopping,switch)`
 hasta parada/preflight/spawn/readiness/rollback; un BUSY previo no toca
 par/journal. El deadline del bootstrap se fija al crear el proceso y se
 mantiene tras `VALIDATED`; `di-up` valida el OpenCode provisional con un
-temporizador desde su creación independiente de readiness, no lo consolida sin
-revalidar el lease, conserva el proceso si la salud se confirmó en plazo aunque
-el `running` llegue tarde y limpia solo handles propios. Cualquier parada
-incierta reporta `stop-unconfirmed`, persiste el bloqueo local (o bloqueo en
-memoria si falla la escritura) y evita el siguiente arranque/update/stop hasta
-reconciliación explícita.
+temporizador desde su creación independiente de readiness, revalida salud y
+proceso vivo y el lease antes de consolidar, conserva el proceso si la salud se
+confirmó en plazo aunque el `running` llegue tarde y limpia solo handles
+propios; si el supervisor nunca emite readiness ni termina, el provisional sano
+puede quedar `opencode-provisional-ready` sin segundo límite de consolidación
+(límite explícito). Cualquier parada incierta reporta `stop-unconfirmed`,
+persiste el bloqueo local (o bloqueo en memoria y comprobación real de
+escritura atómica del control dir si falla la escritura) y evita el siguiente
+arranque/update/stop hasta reconciliación explícita: verificar ausencia de
+procesos DI propios, retirar el marcador si existe y ejecutar `di-up stop` para
+revalidar handles/puertos antes de limpiar el bloque.
 La revocación durable de una concesión previa incluye retirar o cambiar su
 configuración con DI detenido; reiniciar o restaurar el objeto antiguo no la
 reactiva. `flock` no protege renombres de un mismo UID no cooperante; todos

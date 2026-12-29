@@ -4,7 +4,7 @@ import { existsSync,lstatSync,mkdtempSync,mkdirSync,rmSync,readFileSync,writeFil
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
-import { failedActivationOutcome, failedStopDisposition, guardedReleaseSpawn, markRecoverableStop, parseSupervisorArgs, ownedCommand, recordMatches,releasePollAction,selectCandidate,signalOwnedChildren,supervisorFailureReport,supervisorRotationGuard,switchGatePreflight,validateObservationDirs,waitReadyWithLease } from './di-release-supervisor.mjs';
+import { failedActivationOutcome, failedStopDisposition, guardedReleaseSpawn, markRecoverableStop, operatorStopExitCode, parseSupervisorArgs, ownedCommand, recordMatches,releasePollAction,selectCandidate,signalOwnedChildren,supervisorFailureReport,supervisorRotationGuard,switchGatePreflight,validateObservationDirs,waitReadyWithLease } from './di-release-supervisor.mjs';
 import { openSupervisorJournal,withSupervisorLock } from './di-release-state.mjs';
 import { beginRotationStartupGuard, probeRotationStartupGuard, revalidateRotationStartupAfter } from './di-rotation-startup-guard.mjs';
 import { provisionRotationAnchor, spawnRotationBootstrapped } from './di-rotation-startup-bootstrap.mjs';
@@ -491,4 +491,21 @@ test('readiness wait sleep is abortable on operator stop instead of waiting full
     clearTimeout(timer);
     lease.release();
   }
+});
+
+
+test('clean operator stop exit code covers activate and health-failure rollback results', t => {
+  assert.equal(operatorStopExitCode({ aborted: true, pair: null, journalPhase: 'stopped' }), 0);
+  assert.equal(operatorStopExitCode({ aborted: false, pair: null, journalPhase: 'stopped' }), 1);
+  assert.equal(operatorStopExitCode({ aborted: true, pair: { mock: true }, journalPhase: 'stopped' }), 1);
+  assert.equal(operatorStopExitCode({ aborted: true, pair: null, journalPhase: 'blocked' }), 1);
+  const { root, dir } = fixture(t);
+  const journal = openSupervisorJournal(dir, root, config);
+  journal.set('starting', 'starting', { candidate: a });
+  journal.set('running', 'verified', { active: a, candidate: null });
+  journal.set('stopping', 'health-failed');
+  journal.set('stopped', 'operator-stop', { active: a, previous: null, candidate: null });
+  assert.equal(journal.read().phase, 'stopped');
+  assert.equal(journal.read().reason, 'operator-stop');
+  assert.equal(operatorStopExitCode({ aborted: true, pair: null, journalPhase: journal.read().phase }), 0);
 });

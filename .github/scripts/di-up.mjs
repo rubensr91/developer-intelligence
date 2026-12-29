@@ -29,7 +29,8 @@ const opencodeVersions = ['2.6.6', '2.6.7'];
 const serverCredentialKey = 'OPENCODE_SERVER_PASSWORD';
 const interval = 5000;
 const PROVISIONAL_OPENCODE_TIMEOUT_MS = 15000;
-const STOP_OWNED_TIMEOUT_MS = 30000;
+const STOP_OWNED_TIMEOUT_MS = 18000;
+const CONTROL_REQUEST_TIMEOUT_MS = STOP_OWNED_TIMEOUT_MS + 10000;
 const snapshotLimit = 256 * 1024;
 const commands = ['start', 'update', 'status', 'stop', 'logs'];
 const processNames = ['supervisor', 'opencode', 'observer', 'history', 'inbox', 'diagnostics'];
@@ -176,6 +177,28 @@ function grantState(paths, grant) {
 function controlStorageReady(paths) {
   privateDirectory(paths.control);
   accessSync(paths.control, constants.W_OK);
+  const probeId = randomUUID();
+  const temporary = join(paths.control, `.di-control-probe-${probeId}.tmp`);
+  const ready = join(paths.control, `.di-control-probe-${probeId}.ready`);
+  let fd;
+  try {
+    fd = openSync(temporary, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW, 0o600);
+    writeFileSync(fd, JSON.stringify({ schemaVersion: 1, probe: probeId }));
+    fsyncSync(fd);
+    closeSync(fd);
+    fd = undefined;
+    renameSync(temporary, ready);
+    const renamedParent = openSync(paths.control, constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW);
+    try { fsyncSync(renamedParent); } finally { closeSync(renamedParent); }
+    privateFile(ready, 1024);
+    unlinkSync(ready);
+    const parent = openSync(paths.control, constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW);
+    try { fsyncSync(parent); } finally { closeSync(parent); }
+  } finally {
+    if (fd !== undefined) closeSync(fd);
+    rmSync(temporary, { force: true });
+    rmSync(ready, { force: true });
+  }
 }
 
 function readStopUnconfirmed(paths) {
@@ -662,6 +685,7 @@ function startController(paths) {
     const pending = cleanupProvisionalOpenCodeHandle(
       provisional, children.get('opencode'), () => stopOwned('opencode')).then(result => {
       if (result.cleaned) {
+        provisionalCleanupFailed = false;
         if (provisionalOpencode === provisional) provisionalOpencode = null;
         if (provisionalHealth?.provisional === provisional) provisionalHealth = null;
         return true;
@@ -717,6 +741,15 @@ function startController(paths) {
     if (!settled.ready) {
       if (provisionalOpencode === provisional && settled.cleaned) provisionalOpencode = null;
       return settled;
+    }
+    const fresh = await openCodeHealth();
+    if (fresh?.state !== 'healthy' || children.get('opencode') !== provisional) {
+      const cleaned = await cleanupProvisionalOpencode();
+      if (!cleaned) {
+        provisionalCleanupFailed = true;
+        recordStopUnconfirmed('opencode');
+      }
+      return { ready: false, cleaned, stopUnconfirmed: !cleaned, reason: cleaned ? 'opencode-health-unverified' : 'stop-unconfirmed' };
     }
     const checked = leaseDecisionFor(lease);
     if (checked.state !== 'clear') {
@@ -1403,27 +1436,43 @@ function startController(paths) {
     }
     if (stopUnconfirmedBlock || priorMarker) {
       const block = stopUnconfirmedBlock;
-      const ownOpenCodeFailure = Boolean(block && block.token === controllerId && block.component === 'opencode' &&
-        provisionalCleaned && (!priorMarker || (priorMarker.token === controllerId && priorMarker.component === 'opencode')));
-      if (!ownOpenCodeFailure) {
+      const sameController = Boolean(block && block.token === controllerId);
+      const ownOpenCodeFailure = Boolean(sameController && block.component === 'opencode' && provisionalCleaned &&
+        (!priorMarker || (priorMarker.token === controllerId && priorMarker.component === 'opencode')));
+      if (ownOpenCodeFailure) {
+        let cleared = true;
+        if (priorMarker) {
+          try {
+            privateFile(join(paths.control, STOP_UNCONFIRMED), 1024, true);
+            unlinkSync(join(paths.control, STOP_UNCONFIRMED));
+          } catch { cleared = false; }
+        }
+        if (!cleared) {
+          releaseState = status('blocked', 'stop-unconfirmed');
+          return status('blocked', 'stop-unconfirmed');
+        }
+        stopUnconfirmedBlock = null;
+        provisionalCleanupFailed = false;
+        outcomes.delete('opencode');
+        releaseState = status('degraded', 'stopped');
+      } else if (!priorMarker && block && sameController) {
+        // Explicit operator reconciliation: marker absent after verification;
+        // revalidate that all owned handles are closed and no DI service ports remain.
+        const noOwnedChildren = [...children.values()].every(owned =>
+          owned.child.exitCode !== null || owned.child.signalCode !== null);
+        const portsVerified = block.component !== 'supervisor' || await portsFree([3000, 4200]);
+        if (!noOwnedChildren || !portsVerified || provisionalOpencode || provisionalCleanupFailed || provisionalCleanupPromise) {
+          releaseState = status('blocked', 'stop-unconfirmed');
+          return status('blocked', 'stop-unconfirmed');
+        }
+        stopUnconfirmedBlock = null;
+        provisionalCleanupFailed = false;
+        outcomes.delete(block.component);
+        releaseState = status('degraded', 'stopped');
+      } else {
         releaseState = status('blocked', 'stop-unconfirmed');
         return status('blocked', 'stop-unconfirmed');
       }
-      let cleared = true;
-      if (priorMarker) {
-        try {
-          privateFile(join(paths.control, STOP_UNCONFIRMED), 1024, true);
-          unlinkSync(join(paths.control, STOP_UNCONFIRMED));
-        } catch { cleared = false; }
-      }
-      if (!cleared) {
-        releaseState = status('blocked', 'stop-unconfirmed');
-        return status('blocked', 'stop-unconfirmed');
-      }
-      stopUnconfirmedBlock = null;
-      provisionalCleanupFailed = false;
-      outcomes.delete('opencode');
-      releaseState = status('degraded', 'stopped');
     }
     if (config.observerSource==='shared') return status('healthy','di-stopped-shared-opencode-untouched');
     if (opencodePid()) return status('healthy', 'di-stopped-opencode-retained');
@@ -1452,7 +1501,7 @@ function startController(paths) {
 async function controlRequest(paths, command) {
   const socket = lstatSync(paths.socket);
   if (!socket.isSocket() || !isPrivate(socket, 0o700)) blocked('control-socket-unverified');
-  return (await wire({ socketPath: paths.socket, path: `/${command}`, method: 'POST' }, 'application/json', 25000)).value;
+  return (await wire({ socketPath: paths.socket, path: `/${command}`, method: 'POST' }, 'application/json', CONTROL_REQUEST_TIMEOUT_MS)).value;
 }
 
 async function controller(paths) {
