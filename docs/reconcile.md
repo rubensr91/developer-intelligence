@@ -224,3 +224,35 @@ Controles de este modo:
   proceso supervisor ya cargado no se auto-reemplaza al cambiar scripts del
   checkout: para actualizar su propio código hace falta un `stop`/`start`
   explícito, aunque los releases API/web sí se actualizan al nuevo HEAD.
+
+
+## Corte offline y parada incierta (#169, retrabajo 1/2)
+
+La superficie pública de ejecución y el owner local con socket/token quedan
+retirados/postergados en este corte. No hay socket público que autenticar,
+ningún flag/env/argv/pin local arranca un worker real y la barrera
+`assertRealDiagnosticSupervisorActivationBlocked` permanece antes de cualquier
+mutación o spawn. El CLI rechaza `worker` y `reconcile-unknown-stop` sin
+efectos.
+
+La escritura ejecutable del puntero también queda retirada; solo hay
+preview/verify read-only. El verificador offline separa la evidencia sellada
+(época, transición y registros B.3 con el hash del diario inicial vacío) del
+diario operativo vivo: con `posts:0` exige bytes sellados exactos; tras una
+primera reserva durable legal (`posts>0`, cooldown posterior, binding y
+ancestros exactos, reservas válidas sin IDs ancestrales) la verificación sigue
+siendo válida sin modificar ni restaurar el diario, y sigue bloqueando si hay
+divergencias de binding/ancestros/cooldown o evidencia sellada alterada. Si
+existe un `start-NNNN` durable pero el puntero anterior no corresponde,
+`di-up status` lo informa como `blocked`/no verificado (nunca `alreadyStopped`
+ni `stopped`); si el lock está libre o hay un puntero inválido, tampoco se
+infiere parada. No se detecta rollback del journal a un estado legal anterior
+sin pin externo. La prueba `reserva -> verify -> stop -> nuevo start` sobre
+evidencia inmutable y diario vivo queda como gate separado con evidencia
+positiva de handle, y este corte no habilita worker real, owner ni permisos.
+
+`di-up status` expone `diagnosticsEpoch` read-only elegido para no deducir
+`running`/`stopped`: `ownerState` y `workerState` son `unverified`,
+`stopConfirmed:false` y `stopUnconfirmed` se calcula sin presentar estados
+ambiguos como seguros. El watcher diagnóstico no se autoarranca y reiniciar
+`di-up` no crea pares start/stop.

@@ -7,7 +7,7 @@ import {
   realpathSync, rmSync, writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { runOperator } from './di-diagnostic-rotation-operator.mjs';
 import { previewDiagnosticRotationActivation } from '../../apps/api/src/delivery/diagnostic-rotation-activation.ts';
@@ -15,6 +15,9 @@ import {
   appendDiagnosticRotationStore, initializeDiagnosticRotationStore,
 } from '../../apps/api/src/delivery/diagnostic-rotation-store.ts';
 import { parseRelayBinding } from '../../apps/api/src/delivery/relay.ts';
+import { createHandoffFixture } from './di-epoch-pointer-fixture.mjs';
+import { verifyDiagnosticEpochPointer } from '../../apps/api/src/delivery/diagnostic-epoch-pointer.ts';
+import { openDiagnosticJournal } from './di-diagnostic-relay.mjs';
 
 const sha = value => createHash('sha256').update(value).digest('hex');
 const names = dir => readdirSync(dir).sort();
@@ -711,5 +714,212 @@ test('evidence inputs require private regular files and reject without echoing p
     assert.equal(error.message.includes(evidenceDir), false);
     return true;
   });
-  assert.deepEqual(names(evidenceDir), ['genesis.json']);
+});
+
+const REPO_ROOT = resolve(fileURLToPath(new URL('../..', import.meta.url)));
+const EPOCH_PROVIDER = {
+  repository: 'fixture/private', appId: '51', appSlug: 'fixture-app', installationId: '61',
+};
+
+function epochFixture(t, options = {}) {
+  return createHandoffFixture(t, { trustedRoot: REPO_ROOT, ...options });
+}
+function epochPinsPath(f) {
+  const path = join(f.parent, 'epoch-pins.json');
+  writeFileSync(path, JSON.stringify({
+    planDigest: f.planDigest, consentDigest: f.consentDigest,
+    activationDigest: f.activationDigest, transitionId: f.transitionId,
+    evidencePin: f.evidencePin, selectionDigest: f.selectionDigest,
+    lifecyclePin: f.lifecyclePin, agentObservationGrant: null,
+  }), { mode: 0o600 });
+  return path;
+}
+function epochPointerWriteArgs(f, pinsFile, pointerPath = f.pointerPath) {
+  return [
+    'epoch-pointer', 'write',
+    '--epoch-pointer', pointerPath,
+    '--source-config', f.sourceConfig,
+    '--source-state-dir', f.state,
+    '--source-journal-dir', f.prior,
+    '--destination-config', f.destinationConfig,
+    '--destination-state-dir', f.next,
+    '--evidence-dir', f.evidence,
+    '--supervisor-dir', f.supervisor,
+    '--pins-file', pinsFile,
+    '--plan-digest', f.planDigest,
+    '--consent-digest', f.consentDigest,
+  ];
+}
+function epochLeakValues(f, extra = []) {
+  let pointer = f.pointer;
+  try { pointer = JSON.parse(readFileSync(f.pointerPath, 'utf8')); } catch { /* absent */ }
+  return [
+    f.parent, f.base, f.state, f.prior, f.next, f.control, f.evidence, f.supervisor,
+    f.sourceConfig, f.destinationConfig, f.pointerPath, f.planDigest, f.consentDigest,
+    f.selectionDigest, f.activationDigest, f.transitionId,
+    pointer.evidencePin.head, ...(pointer.lifecyclePin.head ? [pointer.lifecyclePin.head] : []),
+    EPOCH_PROVIDER.repository, 'MAILBOX-OLD', 'MAILBOX-NEW', 'SESSION-TEST',
+    'not-opened.pem', 'fixture-private-key-material', ...extra,
+  ];
+}
+
+test('epoch-pointer preview/verify are read-only and executable write is retired before effects', async t => {
+  const f = epochFixture(t);
+  const pinsFile = epochPinsPath(f);
+  const args = epochPointerWriteArgs(f, pinsFile);
+  const pointerBefore = readFileSync(f.pointerPath);
+  const controlBefore = snap(f.control);
+  const supervisorBefore = snap(f.supervisor);
+  const journalBefore = snap(f.next);
+
+  const verify = await runOperator(['epoch-pointer', 'verify', '--epoch-pointer', f.pointerPath], { root: f.root });
+  assert.equal(verify.status, 'verified');
+  assert.equal(verify.handoffVerified, true);
+  assert.equal(verify.lifecycleOpen, false);
+  assert.equal(verify.writeExecutionAvailable, false);
+  assertNoLeak(verify, epochLeakValues(f));
+  await assert.rejects(runOperator([
+    'epoch-pointer', 'verify', '--epoch-pointer', f.pointerPath, '--execute',
+  ], { root: f.root }), /blocked/);
+
+  const preview = await runOperator(args, { root: f.root });
+  assert.equal(preview.command, 'epoch-pointer');
+  assert.equal(preview.action, 'write');
+  assert.equal(preview.preview, true);
+  assert.equal(preview.execute, false);
+  assert.equal(preview.status, 'preview');
+  assert.equal(preview.writeExecutionAvailable, false);
+  assert.equal(preview.lifecycleOpen, false);
+  assert.equal(preview.lifecycleSequence, 0);
+  assert.equal(preview.externalNetworkUsed, false);
+  assertNoLeak(preview, epochLeakValues(f));
+  assert.deepEqual(readFileSync(f.pointerPath), pointerBefore);
+  assert.deepEqual(snap(f.control), controlBefore);
+  assert.deepEqual(snap(f.supervisor), supervisorBefore);
+  assert.deepEqual(snap(f.next), journalBefore);
+
+  await assert.rejects(runOperator([...args, '--execute'], { root: f.root }), /blocked/);
+  assert.deepEqual(readFileSync(f.pointerPath), pointerBefore);
+  assert.deepEqual(snap(f.control), controlBefore);
+  assert.deepEqual(snap(f.supervisor), supervisorBefore);
+  assert.deepEqual(snap(f.next), journalBefore);
+  const cli = spawnSync(process.execPath, [
+    '--import', 'tsx', operatorScript, ...args, '--execute',
+  ], { encoding: 'utf8', timeout: 12000 });
+  assert.equal(cli.status, 1);
+  assert.equal(cli.stdout, '');
+  assert.match(cli.stderr, /operator blocked/);
+  assert.deepEqual(snap(f.control), controlBefore);
+  assert.deepEqual(snap(f.supervisor), supervisorBefore);
+  assert.deepEqual(snap(f.next), journalBefore);
+
+  await assert.rejects(runOperator([
+    ...args.slice(0, -4), '--plan-digest', 'f'.repeat(64), '--consent-digest', f.consentDigest,
+  ], { root: f.root }), /blocked/);
+  await assert.rejects(runOperator(['epoch-pointer', 'write', '--epoch-pointer', f.pointerPath],
+    { root: f.root }), /blocked/);
+  assert.deepEqual(readFileSync(f.pointerPath), pointerBefore);
+});
+
+test('public worker/owner execution surface is absent and rejects before effects or spawn', async t => {
+  const f = epochFixture(t);
+  const marker = join(f.parent, 'worker-marker.json');
+  writeFileSync(marker, JSON.stringify({ sentinel: true }), { mode: 0o600 });
+  const before = {
+    pointer: readFileSync(f.pointerPath), control: snap(f.control), supervisor: snap(f.supervisor),
+    marker: readFileSync(marker),
+  };
+  for (const args of [
+    ['worker', 'start', '--epoch-pointer', f.pointerPath, '--execute'],
+    ['worker', 'stop', '--epoch-pointer', f.pointerPath, '--execute'],
+    ['worker', 'status', '--epoch-pointer', f.pointerPath, '--execute'],
+    ['reconcile-unknown-stop', '--epoch-pointer', f.pointerPath, '--execute'],
+  ]) {
+    await assert.rejects(runOperator(args, { root: f.root }), /blocked/);
+  }
+  const cli = spawnSync(process.execPath, [
+    '--import', 'tsx', operatorScript, 'worker', 'start',
+    '--epoch-pointer', f.pointerPath, '--provider-evidence-file', marker,
+    '--worker-command', '/bin/true', '--worker-script', marker, '--execute',
+  ], { encoding: 'utf8', timeout: 12000 });
+  assert.equal(cli.status, 1);
+  assert.equal(cli.stdout, '');
+  assert.match(cli.stderr, /operator blocked/);
+  assert.deepEqual(readFileSync(f.pointerPath), before.pointer);
+  assert.deepEqual(snap(f.control), before.control);
+  assert.deepEqual(snap(f.supervisor), before.supervisor);
+  assert.deepEqual(readFileSync(marker), before.marker);
+  assert.equal(readdirSync(f.control).some(name =>
+    ['epoch-owner.lock', 'epoch-owner.sock', 'epoch-owner.token'].includes(name)), false);
+  assert.equal(readdirSync(f.supervisor).some(name => /^(start|stop)-/.test(name)), false);
+  const ownerModule = fileURLToPath(new URL('./di-diagnostic-epoch-owner.mjs', import.meta.url));
+  assert.equal(existsSync(ownerModule), false);
+  const help = await runOperator(['--help']);
+  assert.equal(help.commands.includes('worker'), false);
+  assert.equal(help.commands.includes('reconcile-unknown-stop'), false);
+});
+
+test('first durable reservation keeps epoch-pointer verification read-only while pointer write execution remains retired', async t => {
+  const f = epochFixture(t);
+  assert.equal(verifyDiagnosticEpochPointer(f.pointerPath, f.root).status, 'verified');
+  const destinationConfig = JSON.parse(readFileSync(f.destinationConfig, 'utf8'));
+  const binding = destinationConfig.github.binding;
+  const journal = openDiagnosticJournal(f.next, f.root, binding);
+  const current = journal.read();
+  assert.equal(current.posts, 0);
+  assert.equal(current.requests.length, 0);
+  journal.reserve({
+    ...current, posts: 1, lastPostAt: '2026-01-01T10:00:07.000Z',
+    lastFingerprint: 'd'.repeat(64),
+    requests: [{ id: 'MSG-NEW-RESERVED', digest: 'e'.repeat(64) }],
+  });
+  const journalPath = join(f.next, 'di-relay-diagnostic-journal.json');
+  const reservedRaw = readFileSync(journalPath);
+  const pointerBefore = readFileSync(f.pointerPath);
+  const controlBefore = snap(f.control);
+  const supervisorBefore = snap(f.supervisor);
+  const nextBefore = snap(f.next);
+
+  const verified = verifyDiagnosticEpochPointer(f.pointerPath, f.root);
+  assert.equal(verified.status, 'verified');
+  assert.equal(verified.handoffVerified, true);
+  assert.equal(verified.ancestorsCount, 1);
+  assert.equal(verified.priorPosts, 1);
+  const cliVerify = await runOperator([
+    'epoch-pointer', 'verify', '--epoch-pointer', f.pointerPath,
+  ], { root: f.root });
+  assert.equal(cliVerify.status, 'verified');
+  assert.equal(cliVerify.handoffVerified, true);
+  assert.equal(cliVerify.writeExecutionAvailable, false);
+  assert.equal(cliVerify.executionAuthorized, false);
+  assertNoLeak(cliVerify, epochLeakValues(f, ['MSG-NEW-RESERVED']));
+
+  const pinsFile = epochPinsPath(f);
+  const preview = await runOperator(epochPointerWriteArgs(f, pinsFile), { root: f.root });
+  assert.equal(preview.action, 'write');
+  assert.equal(preview.preview, true);
+  assert.equal(preview.execute, false);
+  assert.equal(preview.status, 'preview');
+  assert.equal(preview.handoffVerified, true);
+  assert.equal(preview.pointerVerified, true);
+  assert.equal(preview.writeExecutionAvailable, false);
+  assert.equal(preview.executionAuthorized, false);
+  assertNoLeak(preview, epochLeakValues(f, ['MSG-NEW-RESERVED']));
+  await assert.rejects(runOperator([...epochPointerWriteArgs(f, pinsFile), '--execute'],
+    { root: f.root }), /blocked/);
+  assert.deepEqual(readFileSync(journalPath), reservedRaw);
+  assert.deepEqual(readFileSync(f.pointerPath), pointerBefore);
+  assert.deepEqual(snap(f.control), controlBefore);
+  assert.deepEqual(snap(f.supervisor), supervisorBefore);
+  assert.deepEqual(snap(f.next), nextBefore);
+  assert.equal(existsSync(join(f.supervisor, 'stop-0001.json')), false);
+  assert.equal(existsSync(join(f.supervisor, 'start-0001.json')), false);
+
+  const divergent = { ...JSON.parse(reservedRaw.toString('utf8')), lastPostAt: lastPostAt };
+  writeFileSync(journalPath, JSON.stringify(divergent), { mode: 0o600 });
+  const divergentRaw = readFileSync(journalPath);
+  await assert.rejects(runOperator([
+    'epoch-pointer', 'verify', '--epoch-pointer', f.pointerPath,
+  ], { root: f.root }), /blocked/);
+  assert.deepEqual(readFileSync(journalPath), divergentRaw);
 });

@@ -1,5 +1,5 @@
 import { lstatSync, readdirSync, realpathSync } from 'node:fs';
-import { dirname, isAbsolute, relative, resolve } from 'node:path';
+import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { createRelayDestinationPreflight } from '../../apps/api/src/delivery/relay-destination-preflight.ts';
 import { localRelayConfig, privateRelayFile } from '../../apps/api/src/delivery/relay-local-config.ts';
@@ -14,6 +14,7 @@ import {
 import {
   evaluateDiagnosticSupervisorEpoch, selectDiagnosticSupervisorEpoch,
 } from '../../apps/api/src/delivery/diagnostic-rotation-supervisor.ts';
+import pointerCore from '../../apps/api/src/delivery/diagnostic-epoch-pointer-core.js';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
 const KIND = 'di-diagnostic-rotation-operator';
@@ -63,6 +64,24 @@ const COMMANDS = {
     required: ['supervisorDir', ...ROTATION_FIELDS, 'evidenceDir', 'pinsFile', 'providerEvidenceFile'],
     execute: true,
   },
+  'epoch-pointer': {
+    actions: ['write', 'verify'],
+    flags: {
+      '--epoch-pointer': 'epochPointer',
+      '--source-config': 'sourceConfig',
+      '--source-state-dir': 'sourceStateDir',
+      '--source-journal-dir': 'sourceJournalDir',
+      '--destination-config': 'destinationConfig',
+      '--destination-state-dir': 'destinationStateDir',
+      '--evidence-dir': 'evidenceDir',
+      '--supervisor-dir': 'supervisorDir',
+      '--pins-file': 'pinsFile',
+      '--plan-digest': 'planDigest',
+      '--consent-digest': 'consentDigest',
+    },
+    required: [],
+    execute: false,
+  },
 };
 
 const invalid = () => new Error('DI diagnostic rotation operator blocked');
@@ -90,7 +109,13 @@ function parseArgs(argv) {
   const spec = COMMANDS[command];
   const parsed = { command, execute: false };
   const seen = new Set();
-  for (let i = 0; i < rest.length; i++) {
+  let offset = 0;
+  if (Array.isArray(spec.actions)) {
+    if (rest.length === 0 || !spec.actions.includes(rest[0])) throw invalid();
+    parsed.action = rest[0];
+    offset = 1;
+  }
+  for (let i = offset; i < rest.length; i++) {
     const token = rest[i];
     if (token === '--execute') {
       if (!spec.execute || seen.has(token)) throw invalid();
@@ -385,13 +410,140 @@ function runSelectEpoch(parsed, root, options) {
   };
 }
 
+function disjointPath(left, right) {
+  return !inside(left, right) && !inside(right, left);
+}
+function validatePointerTarget(pointerPath, root, artifactDirs = []) {
+  if (typeof pointerPath !== 'string' || pointerPath.length === 0 || pointerPath.length > 4096 ||
+    hasControl(pointerPath) || !isAbsolute(pointerPath) || resolve(pointerPath) !== pointerPath) throw invalid();
+  const control = dirname(pointerPath);
+  if (pointerPath !== join(control, 'diagnostic-epoch.json') || control !== join(dirname(control), 'di-up')) {
+    throw invalid();
+  }
+  let realControl;
+  try { realControl = realpathSync(control); } catch { throw invalid(); }
+  if (realControl !== control) throw invalid();
+  if (!disjointPath(root, pointerPath) || !disjointPath(root, control)) throw invalid();
+  if (process.getuid === undefined) throw invalid();
+  const info = lstatSync(control, { bigint: true });
+  if (!info.isDirectory() || info.isSymbolicLink() || info.uid !== BigInt(process.getuid()) ||
+    (info.mode & 0o7777n) !== 0o700n) throw invalid();
+  for (const artifact of artifactDirs) {
+    if (typeof artifact !== 'string' || !disjointPath(control, artifact)) throw invalid();
+  }
+  return control;
+}
+function verifyPointerFile(pointerPath, root, artifactDirs = []) {
+  try {
+    validatePointerTarget(pointerPath, root, artifactDirs);
+    return pointerCore.verifyDiagnosticEpochPointer(pointerPath, root);
+  } catch { throw invalid(); }
+}
+function verifyPointerValue(value, root) {
+  try { return pointerCore.verifyDiagnosticEpochPointerValue(value, root); }
+  catch { throw invalid(); }
+}
+
+const POINTER_WRITE_FIELDS = [
+  'epochPointer', 'sourceConfig', 'sourceStateDir', 'destinationConfig', 'destinationStateDir',
+  'evidenceDir', 'supervisorDir', 'pinsFile', 'planDigest', 'consentDigest',
+];
+function sanitizePointerResult(result) {
+  return {
+    schemaVersion: 1, kind: KIND, command: 'epoch-pointer', action: result.action,
+    execute: result.execute === true, preview: result.execute !== true,
+    status: result.status,
+    handoffVerified: result.handoffVerified === true,
+    pointerVerified: result.pointerVerified === true,
+    lifecycleOpen: result.lifecycleOpen === true,
+    ...(Number.isSafeInteger(result.lifecycleSequence) ? { lifecycleSequence: result.lifecycleSequence } : {}),
+    preSpawnOnly: true,
+    operationalWorkerSupport: false,
+    scope: 'offline-pre-first-start',
+    writeExecutionAvailable: false,
+    providerVerified: false,
+    executionAuthorized: false,
+    automaticReplay: false,
+    automaticActivation: false,
+    externalNetworkUsed: false,
+  };
+}
+function runEpochPointer(parsed, root) {
+  if (parsed.action === 'verify') {
+    for (const field of POINTER_WRITE_FIELDS) {
+      if (field !== 'epochPointer' && own(parsed, field)) throw invalid();
+    }
+    if (!own(parsed, 'epochPointer')) throw invalid();
+    const verified = verifyPointerFile(parsed.epochPointer, root, []);
+    return sanitizePointerResult({
+      action: 'verify', execute: parsed.execute, status: 'verified',
+      handoffVerified: true, pointerVerified: true,
+      lifecycleOpen: verified.lifecycleOpen, lifecycleSequence: verified.lifecycleSequence,
+    });
+  }
+  for (const field of POINTER_WRITE_FIELDS) {
+    if (!own(parsed, field)) throw invalid();
+  }
+  const pins = readPrivateJson(parsed.pinsFile);
+  if (!pins || typeof pins !== 'object' || Array.isArray(pins)) throw invalid();
+  const allowedPins = [
+    'planDigest', 'consentDigest', 'activationDigest', 'transitionId', 'evidencePin',
+    'selectionDigest', 'lifecyclePin', 'agentObservationGrant',
+  ];
+  if (Object.keys(pins).some(key => !allowedPins.includes(key))) throw invalid();
+  if (pins.planDigest !== parsed.planDigest || pins.consentDigest !== parsed.consentDigest) throw invalid();
+  if (!HEX.test(String(pins.planDigest)) || !HEX.test(String(pins.consentDigest)) ||
+    !HEX.test(String(pins.activationDigest)) || !HEX.test(String(pins.selectionDigest)) ||
+    typeof pins.transitionId !== 'string' ||
+    !pins.evidencePin || typeof pins.evidencePin !== 'object' || Array.isArray(pins.evidencePin) ||
+    !pins.lifecyclePin || typeof pins.lifecyclePin !== 'object' || Array.isArray(pins.lifecyclePin) ||
+    !own(pins, 'agentObservationGrant')) throw invalid();
+  const candidate = {
+    schemaVersion: 1,
+    mode: 'offline-diagnostic-epoch-pointer',
+    root,
+    sourceConfig: parsed.sourceConfig,
+    sourceStateDir: parsed.sourceStateDir,
+    ...(own(parsed, 'sourceJournalDir') ? { sourceJournalDir: parsed.sourceJournalDir } : {}),
+    destinationConfig: parsed.destinationConfig,
+    destinationStateDir: parsed.destinationStateDir,
+    evidenceDir: parsed.evidenceDir,
+    supervisorDir: parsed.supervisorDir,
+    planDigest: parsed.planDigest,
+    consentDigest: parsed.consentDigest,
+    transitionId: pins.transitionId,
+    activationDigest: pins.activationDigest,
+    selectionDigest: pins.selectionDigest,
+    evidencePin: pins.evidencePin,
+    lifecyclePin: pins.lifecyclePin,
+    grant: pins.agentObservationGrant,
+  };
+  if (!parsed.execute) {
+    let verified;
+    try {
+      validatePointerTarget(parsed.epochPointer, root, [
+        parsed.sourceStateDir, parsed.sourceJournalDir ?? parsed.sourceStateDir,
+        parsed.destinationStateDir, parsed.evidenceDir, parsed.supervisorDir,
+      ]);
+      verified = verifyPointerValue(candidate, root);
+    } catch { verified = undefined; }
+    if (!verified || verified.status !== 'verified' || verified.handoffVerified !== true) throw invalid();
+    return sanitizePointerResult({
+      action: 'write', execute: false, status: 'preview',
+      handoffVerified: true, pointerVerified: true,
+      lifecycleOpen: verified.lifecycleOpen, lifecycleSequence: verified.lifecycleSequence,
+    });
+  }
+  throw invalid();
+}
+
 export async function runOperator(argv, options = {}) {
   try {
     const parsed = parseArgs(argv);
     if (!parsed) {
       return {
         schemaVersion: 1, kind: KIND, mode: 'preview',
-        usage: '<preflight|activate|reconcile|evidence-init|evidence-append|select-epoch> [flags] [--execute]',
+        usage: '<preflight|activate|reconcile|evidence-init|evidence-append|select-epoch|epoch-pointer write|verify> [flags] [--execute]',
         commands: Object.keys(COMMANDS),
         executionAuthorized: false, externalNetworkUsed: false,
       };
@@ -402,7 +554,8 @@ export async function runOperator(argv, options = {}) {
     if (parsed.command === 'reconcile') return runReconcile(parsed, root);
     if (parsed.command === 'evidence-init') return runEvidenceInit(parsed, root);
     if (parsed.command === 'evidence-append') return runEvidenceAppend(parsed, root);
-    return runSelectEpoch(parsed, root, options);
+    if (parsed.command === 'select-epoch') return runSelectEpoch(parsed, root, options);
+    return runEpochPointer(parsed, root);
   } catch {
     throw invalid();
   }
