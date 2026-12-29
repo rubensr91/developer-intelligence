@@ -233,8 +233,9 @@ function epochPointerPresent(paths) {
 function verifiedEpochPointer(paths) {
   if (!epochPointerPresent(paths)) return null;
   try {
-    const verified = epochPointerCore.verifyDiagnosticEpochPointer(paths.epochPointer);
+    const verified = epochPointerCore.verifyDiagnosticEpochPointer(paths.epochPointer, root);
     if (!verified || verified.status !== 'verified' || verified.handoffVerified !== true ||
+      verified.root !== realpathSync(root) ||
       verified.sourceConfig !== paths.relayConfig ||
       (verified.sourceStateDir !== paths.diagnostics && verified.sourceJournalDir !== paths.diagnostics)) return null;
     return verified;
@@ -245,9 +246,16 @@ function handoffActive(paths) {
   return verifiedEpochPointer(paths) !== null;
 }
 
-function activeRelayConfig(paths) {
-  if (epochPointerPresent(paths)) return verifiedEpochPointer(paths)?.destinationConfig ?? null;
-  return paths.relayConfig;
+function activeRelayConfig(paths, handoffLatched = false) {
+  try {
+    const guard = rotationStartupGuard(diUpGuardInput(paths));
+    if (guard.state === 'handoff') {
+      const verified = verifiedEpochPointer(paths);
+      return verified?.destinationConfig ?? null;
+    }
+    if (guard.state === 'clear' && !handoffLatched) return paths.relayConfig;
+    return null;
+  } catch { return null; }
 }
 
 function diUpGuardInput(paths, config = {}) {
@@ -257,6 +265,7 @@ function diUpGuardInput(paths, config = {}) {
     controlDir: paths.control,
     relayConfig: paths.relayConfig,
     rotationAnchor: paths.anchor,
+    root,
     ...(epochPointerPresent(paths) ? { epochPointer: paths.epochPointer } : {})
   };
 }
@@ -281,6 +290,7 @@ export function diUpPreflightRotation(paths, config = null) {
       controlDir: paths.control,
       relayConfig: paths.relayConfig,
       rotationAnchor: paths.anchor,
+      root,
       ...(epochPointerPresent(paths) ? { epochPointer: paths.epochPointer } : {})
     });
     if (!rotationLaunchAllowed(result)) return result;
@@ -617,6 +627,7 @@ function startController(paths) {
   let updatePending = false;
   let busy = false;
   let config = {};
+  let handoffLatched = false;
   let supervisorLease = null;
   let provisionalOpencode = null;
   let provisionalHealth = null;
@@ -931,6 +942,7 @@ function startController(paths) {
       return status('blocked','control-state-unavailable');
     }
     const handoffMode = handoffActive(paths);
+    if (handoffMode) handoffLatched = true;
     let priorContext;
     try { priorContext=readGrantContext(paths); }
     catch (error) {
@@ -1245,7 +1257,7 @@ function startController(paths) {
   }
 
   const relayArgs = () => {
-    const selected = activeRelayConfig(paths);
+    const selected = activeRelayConfig(paths, handoffLatched);
     if (!selected) blocked('rotation-startup-guard');
     return ['--config', selected];
   };
@@ -1319,6 +1331,14 @@ function startController(paths) {
     if (!enabled || busy || !alive('supervisor') || !active) return;
     busy = true;
     try {
+      const rotation = rotationStartupGuard(diUpGuardInput(paths));
+      if (!rotationLaunchAllowed(rotation) || (handoffLatched && rotation.state !== 'handoff')) {
+        for (const name of ['observer', 'history', 'inbox', 'diagnostics']) {
+          outcomes.set(name, status('blocked', 'rotation-startup-guard'));
+        }
+        return;
+      }
+      if (rotation.state === 'handoff') handoffLatched = true;
       const nextTarget=await refreshObserverTarget();
       const targetChanged=observerTarget && (!nextTarget || observerTarget.id!==nextTarget.id ||
         observerTarget.source!==nextTarget.source || observerTarget.port!==nextTarget.port || observerTarget.credential!==nextTarget.credential ||
@@ -1347,7 +1367,7 @@ function startController(paths) {
         } catch (error) { outcomes.set('observer', status('blocked', error instanceof LocalError ? error.message : 'registry-configuration-invalid')); }
       }
       try {
-        const relayConfig = activeRelayConfig(paths);
+        const relayConfig = activeRelayConfig(paths, handoffLatched);
         if (!relayConfig) blocked('rotation-startup-guard');
         if (!privateFile(relayConfig, 32768, true)) {
           for (const name of ['history', 'inbox', 'diagnostics']) outcomes.set(name, status('not-configured', 'set-up-private-relay'));

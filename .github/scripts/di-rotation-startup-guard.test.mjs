@@ -694,3 +694,59 @@ test('epoch handoff guard blocks every tampered or missing pointer state without
     assert.deepEqual(snapshot(f.parent), before, `${label} mutated files`);
   }
 });
+
+test('epoch handoff guard blocks parity regressions, extra markers and untrusted roots per directory', t => {
+  for (const evidenceMode of ['destination-posts', 'observed-at', 'duplicate-evidence', 'previous-epoch-invalid']) {
+    const f = createHandoffFixture(t, { evidenceMode });
+    const before = snapshot(f.parent);
+    const result = rotationStartupGuard(f.guardInput());
+    assert.equal(result.state, 'blocked', evidenceMode);
+    assert.equal(result.reason, 'rotation-handoff-unverified', evidenceMode);
+    assert.equal(result.handoffVerified, false, evidenceMode);
+    assert.equal(result.legacyCompatible, false, evidenceMode);
+    for (const flag of ['executionAuthorized', 'providerVerified', 'automaticActivation',
+      'automaticReplay', 'externalNetworkUsed']) assert.equal(result[flag], false, evidenceMode);
+    assert.deepEqual(snapshot(f.parent), before, `${evidenceMode} mutated files`);
+  }
+  const rewrite = (path, value) => writeFileSync(path, canonicalJson(value) + '\n', { mode: 0o600 });
+  const markerCases = [
+    ['extra retired in release dir', f => rewrite(join(f.release, 'di-relay-diagnostic-retired.json'), { retired: true })],
+    ['duplicate destination reservations', f => {
+      const path = join(f.next, 'di-relay-diagnostic-journal.json');
+      const journal = JSON.parse(readFileSync(path, 'utf8'));
+      rewrite(path, {
+        ...journal, posts: 2,
+        requests: [
+          { id: 'MSG-DUP', digest: 'a'.repeat(64) },
+          { id: 'MSG-DUP', digest: 'a'.repeat(64) },
+        ],
+      });
+    }],
+    ['extra pending in control dir', f => rewrite(join(f.control, 'other.json.rotation-pending.json'), { extra: true })],
+    ['extra epoch in control dir', f => rewrite(join(f.control, 'di-relay-diagnostic-epoch.json'), { extra: true })],
+    ['self-declared root differs', f => {
+      const fake = join(f.parent, 'fake-root');
+      mkdirSync(fake, { mode: 0o700 });
+      f.writePointer({ root: fake });
+    }],
+    ['non-derivable plan digest', f => f.writePointer({ planDigest: 'd'.repeat(64) })],
+    ['trusted root mismatch', f => {
+      const input = f.guardInput();
+      input.root = f.parent;
+      return input;
+    }],
+  ];
+  for (const [label, mutate] of markerCases) {
+    const f = createHandoffFixture(t);
+    const customInput = mutate(f);
+    const input = customInput && customInput.stateDir ? customInput : f.guardInput();
+    const before = snapshot(f.parent);
+    const result = rotationStartupGuard(input);
+    assert.equal(result.state, 'blocked', label);
+    assert.equal(result.reason, 'rotation-handoff-unverified', label);
+    assert.equal(result.blockLaunch, true, label);
+    assert.equal(result.handoffVerified, false, label);
+    assert.equal(probeRotationStartupGuard(input).state, 'blocked', label);
+    assert.deepEqual(snapshot(f.parent), before, `${label} mutated files`);
+  }
+});

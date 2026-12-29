@@ -1,6 +1,6 @@
 import { accessSync, closeSync, constants, fstatSync, lstatSync, openSync, opendirSync, readFileSync, readSync, realpathSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
-import { dirname, isAbsolute, join, resolve } from 'node:path';
+import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
 import epochPointerCore from '../../apps/api/src/delivery/diagnostic-epoch-pointer-core.js';
 
 const SELECTION = 'diagnostic-epoch-selection.json';
@@ -93,10 +93,18 @@ function guardInput(input) {
     canonicalPath(parent);
     directories.add(parent);
   }
+  let root = null;
+  if (Object.prototype.hasOwnProperty.call(input, 'root') && input.root !== undefined) {
+    if (typeof input.root !== 'string' || input.root.length === 0 || input.root.length > 4096) {
+      throw new Error('invalid guard input');
+    }
+    root = input.root;
+  }
   return {
     directories: [...directories].sort(comparePath),
     anchor: canonicalPath(input.rotationAnchor),
     epochPointer,
+    root,
     diagnosticDir: canonicalPath(input.diagnosticDir),
     relayConfig: canonicalPath(input.relayConfig)
   };
@@ -283,23 +291,34 @@ function readJournalKind(path) {
   }
 }
 
-function addName(name, findings, journalDirectory) {
+function createFindings() {
+  const findings = new Set();
+  findings.entries = [];
+  return findings;
+}
+
+function addFinding(findings, key, directory, name = null) {
+  findings.add(key);
+  findings.entries.push({ directory, name, key });
+}
+
+function addName(name, findings, journalDirectory, directory) {
   if (name === SELECTION || /^start-\d{4}\.json$/.test(name) || /^stop-\d{4}\.json$/.test(name)) {
-    findings.add('selection');
+    addFinding(findings, 'selection', directory, name);
   } else if (name === RETIRED) {
-    findings.add('retired');
+    addFinding(findings, 'retired', directory, name);
   } else if (name === EPOCH) {
-    findings.add('epoch');
+    addFinding(findings, 'epoch', directory, name);
   } else if (name === TRANSITION) {
-    findings.add('transition');
+    addFinding(findings, 'transition', directory, name);
   } else if (name.endsWith('.rotation-pending.json') || name.endsWith('.rotation-completed.json')) {
-    findings.add('config');
+    addFinding(findings, 'config', directory, name);
   } else if (name === LEGACY_JOURNAL_LOCK || name.endsWith('.send.lock')) {
-    findings.add('legacyLock');
+    addFinding(findings, 'legacyLock', directory, name);
   } else if (name === JOURNAL) {
     const kind = readJournalKind(join(journalDirectory, name));
-    if (kind === 'unverified') findings.add('unverified');
-    else if (kind === 'rotated') findings.add('journal');
+    if (kind === 'unverified') addFinding(findings, 'unverified', directory, name);
+    else if (kind === 'rotated') addFinding(findings, 'journal', directory, name);
   }
 }
 
@@ -322,29 +341,29 @@ function scanDirectory(root, findings) {
   try { info = lstatSync(root); }
   catch (error) {
     if (error.code === 'ENOENT') return;
-    findings.add('unverified');
+    addFinding(findings, 'unverified', root);
     return;
   }
   try {
     if (!info.isDirectory() || info.isSymbolicLink() || process.getuid === undefined ||
         info.uid !== process.getuid() || (info.mode & 0o077) !== 0 ||
         realpathSync(root) !== root) {
-      findings.add('unverified');
+      addFinding(findings, 'unverified', root);
       return;
     }
     const names = listedNames(root);
     if (names === null) {
-      findings.add('unverified');
+      addFinding(findings, 'unverified', root);
       return;
     }
-    for (const name of names) addName(name, findings, root);
+    for (const name of names) addName(name, findings, root, root);
   } catch {
-    findings.add('unverified');
+    addFinding(findings, 'unverified', root);
   }
 }
 
 function scanAll(directories) {
-  const findings = new Set();
+  const findings = createFindings();
   for (const directory of directories) scanDirectory(directory, findings);
   return findings;
 }
@@ -542,30 +561,58 @@ function scanHeldDirectory(held, findings) {
   const root = `/proc/self/fd/${held.fd}`;
   const names = listedNames(root);
   if (names === null) {
-    findings.add('unverified');
+    addFinding(findings, 'unverified', held.path);
     return;
   }
-  for (const name of names) addName(name, findings, root);
+  for (const name of names) addName(name, findings, root, held.path);
 }
 
 function scanHeldAll(helds) {
-  const findings = new Set();
+  const findings = createFindings();
   for (const held of helds) {
     if (!verifyHeldDirectory(held)) {
-      findings.add('unverified');
+      addFinding(findings, 'unverified', held.path);
       continue;
     }
     try {
       scanHeldDirectory(held, findings);
     } catch {
-      findings.add('unverified');
+      addFinding(findings, 'unverified', held.path);
     }
-    if (!verifyHeldDirectory(held)) findings.add('unverified');
+    if (!verifyHeldDirectory(held)) addFinding(findings, 'unverified', held.path);
   }
   return findings;
 }
 
-const HANDOFF_FINDINGS = new Set(['retired', 'epoch', 'transition', 'config', 'legacyLock', 'journal']);
+const HANDOFF_FINDINGS = new Set(['retired', 'epoch', 'transition', 'config', 'legacyLock', 'journal', 'selection']);
+function allowedHandoffFinding(entry, verified) {
+  if (!entry || typeof entry.directory !== 'string' || typeof entry.name !== 'string') return false;
+  const { directory, name, key } = entry;
+  if (directory === verified.sourceStateDir || directory === verified.sourceJournalDir) {
+    return (name === RETIRED && key === 'retired') ||
+      (name === LEGACY_JOURNAL_LOCK && key === 'legacyLock');
+  }
+  if (directory === verified.destinationStateDir) {
+    return (name === EPOCH && key === 'epoch') ||
+      (name === TRANSITION && key === 'transition') ||
+      (name === JOURNAL && key === 'journal');
+  }
+  if (directory === dirname(verified.sourceConfig)) {
+    const base = basename(verified.sourceConfig);
+    return (name === `${base}.rotation-pending.json` && key === 'config') ||
+      (name === `${base}.send.lock` && key === 'legacyLock');
+  }
+  if (directory === dirname(verified.destinationConfig)) {
+    const base = basename(verified.destinationConfig);
+    return (name === `${base}.rotation-pending.json` && key === 'config') ||
+      (name === `${base}.rotation-completed.json` && key === 'config');
+  }
+  if (directory === verified.supervisorDir) {
+    return (name === SELECTION || /^start-\d{4}\.json$/.test(name) || /^stop-\d{4}\.json$/.test(name)) &&
+      key === 'selection';
+  }
+  return false;
+}
 function decisionFromFindings(findings, info) {
   if (!info.epochPointer) {
     if (findings.size === 0) return decision('clear', 'legacy-no-rotation', false);
@@ -573,13 +620,18 @@ function decisionFromFindings(findings, info) {
     return decision('blocked', match ? match[1] : 'rotation-state-unverified', true);
   }
   try {
-    const verified = epochPointerCore.verifyDiagnosticEpochPointer(info.epochPointer);
+    const verified = epochPointerCore.verifyDiagnosticEpochPointer(info.epochPointer, info.root);
     if (!verified || verified.status !== 'verified' || verified.handoffVerified !== true ||
+      verified.root !== info.root ||
       verified.sourceConfig !== info.relayConfig ||
       (verified.sourceStateDir !== info.diagnosticDir && verified.sourceJournalDir !== info.diagnosticDir)) {
       throw blockedError();
     }
     if ([...findings].some(key => !HANDOFF_FINDINGS.has(key))) throw blockedError();
+    if (!Array.isArray(findings.entries)) throw blockedError();
+    for (const entry of findings.entries) {
+      if (!allowedHandoffFinding(entry, verified)) throw blockedError();
+    }
     return decision('handoff', 'verified-diagnostic-handoff', true);
   } catch {
     return decision('blocked', 'rotation-handoff-unverified', true);
@@ -783,7 +835,7 @@ export function validateInheritedRotationLease(input, expected, fd, directoryFds
         uid: dirInfo.uid, mode: dirInfo.mode });
     }
     const findings = scanHeldAll(inherited);
-    for (const held of inherited) if (!verifyHeldDirectory(held)) findings.add('unverified');
+    for (const held of inherited) if (!verifyHeldDirectory(held)) addFinding(findings, 'unverified', held.path);
     verifyAnchor();
     return decisionFromFindings(findings, info);
   } catch (error) {

@@ -79,11 +79,16 @@ Tras actualizar a una versión validada, detener el worker anterior si sigue act
 Tras una activación B.4 completa, un puntero privado de época
 (`$STATE/di-up/diagnostic-epoch.json`, escrito por el operador; el escritor CLI
 no forma parte de este corte) permite a la guardia devolver `handoff`
-solo si verifica offline origen retirado/locks, destino correlacionado con
-diario v2/ancestros/cooldown, evidencia B.3 y pins de selección/lifecycle. Sin
+solo si el verificador compartido (una única implementación para TS, guardia,
+`di-up` y bootstrap) valida con el root confiable del proceso el origen
+retirado/locks, el `planDigest` B.1 recalculado, destino correlacionado con
+diario v2/ancestros/cooldown, evidencia B.3/D.2 completa de todas las épocas y
+pins de selección/lifecycle. Sin
 puntero válido, los markers siguen bloqueando. `di-up` pasa el puntero
-best-effort, usa la config destino para `history`/`inbox`, evita escribir en
-`di-diagnostics` `0500` y deja el grant/agentObservation como
+best-effort, latchea el modo handoff al arrancar y lo revalida antes de
+relanzar watchers, usa la config destino para `history`/`inbox` y bloquea
+fail-closed si el puntero desaparece sin caer a la config origen, evita
+escribir en `di-diagnostics` `0500` y deja el grant/agentObservation como
 `agent-observation-handoff-unverified` si no puede comprobarlo en origen. El
 watcher diagnóstico **no se autoarranca**; `ensureWatcher('diagnostics')` y
 `diUpWatcherRotationGuard` siguen denegando. La verificación real de proveedor,

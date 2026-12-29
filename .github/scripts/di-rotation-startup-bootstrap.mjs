@@ -63,7 +63,7 @@ function parseInput(value) {
   if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('invalid bootstrap input');
   const keys = ['stateDir', 'diagnosticDir', 'controlDir', 'relayConfig', 'rotationAnchor'];
   if (!Object.prototype.hasOwnProperty.call(value, 'stateDir') ||
-      Object.keys(value).some(key => !keys.includes(key) && key !== 'epochPointer') ||
+      Object.keys(value).some(key => !keys.includes(key) && key !== 'epochPointer' && key !== 'root') ||
       keys.some(key => !Object.prototype.hasOwnProperty.call(value, key))) throw new Error('invalid bootstrap input');
   const out = {};
   for (const key of keys) {
@@ -73,6 +73,10 @@ function parseInput(value) {
   if (Object.prototype.hasOwnProperty.call(value, 'epochPointer')) {
     if (typeof value.epochPointer !== 'string') throw new Error('invalid bootstrap input');
     out.epochPointer = value.epochPointer;
+  }
+  if (Object.prototype.hasOwnProperty.call(value, 'root')) {
+    if (typeof value.root !== 'string') throw new Error('invalid bootstrap input');
+    out.root = value.root;
   }
   return out;
 }

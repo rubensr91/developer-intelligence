@@ -569,15 +569,19 @@ function verifySourceAndDestination(pointer, root, source, destination) {
     destinationJournal.value.requests.length > destinationJournal.value.posts ||
     !Array.isArray(destinationJournal.value.ancestors) || destinationJournal.value.ancestors.length > 100 ||
     !same(destinationJournal.value.ancestors, journal.value.requests)) return invalid();
+  if (destinationJournal.value.posts !== 0 || destinationJournal.value.requests.length !== 0) return invalid();
   const ancestorIds = new Set();
   for (const ancestor of destinationJournal.value.ancestors) {
     if (!exactKeys(ancestor, ['id', 'digest']) || typeof ancestor.id !== 'string' ||
       !MESSAGE_ID.test(ancestor.id) || !isHex(ancestor.digest) || ancestorIds.has(ancestor.id)) return invalid();
     ancestorIds.add(ancestor.id);
   }
+  const destinationRequestIds = new Set();
   for (const request of destinationJournal.value.requests) {
-    if (!exactKeys(request, ['id', 'digest']) || !MESSAGE_ID.test(request.id) ||
-      !isHex(request.digest) || ancestorIds.has(request.id)) return invalid();
+    if (!exactKeys(request, ['id', 'digest']) || typeof request.id !== 'string' ||
+      !MESSAGE_ID.test(request.id) || !isHex(request.digest) ||
+      ancestorIds.has(request.id) || destinationRequestIds.has(request.id)) return invalid();
+    destinationRequestIds.add(request.id);
   }
   const epochRead = readJsonFile(join(pointer.destinationStateDir, EPOCH), MAX_MARKER, true);
   const epoch = validateEpoch(epochRead.value);
@@ -594,11 +598,9 @@ function verifySourceAndDestination(pointer, root, source, destination) {
   requireIdentity(epoch.directory, destinationIdentity);
   requireIdentity(epoch.priorDirectory, dirIdentities.get(pointer.sourceJournalDir));
   requireIdentity(epoch.stateDirectory, dirIdentities.get(pointer.sourceStateDir));
-  if (destinationJournal.value.posts === 0) {
-    if (epoch.journalSha256 !== destinationJournal.sha256 ||
-      destinationJournal.value.lastPostAt !== epoch.inheritedLastPostAt ||
-      destinationJournal.value.lastFingerprint !== epoch.inheritedLastFingerprint) return invalid();
-  } else if (Date.parse(destinationJournal.value.lastPostAt) <= Date.parse(epoch.inheritedLastPostAt)) return invalid();
+  if (epoch.journalSha256 !== destinationJournal.sha256 ||
+    destinationJournal.value.lastPostAt !== epoch.inheritedLastPostAt ||
+    destinationJournal.value.lastFingerprint !== epoch.inheritedLastFingerprint) return invalid();
   const transitionRead = readJsonFile(join(pointer.destinationStateDir, TRANSITION), MAX_MARKER, true);
   const transition = validateTransition(transitionRead.value);
   if (transition.activationDigest !== epoch.activationDigest ||
@@ -613,6 +615,39 @@ function verifySourceAndDestination(pointer, root, source, destination) {
     transition.ancestorsSha256 !== epoch.ancestorsSha256 ||
     transition.ancestorsCount !== epoch.ancestorsCount ||
     transition.retirementSha256 !== epoch.retirementSha256) return invalid();
+  const expectedPlanDigest = deliveryDigest('evidence', {
+    diagnosticRotation: {
+      root,
+      paths: {
+        stateDir: pointer.sourceStateDir,
+        priorConfig: pointer.sourceConfig,
+        priorJournalDir: pointer.sourceJournalDir,
+        nextConfig: pointer.destinationConfig,
+        nextJournalDir: pointer.destinationStateDir,
+      },
+      dirs: {
+        state: dirIdentities.get(pointer.sourceStateDir),
+        prior: dirIdentities.get(pointer.sourceJournalDir),
+        next: destinationIdentity,
+      },
+      summary: {
+        schemaVersion: 1,
+        mode: 'offline-first-rotation-plan',
+        priorJournalSha256: journal.sha256,
+        priorConfigSha256: source.sha256,
+        nextConfigSha256: destination.sha256,
+        priorBindingDigest: source.bindingDigest,
+        nextBindingDigest: destination.bindingDigest,
+        priorPosts: journal.value.posts,
+        priorReservedRequests: journal.value.requests.length,
+        priorJournalRetained: true,
+        providerVerified: false,
+        executionAuthorized: false,
+        externalNetworkUsed: false,
+      },
+    },
+  });
+  if (expectedPlanDigest !== pointer.planDigest) return invalid();
 
   return {
     retired, retiredRaw, journal, destinationJournal, epoch, transition,
@@ -620,6 +655,119 @@ function verifySourceAndDestination(pointer, root, source, destination) {
   };
 }
 
+function samePrincipal(left, right) {
+  return left.repositoryId === right.repositoryId &&
+    left.dotPrincipalId === right.dotPrincipalId &&
+    left.agentPrincipalId === right.agentPrincipalId &&
+    left.sessionId === right.sessionId &&
+    left.taskId === right.taskId &&
+    left.runId === right.runId &&
+    left.attempt === right.attempt;
+}
+function validateProviderValue(value) {
+  if (!exactKeys(value, ['repository', 'appId', 'appSlug', 'installationId']) ||
+    typeof value.repository !== 'string' || !REPOSITORY.test(value.repository) ||
+    typeof value.appId !== 'string' || !PROVIDER_ID.test(value.appId) ||
+    typeof value.appSlug !== 'string' || !APP_SLUG.test(value.appSlug) ||
+    typeof value.installationId !== 'string' || !PROVIDER_ID.test(value.installationId)) return invalid();
+  return value;
+}
+function validatePlanValue(value) {
+  if (!exactKeys(value, ['schemaVersion', 'mode', 'planDigest', 'priorJournalSha256',
+    'priorConfigSha256', 'nextConfigSha256', 'priorBindingDigest', 'nextBindingDigest',
+    'priorPosts', 'priorReservedRequests', 'priorJournalRetained', 'providerVerified',
+    'executionAuthorized', 'externalNetworkUsed']) ||
+    value.schemaVersion !== 1 || value.mode !== 'offline-first-rotation-plan' ||
+    !isHex(value.planDigest) || !isHex(value.priorJournalSha256) ||
+    !isHex(value.priorConfigSha256) || !isHex(value.nextConfigSha256) ||
+    !isHex(value.priorBindingDigest) || !isHex(value.nextBindingDigest) ||
+    !isInt(value.priorPosts, 1, 100) || !isInt(value.priorReservedRequests, 0, 100) ||
+    value.priorJournalRetained !== true || value.providerVerified !== false ||
+    value.executionAuthorized !== false || value.externalNetworkUsed !== false) return invalid();
+  return value;
+}
+function validateReservations(value) {
+  if (!Array.isArray(value) || value.length > 100) return invalid();
+  const ids = new Set();
+  for (const row of value) {
+    if (!exactKeys(row, ['id', 'digest']) || typeof row.id !== 'string' ||
+      !MESSAGE_ID.test(row.id) || !isHex(row.digest) || ids.has(row.id)) return invalid();
+    ids.add(row.id);
+  }
+  return value;
+}
+function validateJournalValue(value, binding) {
+  if (!exactKeys(value, ['schemaVersion', 'bindingDigest', 'lastFingerprint', 'lastPostAt', 'posts', 'requests']) &&
+    !exactKeys(value, ['schemaVersion', 'mode', 'bindingDigest', 'lastFingerprint', 'lastPostAt', 'posts', 'requests', 'ancestors'])) {
+    return invalid();
+  }
+  if (!isHex(value.bindingDigest) || !(value.lastFingerprint === null || isHex(value.lastFingerprint)) ||
+    !(value.lastPostAt === null || isUtc(value.lastPostAt)) || !isInt(value.posts, 0, 100) ||
+    !validateReservations(value.requests) || value.requests.length > value.posts ||
+    value.bindingDigest !== bindingDigest(binding)) return invalid();
+  if (value.schemaVersion === 1) {
+    if (!exactKeys(value, ['schemaVersion', 'bindingDigest', 'lastFingerprint', 'lastPostAt', 'posts', 'requests'])) return invalid();
+    return value;
+  }
+  if (value.schemaVersion === 2) {
+    if (value.mode !== 'activated-diagnostic-journal' ||
+      !exactKeys(value, ['schemaVersion', 'mode', 'bindingDigest', 'lastFingerprint', 'lastPostAt', 'posts', 'requests', 'ancestors']) ||
+      !validateReservations(value.ancestors) ||
+      value.ancestors.some(ancestor => value.requests.some(request => request.id === ancestor.id))) return invalid();
+    return value;
+  }
+  return invalid();
+}
+function parseJournalRaw(raw, binding) {
+  if (typeof raw !== 'string' || raw.length === 0) return invalid();
+  const bytes = Buffer.from(raw, 'utf8');
+  if (bytes.length === 0 || bytes.length > MAX_JOURNAL || bytes.toString('utf8') !== raw) return invalid();
+  const value = decodeStrictJson(bytes, MAX_JOURNAL);
+  validateJournalValue(value, binding);
+  return { ...value, bytes, sha256: sha256(bytes) };
+}
+function validateEventShape(event) {
+  if (!event || typeof event !== 'object' || Array.isArray(event) ||
+    typeof event.observedAt !== 'string' || !isUtc(event.observedAt)) return invalid();
+  if (event.kind === 'intent') {
+    if (!exactKeys(event, ['kind', 'observedAt', 'operatorConsentDigest', 'provider', 'plan',
+      'priorBinding', 'nextBinding', 'priorJournalRaw']) ||
+      !isHex(event.operatorConsentDigest)) return invalid();
+    validateProviderValue(event.provider);
+    validatePlanValue(event.plan);
+    parseBinding(event.priorBinding);
+    parseBinding(event.nextBinding);
+    if (typeof event.priorJournalRaw !== 'string' || event.priorJournalRaw.length === 0) return invalid();
+    return event;
+  }
+  if (event.kind === 'retirement-evidence') {
+    if (!exactKeys(event, ['kind', 'observedAt', 'intentDigest', 'evidenceDigest',
+      'priorJournalSha256', 'declaration']) ||
+      !isHex(event.intentDigest) || !isHex(event.evidenceDigest) ||
+      !isHex(event.priorJournalSha256) ||
+      event.declaration !== 'operator-reported-source-retired-and-restart-blocked') return invalid();
+    return event;
+  }
+  if (event.kind === 'destination-evidence') {
+    if (!exactKeys(event, ['kind', 'observedAt', 'intentDigest', 'evidenceDigest',
+      'priorJournalSha256', 'nextConfigSha256', 'nextJournalRaw', 'declaration']) ||
+      !isHex(event.intentDigest) || !isHex(event.evidenceDigest) ||
+      !isHex(event.priorJournalSha256) || !isHex(event.nextConfigSha256) ||
+      typeof event.nextJournalRaw !== 'string' ||
+      event.declaration !== 'operator-reported-target-staged-not-started') return invalid();
+    return event;
+  }
+  if (event.kind === 'reconciliation-evidence') {
+    if (!exactKeys(event, ['kind', 'observedAt', 'intentDigest', 'evidenceDigest',
+      'priorJournalSha256', 'nextConfigSha256', 'nextJournalSha256', 'declaration']) ||
+      !isHex(event.intentDigest) || !isHex(event.evidenceDigest) ||
+      !isHex(event.priorJournalSha256) || !isHex(event.nextConfigSha256) ||
+      !isHex(event.nextJournalSha256) ||
+      event.declaration !== 'operator-reported-retention-and-target-review') return invalid();
+    return event;
+  }
+  return invalid();
+}
 function verifyEvidence(pointer, root, source, destination, markers) {
   const evidenceDir = pointer.evidenceDir;
   privateDirectory(evidenceDir, [0o700]);
@@ -638,84 +786,126 @@ function verifyEvidence(pointer, root, source, destination, markers) {
     !isUuid(genesisRead.value.storeId) || genesisRead.value.storeId !== pin.storeId ||
     genesisRead.sha256 !== pin.genesisSha256) return invalid();
   requireIdentity(genesisRead.value.directory, privateDirectory(evidenceDir, [0o700]));
-  let previousDigest = null;
-  let previousTime = null;
-  let total = genesisRead.raw.length;
-  let head = null;
   const records = [];
+  let total = genesisRead.raw.length;
   for (let index = 1; index <= pin.sequence; index++) {
     const read = readJsonFile(join(evidenceDir, `record-${String(index).padStart(4, '0')}.json`), MAX_RECORD, true);
     total += read.raw.length;
     if (total > MAX_STORE) return invalid();
-    const record = read.value;
+    records.push(read.value);
+  }
+  if (pin.sequence < 4 || pin.sequence > MAX_SEQUENCE) return invalid();
+  let head = null;
+  let previousTime = null;
+  const epochs = [];
+  const requestIds = new Set();
+  const ancestors = [];
+  const mailboxes = new Set();
+  const prs = new Set();
+  const plans = new Set();
+  const configs = new Set();
+  const evidenceIds = new Set();
+  for (const [index, record] of records.entries()) {
     if (!exactKeys(record, ['schemaVersion', 'sequence', 'previousDigest', 'event', 'recordDigest']) ||
-      record.schemaVersion !== 1 || record.sequence !== index ||
-      record.previousDigest !== previousDigest || !isHex(record.recordDigest)) return invalid();
+      record.schemaVersion !== 1 || record.sequence !== index + 1 ||
+      record.previousDigest !== head || !isHex(record.recordDigest)) return invalid();
     const { recordDigest: actual, ...content } = record;
     if (deliveryDigest('evidence', { diagnosticRotationRecord: content }) !== actual) return invalid();
-    if (previousTime !== null && !(Date.parse(record.event?.observedAt) > previousTime)) return invalid();
-    if (!isUtc(record.event?.observedAt)) return invalid();
-    previousTime = Date.parse(record.event.observedAt);
-    previousDigest = actual;
+    const event = validateEventShape(record.event);
+    if (previousTime !== null && event.observedAt <= previousTime) return invalid();
+    previousTime = event.observedAt;
     head = actual;
-    records.push(record);
+    const priorEpoch = epochs.at(-1);
+    if (event.kind === 'intent') {
+      if (epochs.length >= 8 ||
+        (priorEpoch && priorEpoch.state !== 'reconciliation-declared') ||
+        plans.has(event.plan.planDigest) || evidenceIds.has(event.operatorConsentDigest)) return invalid();
+      const plan = event.plan;
+      const priorBinding = parseBinding(event.priorBinding);
+      const nextBinding = parseBinding(event.nextBinding);
+      const journal = parseJournalRaw(event.priorJournalRaw, priorBinding);
+      if (journal.schemaVersion === 2 && !same(journal.ancestors, ancestors)) return invalid();
+      if (!samePrincipal(priorBinding, nextBinding) ||
+        priorBinding.mailboxId === nextBinding.mailboxId ||
+        priorBinding.pullRequestNumber === nextBinding.pullRequestNumber ||
+        plan.priorConfigSha256 === plan.nextConfigSha256 ||
+        plan.priorBindingDigest !== bindingDigest(priorBinding) ||
+        plan.nextBindingDigest !== bindingDigest(nextBinding) ||
+        plan.priorJournalSha256 !== sha256(journal.bytes) ||
+        plan.priorPosts !== journal.posts ||
+        plan.priorReservedRequests !== journal.requests.length ||
+        journal.posts === 0 || journal.lastPostAt === null ||
+        journal.lastFingerprint === null || journal.lastPostAt > event.observedAt) return invalid();
+      if (priorEpoch) {
+        if (!same(priorEpoch.nextBinding, priorBinding) ||
+          !same(priorEpoch.intent.provider, event.provider) ||
+          priorEpoch.intent.plan.nextConfigSha256 !== plan.priorConfigSha256 ||
+          journal.lastPostAt <= priorEpoch.prior.lastPostAt) return invalid();
+      } else {
+        mailboxes.add(priorBinding.mailboxId);
+        prs.add(priorBinding.pullRequestNumber);
+        configs.add(plan.priorConfigSha256);
+      }
+      if (mailboxes.has(nextBinding.mailboxId) ||
+        prs.has(nextBinding.pullRequestNumber) ||
+        configs.has(plan.nextConfigSha256) ||
+        journal.requests.some(request => requestIds.has(request.id))) return invalid();
+      for (const request of journal.requests) {
+        requestIds.add(request.id);
+        ancestors.push({ id: request.id, digest: request.digest });
+      }
+      mailboxes.add(nextBinding.mailboxId);
+      prs.add(nextBinding.pullRequestNumber);
+      plans.add(plan.planDigest);
+      configs.add(plan.nextConfigSha256);
+      evidenceIds.add(event.operatorConsentDigest);
+      epochs.push({
+        intent: event, digest: actual, prior: journal, priorBinding, nextBinding,
+        nextJournalSha256: null, nextJournalVersion: null, state: 'intent-recorded',
+      });
+      continue;
+    }
+    if (!priorEpoch || event.intentDigest !== priorEpoch.digest ||
+      event.priorJournalSha256 !== priorEpoch.intent.plan.priorJournalSha256 ||
+      evidenceIds.has(event.evidenceDigest)) return invalid();
+    evidenceIds.add(event.evidenceDigest);
+    if (event.kind === 'retirement-evidence') {
+      if (priorEpoch.state !== 'intent-recorded') return invalid();
+      priorEpoch.state = 'retirement-declared';
+    } else if (event.kind === 'destination-evidence') {
+      if (priorEpoch.state !== 'retirement-declared' ||
+        event.nextConfigSha256 !== priorEpoch.intent.plan.nextConfigSha256) return invalid();
+      const next = parseJournalRaw(event.nextJournalRaw, priorEpoch.nextBinding);
+      if (next.posts !== 0 || next.requests.length !== 0 ||
+        next.lastPostAt !== priorEpoch.prior.lastPostAt ||
+        next.lastFingerprint !== priorEpoch.prior.lastFingerprint ||
+        (next.schemaVersion === 2 && !same(next.ancestors, ancestors))) return invalid();
+      priorEpoch.nextJournalSha256 = sha256(next.bytes);
+      priorEpoch.nextJournalVersion = next.schemaVersion;
+      priorEpoch.state = 'destination-declared';
+    } else {
+      if (priorEpoch.state !== 'destination-declared' ||
+        event.nextConfigSha256 !== priorEpoch.intent.plan.nextConfigSha256 ||
+        event.nextJournalSha256 !== priorEpoch.nextJournalSha256) return invalid();
+      priorEpoch.state = 'reconciliation-declared';
+    }
   }
-  if (head !== pin.head || pin.sequence < 4 || pin.sequence % 4 !== 0) return invalid();
-  const start = records.length - 4;
-  const [intentRecord, retirementRecord, destinationRecord, reconciliationRecord] = records.slice(start);
-  for (const [offset, record] of records.entries()) {
-    const expectedKind = ['intent', 'retirement-evidence', 'destination-evidence', 'reconciliation-evidence'][offset % 4];
-    if (record.event.kind !== expectedKind) return invalid();
-    if (offset % 4 === 1 && record.event.intentDigest !== records[offset - 1].recordDigest) return invalid();
-    if (offset % 4 === 2 && record.event.intentDigest !== records[offset - 2].recordDigest) return invalid();
-    if (offset % 4 === 3 && record.event.intentDigest !== records[offset - 3].recordDigest) return invalid();
-  }
-  const intent = intentRecord.event;
-  if (!exactKeys(intent, ['kind', 'observedAt', 'operatorConsentDigest', 'provider', 'plan',
-    'priorBinding', 'nextBinding', 'priorJournalRaw']) ||
+  if (head !== pin.head) return invalid();
+  const last = epochs.at(-1);
+  if (!last || last.state !== 'reconciliation-declared' || records.length !== epochs.length * 4) return invalid();
+  const intent = last.intent;
+  if (intent.plan.planDigest !== pointer.planDigest ||
     intent.operatorConsentDigest !== pointer.consentDigest ||
-    !exactKeys(intent.provider, ['repository', 'appId', 'appSlug', 'installationId']) ||
     !same(intent.provider, destination.provider) ||
-    typeof intent.priorJournalRaw !== 'string' ||
-    !Buffer.from(intent.priorJournalRaw, 'utf8').equals(markers.journal.raw)) return invalid();
-  if (!same(parseBinding(intent.priorBinding), sourceBinding) ||
-    !same(parseBinding(intent.nextBinding), destinationBinding)) return invalid();
-  const plan = intent.plan;
-  if (!exactKeys(plan, ['schemaVersion', 'mode', 'planDigest', 'priorJournalSha256',
-    'priorConfigSha256', 'nextConfigSha256', 'priorBindingDigest', 'nextBindingDigest',
-    'priorPosts', 'priorReservedRequests', 'priorJournalRetained', 'providerVerified',
-    'executionAuthorized', 'externalNetworkUsed']) ||
-    plan.schemaVersion !== 1 || plan.mode !== 'offline-first-rotation-plan' ||
-    plan.planDigest !== pointer.planDigest ||
-    plan.priorJournalSha256 !== markers.journal.sha256 ||
-    plan.priorConfigSha256 !== source.sha256 ||
-    plan.nextConfigSha256 !== destination.sha256 ||
-    plan.priorBindingDigest !== source.bindingDigest ||
-    plan.nextBindingDigest !== destination.bindingDigest ||
-    plan.priorPosts !== markers.journal.value.posts ||
-    plan.priorReservedRequests !== markers.journal.value.requests.length ||
-    plan.priorJournalRetained !== true || plan.providerVerified !== false ||
-    plan.executionAuthorized !== false || plan.externalNetworkUsed !== false) return invalid();
-  const retirement = retirementRecord.event;
-  if (!exactKeys(retirement, ['kind', 'observedAt', 'intentDigest', 'evidenceDigest',
-    'priorJournalSha256', 'declaration']) ||
-    retirement.declaration !== 'operator-reported-source-retired-and-restart-blocked' ||
-    retirement.priorJournalSha256 !== markers.journal.sha256) return invalid();
-  const staged = destinationRecord.event;
-  if (!exactKeys(staged, ['kind', 'observedAt', 'intentDigest', 'evidenceDigest',
-    'priorJournalSha256', 'nextConfigSha256', 'nextJournalRaw', 'declaration']) ||
-    staged.priorJournalSha256 !== markers.journal.sha256 ||
-    staged.nextConfigSha256 !== destination.sha256 ||
-    typeof staged.nextJournalRaw !== 'string' ||
-    !Buffer.from(staged.nextJournalRaw, 'utf8').equals(markers.destinationJournal.raw) ||
-    staged.declaration !== 'operator-reported-target-staged-not-started') return invalid();
-  const reconciliation = reconciliationRecord.event;
-  if (!exactKeys(reconciliation, ['kind', 'observedAt', 'intentDigest', 'evidenceDigest',
-    'priorJournalSha256', 'nextConfigSha256', 'nextJournalSha256', 'declaration']) ||
-    reconciliation.priorJournalSha256 !== markers.journal.sha256 ||
-    reconciliation.nextConfigSha256 !== destination.sha256 ||
-    reconciliation.nextJournalSha256 !== markers.destinationJournal.sha256 ||
-    reconciliation.declaration !== 'operator-reported-retention-and-target-review') return invalid();
+    intent.plan.priorConfigSha256 !== source.sha256 ||
+    intent.plan.nextConfigSha256 !== destination.sha256 ||
+    intent.plan.priorBindingDigest !== source.bindingDigest ||
+    intent.plan.nextBindingDigest !== destination.bindingDigest ||
+    intent.plan.priorJournalSha256 !== markers.journal.sha256 ||
+    !same(last.priorBinding, sourceBinding) ||
+    !same(last.nextBinding, destinationBinding) ||
+    !Buffer.from(intent.priorJournalRaw, 'utf8').equals(markers.journal.raw) ||
+    last.nextJournalSha256 !== markers.destinationJournal.sha256) return invalid();
   return pin;
 }
 
@@ -779,9 +969,11 @@ function verifySelectionAndLifecycle(pointer, destination, evidencePin) {
   return { selection, lifecycle };
 }
 
-function verifyPointerDocument(pointerPath) {
+function verifyPointerDocument(pointerPath, trustedRoot) {
   canonicalPath(pointerPath);
   parentPrivate0700(pointerPath);
+  const trusted = canonicalPath(trustedRoot);
+  if (!lstatSync(trusted).isDirectory()) return invalid();
   const parsed = readJsonFile(pointerPath, MAX_POINTER);
   const value = parsed.value;
   const required = ['schemaVersion', 'mode', 'root', 'sourceConfig', 'sourceStateDir',
@@ -802,10 +994,10 @@ function verifyPointerDocument(pointerPath) {
       value[field].length > 4096 || hasControl(value[field]) || !isAbsolute(value[field]) ||
       resolve(value[field]) !== value[field])) return invalid();
   }
-  const root = canonicalPath(value.root);
-  if (!lstatSync(root).isDirectory()) return invalid();
+  if (value.root !== trusted) return invalid();
+  const root = trusted;
   const sourceJournalDir = value.sourceJournalDir ?? value.sourceStateDir;
-  if (!disjoint(root, pointerPath) || inside(root, pointerPath)) return invalid();
+  if (!disjoint(root, pointerPath)) return invalid();
   const sourceConfig = canonicalPath(value.sourceConfig);
   const sourceStateDir = canonicalPath(value.sourceStateDir);
   const sourceJournal = canonicalPath(sourceJournalDir);
@@ -855,9 +1047,9 @@ function verifyPointerDocument(pointerPath) {
   };
 }
 
-function verifyDiagnosticEpochPointer(pointerPath) {
+function verifyDiagnosticEpochPointer(pointerPath, trustedRoot) {
   try {
-    return Object.freeze(verifyPointerDocument(pointerPath));
+    return Object.freeze(verifyPointerDocument(pointerPath, trustedRoot));
   } catch {
     throw new Error('DI diagnostic epoch pointer blocked');
   }

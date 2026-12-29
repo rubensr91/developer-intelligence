@@ -38,24 +38,30 @@ const normalizedBinding = value => ({
 });
 const bindingDigest = binding => sha(JSON.stringify(normalizedBinding(binding)));
 
-export function createHandoffFixture(t) {
-  const parent = realpathSync(mkdtempSync(join(tmpdir(), 'di-epoch-fixture-')));
-  const base = join(parent, 'state');
-  mkdirSync(base, { mode: 0o700 });
+export function createHandoffFixture(t, options = {}) {
+  const owned = !options.base;
+  const parent = owned ? realpathSync(mkdtempSync(join(tmpdir(), 'di-epoch-fixture-'))) : realpathSync(options.base);
+  const base = owned ? join(parent, 'state') : parent;
+  if (owned) mkdirSync(base, { mode: 0o700 });
+  const root = realpathSync(options.trustedRoot ?? process.cwd());
   const dirs = {
-    root: join(parent, 'checkout'), state: join(base, 'di-diagnostics'), prior: join(base, 'epoch-a'),
+    state: join(base, 'di-diagnostics'), prior: join(base, 'epoch-a'),
     next: join(base, 'epoch-b'), control: join(base, 'di-up'), evidence: join(base, 'di-rotation-evidence'),
     supervisor: join(base, 'di-rotation-supervisor'), release: join(base, 'di-releases'),
     localRelease: join(base, 'di-releases-local'), relay: join(base, 'di-relay'),
     doctorState: join(base, 'di-doctor-state'), registry: join(base, 'di-agent-registry'),
     history: join(base, 'di-relay-history'),
   };
-  for (const dir of Object.values(dirs)) mkdirSync(dir, { mode: 0o700 });
+  for (const dir of Object.values(dirs)) {
+    try { mkdirSync(dir, { mode: 0o700 }); }
+    catch (error) { if (error.code !== 'EEXIST') throw error; }
+  }
   const rotationAnchor = join(base, 'di-rotation-anchor');
   writeFileSync(rotationAnchor, '', { mode: 0o600 });
   const sourceConfig = join(dirs.relay, 'relay.json');
   const destinationConfig = join(dirs.control, 'next.json');
   const privateKeyPath = join(dirs.control, 'not-opened.pem');
+  writeFileSync(privateKeyPath, 'fixture-private-key-material\n', { mode: 0o600 });
   const provider = {
     repository: 'fixture/private', appId: '51', appSlug: 'fixture-app', installationId: '61',
   };
@@ -83,10 +89,27 @@ export function createHandoffFixture(t) {
   const priorJournalSha = sha(priorJournalRaw);
   const transitionId = '22222222-3333-4444-8555-666666666666';
   const consentDigest = 'c'.repeat(64);
-  const planDigest = 'd'.repeat(64);
   const stateIdentity = identity(dirs.state);
   const priorIdentity = identity(dirs.prior);
   const nextIdentity = identity(dirs.next);
+  const planDigest = fixtureDigest('evidence', {
+    diagnosticRotation: {
+      root,
+      paths: {
+        stateDir: dirs.state, priorConfig: sourceConfig, priorJournalDir: dirs.prior,
+        nextConfig: destinationConfig, nextJournalDir: dirs.next,
+      },
+      dirs: { state: stateIdentity, prior: priorIdentity, next: nextIdentity },
+      summary: {
+        schemaVersion: 1, mode: 'offline-first-rotation-plan',
+        priorJournalSha256: priorJournalSha, priorConfigSha256: sourceConfigSha,
+        nextConfigSha256: destinationConfigSha, priorBindingDigest: bindingDigest(oldBinding),
+        nextBindingDigest: bindingDigest(nextBinding), priorPosts: 1, priorReservedRequests: 1,
+        priorJournalRetained: true, providerVerified: false, executionAuthorized: false,
+        externalNetworkUsed: false,
+      },
+    },
+  });
   const retired = {
     schemaVersion: 1, mode: 'durable-diagnostic-source-retirement', transitionId, planDigest,
     consentDigest, priorConfigSha256: sourceConfigSha, nextConfigSha256: destinationConfigSha,
@@ -181,24 +204,44 @@ export function createHandoffFixture(t) {
       declaration: 'operator-reported-retention-and-target-review',
     },
   ];
+  let recordEvents = events.map(event => ({ ...event }));
+  if (options.evidenceMode === 'observed-at') {
+    recordEvents[0] = { ...recordEvents[0], observedAt: '2025-12-31T10:00:00.000Z' };
+  } else if (options.evidenceMode === 'destination-posts') {
+    const badJournal = canonical({
+      ...nextJournal, posts: 1, requests: [{ id: 'MSG-NEW-RESERVATION', digest: 'e'.repeat(64) }],
+    }) + '\n';
+    recordEvents[2] = { ...recordEvents[2], nextJournalRaw: badJournal };
+    recordEvents[3] = { ...recordEvents[3], nextJournalSha256: sha(badJournal) };
+  } else if (options.evidenceMode === 'duplicate-evidence') {
+    recordEvents[2] = { ...recordEvents[2], evidenceDigest: recordEvents[1].evidenceDigest };
+  } else if (options.evidenceMode === 'previous-epoch-invalid') {
+    const prior = events.map((event, index) => ({
+      ...event,
+      observedAt: new Date(Date.parse(lastPostAt) - 4000 + index * 500).toISOString(),
+    }));
+    prior[0] = { ...prior[0], plan: { ...prior[0].plan, priorPosts: 2 } };
+    recordEvents = [...prior, ...recordEvents];
+  }
   let previousDigest = null;
   let intentDigest = null;
   const records = [];
-  for (let index = 0; index < events.length; index++) {
-    const event = events[index];
-    if (event.intentDigest === null) event.intentDigest = intentDigest;
+  for (let index = 0; index < recordEvents.length; index++) {
+    const event = { ...recordEvents[index] };
+    if (index % 4 === 0) intentDigest = null;
+    if (index % 4 !== 0) event.intentDigest = intentDigest;
     const content = { schemaVersion: 1, sequence: index + 1, previousDigest, event };
     const recordDigest = fixtureDigest('evidence', { diagnosticRotationRecord: content });
     const record = { ...content, recordDigest };
     records.push({ raw: canonical(record) + '\n', value: record });
-    if (index === 0) intentDigest = recordDigest;
+    if (index % 4 === 0) intentDigest = recordDigest;
     previousDigest = recordDigest;
   }
   records.forEach((record, index) => writeFileSync(
     join(dirs.evidence, `record-${String(index + 1).padStart(4, '0')}.json`), record.raw, { mode: 0o600 },
   ));
   const evidencePin = {
-    schemaVersion: 1, storeId, genesisSha256: sha(genesisRaw), sequence: 4, head: previousDigest,
+    schemaVersion: 1, storeId, genesisSha256: sha(genesisRaw), sequence: records.length, head: previousDigest,
   };
   const selectionId = '33333333-4444-4555-8666-777777777777';
   const selectionBase = {
@@ -217,7 +260,7 @@ export function createHandoffFixture(t) {
   };
   const pointerPath = join(dirs.control, 'diagnostic-epoch.json');
   const pointer = {
-    schemaVersion: 1, mode: 'offline-diagnostic-epoch-pointer', root: dirs.root,
+    schemaVersion: 1, mode: 'offline-diagnostic-epoch-pointer', root,
     sourceConfig, sourceStateDir: dirs.state, sourceJournalDir: dirs.prior,
     destinationConfig, destinationStateDir: dirs.next,
     evidenceDir: dirs.evidence, supervisorDir: dirs.supervisor,
@@ -232,12 +275,14 @@ export function createHandoffFixture(t) {
       try { chmodSync(dir, 0o700); } catch { /* fixture cleanup best effort */ }
     }
     try { chmodSync(base, 0o700); } catch { /* fixture cleanup best effort */ }
-    try { chmodSync(parent, 0o700); } catch { /* fixture cleanup best effort */ }
-    rmSync(parent, { recursive: true, force: true });
+    if (owned) {
+      try { chmodSync(parent, 0o700); } catch { /* fixture cleanup best effort */ }
+      rmSync(parent, { recursive: true, force: true });
+    }
   };
   t.after(restore);
   const fixture = {
-    parent, base, ...dirs, rotationAnchor, sourceConfig, destinationConfig, relayConfig: sourceConfig,
+    parent, base, root, ...dirs, rotationAnchor, sourceConfig, destinationConfig, relayConfig: sourceConfig,
     pointerPath, epochPointer: pointerPath, pointer, selection, evidencePin, lifecyclePin,
     transitionId, planDigest, consentDigest, activationDigest, selectionDigest, records,
     paths: {
@@ -249,7 +294,7 @@ export function createHandoffFixture(t) {
     writePointer: overrides => writeCanonical(pointerPath, { ...pointer, ...overrides }),
     guardInput: () => ({
       stateDir: dirs.release, diagnosticDir: dirs.state, controlDir: dirs.control,
-      relayConfig: sourceConfig, rotationAnchor, epochPointer: pointerPath,
+      relayConfig: sourceConfig, rotationAnchor, root, epochPointer: pointerPath,
     }),
   };
   return fixture;

@@ -135,7 +135,7 @@ function fixture(t: TestContext) {
 test('verified epoch pointer proves complete B.4 handoff, evidence and supervisor selection offline', t => {
   const f = fixture(t);
   const beforePointer = readFileSync(f.pointerPath);
-  const result = verifyDiagnosticEpochPointer(f.pointerPath);
+  const result = verifyDiagnosticEpochPointer(f.pointerPath, f.root);
   assert.equal(result.status, 'verified');
   assert.equal(result.handoffVerified, true);
   assert.equal(result.transitionId, f.activated.transitionId);
@@ -195,7 +195,7 @@ test('epoch pointer rejects missing or mismatched destination markers and journa
   for (const [label, mutate] of cases) {
     const f = fixture(t);
     mutate(f);
-    assert.throws(() => verifyDiagnosticEpochPointer(f.pointerPath), /blocked/, label);
+    assert.throws(() => verifyDiagnosticEpochPointer(f.pointerPath, f.root), /blocked/, label);
     assert.equal(existsSync(f.pointerPath), true, label);
   }
 });
@@ -212,6 +212,12 @@ test('epoch pointer rejects pointer path, pin, selection and schema discrepancie
       f.writePointer({ lifecyclePin });
     }],
     ['different selection digest', f => f.writePointer({ selectionDigest: 'd'.repeat(64) })],
+    ['non-derivable plan digest', f => f.writePointer({ planDigest: 'd'.repeat(64) })],
+    ['self-declared different trusted root', f => {
+      const fakeRoot = join(f.parent, 'fake-root');
+      mkdirSync(fakeRoot, { mode: 0o700 });
+      f.writePointer({ root: fakeRoot });
+    }],
     ['different evidence pin', f => f.writePointer({
       evidencePin: { ...f.evidencePin, sequence: 3, head: 'e'.repeat(64) },
     })],
@@ -231,10 +237,10 @@ test('epoch pointer rejects pointer path, pin, selection and schema discrepancie
   for (const [label, mutate] of pathCases) {
     const f = fixture(t);
     mutate(f);
-    assert.throws(() => verifyDiagnosticEpochPointer(f.pointerPath), /blocked/, label);
+    assert.throws(() => verifyDiagnosticEpochPointer(f.pointerPath, f.root), /blocked/, label);
   }
   const f = fixture(t);
   const snapshot = readFileSync(f.pointerPath);
-  assert.throws(() => verifyDiagnosticEpochPointer(join(f.control, 'absent.json')), /blocked/);
+  assert.throws(() => verifyDiagnosticEpochPointer(join(f.control, 'absent.json'), f.root), /blocked/);
   assert.equal(readFileSync(f.pointerPath).compare(snapshot), 0);
 });

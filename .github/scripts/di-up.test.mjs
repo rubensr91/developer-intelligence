@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFile, spawn, spawnSync } from 'node:child_process';
-import { copyFileSync, readdirSync, realpathSync, writeFileSync } from 'node:fs';
+import { copyFileSync, mkdirSync, readdirSync, realpathSync, writeFileSync } from 'node:fs';
 import { request } from 'node:http';
 import { chmod, mkdir, mkdtemp, readFile, readlink, rm, stat, unlink, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:net';
@@ -23,7 +23,7 @@ import {
 } from './di-up.mjs';
 import { openAgentObservationState, revokeStoppedAgentObservation } from './di-agent-observation-grant.mjs';
 import { dependencyEvidence } from './di-doctor.mjs';
-import { createHandoffFixture } from './di-epoch-pointer-fixture.mjs';
+import { canonicalJson, createHandoffFixture } from './di-epoch-pointer-fixture.mjs';
 
 const bash = fileURLToPath(new URL('./di-up.sh', import.meta.url));
 const diUpScript = fileURLToPath(new URL('./di-up.mjs', import.meta.url));
@@ -1483,4 +1483,102 @@ test('di-up accepts verified handoff for preflight/gate but still denies diagnos
   assert.equal(launched.decision.state, 'handoff');
   assert.deepEqual(launched.result, ['mock-supervisor']);
   assert.equal(probeDiUpRotationGuard(paths, {}).state, 'handoff');
+});
+
+test('di-up handoff guard rejects parity regressions, extra markers and untrusted roots', t => {
+  for (const evidenceMode of ['destination-posts', 'observed-at', 'duplicate-evidence', 'previous-epoch-invalid']) {
+    const f = createHandoffFixture(t, { evidenceMode });
+    const paths = f.paths;
+    const result = diUpRotationGuard(paths, {});
+    assert.equal(result.state, 'blocked', evidenceMode);
+    assert.equal(result.reason, 'rotation-handoff-unverified', evidenceMode);
+    assert.equal(diUpPreflightRotation(paths, {}).state, 'blocked', evidenceMode);
+  }
+  const rewrite = (path, value) => writeFileSync(path, canonicalJson(value) + '\n', { mode: 0o600 });
+  for (const [label, mutate] of [
+    ['extra marker in release', f => rewrite(join(f.release, 'di-relay-diagnostic-epoch.json'), { extra: true })],
+    ['extra marker in control', f => rewrite(join(f.control, 'other.json.rotation-pending.json'), { extra: true })],
+    ['self-declared root', f => {
+      const fake = join(f.parent, 'fake-root');
+      mkdirSync(fake, { mode: 0o700 });
+      f.writePointer({ root: fake });
+    }],
+    ['non-derivable plan digest', f => f.writePointer({ planDigest: 'd'.repeat(64) })],
+  ]) {
+    const f = createHandoffFixture(t);
+    mutate(f);
+    assert.equal(diUpRotationGuard(f.paths, {}).state, 'blocked', label);
+    assert.equal(diUpRotationGuard(f.paths, {}).reason, 'rotation-handoff-unverified', label);
+    assert.equal(diUpWatcherRotationGuard(f.paths, {}).allowed, false, label);
+  }
+});
+
+test('real controller latches handoff and blocks watcher relaunch after pointer deletion', async t => {
+  if (!await portsFree([3000, 4200, 49166])) return t.skip('requires unused DI ports');
+  const f = await controllerFixture(t);
+  const sha = 'a'.repeat(40);
+  await f.configureSupervisor({ startDelay: 20, startState: 'running', exitCode: 0, sha });
+  const handoff = createHandoffFixture(t, { base: f.base, trustedRoot: f.repo });
+  await writeFile(join(f.control, 'settings.json'), JSON.stringify({
+    observerSource: 'shared', historyBaseRef: 'relay/base', historyHeadRef: 'relay/destination',
+  }), { mode: 0o600 });
+  const watcherLog = join(f.base, 'watcher-runs.log');
+  const dist = join(f.paths.release, `release-${sha}`, 'repo', 'apps', 'api', 'dist');
+  await mkdir(dist, { recursive: true, mode: 0o700 });
+  const watcherSource = `const fs = require('node:fs');
+fs.appendFileSync(${JSON.stringify(watcherLog)}, JSON.stringify({ argv: process.argv.slice(2), pid: process.pid }) + '\\n', { mode: 0o600 });
+process.on('SIGTERM', () => process.exit(0));
+setInterval(() => {}, 1000);
+`;
+  await writeFile(join(dist, 'relay-local-cli.js'), watcherSource, { mode: 0o600 });
+  await writeFile(join(dist, 'relay-conversation-history-cli.js'), watcherSource, { mode: 0o600 });
+  const watcherPids = async () => {
+    try {
+      return (await readFile(watcherLog, 'utf8')).split('\n').filter(Boolean).map(line => JSON.parse(line).pid);
+    } catch { return []; }
+  };
+  t.after(async () => {
+    for (const pid of await watcherPids()) {
+      try { process.kill(pid, 'SIGKILL'); } catch { /* already gone */ }
+    }
+    for (const dir of [handoff.state, handoff.prior]) {
+      try { await chmod(dir, 0o700); } catch { /* fixture cleanup best effort */ }
+    }
+  });
+  const script = join(f.repo, '.github', 'scripts', 'di-up.mjs');
+  const child = await spawnController(t, f.base, { script, env: f.env });
+  const started = await controlPost(f.base, 'start');
+  assert.equal(started.state, 'degraded');
+  assert.equal(await waitFor(async () => {
+    const value = await controlPost(f.base, 'status');
+    return value.release.sha === sha;
+  }, 5000), true);
+  assert.equal(await waitFor(async () => {
+    try {
+      const text = await readFile(watcherLog, 'utf8');
+      const lines = text.split('\n').filter(Boolean);
+      return lines.length >= 2 && text.includes(handoff.destinationConfig) &&
+        !text.includes(handoff.sourceConfig);
+    } catch { return false; }
+  }, 15000), true, 'watchers must start with destination config only');
+  const launched = (await readFile(watcherLog, 'utf8')).split('\n').filter(Boolean);
+  assert.equal(launched.every(line => !line.includes(handoff.sourceConfig)), true);
+  await rm(handoff.pointerPath);
+  for (const pid of await watcherPids()) {
+    try { process.kill(pid, 'SIGTERM'); } catch { /* already gone */ }
+  }
+  assert.equal(await waitFor(async () => {
+    const value = await controlPost(f.base, 'status');
+    return value.history.state === 'blocked' && value.history.reason === 'rotation-startup-guard' &&
+      value.inbox.state === 'blocked' && value.inbox.reason === 'rotation-startup-guard' &&
+      value.diagnostics.state === 'blocked' && value.diagnostics.reason === 'rotation-startup-guard';
+  }, 12000), true, 'pointer removal must fail closed watcher relaunches');
+  await sleep(1200);
+  const after = (await readFile(watcherLog, 'utf8')).split('\n').filter(Boolean);
+  assert.equal(after.length, launched.length, 'watchers must not be relaunched after pointer removal');
+  assert.equal(after.every(line => !line.includes(handoff.sourceConfig)), true);
+  await controlPost(f.base, 'stop').catch(() => {});
+  await waitChildExit(child);
+  await chmod(handoff.state, 0o700);
+  await chmod(handoff.prior, 0o700);
 });
