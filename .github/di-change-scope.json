@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "taskId": "TASK-DI-292",
-  "base": {"algorithm": "sha1", "hash": "fc5d2c736d2069c2a3e9c38192b4772c37f49220"},
+  "base": {"algorithm": "sha1", "hash": "dcf3ab86e01e05dbc76d8ff64644e27bff6b0147"},
   "allowedPrefixes": [
     ".github/di-change-scope.json",
     "apps/api/relay-opencode-plugin/index.ts",
