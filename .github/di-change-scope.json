@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "taskId": "TASK-DI-290",
-  "base": {"algorithm": "sha1", "hash": "c9689cba97b3505ebb78c895aaee97133253c20e"},
+  "base": {"algorithm": "sha1", "hash": "ced3ac4eb52bf3a4a522656c9f94d14a1d5eb053"},
   "allowedPrefixes": [
     ".github/di-change-scope.json",
     ".github/scripts/di-opencode-service.mjs",
