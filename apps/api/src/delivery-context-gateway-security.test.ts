@@ -485,6 +485,7 @@ test('gateway modules stay offline: no shell, network, MCP, eval or Repomix refe
     join(process.cwd(), 'src', 'delivery', 'context-gateway.ts'),
     join(process.cwd(), 'src', 'delivery', 'context-gateway-reader.ts'),
     join(process.cwd(), 'src', 'delivery', 'context-gateway-ast.ts'),
+    join(process.cwd(), 'src', 'delivery', 'context-gateway-search.ts'),
     join(process.cwd(), 'src', 'context-gateway-cli.ts'),
   ]) {
     const source = readFileSync(file, 'utf8');
@@ -493,4 +494,6 @@ test('gateway modules stay offline: no shell, network, MCP, eval or Repomix refe
   const astSource = readFileSync(join(process.cwd(), 'src', 'delivery', 'context-gateway-ast.ts'), 'utf8');
   assert.doesNotMatch(astSource,
     /node:fs|node:path|node:os|node:child_process|readFileSync|createProgram|createLanguageService|createTypeChecker|getPreEmitDiagnostics/i);
+  const searchSource = readFileSync(join(process.cwd(), 'src', 'delivery', 'context-gateway-search.ts'), 'utf8');
+  assert.doesNotMatch(searchSource, /node:fs|node:path|node:os|node:child_process|readFileSync|new\s+RegExp\s*\(/i);
 });

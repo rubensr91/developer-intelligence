@@ -242,7 +242,7 @@ const searchRequestSchema = z.strictObject({
   ...commonRequest,
   operation: z.literal('search'),
   query: requestText(256),
-  mode: z.enum(['literal', 'regex-safe']),
+  mode: z.enum(['literal', 'regex-safe']).optional(),
   pathFilter: ContextPathV1Schema.optional(),
 });
 const outputRequestSchema = z.strictObject({
@@ -496,7 +496,7 @@ const searchMatchSchema = z.strictObject({
   line: lineNumber,
   column: lineNumber,
   offset: byteCount,
-  length: z.number().int().min(1).max(1024),
+  length: z.number().int().min(1).max(CONTEXT_GATEWAY_LIMITS.maxFileBytes),
   text: outputText(2048),
   truncated: z.boolean(),
 });

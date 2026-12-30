@@ -1,12 +1,13 @@
-# DI Context Gateway v1.2: contrato, lector exacto y esqueleto AST TypeScript (#266–#267)
+# DI Context Gateway v1.3: contrato, lector exacto, esqueleto AST y búsqueda compacta (#266–#268)
 
 Base offline de la especificación #265. GW.1 (#266) define el contrato v1
 cerrado y el lector autorizado de snapshot exacto; GW.2 (#267) añade el
 esqueleto sintáctico TypeScript/Angular/Nest y la ampliación exacta por
-slice sobre ese mismo lector y contrato. **No** implementa MCP, red, modelos,
-inferencia, shell, ejecución de código/configuraciones del repositorio, costes
-ni Repomix. Búsqueda y salida de herramientas siguen respondiendo
-`unavailable` con `operation-unavailable` cuando se solicitan.
+slice; GW.3 (#268) añade `search` compacta y determinista sobre el mismo
+lector y contrato. **No** implementa MCP, red, modelos, inferencia, shell,
+ejecución de código/configuraciones del repositorio, costes, caché, métricas
+nuevas ni Repomix. La salida de herramientas (`output`) sigue respondiendo
+`unavailable` con `operation-unavailable` cuando se solicita.
 
 Reutiliza las políticas y piezas offline existentes: rutas literales relativas
 y política de texto de Context Pack (#172/#173), límites de lectura y
@@ -25,9 +26,13 @@ digests (`deliveryDigest`), revisión Git validada, y la política de prefijos
 - `apps/api/src/delivery/context-gateway-ast.ts`: extracción sintáctica con el
   parser oficial de TypeScript (`createSourceFile`), sin `Program`, resolución
   de módulos, ejecución ni lectura implícita de plantillas externas.
+- `apps/api/src/delivery/context-gateway-search.ts`: búsqueda literal/regex
+  segura acotada, agregación por archivo, recorte explícito, presupuestos,
+  ranking determinista y cursores con caducidad sobre el lector autorizado.
 - `apps/api/src/context-gateway-cli.ts`: CLI offline de fixtures por stdin.
 - `apps/api/src/delivery-context-gateway.test.ts`,
-  `apps/api/src/delivery-context-gateway-ast.test.ts` y
+  `apps/api/src/delivery-context-gateway-ast.test.ts`,
+  `apps/api/src/delivery-context-gateway-search.test.ts` y
   `apps/api/src/delivery-context-gateway-security.test.ts`: pruebas positivas,
   negativas y de regresión con fixtures sintéticos.
 
@@ -124,8 +129,9 @@ Campos comunes estrictos: `schemaVersion: 1`, `contextRef` opaco
   con `sourceDigest` obligatorio y sin `cursor`; `startLine`/`endLine` y los
   offsets son modos excluyentes y `sourceDigest` debe coincidir con el fichero
   del snapshot.
-- `search`: `query` acotada (1-256), `mode: literal|regex-safe`, `pathFilter`
-  opcional.
+- `search`: `query` acotada (1-256, sin saltos de línea), `mode`
+  `literal|regex-safe` opcional (`literal` por defecto) y `pathFilter`
+  opcional (ruta literal o prefijo autorizado dentro de `scope`).
 - `output`: `outputRef` opaco (`OUT-...`), `kind: test|build|lint|git|generic`.
   No admite `command`, `cwd` ni ejecución.
 
@@ -240,6 +246,91 @@ Códigos estables de error:
   `unsupported-language` (extensión no admitida por el esqueleto AST).
 
 Los errores no incluyen stack, ruta raíz, rutas privadas ni contenido denegado.
+
+### Búsqueda compacta (#268)
+
+`search` reutiliza el mismo contrato GW.1, el lector autorizado, la allowlist
+del manifiesto, `scope.allowedPrefixes`, la política de texto no confiable y
+los límites del operador. No hay lector paralelo, shell, ripgrep, red,
+`child_process`, `eval`, MCP, Repomix ni ejecución de código del snapshot; el
+módulo de búsqueda no usa `RegExp` para el patrón del modelo ni acceso directo
+al sistema de ficheros.
+
+- **Modo literal por defecto**: `mode` omitido equivale a `literal`. La query
+  es texto literal (sin interpretar metacaracteres), se busca por línea con
+  coincidencias no solapadas y en orden determinista. Se rechazan queries con
+  saltos de línea (`blocked/invalid-request`).
+- **Regex segura opt-in**: `mode: "regex-safe"` admite un subconjunto acotado
+  (literales, `.`, clases `[...]`/rangos, `\d\w\s` y sus negaciones, anclas
+  `^`/`$`, grupos simples, alternancia y cuantificadores `* + ? {m,n}` con
+  `m,n <= 16`). Rechaza lookaround, backreferences, escapes no admitidos,
+  cuantificadores anidados (`(a+)+`), patrones de más de 128 caracteres, más
+  de 192 estados NFA, profundidad de grupo > 8 o alternativas > 16. Se evalúa
+  con una simulación NFA de pasos acotados (`2 000 000` pasos por petición)
+  y checkpoints de deadline; agotar pasos o tiempo devuelve
+  `blocked/limit-exceeded` y nunca evalúa una expresión regular nativa sin
+  cota.
+- **Allowlist y `pathFilter`**: sólo se leen ficheros regulares rastreados del
+  manifiesto dentro de `scope`. `pathFilter` es una ruta literal o prefijo
+  (`src` cubre `src/...`), validado con la misma política de rutas: traversal/
+  glob/absoluta/backslash devuelven `blocked/invalid-path`, ruta sensible
+  `blocked/sensitive-path`, fuera de scope `blocked/path-not-allowed` y sin
+  ficheros coincidentes `unavailable/path-not-found`. Un fichero existente en
+  disco fuera del manifiesto nunca se lee. Cuando `pathFilter` está presente,
+  los ficheros que selecciona son evidencia obligatoria: no se omiten por
+  presupuesto/límites; si no caben o exceden 5 coincidencias por fichero o 20
+  ficheros resultado, se devuelve `blocked/budget-too-small` o
+  `blocked/limit-exceeded` en vez de un parcial silencioso.
+- **Agregación y ranking**: resultados agrupados por fichero con `path`,
+  `fileDigest`, `matches` y `trust: "untrusted-data"`. Máximo 5 coincidencias
+  por fichero y 20 ficheros por página. Orden estable: ficheros obligatorios/
+  con `pathFilter` primero, luego ficheros cuya ruta contiene la query y
+  desempate lexicográfico por ruta; dentro de cada fichero, por línea y
+  offset ascendentes. Cada match incluye `line` 1-based real, `column`
+  1-based en puntos de código Unicode, `offset` real en bytes UTF-8 desde el
+  inicio del fichero, `length` en bytes UTF-8 del match, `text` y `truncated`.
+  `offset`/`length` permiten recuperar el fragmento exacto con `slice` usando
+  `sourceDigest = fileDigest` y `startOffset`/`endOffset`; la línea completa se
+  recupera con `slice` por `startLine`/`endLine`.
+- **Líneas largas y recorte explícito**: si la línea cabe (≤ 512 unidades
+  UTF-16) `text` es la línea sin terminador y `truncated: false`; si no cabe,
+  `text` es un fragmento exacto de ≤ 512 unidades alrededor del match
+  (hasta 128 antes), `truncated: true`, y la respuesta queda en
+  `partial/range-limit` con `omittedCount: null` (el rango se recupera con
+  `slice` por offset). No se parte un par sustituto ni se recorta JSON/UTF-8.
+- **Parciales y total desconocido**: sólo se devuelve `ok` si se escanearon
+  todos los ficheros autorizados del scope sin omisiones ni recortes. Cualquier
+  límite por ficheros, coincidencias, bytes de escaneo o presupuesto de
+  respuesta devuelve `partial` con `complete: false`, `omittedCount: null`
+  (total de coincidencias no observable) y `reason` estable (`file-limit`,
+  `result-limit`, `scan-limit`, `budget` o `range-limit`). `sourceBytes` es la
+  suma de bytes leídos en la petición. No se declara ausencia ni éxito cuando
+  el escaneo fue parcial.
+- **Presupuestos y concurrencia**: presupuesto obligatorio
+  `min(budget.maxResponseBytes, caps.maxResponseBytes)`; `maxFileBytes` por
+  fichero; `maxTotalReadBytes` agregado por petición (si se agota antes de un
+  fichero se devuelve `partial/scan-limit` con cursor); `timeoutMs` por
+  petición con checkpoints antes/después de lecturas, líneas, matches y
+  sellado (`blocked/limit-exceeded`, sin entregar ni registrar cursor); y
+  concurrencia en proceso limitada a `2` operaciones por scope
+  (`unavailable/busy`). El CLI mantiene presupuesto de entrada/salida y un
+  único JSON canónico por stdout.
+- **Cursores**: estado opaco en memoria del mismo lector (token aleatorio,
+  sin criptografía propia), ligado a proyecto, sesión, `contextRef`, digest del
+  snapshot, revisión, scope, caps, query, modo y `pathFilter`. Caduca a los
+  60 s desde su emisión; token desconocido/alterado, de otra operación o lector
+  devuelve `blocked/cursor-invalid`; query/modo/`pathFilter`/scope/caps
+  cambiados o cursor expirado devuelve `blocked/cursor-stale`. El mapa está
+  acotado a 256 estados (se descartan los más antiguos). El CLI crea un lector
+  nuevo por invocación: un `nextCursor` de CLI no continúa en otra invocación.
+- **Ficheros excluidos y seguridad**: el lector sólo admite rutas del
+  manifiesto dentro de scope y rechaza rutas sensibles/binarias/traversal/
+  symlinks/hardlinks/cambios igual que GW.1. Los errores no exponen raíz,
+  stack, rutas privadas ni contenido denegado; no se devuelven coincidencias
+  de ficheros no listados ni se registran secretos. Las pruebas cubren
+  coincidencias masivas, Unicode/CRLF, líneas largas, regex costosa, límites,
+  cursores caducados, cambio de revisión, archivos excluidos y ausencia de
+  shell/red/MCP/Repomix/`eval`.
 
 ### Esqueleto AST TypeScript/Angular/Nest (#267)
 
@@ -453,6 +544,7 @@ pnpm --silent delivery trace-plan < .github/di-change-scope.json
 pnpm --filter @di/api exec tsx --test \
   src/delivery-context-gateway.test.ts \
   src/delivery-context-gateway-ast.test.ts \
+  src/delivery-context-gateway-search.test.ts \
   src/delivery-context-gateway-security.test.ts
 pnpm --filter @di/api exec tsc --noEmit
 ```
@@ -472,11 +564,13 @@ binarios/UTF-8 inválido, marcadores sintéticos multilínea, metadata excesiva,
 `source: null` en ref ausente/no textual/ajena (exec y JSON), datos no
 confiables y ausencia de shell/red/MCP/Repomix.
 
-## Fuera de alcance GW.2
+## Fuera de alcance GW.3
 
 No hay MCP ni transporte de modelos, no se ejecuta nada, no se leen servicios
-locales, no se llama a Repomix y no se registran costes. El esqueleto AST no
-ejecuta ni resuelve código/configuraciones/plantillas del snapshot ni usa
-verificación semántica o inferencia. No se implementan todavía búsqueda
-compacta (#268) ni compactación de salidas de herramientas (#269); el mismo
-contrato v1 y lector autorizado quedan listos para consumirlas.
+locales, no se llama a Repomix y no se registran costes ni métricas nuevas.
+El esqueleto AST no ejecuta ni resuelve código/configuraciones/plantillas del
+snapshot ni usa verificación semántica o inferencia. La búsqueda no persiste
+caché, no ejecuta el repositorio ni usa shell/ripgrep. No se implementan
+todavía compactación de salidas de herramientas (#269) ni MCP/caché/
+observabilidad (#270); el mismo contrato v1 y lector autorizado quedan listos
+para consumirlas.

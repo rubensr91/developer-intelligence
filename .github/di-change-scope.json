@@ -1,200 +1,114 @@
 {
   "schemaVersion": 1,
-  "taskId": "TASK-DI-169",
+  "taskId": "TASK-DI-268",
   "base": {
     "algorithm": "sha1",
-    "hash": "a4b473bb610b2c8eb54833a4f1252ac1d44461e8"
+    "hash": "ebbf8087d27f6142b22e528a4772c2c2dc3cbae2"
   },
   "allowedPrefixes": [
     ".github/di-change-scope.json",
-    "apps/api/src/delivery/pin-node.ts",
-    "apps/api/src/pin-node-cli.ts",
-    "apps/api/src/delivery-pin-node.test.ts",
-    "apps/api/src/mcp/server.ts",
-    "apps/api/src/mcp/pin-node.ts",
-    "apps/api/src/mcp-pin-node.test.ts",
-    "docs/mcp.md",
-    "docs/pin-node.md"
+    "apps/api/src/delivery/context-gateway-search.ts",
+    "apps/api/src/delivery/context-gateway-reader.ts",
+    "apps/api/src/delivery/context-gateway.ts",
+    "apps/api/src/delivery-context-gateway-search.test.ts",
+    "apps/api/src/delivery-context-gateway.test.ts",
+    "apps/api/src/delivery-context-gateway-security.test.ts",
+    "docs/context-gateway.md"
   ],
   "sensitivePrefixes": [
     ".github",
-    "apps/api/src/delivery/pin-node.ts",
-    "apps/api/src/pin-node-cli.ts",
-    "apps/api/src/delivery-pin-node.test.ts",
-    "apps/api/src/mcp/server.ts",
-    "apps/api/src/mcp/pin-node.ts",
-    "apps/api/src/mcp-pin-node.test.ts"
+    "apps/api/src/delivery/context-gateway-search.ts",
+    "apps/api/src/delivery/context-gateway-reader.ts",
+    "apps/api/src/delivery/context-gateway.ts",
+    "apps/api/src/delivery-context-gateway-search.test.ts",
+    "apps/api/src/delivery-context-gateway.test.ts",
+    "apps/api/src/delivery-context-gateway-security.test.ts"
   ],
   "trace": {
     "revision": 1,
-    "objective": "Retrabajo #169: MCP stdio opt-in solo lee con credencial reader delegada y revocable sobre el pin de una instalación writer, manteniendo compatibilidad de esquema/CLI y la frontera sin escritura ni autoridad; cierre de regresión de exclusión del checkout para la credencial MCP pin.",
+    "objective": "GW.3 #268: búsqueda compacta y determinista sobre el contrato y lector autorizado de GW.1, con literal por defecto, regex segura acotada, ranking estable, líneas/offsets Unicode reales, recorte explícito, cursores ligados con caducidad y presupuestos, sin MCP, caché, métricas, shell ni ejecución.",
     "requirements": [
       {
-        "id": "REQ-PIN-MCP-OPTIN",
-        "statement": "El MCP stdio existente solo registra pin_node_status sin argumentos con origen literal loopback IPv4/IPv6 con puerto y ruta absoluta privada fuera del repo a credencial reader creada por la CLI; desactivado sin config, configuración parcial/inválida falla cerrado y otras herramientas siguen intactas.",
+        "id": "REQ-SEARCH-LITERAL",
+        "statement": "Búsqueda literal por defecto sobre la allowlist autorizada del snapshot, agrupada por fichero con líneas y offsets UTF-8 reales (Unicode/CRLF sin normalizar), recorte explícito de líneas largas con rango recuperable, determinismo por archivo y ranking estable.",
         "criteria": [
           {
-            "id": "AC-PIN-MCP-OPTIN",
-            "expected": "Pruebas con cliente SDK MCP real por stdio verifican desactivado sin config, rechazo de origen no loopback o con ruta/usuario/query/fragmento, rutas relativas/dentro del repo/públicas/enlazadas, credencial writer o inválida, y learning_plan intacta.",
-            "checks": [
-              "scope",
-              "test",
-              "lint",
-              "build",
-              "secrets"
-            ],
+            "id": "AC-SEARCH-LITERAL",
+            "expected": "Fixtures Unicode/CRLF/líneas largas producen matches con line, column, offset UTF-8, length en caracteres y text recortado marcado truncated=true con offset/recuperación; agregación por fichero y orden deterministas; líneas largas no rompen UTF-8 ni JSON.",
+            "checks": ["scope", "test", "lint", "build", "secrets"],
             "paths": [
               ".github/di-change-scope.json",
-              "apps/api/src/mcp/server.ts",
-              "apps/api/src/mcp/pin-node.ts",
-              "apps/api/src/mcp-pin-node.test.ts",
-              "apps/api/src/delivery/pin-node.ts",
-              "apps/api/src/pin-node-cli.ts"
+              "apps/api/src/delivery/context-gateway-search.ts",
+              "apps/api/src/delivery/context-gateway-reader.ts",
+              "apps/api/src/delivery/context-gateway.ts",
+              "apps/api/src/delivery-context-gateway-search.test.ts",
+              "apps/api/src/delivery-context-gateway.test.ts"
             ]
           }
         ]
       },
       {
-        "id": "REQ-READER-GRANT",
-        "statement": "La CLI del operador crea un grant reader revocable asociado a una instalación existente con credencial writer; ambas credenciales apuntan al mismo pin, el fichero privado del grant no expone tokens en resultado y el GET devuelve el rol efectivo de cada credencial.",
+        "id": "REQ-SEARCH-REGEX",
+        "statement": "Modo regex-safe opt-in con restricción verificable de longitud/complejidad y ejecución acotada por pasos y tiempo: rechaza cuantificadores anidados/backreferences/lookaround no admitidos o coste excesivo, y nunca evalúa una regex del usuario sin cota.",
         "criteria": [
           {
-            "id": "AC-READER-GRANT",
-            "expected": "Esquema aditivo de grants con digest/retención; enroll writer previo sigue igual; grant reader crea archivo 0600 exclusivo; GET reader lee el mismo pin y nunca CAS ni otro pin; revoke del grant deja writer operativo y revoke de instalación invalida escritor y grants.",
-            "checks": [
-              "scope",
-              "test",
-              "lint",
-              "build",
-              "secrets"
-            ],
+            "id": "AC-SEARCH-REGEX",
+            "expected": "Patrones lineales admitidos funcionan; patrones catastróficos como (a+)+$, backreferences, lookaround o exceso de longitud se rechazan con invalid-request/budget antes de evaluar; fixtures de regex costosa no bloquean el proceso ni superan el presupuesto de pasos/tiempo.",
+            "checks": ["scope", "test", "lint", "build", "secrets"],
             "paths": [
-              ".github/di-change-scope.json",
-              "apps/api/src/delivery/pin-node.ts",
-              "apps/api/src/pin-node-cli.ts",
-              "apps/api/src/delivery-pin-node.test.ts",
-              "apps/api/src/mcp-pin-node.test.ts"
+              "apps/api/src/delivery/context-gateway-search.ts",
+              "apps/api/src/delivery/context-gateway-reader.ts",
+              "apps/api/src/delivery/context-gateway.ts",
+              "apps/api/src/delivery-context-gateway-search.test.ts"
             ]
           }
         ]
       },
       {
-        "id": "REQ-PIN-MCP-READONLY",
-        "statement": "La herramienta autoriza lectura privada de credencial reader o grant reader y HTTP GET literal al loopback con cliente acotado sin redirect/proxy/fallback, sin args ni selectores del modelo, sin revelar token, URL, ruta, id, hash ni cuerpo crudo; revalida fichero y falla cerrado sin caché ni mutar SQLite.",
+        "id": "REQ-SEARCH-BUDGET-CURSOR",
+        "statement": "Presupuestos de bytes/tiempo/cantidad/concurrencia y pathFilter sobre allowlist; paginación por cursor ligado a scope, revisión, query, modo y pathFilter con caducidad; priorizar ficheros obligatorios sin truncar evidencia obligatoria; declarar omisiones/escaneo parcial/total desconocido y bloquear si no cabe lo obligatorio.",
         "criteria": [
           {
-            "id": "AC-PIN-MCP-READONLY",
-            "expected": "Pruebas TDD con nodo SQLite descartable en loopback: alta real CLI writer + grant reader, avance por CAS HTTP con credencial writer, consulta MCP SDK stdio reflejando nueva secuencia, rechazo de args, no mutación SQLite/auditoría, revocación de grant con writer intacto, nodo caído, sin seguir 302 y salida saneada.",
-            "checks": [
-              "scope",
-              "test",
-              "lint",
-              "build",
-              "secrets"
-            ],
+            "id": "AC-SEARCH-BUDGET-CURSOR",
+            "expected": "Límites de ficheros/matches/presupuesto producen partial con omittedCount nulo cuando el total es desconocido y reasons budget/result-limit/file-limit/scan-limit; cursor alterado/ajeno/caducado/otra query/revisión/scope falla; evidencia obligatoria (pathFilter/paths requeridos) no se trunca y bloquea con razón; concurrencia acotada por scope.",
+            "checks": ["scope", "test", "lint", "build", "secrets"],
             "paths": [
-              ".github/di-change-scope.json",
-              "apps/api/src/delivery/pin-node.ts",
-              "apps/api/src/pin-node-cli.ts",
-              "apps/api/src/delivery-pin-node.test.ts",
-              "apps/api/src/mcp/server.ts",
-              "apps/api/src/mcp/pin-node.ts",
-              "apps/api/src/mcp-pin-node.test.ts",
-              "docs/mcp.md",
-              "docs/pin-node.md"
+              "apps/api/src/delivery/context-gateway-search.ts",
+              "apps/api/src/delivery/context-gateway-reader.ts",
+              "apps/api/src/delivery/context-gateway.ts",
+              "apps/api/src/delivery-context-gateway-search.test.ts"
             ]
           }
         ]
       },
       {
-        "id": "REQ-COMPAT-MIGRATION",
-        "statement": "La apertura de una base SQLite creada por #286 sin tabla de grants migra aditivamente sin perder instalaciones, pines, auditoría ni credenciales previas; grants existentes sobreviven reapertura y el aislamiento entre instalaciones se conserva sin ver pines ajenos.",
+        "id": "REQ-SEARCH-SECURITY",
+        "statement": "La búsqueda usa sólo el lector autorizado actual, allowlist del manifiesto y prefijos del scope, sin shell interpolado, ejecución de código del repo, red, MCP, Repomix ni acceso a archivos excluidos; errores seguros sin rutas privadas ni contenido denegado.",
         "criteria": [
           {
-            "id": "AC-COMPAT-MIGRATION",
-            "expected": "Pruebas focalizadas abren DB #286 sintética sin grants, verifican lectura/CAS con credenciales previas, añaden grant, cierran y reabren conservando pin y grant, y comprueban cross-tenant reader/writer sobre IDs distintos sin fuga ni modificación.",
-            "checks": [
-              "scope",
-              "test",
-              "lint",
-              "build",
-              "secrets"
-            ],
+            "id": "AC-SEARCH-SECURITY",
+            "expected": "Rutas fuera de scope/excluidas/ausentes/binarias/sensibles fallan cerrado; no hay child_process/eval/red/MCP/Repomix en módulos de búsqueda; pruebas negativas demuestran cero escapes, sin fuga de raíz ni contenido denegado, y API/CLI offline respetan la misma allowlist.",
+            "checks": ["scope", "test", "lint", "build", "secrets"],
             "paths": [
-              ".github/di-change-scope.json",
-              "apps/api/src/delivery/pin-node.ts",
-              "apps/api/src/pin-node-cli.ts",
-              "apps/api/src/delivery-pin-node.test.ts"
+              "apps/api/src/delivery/context-gateway-search.ts",
+              "apps/api/src/delivery/context-gateway-reader.ts",
+              "apps/api/src/delivery/context-gateway.ts",
+              "apps/api/src/delivery-context-gateway-security.test.ts",
+              "apps/api/src/delivery-context-gateway.test.ts"
             ]
           }
         ]
       },
       {
-        "id": "REQ-DOCS-LIMITS",
-        "statement": "La documentación describe configuración genérica HOME/XDG, alta writer y grant reader revocable por CLI fuera del MCP, revocación separada e instalación, migración aditiva y límites sin antirrollback ni autoridad de activación/CAS por MCP.",
+        "id": "REQ-SEARCH-DOCS",
+        "statement": "Documentación española de la operación search (literal/regex-safe, ranking, recorte, parciales, cursores con caducidad, límites y fuera de alcance sin MCP/caché/métricas) y verificación reproducible.",
         "criteria": [
           {
-            "id": "AC-DOCS-LIMITS",
-            "expected": "docs/mcp.md y docs/pin-node.md documentan grant reader, revocación de grant e instalación, formato GET con rol efectivo, compatibilidad con #286, ausencia de escritura/CAS/shell en MCP, sin secretos, rutas personales ni promesas de antirrollback o activación.",
-            "checks": [
-              "scope",
-              "test",
-              "lint",
-              "build",
-              "secrets"
-            ],
+            "id": "AC-SEARCH-DOCS",
+            "expected": "docs/context-gateway.md describe search, códigos estables, límites, cursores ligados/caducidad, omisiones y total desconocido, privacidad y comandos de prueba; mantiene referencia a #265 §4.3 y fuera de alcance #269/#270.",
+            "checks": ["scope", "test", "lint", "build", "secrets"],
             "paths": [
-              ".github/di-change-scope.json",
-              "docs/mcp.md",
-              "docs/pin-node.md"
-            ]
-          }
-        ]
-      },
-      {
-        "id": "REQ-SECURITY-REWORK",
-        "statement": "Saneamiento final 2/2: alta y grants rechazan digests de credencial ya reservados en instalaciones o grants (incluidos revocados) dentro de la misma transacción; MCP pin exige directorio 0700 exacto y cadena de ancestros confiable solo para su credencial; docs delimitan confianza loopback y significado de verified.",
-        "criteria": [
-          {
-            "id": "AC-SECURITY-REWORK",
-            "expected": "Pruebas defensivas cubren reutilización cruzada de digest en alta/grant incluso revocados sin mutar tablas, modos/ancestros inválidos del fichero de credencial MCP, y docs declaran endpoint confiable no autenticado criptográficamente, credencial reader dedicada y verified sin antirrollback/autoridad.",
-            "checks": [
-              "scope",
-              "test",
-              "lint",
-              "build",
-              "secrets"
-            ],
-            "paths": [
-              ".github/di-change-scope.json",
-              "apps/api/src/delivery/pin-node.ts",
-              "apps/api/src/delivery-pin-node.test.ts",
-              "apps/api/src/mcp/pin-node.ts",
-              "apps/api/src/mcp-pin-node.test.ts",
-              "docs/mcp.md",
-              "docs/pin-node.md"
-            ]
-          }
-        ]
-      },
-      {
-        "id": "REQ-MCP-PIN-CHECKOUT",
-        "statement": "La credencial MCP de pin mantiene el rechazo bidireccional fuera del checkout sin alterar permisos 0700/0600, ancestros confiables ni otras concesiones MCP.",
-        "criteria": [
-          {
-            "id": "AC-MCP-PIN-CHECKOUT",
-            "expected": "Pruebas demuestran rechazo fail-closed sin petición al nodo de una credencial reader sintética válida 0600 en directorio 0700 dentro del checkout, el caso externo sigue funcionando y no se modifica el comportamiento de otras herramientas.",
-            "checks": [
-              "scope",
-              "test",
-              "lint",
-              "build",
-              "secrets"
-            ],
-            "paths": [
-              ".github/di-change-scope.json",
-              "apps/api/src/mcp/pin-node.ts",
-              "apps/api/src/mcp-pin-node.test.ts"
+              "docs/context-gateway.md"
             ]
           }
         ]
