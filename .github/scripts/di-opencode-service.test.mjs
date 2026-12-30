@@ -7,7 +7,7 @@ import { join } from 'node:path';
 import { createServer, get } from 'node:http';
 import { createHash } from 'node:crypto';
 import { test } from 'node:test';
-import { readSharedOpenCodeService, sharedOpenCodeIdentity, sharedOpenCodeAgent } from './di-opencode-service.mjs';
+import { isOpenCodeVersion, openCodeInfoContract, readSharedOpenCodeService, sharedOpenCodeIdentity, sharedOpenCodeAgent } from './di-opencode-service.mjs';
 for (const ip of ['/usr/sbin/ip', '/sbin/ip', '/usr/bin/ip']) {
   const result = spawnSync(ip, ['link', 'set', 'lo', 'up'], { stdio: 'ignore' });
   if (!result.error && result.status === 0) break;
@@ -26,14 +26,15 @@ async function fixture(t) {
   return {dir,file};
 }
 
-test('only a private exact loopback descriptor with matching process and version is accepted',async t=>{
+test('only a private exact loopback descriptor with matching process and contract is accepted',async t=>{
   const {file}=await fixture(t);
   const result=await readSharedOpenCodeService(file,'/trusted/opencode',ok);
   assert.equal(result.port,49100);assert.equal(result.pid,123);assert.equal(result.credential,sample.password);
   assert(!JSON.stringify(result.public).includes(sample.password));
   for(const entry of [
     {...sample,url:'http://localhost:49100'}, {...sample,url:'http://127.0.0.1:49100/path'},
-    {...sample,url:'http://127.0.0.1:80'}, {...sample,version:'2.6.8'},
+    {...sample,url:'http://127.0.0.1:80'}, {...sample,version:'unsupported'}, {...sample,version:'2.7'},
+    {...sample,version:'02.7.0'}, {...sample,version:2},
     {...sample,pid:1}, {...sample,password:''}, {...sample,extra:'private'}
   ]){
     await writeFile(file,JSON.stringify(entry));
@@ -41,18 +42,42 @@ test('only a private exact loopback descriptor with matching process and version
   }
 });
 
-test('exact supported 2.6.7 descriptor and matching authenticated server version are accepted',async t=>{
+test('any syntactically valid version is accepted without an allowlist while descriptor/server mismatch fails closed',async t=>{
   const {file}=await fixture(t);
-  const next={...sample,version:'2.6.7'};
-  await writeFile(file,JSON.stringify(next),{mode:0o600});
-  const result=await readSharedOpenCodeService(file,'/trusted/opencode',{
-    verifyProcess:()=>witness,probe:async()=>({version:'2.6.7',pid:123})
-  });
-  assert.equal(result.public.version,'2.6.7');
-  assert.equal(result.credential,next.password);
-  await assert.rejects(readSharedOpenCodeService(file,'/trusted/opencode',{
-    verifyProcess:()=>witness,probe:async()=>({version:'2.6.6',pid:123})
-  }),/unavailable/);
+  for(const version of ['2.6.7','2.6.8','2.7.0','3.0.0-rc.1']){
+    const next={...sample,version};
+    await writeFile(file,JSON.stringify(next),{mode:0o600});
+    const result=await readSharedOpenCodeService(file,'/trusted/opencode',{
+      verifyProcess:()=>witness,probe:async()=>({version,pid:123})
+    });
+    assert.equal(result.public.version,version);
+    assert.equal(result.credential,next.password);
+  }
+  await writeFile(file,JSON.stringify({...sample,version:'2.7.0'}),{mode:0o600});
+  for(const info of [
+    {version:'2.6.7',pid:123}, {version:'2.7.0',pid:124}, {version:'2.7.0'},
+    {version:'unsupported',pid:123}, {version:2.7,pid:123}, {version:'2.7.0',pid:'123'},
+    null, [], {version:'2.7.0',pid:123,extra:'allowed-contract-addition'}
+  ]){
+    const shouldAccept=info&&!Array.isArray(info)&&info.extra==='allowed-contract-addition';
+    const call=readSharedOpenCodeService(file,'/trusted/opencode',{
+      verifyProcess:()=>witness,probe:async()=>info
+    });
+    if(shouldAccept)assert.equal((await call).public.version,'2.7.0');
+    else await assert.rejects(call,/unavailable/);
+  }
+});
+
+test('version syntax and /api/info contract reject malformed shapes without rejecting innocuous metadata',()=>{
+  for(const value of ['2.6.7','2.7.0','3.0.0-rc.1','2.6.7+build.5'])assert.equal(isOpenCodeVersion(value),true,value);
+  for(const value of ['', '2.7', '02.7.0', 'v2.7.0', 'unsupported', '2.7.0/path', 2.7, null, undefined])assert.equal(isOpenCodeVersion(value),false,String(value));
+  assert.equal(openCodeInfoContract({version:'2.7.0',pid:123,paths:{home:'/private'}},{version:'2.7.0',pid:123,requirePid:true}),true);
+  for(const value of [null, [], {version:'unsupported'}, {version:2}, {version:'2.7.0',pid:0},
+    {version:'2.7.0',pid:'123'}, {version:'2.7.0'}]) {
+    assert.equal(openCodeInfoContract(value,{version:'2.7.0',pid:123,requirePid:true}),false);
+  }
+  assert.equal(openCodeInfoContract({version:'2.7.0',pid:999},{version:'2.7.0',pid:123,requirePid:true}),false);
+  assert.equal(openCodeInfoContract({version:'2.7.0'},{version:'2.7.0',pid:123,requirePid:false}),true);
 });
 
 test('unsafe file, process or server mismatch blocks without exposing credentials',async t=>{

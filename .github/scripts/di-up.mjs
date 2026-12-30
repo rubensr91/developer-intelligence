@@ -14,7 +14,7 @@ import { readReleaseConfig, releaseFailureCodes } from './di-release-attestation
 import { requirePinnedPnpmVersion, verifyRuntimeExecutable } from './di-release-stage.mjs';
 import { archivePreviousBootLock, releaseSha, verifyReleaseDirectory } from './di-release-state.mjs';
 import { linuxBootTime, portsFree } from './di-release-supervisor.mjs';
-import { readSharedOpenCodeService, sameSharedOpenCodeIdentity } from './di-opencode-service.mjs';
+import { isOpenCodeVersion, openCodeInfoContract, readSharedOpenCodeService, sameSharedOpenCodeIdentity } from './di-opencode-service.mjs';
 import { agentObservationGrantId, openAgentObservationState, revokeStoppedAgentObservation } from './di-agent-observation-grant.mjs';
 import { verifyLocalHeadRepo } from './di-release-local.mjs';
 import {
@@ -27,7 +27,6 @@ import { spawnRotationBootstrapped } from './di-rotation-startup-bootstrap.mjs';
 const script = fileURLToPath(import.meta.url);
 const root = realpathSync(resolve(dirname(script), '../..'));
 const port = 49166;
-const opencodeVersions = ['2.6.6', '2.6.7'];
 const serverCredentialKey = 'OPENCODE_SERVER_PASSWORD';
 const interval = 5000;
 const PROVISIONAL_OPENCODE_TIMEOUT_MS = 15000;
@@ -525,6 +524,24 @@ function toolVersion(path, env) {
   }).stdout?.trim();
 }
 
+export function openCodeVersionFromToolOutput(output) {
+  const matches = (output ?? '').split(/\r?\n/).map(line => line.trim())
+    .map(line => /^opencode v(.+)$/.exec(line)).filter(Boolean);
+  return matches.length === 1 && isOpenCodeVersion(matches[0][1]) ? matches[0][1] : null;
+}
+
+export function verifiedOpenCodeHealth(member, { pid, expected }) {
+  return expected !== undefined && member?.code === 200 &&
+    openCodeInfoContract(member?.value, { pid, version: expected, requirePid: true });
+}
+
+export function openCodeSourceVersionConfigured(manifest, instanceId) {
+  try {
+    const source = manifest?.sources?.find(item => item?.instanceId === instanceId);
+    return source?.adapter === 'opencode' && source?.mode === 'external' && isOpenCodeVersion(source.version);
+  } catch { return false; }
+}
+
 function wire(options, accept = 'application/json', timeout = 2500) {
   return new Promise((ok, fail) => {
     const parsed = (body, contentType) => contentType?.startsWith('application/json') ? JSON.parse(body) : null;
@@ -571,14 +588,14 @@ export function ownsLoopbackListener(pid, port) {
   } catch { return false; }
 }
 
-function serverIdentity(pid, executable) {
+function serverIdentity(pid, executable, version) {
   try {
     if (!Number.isSafeInteger(pid) || pid <= 1 || readlinkSync(`/proc/${pid}/exe`) !== executable) return null;
     const stat = readFileSync(`/proc/${pid}/stat`, 'utf8');
     const fields = stat.slice(stat.lastIndexOf(')') + 2).split(' ');
     if (fields[0] === 'Z' || !/^\d+$/.test(fields[19] ?? '')) return null;
     const boot = readFileSync('/proc/sys/kernel/random/boot_id', 'utf8').trim();
-    return { pid, started: fields[19], boot, executable };
+    return { pid, started: fields[19], boot, executable, ...(version !== undefined ? { version } : {}) };
   } catch { return null; }
 }
 
@@ -587,7 +604,8 @@ function existingServer(paths) {
   if (!saved) return null;
   const current = serverIdentity(saved.pid, saved.executable);
   if (current?.boot !== saved.boot || current?.started !== saved.started) return null;
-  return current;
+  if (saved.version !== undefined && !isOpenCodeVersion(saved.version)) return null;
+  return saved.version !== undefined ? { ...current, version: saved.version } : current;
 }
 
 function saveServer(paths, identity) {
@@ -646,7 +664,7 @@ export function registryEvidence(api, observation, instance, startedAt, now = Da
   if (api?.status === 'not-configured') return status('not-configured', 'api-registry-not-configured');
   const at = Date.parse(observation?.observedAt);
   if (!['ok', 'partial', 'unavailable'].includes(api?.status) || observation?.instanceId !== instance || observation.adapter !== 'opencode' ||
-      !opencodeVersions.includes(observation.version) || !Number.isFinite(at) || at < startedAt ||
+      !isOpenCodeVersion(observation.version) || !Number.isFinite(at) || at < startedAt ||
       at > now || now - at > 120000 || !Array.isArray(observation.sessions)) {
     return status('degraded', 'registry-observation-unverified');
   }
@@ -917,7 +935,8 @@ function startController(paths) {
       return status('degraded', 'server-auth-or-version-unverified');
     }
     const member = await localGet(port, '/api/info', authenticated);
-    if (!opencodeVersions.includes(member?.value?.version) || opencodePid() !== pid) {
+    const expected = existingServer(paths)?.version;
+    if (!verifiedOpenCodeHealth(member, { pid, expected }) || opencodePid() !== pid) {
       return status('degraded', 'server-auth-or-version-unverified');
     }
     return status('healthy', 'authenticated-loopback', { version: member.value.version });
@@ -949,15 +968,15 @@ function startController(paths) {
         }
       } catch (error) { if (error.code !== 'ENOENT') throw error; }
     }
-    const detectedVersion = toolVersion(binary, { ...env, ...isolated });
-    if (!opencodeVersions.some(version => detectedVersion === `opencode v${version}`)) {
+    const detectedVersion = openCodeVersionFromToolOutput(toolVersion(binary, { ...env, ...isolated }));
+    if (!detectedVersion) {
       blocked('install-supported-opencode');
     }
     outcomes.delete('opencode');
     const owned = own('opencode', binary, ['serve', '--hostname', '127.0.0.1', '--port', String(port), '--log-level', 'none'],
       data, { ...isolated, [serverCredentialKey]: credential });
     for (let attempt = 0; attempt < 30 && alive('opencode'); attempt++) {
-      const identity = serverIdentity(owned.child.pid, binary);
+      const identity = serverIdentity(owned.child.pid, binary, detectedVersion);
       if (identity) { saveServer(paths, identity); return { started: true, owned }; }
       await sleep(30);
     }
@@ -1435,8 +1454,13 @@ function startController(paths) {
           } else {
             instance = JSON.parse(selected).instanceId;
             if (!/^INSTANCE-[A-Z0-9][A-Z0-9_-]{0,62}$/.test(instance ?? '')) blocked('registry-selection-invalid');
-            archivePreviousBootLock(join(paths.registry, `${instance}.lock`), linuxBootTime());
-            ensureWatcher('observer');
+            const manifest = JSON.parse(privateFile(paths.manifest, 32768));
+            if (!openCodeSourceVersionConfigured(manifest, instance)) {
+              outcomes.set('observer', status('degraded', 'opencode-version-unconfigured'));
+            } else {
+              archivePreviousBootLock(join(paths.registry, `${instance}.lock`), linuxBootTime());
+              ensureWatcher('observer');
+            }
           }
         } catch (error) { outcomes.set('observer', status('blocked', error instanceof LocalError ? error.message : 'registry-configuration-invalid')); }
       }

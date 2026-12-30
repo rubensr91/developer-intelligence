@@ -2,7 +2,7 @@ import { resolve } from 'node:path';
 import { createRequire } from 'node:module';
 import type { Agent } from 'node:http';
 import { setTimeout as delay } from 'node:timers/promises';
-import { observeOpenCode, OpenCodeActiveSessionLimitExceeded, OpenCodeParentConflictError, OpenCodeSnapshotSizeLimitExceeded } from './delivery/opencode-observer';
+import { observeOpenCode, OpenCodeActiveSessionLimitExceeded, OpenCodeParentConflictError, OpenCodeSnapshotSizeLimitExceeded, OpenCodeUnsupportedVersionError } from './delivery/opencode-observer';
 import { initializeOpenCodeInterruptJournal } from './delivery/opencode-interrupt-journal';
 
 async function main(args: string[]) {
@@ -45,7 +45,8 @@ async function main(args: string[]) {
     } catch (error) {
       const reason = error instanceof OpenCodeActiveSessionLimitExceeded ? 'active-session-limit' :
         error instanceof OpenCodeSnapshotSizeLimitExceeded ? 'snapshot-size-limit' :
-        error instanceof OpenCodeParentConflictError ? 'parent-conflict' : undefined;
+        error instanceof OpenCodeParentConflictError ? 'parent-conflict' :
+        error instanceof OpenCodeUnsupportedVersionError ? error.reason : undefined;
       if (!watch) {
         if (reason) {
           console.error(JSON.stringify({status:'unavailable',reason}));

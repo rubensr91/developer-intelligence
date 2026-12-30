@@ -2,11 +2,13 @@ import { closeSync, constants, fstatSync, lstatSync, openSync, readFileSync, rea
 import { Agent, get } from 'node:http';
 import { createConnection } from 'node:net';
 import { dirname, isAbsolute } from 'node:path';
+import openCodeContract from '../../apps/api/src/delivery/opencode-contract.js';
 
 const invalid=()=>new Error('Shared OpenCode service unavailable or unverified');
 const identityUnverified=()=>new Error('Shared OpenCode service identity unverified');
 const verificationTimeout=()=>new Error('Shared OpenCode service verification timeout');
-const supportedVersions=new Set(['2.6.6','2.6.7']);
+export const isOpenCodeVersion=openCodeContract.isOpenCodeVersion;
+export const openCodeInfoContract=openCodeContract.openCodeInfoContract;
 const safeFile=info=>info.isFile()&&info.uid===process.getuid()&&(info.mode&0o7777)===0o600&&info.nlink===1&&info.size>0&&info.size<=4096;
 const endpoint=port=>'0100007F:'+port.toString(16).padStart(4,'0').toUpperCase();
 const rows=()=>readFileSync('/proc/net/tcp','utf8').trim().split('\n').slice(1).map(line=>line.trim().split(/\s+/));
@@ -123,7 +125,7 @@ export async function readSharedOpenCodeService(path,binary,{verifyProcess=share
     const match=typeof value.url==='string'&&/^http:\/\/127\.0\.0\.1:([1-9]\d{3,4})\/?$/.exec(value.url);
     const port=Number(match?.[1]);
     if(keys!=='id,password,pid,url,version'||typeof value.id!=='string'||!/^[A-Za-z0-9_-]{1,128}$/.test(value.id)||
-      !supportedVersions.has(value.version)||!Number.isSafeInteger(value.pid)||value.pid<=1||!match||port<1024||port>65535||
+      !isOpenCodeVersion(value.version)||!Number.isSafeInteger(value.pid)||value.pid<=1||!match||port<1024||port>65535||
       typeof value.password!=='string'||!value.password||value.password.length>1024||
       [...value.password].some(c=>c.charCodeAt(0)<32||c.charCodeAt(0)===127))throw invalid();
     const identity=verifyProcess(value.pid,port,binary);
@@ -132,7 +134,7 @@ export async function readSharedOpenCodeService(path,binary,{verifyProcess=share
     const end=fstatSync(fd),current=lstatSync(path);
     if(!safeFile(end)||!safeFile(current)||end.ino!==initial.ino||current.ino!==initial.ino||
       end.dev!==initial.dev||current.dev!==initial.dev||end.size!==initial.size||end.mtimeMs!==initial.mtimeMs||
-      end.ctimeMs!==initial.ctimeMs||info?.pid!==value.pid||info?.version!==value.version||
+      end.ctimeMs!==initial.ctimeMs||!openCodeInfoContract(info,{version:value.version,pid:value.pid,requirePid:true})||
       !sameSharedOpenCodeIdentity(identity,verifyProcess(value.pid,port,binary)))throw invalid();
     return {pid:value.pid,port,credential:value.password,id:value.id,identity,public:{version:value.version}};
   }catch{throw invalid();}finally{if(fd!==undefined)closeSync(fd);}

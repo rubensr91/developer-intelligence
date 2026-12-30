@@ -10,14 +10,14 @@ import { AgentRegistry } from './delivery/agent-registry';
 
 const base = Date.parse('2026-01-01T12:00:00.000Z');
 const at = (offset=0) => new Date(base+offset).toISOString();
-const source = {instanceId:'INSTANCE-DEMO',mode:'external',status:'observed',observedAt:at(),adapter:'opencode',version:'1'};
+const source = {instanceId:'INSTANCE-DEMO',mode:'external',status:'observed',observedAt:at(),adapter:'opencode',version:'1.0.0'};
 const linked = {projectId:'PROJECT-DEMO',taskId:'TASK-DEMO',runId:'RUN-DEMO',roleId:'ROLE-DEMO',attempt:1};
 const question = {id:'QUESTION-DEMO',revision:1,kind:'ordinary',createdAt:at(),expiresAt:at(60_000),state:'pending',
   prompt:'Example private context /tmp/demo/project',options:[{id:'OPTION-DEMO',label:'Example private label'}],allowText:false};
 const session = {instanceId:source.instanceId,sessionId:'SESSION-DEMO',agentId:'AGENT-DEMO',mode:source.mode,revision:1,
   state:'waiting-for-human',effectiveState:'waiting-for-human',startedAt:at(),heartbeatAt:at(),lastActivityAt:at(),readOnly:true,
   binding:linked,questions:[question],events:[{revision:1,at:at(),state:'waiting-for-human',kind:'registered',referenceId:null}],
-  adapter:'opencode',adapterVersion:'1',model:null,usage:null,declaredCapabilities:['observe','questions'],probedCapabilities:['observe']};
+  adapter:'opencode',adapterVersion:'1.0.0',model:null,usage:null,declaredCapabilities:['observe','questions'],probedCapabilities:['observe']};
 const feed = (sessions:unknown[]=[session],sources:unknown[]=[source],checkedAt=at(),status='ok')=>
   ({schemaVersion:1,readOnly:true,checkedAt,status,sources,sessions});
 const next = (q:typeof question=question,state='waiting-for-human',time=1000)=>({...session,revision:2,state,effectiveState:state,
@@ -155,7 +155,7 @@ test('invalid and oversized registry metadata fails closed without leaking valid
 test('actual private registry fixture produces sanitized metadata and observes expiry/recovery without controls',()=>{
   const root = mkdtempSync(join(tmpdir(),'di-attention-'));
   try {
-    const registration = {instanceId:source.instanceId,adapter:'opencode',version:'1',mode:'external'};
+    const registration = {instanceId:source.instanceId,adapter:'opencode',version:'1.0.0',mode:'external'};
     writeFileSync(join(root,'registry.json'),JSON.stringify({schemaVersion:1,sources:[registration]}),{mode:0o600});
     const path = join(root,source.instanceId+'.json');
     const put = (sequence:number,row:typeof session,when:string)=>{

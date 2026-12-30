@@ -10,9 +10,10 @@ import {
 } from './agent-registry';
 import { OpenCodeInterruptJournal, type InterruptJournalCandidate, type InterruptOutcome } from './opencode-interrupt-journal';
 import { autoOpenCodeSessionKey } from './opencode-session-key';
+import openCodeContract from './opencode-contract.js';
 import { canonicalDeliveryJson } from './snapshots';
 
-const supportedVersions = ['2.6.6', '2.6.7'] as const;
+const isOpenCodeVersion = openCodeContract.isOpenCodeVersion;
 const maxDiscoveredSessions = 64;
 const openCodeId = z.string().regex(/^ses_[A-Za-z0-9]{1,96}$/);
 const localId = (prefix: string) => z.string().regex(new RegExp(`^${prefix}-[A-Z0-9][A-Z0-9_-]{0,62}$`));
@@ -71,6 +72,10 @@ class OpenCodeRequestError extends Error {
     super(reason==='oversized'?'OpenCode response too large':'OpenCode observation unavailable');
     this.name='OpenCodeRequestError';
   }
+}
+export class OpenCodeUnsupportedVersionError extends Error {
+  readonly reason='unsupported-opencode-version';
+  constructor() {super('Unsupported OpenCode version');this.name='OpenCodeUnsupportedVersionError';}
 }
 export class OpenCodeActiveSessionLimitExceeded extends Error {
   readonly code='active-session-limit';
@@ -188,10 +193,11 @@ function evidence(data:z.infer<typeof sessionSchema>, work:ReturnType<typeof run
 }
 
 function sessionUsage(tokens: unknown) {
+  if (tokens === undefined || tokens === null) return null;
   const parsed = tokensSchema.safeParse(tokens);
-  if (!parsed.success) return null;
+  if (!parsed.success) throw new MalformedOpenCodeObservation();
   const subtotal = parsed.data.input + parsed.data.output;
-  if (!Number.isSafeInteger(subtotal)) return null;
+  if (!Number.isSafeInteger(subtotal)) throw new MalformedOpenCodeObservation();
   return [{
     id:'opencode-input-output',
     tokens:{knownSubtotal:subtotal, knownObservations:1, missingObservations:0},
@@ -215,10 +221,10 @@ function registeredSelection(directory:string) {
   const {sources} = agentManifestSchema.parse(readAgentRegistryFile(root, 'registry.json'));
   const matches = sources.filter(s => s.instanceId === selection.instanceId);
   const [source] = matches;
-  if (matches.length !== 1 || source.adapter !== 'opencode' || source.mode !== 'external' ||
-      !(supportedVersions as readonly string[]).includes(source.version)) {
+  if (matches.length !== 1 || source.adapter !== 'opencode' || source.mode !== 'external') {
     throw new Error('Unsupported or unregistered OpenCode source');
   }
+  if (!isOpenCodeVersion(source.version)) throw new OpenCodeUnsupportedVersionError();
   const auto = !('sessions' in selection);
   if ((auto && source.retention !== 'live') || (!auto && source.retention === 'live')) {
     throw new Error('Unsupported OpenCode retention mode');
@@ -235,7 +241,7 @@ export function isAuthorizedOpenCodeAutoSource(manifestInput: unknown, selection
     if (matches.length !== 1) return false;
     const [source] = matches;
     return source.adapter === 'opencode' && source.mode === 'external' && source.retention === 'live' &&
-      (supportedVersions as readonly string[]).includes(source.version);
+      isOpenCodeVersion(source.version);
   } catch { return false; }
 }
 
@@ -250,9 +256,10 @@ export function readOpenCodeObservationSelection(directory:string) {
       agentId:s.agentId,binding:s.binding}))};
 }
 
-const serverInfo = z.object({version:z.string().refine(v=>(supportedVersions as readonly string[]).includes(v))});
+const serverInfo = z.object({version:z.string().refine(isOpenCodeVersion),
+  pid:z.number().int().min(1).max(Number.MAX_SAFE_INTEGER).optional()});
 type SnapshotDraft = {
-  schemaVersion:1; instanceId:string; adapter:string; version:string; sequence:number; observedAt:string;
+  schemaVersion:1; instanceId:string; adapter:string; version:string; observedVersion:string; sequence:number; observedAt:string;
   kind:'snapshot'; sessions:AgentSession[]; discovery?:'active'; history?:AgentSession[];
   coverage?:{selected:number;unavailable:number;omittedSessionIds:string[]};
   parentCoverage?:{candidates:number;observed:number;unavailable:number;omitted:number};
@@ -295,7 +302,7 @@ function fitSnapshotSize(next:SnapshotDraft):{snapshot:SnapshotDraft;encoded:Buf
   }
   const snapshot:SnapshotDraft={
     schemaVersion:next.schemaVersion,instanceId:next.instanceId,adapter:next.adapter,version:next.version,
-    sequence:next.sequence,observedAt:next.observedAt,kind:next.kind,
+    observedVersion:next.observedVersion,sequence:next.sequence,observedAt:next.observedAt,kind:next.kind,
     sessions:current.map(entry=>entry.row),
     ...(next.discovery?{discovery:next.discovery}:{}),
     ...(hasHistory?{history:hidden}:{}),
@@ -318,10 +325,12 @@ export async function observeOpenCode(directory: string, port: number, credentia
     const saved = optionalSnapshot(root, name);
     const previous = saved === undefined ? undefined : restoreAgentSnapshot(saved, new Date());
     if (previous && (previous.last.instanceId !== source.instanceId || previous.last.adapter !== source.adapter ||
-        previous.last.version !== source.version)) throw new Error('OpenCode snapshot source mismatch');
+        !isOpenCodeVersion(previous.last.version))) {
+      throw new Error('OpenCode snapshot source mismatch');
+    }
     const read = connect(port, credential, agent);
     const info = serverInfo.parse(await read('/api/info'));
-    if (info.version !== source.version) throw new Error('OpenCode version mismatch');
+    const observedVersion = info.version;
     const current = await workloads(read);
     const opaqueSessionId = (openCodeSessionId:string) =>
       explicit === null ? autoSessionKey(source.instanceId, openCodeSessionId) : sessionKey(source.instanceId, openCodeSessionId);
@@ -419,8 +428,13 @@ export async function observeOpenCode(directory: string, port: number, credentia
       const state:'active'|'idle' = work.running ? 'active' : 'idle';
       const revision = (old?.revision ?? 0) + 1;
       const choice = choicesSchema.safeParse(data.model);
-      const model = selected.parentOnly ? null :
-        choice.success ? agentModelSchema.safeParse(`${choice.data.providerID}/${choice.data.id}`).data ?? null : null;
+      let model: string | null = null;
+      if (!selected.parentOnly && data.model !== undefined && data.model !== null) {
+        if (!choice.success) throw new MalformedOpenCodeObservation();
+        const parsedModel = agentModelSchema.safeParse(`${choice.data.providerID}/${choice.data.id}`);
+        if (!parsedModel.success) throw new MalformedOpenCodeObservation();
+        model = parsedModel.data;
+      }
       const kind:'registered'|'heartbeat'|'state-changed' = !old ? 'registered' : old.state === state ? 'heartbeat' : 'state-changed';
       const event = {revision, at, state, referenceId:null, kind};
       // A parent-only row only contributes the immediate link needed by an
@@ -436,7 +450,7 @@ export async function observeOpenCode(directory: string, port: number, credentia
       const observedRole = agentObservedRoleSchema.safeParse(data.agent);
       const observedTitle = includeTitle ? sanitizeObservedTitle(data.title) : undefined;
       return {
-        sessionId, agentId:selected.agentId, binding:selected.binding, model,
+        sessionId, agentId:selected.agentId, binding:selected.binding, model, observedVersion,
         ...(observedRole.success ? {observedRole:observedRole.data} : {}),
         ...(observedTitle ? {observedTitle} : {}),
         ...(parentSessionId ? {parentSessionId} : {}),
@@ -457,15 +471,16 @@ export async function observeOpenCode(directory: string, port: number, credentia
     const explicitHistory = previous
       ? (previous.last.discovery === 'active' ? previous.history : previous.sessions)
       : new Map();
+    const explicitHistoryRows = [...explicitHistory.values()]
+      .sort((a, b) => a.sessionId.localeCompare(b.sessionId));
     const nextDraft:SnapshotDraft = {
       schemaVersion:1, instanceId:source.instanceId, adapter:source.adapter, version:source.version,
+      observedVersion,
       sequence:(previous?.last.sequence ?? 0) + 1, observedAt:at, kind:'snapshot',
       sessions:[...sessions,...retained],
       ...(explicit===null ? {
         discovery:'active',
-        ...(explicitHistory.size ? {
-          history:[...explicitHistory.values()].sort((left, right) => left.sessionId.localeCompare(right.sessionId))
-        } : {}),
+        ...(explicitHistory.size ? { history: explicitHistoryRows } : {}),
         ...(parentCoverage ? {parentCoverage} : {})
       } : {}),
       ...(unavailable.size ? {coverage:{selected:activeTargets.length,unavailable:unavailable.size,
@@ -552,7 +567,10 @@ export class OpenCodeInterrupt {
     this.pending = true;
     try {
       const transport = connect(this.port, this.credential);
-      serverInfo.parse(await transport('/api/info'));
+      const info = serverInfo.parse(await transport('/api/info'));
+      if (target.row.observedVersion === undefined || info.version !== target.row.observedVersion) {
+        throw new Error('OpenCode version changed');
+      }
       const data = await readSession(transport,target.id);
       const live = runningWork(data,await workloads(transport));
       const observed=evidence(data,live,Date.now());

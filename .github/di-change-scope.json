@@ -1,118 +1,58 @@
 {
   "schemaVersion": 1,
-  "taskId": "TASK-DI-268",
-  "base": {
-    "algorithm": "sha1",
-    "hash": "316d06e3e1ba3e2c7e3307815369e3b28297685a"
-  },
+  "taskId": "TASK-DI-290",
+  "base": {"algorithm": "sha1", "hash": "c9689cba97b3505ebb78c895aaee97133253c20e"},
   "allowedPrefixes": [
     ".github/di-change-scope.json",
-    "apps/api/src/delivery/context-gateway-search.ts",
-    "apps/api/src/delivery/context-gateway-reader.ts",
-    "apps/api/src/delivery/context-gateway.ts",
-    "apps/api/src/delivery-context-gateway-search.test.ts",
-    "apps/api/src/delivery-context-gateway.test.ts",
-    "apps/api/src/delivery-context-gateway-security.test.ts",
-    "docs/context-gateway.md"
+    ".github/scripts/di-opencode-service.mjs",
+    ".github/scripts/di-opencode-service.test.mjs",
+    ".github/scripts/di-up.mjs",
+    ".github/scripts/di-up.test.mjs",
+    "apps/api/src/delivery/agent-registry.ts",
+    "apps/api/src/delivery-agent-registry.test.ts",
+    "apps/api/src/delivery-agent-attention.test.ts",
+    "apps/api/src/delivery/opencode-contract.js",
+    "apps/api/src/delivery/opencode-observer.ts",
+    "apps/api/src/delivery-opencode-observer.test.ts",
+    "apps/api/src/opencode-observer-cli.ts",
+    "docs/agent-console.md"
   ],
   "sensitivePrefixes": [
     ".github",
-    "apps/api/src/delivery/context-gateway-search.ts",
-    "apps/api/src/delivery/context-gateway-reader.ts",
-    "apps/api/src/delivery/context-gateway.ts",
-    "apps/api/src/delivery-context-gateway-search.test.ts",
-    "apps/api/src/delivery-context-gateway.test.ts",
-    "apps/api/src/delivery-context-gateway-security.test.ts"
+    "apps/api/src/delivery/agent-registry.ts",
+    "apps/api/src/delivery-agent-registry.test.ts",
+    "apps/api/src/delivery-agent-attention.test.ts",
+    "apps/api/src/delivery/opencode-contract.js",
+    "apps/api/src/delivery/opencode-observer.ts",
+    "apps/api/src/delivery-opencode-observer.test.ts",
+    "apps/api/src/opencode-observer-cli.ts"
   ],
   "trace": {
     "revision": 1,
-    "objective": "GW.3 #268: búsqueda compacta y determinista sobre el contrato y lector autorizado de GW.1; retrabajo de revisión con regex leftmost-longest, pathFilter obligatorio sin recorte, convención BOM, causa de parcial y concurrencia por lector, sin MCP, caché, métricas, shell ni ejecución.",
-    "requirements": [
-      {
-        "id": "REQ-SEARCH-LITERAL",
-        "statement": "Búsqueda literal por defecto sobre la allowlist autorizada del snapshot, agrupada por fichero con líneas y offsets UTF-8 reales (Unicode/CRLF sin normalizar), recorte explícito de líneas largas con rango recuperable, determinismo por archivo y ranking estable.",
-        "criteria": [
-          {
-            "id": "AC-SEARCH-LITERAL",
-            "expected": "Fixtures Unicode/CRLF/líneas largas producen matches con line, column, offset UTF-8, length en caracteres y text recortado marcado truncated=true con offset/recuperación; agregación por fichero y orden deterministas; líneas largas no rompen UTF-8 ni JSON.",
-            "checks": ["scope", "test", "lint", "build", "secrets"],
-            "paths": [
-              ".github/di-change-scope.json",
-              "apps/api/src/delivery/context-gateway-search.ts",
-              "apps/api/src/delivery/context-gateway-reader.ts",
-              "apps/api/src/delivery/context-gateway.ts",
-              "apps/api/src/delivery-context-gateway-search.test.ts",
-              "apps/api/src/delivery-context-gateway.test.ts"
-            ]
-          }
+    "objective": "Issue #290: sustituir la allowlist fija de versiones OpenCode por compatibilidad basada en contrato HTTP real y validación estricta, migrando snapshots existentes sin borrar historial y sin ampliar el piloto remoto.",
+    "requirements": [{
+      "id": "REQ-OPENCODE-CONTRACT",
+      "statement": "Declarada fija (sources[].version/fila.adapterVersion); registro igualdad versión/envelope; observer tolera/reescribe; contrato decide por observada; observedVersion en sources[]/filas; sin ella no afirma ni interrumpe (409); remoto declarada+observada; oferta/mutación revalida; ventana ~15s 409; issue #292 area relay #141/#290; motivo cerrado.",
+      "criteria": [{
+        "id": "AC-OPENCODE-CONTRACT",
+        "expected": "Tras editar registro fuente no disponible; se recupera en siguiente ciclo si observer corre (parado: indefinida); tests cubren upgrade/migración/interrupción B/A, malformados, auth, contrato; regex compartida semver 3; docs declaran límites; remoto cliente ignora; alcance observer/registro/supervisor; relay issue #292 propia area:relay referenciada #141/#290; console-health OK.",
+        "checks": ["scope", "test", "lint", "build", "secrets"],
+        "paths": [
+          ".github/di-change-scope.json",
+          ".github/scripts/di-opencode-service.mjs",
+          ".github/scripts/di-opencode-service.test.mjs",
+          ".github/scripts/di-up.mjs",
+          ".github/scripts/di-up.test.mjs",
+          "apps/api/src/delivery/agent-registry.ts",
+          "apps/api/src/delivery-agent-registry.test.ts",
+          "apps/api/src/delivery-agent-attention.test.ts",
+          "apps/api/src/delivery/opencode-contract.js",
+          "apps/api/src/delivery/opencode-observer.ts",
+          "apps/api/src/delivery-opencode-observer.test.ts",
+          "apps/api/src/opencode-observer-cli.ts",
+          "docs/agent-console.md"
         ]
-      },
-      {
-        "id": "REQ-SEARCH-REGEX",
-        "statement": "Modo regex-safe opt-in con restricción verificable de longitud/complejidad y ejecución acotada por pasos y tiempo: rechaza cuantificadores anidados/backreferences/lookaround no admitidos o coste excesivo, y nunca evalúa una regex del usuario sin cota.",
-        "criteria": [
-          {
-            "id": "AC-SEARCH-REGEX",
-            "expected": "Patrones lineales admitidos funcionan; patrones catastróficos como (a+)+$, backreferences, lookaround o exceso de longitud se rechazan con invalid-request/budget antes de evaluar; fixtures de regex costosa no bloquean el proceso ni superan el presupuesto de pasos/tiempo.",
-            "checks": ["scope", "test", "lint", "build", "secrets"],
-            "paths": [
-              "apps/api/src/delivery/context-gateway-search.ts",
-              "apps/api/src/delivery/context-gateway-reader.ts",
-              "apps/api/src/delivery/context-gateway.ts",
-              "apps/api/src/delivery-context-gateway-search.test.ts"
-            ]
-          }
-        ]
-      },
-      {
-        "id": "REQ-SEARCH-BUDGET-CURSOR",
-        "statement": "Presupuestos de bytes/tiempo/cantidad/concurrencia y pathFilter sobre allowlist; paginación por cursor ligado a scope, revisión, query, modo y pathFilter con caducidad; priorizar ficheros obligatorios sin truncar evidencia obligatoria; declarar omisiones/escaneo parcial/total desconocido y bloquear si no cabe lo obligatorio.",
-        "criteria": [
-          {
-            "id": "AC-SEARCH-BUDGET-CURSOR",
-            "expected": "Límites de ficheros/matches/presupuesto producen partial con omittedCount nulo cuando el total es desconocido y reasons budget/result-limit/file-limit/scan-limit; cursor alterado/ajeno/caducado/otra query/revisión/scope falla; evidencia obligatoria (pathFilter/paths requeridos) no se trunca y bloquea con razón; concurrencia acotada por scope.",
-            "checks": ["scope", "test", "lint", "build", "secrets"],
-            "paths": [
-              "apps/api/src/delivery/context-gateway-search.ts",
-              "apps/api/src/delivery/context-gateway-reader.ts",
-              "apps/api/src/delivery/context-gateway.ts",
-              "apps/api/src/delivery-context-gateway-search.test.ts"
-            ]
-          }
-        ]
-      },
-      {
-        "id": "REQ-SEARCH-SECURITY",
-        "statement": "La búsqueda usa sólo el lector autorizado actual, allowlist del manifiesto y prefijos del scope, sin shell interpolado, ejecución de código del repo, red, MCP, Repomix ni acceso a archivos excluidos; errores seguros sin rutas privadas ni contenido denegado.",
-        "criteria": [
-          {
-            "id": "AC-SEARCH-SECURITY",
-            "expected": "Rutas fuera de scope/excluidas/ausentes/binarias/sensibles fallan cerrado; no hay child_process/eval/red/MCP/Repomix en módulos de búsqueda; pruebas negativas demuestran cero escapes, sin fuga de raíz ni contenido denegado, y API/CLI offline respetan la misma allowlist.",
-            "checks": ["scope", "test", "lint", "build", "secrets"],
-            "paths": [
-              "apps/api/src/delivery/context-gateway-search.ts",
-              "apps/api/src/delivery/context-gateway-reader.ts",
-              "apps/api/src/delivery/context-gateway.ts",
-              "apps/api/src/delivery-context-gateway-security.test.ts",
-              "apps/api/src/delivery-context-gateway.test.ts"
-            ]
-          }
-        ]
-      },
-      {
-        "id": "REQ-SEARCH-DOCS",
-        "statement": "Documentación española de la operación search (literal/regex-safe, ranking, recorte, parciales, cursores con caducidad, límites y fuera de alcance sin MCP/caché/métricas) y verificación reproducible.",
-        "criteria": [
-          {
-            "id": "AC-SEARCH-DOCS",
-            "expected": "docs/context-gateway.md describe search, códigos estables, límites, cursores ligados/caducidad, omisiones y total desconocido, privacidad y comandos de prueba; mantiene referencia a #265 §4.3 y fuera de alcance #269/#270.",
-            "checks": ["scope", "test", "lint", "build", "secrets"],
-            "paths": [
-              "docs/context-gateway.md"
-            ]
-          }
-        ]
-      }
-    ]
+      }]
+    }]
   }
 }
