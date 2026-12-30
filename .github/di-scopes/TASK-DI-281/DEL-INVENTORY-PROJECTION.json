@@ -3,7 +3,7 @@
   "taskId": "TASK-DI-281",
   "base": {
     "algorithm": "sha1",
-    "hash": "0aaf67d56ed243cee472f0fe5992d8336ee77bf9"
+    "hash": "96e017411f69c46ea7a8a3bce1f222b7474aeb34"
   },
   "allowedPrefixes": [
     ".github/di-scopes/TASK-DI-281/DEL-INVENTORY-PROJECTION.json",
