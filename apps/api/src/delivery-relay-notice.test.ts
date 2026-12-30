@@ -36,10 +36,35 @@ test('documented V2 context registration uses explicit version, location, sessio
   writeFileSync(config,JSON.stringify({github:{schemaVersion:1,repository:'fixture/private',appId:'55',appSlug:'fixture-agent',installationId:'77',binding:b},privateKeyPath:join(dir,'ABSENT.pem')}),{mode:0o600});
   let hook:((e:NoticeEvent)=>void)|undefined,disposed=false,calls=0;const states:string[]=[];
   const ctx:NoticeContext={options:{enabled:true,expectedVersion:'2.6.6',sessionID:'SESSION-A',directory:dir,configPath:config,spoolPath:spool},app:{version:'2.6.6'},location:{directory:dir},session:{async hook(name,cb){assert.equal(name,'context');calls++;hook=cb;return{dispose(){disposed=true;}};}}};
-  await registerRelayNotice({...ctx,app:{version:'2.6.7'}},s=>states.push(s));assert.equal(calls,0);assert.equal(states.at(-1),'disabled');
+  const diagnostics:Array<{state:string;declaredVersion?:string;observedVersion?:string}>=[];
+  const collect=(state:string,versions?:{declaredVersion:string;observedVersion?:string})=>{diagnostics.push({state,...versions});};
+  await registerRelayNotice({...ctx,app:{version:'3.0.0'}},collect);
+  assert.deepEqual(diagnostics.at(-1),{state:'unsupported-version',declaredVersion:'2.6.6',observedVersion:'3.0.0'});
+  await registerRelayNotice({...ctx,app:{version:'2.7.0 invalid'}},collect);
+  assert.deepEqual(diagnostics.at(-1),{state:'unsupported-version',declaredVersion:'2.6.6'});
+  assert.equal(calls,0);
   await registerRelayNotice({...ctx,location:{directory:'/other'}},s=>states.push(s));assert.equal(calls,0);
   const dispose=await registerRelayNotice(ctx,s=>states.push(s));assert.equal(calls,1);const wrong=event('SESSION-B');hook!(wrong);assert.equal(wrong.system.length,1);const a=event();hook!(a);assert.equal(a.system[1].text,RELAY_CONTEXT_NOTICE);assert.equal(states.at(-1),'noticed');
   await dispose!();assert.equal(disposed,true);const stopped=event();hook!(stopped);assert.equal(stopped.system.length,1);assert.equal(states.at(-1),'stopped');
+  const newer={...ctx,app:{version:'2.7.0'}};
+  const disposeNewer=await registerRelayNotice(newer,collect);
+  assert.equal(calls,2);
+  assert.deepEqual(diagnostics.at(-1),{state:'contract-verified-version-changed',declaredVersion:'2.6.6',observedVersion:'2.7.0'});
+  const active=event();hook!(active);assert.equal(active.system[1].text,RELAY_CONTEXT_NOTICE);
+  await disposeNewer!();
+
+  const unsupportedHook={...newer,session:{...newer.session,hook:undefined}} as unknown as NoticeContext;
+  assert.equal(await registerRelayNotice(unsupportedHook,collect),undefined);
+  assert.equal(diagnostics.at(-1)?.state,'context-hook-unverified');
+  const premature=event();
+  const invalidHook={...newer,session:{async hook(_name:'context',cb:(event:NoticeEvent)=>void){
+    hook=cb;cb(premature);return {};
+  }}} as unknown as NoticeContext;
+  assert.equal(await registerRelayNotice(invalidHook,collect),undefined);
+  assert.equal(diagnostics.at(-1)?.state,'context-hook-unverified');
+  const rejected=event();hook!(rejected);
+  assert.equal(premature.system.length,1);
+  assert.equal(rejected.system.length,1);
  }finally{rmSync(dir,{recursive:true,force:true});}
 });
 
