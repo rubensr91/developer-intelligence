@@ -12,6 +12,7 @@ import { SessionBudgetPreferences } from './session-budget-preferences';
 import { TaskBudgetState } from './task-budget-state';
 import { isLegacyOpenCodeSubtotal,sessionUsageState } from './session-budget';
 import { AgentTaskUsage } from './agent-task-usage.component';
+import { AgentDogfoodReport } from './agent-dogfood-report.component';
 import { RelayHistory } from './relay-history.component';
 import { panelStyles } from './panel-ui';
 import { OBSERVED_TITLE_MAX_LENGTH, sanitizeObservedTitle } from './agent-title';
@@ -86,7 +87,7 @@ type InterruptTarget={key:string;agentId:string;taskId:string|null;ref:string;re
 type InterruptReceipt=InterruptTarget&{state:'pending'|'confirmed'|'unconfirmed'|'rejected';message:string};
 
 @Component({
-  selector:'app-agent-console',providers:[SessionBudgetPreferences,TaskBudgetState],imports:[AgentQuestionInbox,AgentControlPanel,RelayHistory,AgentTaskUsage,AgentSessionBudget,AgentAttention,AgentCacheEfficiency,AgentContextObservation],changeDetection:ChangeDetectionStrategy.OnPush,
+  selector:'app-agent-console',providers:[SessionBudgetPreferences,TaskBudgetState],imports:[AgentQuestionInbox,AgentControlPanel,RelayHistory,AgentTaskUsage,AgentDogfoodReport,AgentSessionBudget,AgentAttention,AgentCacheEfficiency,AgentContextObservation],changeDetection:ChangeDetectionStrategy.OnPush,
   templateUrl:'./agent-console.component.html',
   styleUrl:'./agent-console.component.css',
   styles:[panelStyles]

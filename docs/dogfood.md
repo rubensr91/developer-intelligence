@@ -290,3 +290,12 @@ primer y último timestamp de los logs de cada job fue aproximadamente 8,0 min
 no minutos facturados ni tiempo de cola. El perfil `context` habría
 seleccionado las pruebas de contexto para los dos primeros; se debe medir
 la próxima PR elegible con el mismo método antes de afirmar ahorro real.
+
+## Visualización local de un informe (#311)
+
+La consola permite seleccionar manualmente un JSON de informe emparejado,
+hasta 256 KiB. El navegador lo valida y proyecta solo campos acotados, sin
+enviarlo al servidor ni persistirlo. El botón de borrado elimina la vista de
+memoria; cerrar o recargar también la descarta. La información es declarada y
+no verificada: no acredita aceptación independiente ni causalidad. La vista
+no ejecuta recomendaciones ni obtiene fuentes automáticamente.

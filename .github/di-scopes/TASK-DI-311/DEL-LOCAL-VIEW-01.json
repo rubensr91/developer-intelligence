@@ -1,0 +1,45 @@
+{
+  "schemaVersion": 1,
+  "taskId": "TASK-DI-311",
+  "base": { "algorithm": "sha1", "hash": "4864d5e9b2a24b496579479fc15c983fc6ed8562" },
+  "allowedPrefixes": [
+    ".github/di-scopes/TASK-DI-311/DEL-LOCAL-VIEW-01.json",
+    "apps/web/src/dogfood-report.ts",
+    "apps/web/src/agent-dogfood-report.component.ts",
+    "apps/web/src/agent-console.component.ts",
+    "apps/web/src/agent-console.component.html",
+    "apps/web/e2e/agent-dogfood-report.spec.ts",
+    "docs/dogfood.md"
+  ],
+  "sensitivePrefixes": [
+    ".github",
+    ".github/di-scopes/TASK-DI-311/DEL-LOCAL-VIEW-01.json",
+    "apps/web/src/dogfood-report.ts",
+    "apps/web/src/agent-dogfood-report.component.ts",
+    "apps/web/src/agent-console.component.ts",
+    "apps/web/src/agent-console.component.html",
+    "apps/web/e2e/agent-dogfood-report.spec.ts"
+  ],
+  "trace": {
+    "revision": 1,
+    "objective": "Issue #311: visualización local y privada de informes comparativos declarados.",
+    "requirements": [{
+      "id": "REQ-REPORT-VIEW",
+      "statement": "Mostrar resultados y cobertura de un informe explícitamente seleccionado, sin enviar ni persistir el archivo y sin afirmar verificación independiente.",
+      "criteria": [{
+        "id": "AC-REPORT-VIEW",
+        "expected": "Entrada local acotada, rechazo de datos inválidos, estados vacíos y cobertura, distribuciones y recomendación etiquetadas como no verificadas, controles accesibles y borrado en memoria.",
+        "checks": ["scope", "test", "lint", "build", "secrets", "browser"],
+        "paths": [
+          ".github/di-scopes/TASK-DI-311/DEL-LOCAL-VIEW-01.json",
+          "apps/web/src/dogfood-report.ts",
+          "apps/web/src/agent-dogfood-report.component.ts",
+          "apps/web/src/agent-console.component.ts",
+          "apps/web/src/agent-console.component.html",
+          "apps/web/e2e/agent-dogfood-report.spec.ts",
+          "docs/dogfood.md"
+        ]
+      }]
+    }]
+  }
+}
