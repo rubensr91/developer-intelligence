@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "taskId": "TASK-DI-296",
-  "base": { "algorithm": "sha1", "hash": "fc5d2c736d2069c2a3e9c38192b4772c37f49220" },
+  "base": { "algorithm": "sha1", "hash": "f355696b06dbb8ada37105a3c4ecd4f9349578a2" },
   "allowedPrefixes": [
     ".github/di-change-scope.json",
     "AGENTS.md",

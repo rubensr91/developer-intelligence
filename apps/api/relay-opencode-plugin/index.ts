@@ -5,6 +5,6 @@ import { registerRelayNotice, type NoticeContext } from '../src/delivery/relay-n
 export default {
   id:'di-agent-relay-notice',
   async setup(ctx:NoticeContext){
-    return registerRelayNotice(ctx,state=>console.log(JSON.stringify({plugin:'di-agent-relay-notice',state,deliveryVerified:false,executionAuthorized:false})));
+    return registerRelayNotice(ctx,(state,versions)=>console.log(JSON.stringify({plugin:'di-agent-relay-notice',state,...versions,deliveryVerified:false,executionAuthorized:false})));
   },
 };

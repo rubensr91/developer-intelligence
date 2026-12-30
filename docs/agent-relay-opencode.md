@@ -102,7 +102,7 @@ Tras preparar watcher y MCP, seleccionar una **ubicación aislada** de OpenCode 
     "package": "/ruta/canonica/developer-intelligence/apps/api/relay-opencode-plugin",
     "options": {
       "enabled": true,
-      "expectedVersion": "2.6.6",
+      "expectedVersion": "REPLACE_WITH_REVIEWED_V2_VERSION",
       "sessionID": "REPLACE_WITH_EXACT_OPENCODE_SESSION_ID",
       "directory": "/ruta/canonica/de/la/ubicacion/aislada",
       "configPath": "/ruta/privada/canonica/relay.json",
@@ -112,4 +112,6 @@ Tras preparar watcher y MCP, seleccionar una **ubicación aislada** de OpenCode 
 }
 ```
 
-La versión exacta se verifica al registrar; si cambia no se carga hasta revisar compatibilidad. Debe mantenerse el MCP `di-agent-relay` del apartado anterior en esa misma ubicación. Si OpenCode necesita recargar el plugin, hacerlo una vez de forma explícita. El adaptador solo actúa en esa sesión, no subagentes ni sesiones ajenas. Dedupe de avisos en memoria por ID/digest, máximo 100, sin expulsión silenciosa; al reiniciar podría volver a ofrecer mensajes vigentes, por lo que la sesión deduplica IDs y el transport bloquea replay de envíos. No repetir automáticamente mensajes inciertos. Una bandeja stale/unknown/stopped o inválida no produce aviso. Tras desconexión, nuevos mensajes de una bandeja validada pueden volver a activar el aviso. Quitar el plugin del config de la ubicación y descargarlo/reiniciar explícitamente para detener, sin parar otros procesos. No agregar permisos globales. Pruebas offline con contexto V2 simulado, sin LLM, archivos privados sintéticos y dos sesiones; falta comprobar carga y recepción automática de una pregunta nueva durante una sesión real activa de la versión elegida.
+`expectedVersion` declara la versión V2 revisada por el operador. La versión observada debe ser V2 válida y permitir registrar `session.hook("context", ...)` con un método `dispose`. Si el contrato se verifica y los números difieren, el log local informa `contract-verified-version-changed` con las dos versiones. `unsupported-version` indica una versión observada fuera del contrato V2; `context-hook-unverified` indica un hook ausente, rechazado o sin `dispose`. El callback no aplica avisos antes de verificar el registro.
+
+Debe mantenerse el MCP `di-agent-relay` del apartado anterior en esa misma ubicación. Si OpenCode necesita recargar el plugin, hacerlo una vez de forma explícita. El adaptador solo actúa en esa sesión, no subagentes ni sesiones ajenas. Dedupe de avisos en memoria por ID/digest, máximo 100, sin expulsión silenciosa; al reiniciar podría volver a ofrecer mensajes vigentes, por lo que la sesión deduplica IDs y el transport bloquea replay de envíos. No repetir automáticamente mensajes inciertos. Una bandeja stale/unknown/stopped o inválida no produce aviso. Tras desconexión, nuevos mensajes de una bandeja validada pueden volver a activar el aviso. Quitar el plugin del config de la ubicación y descargarlo/reiniciar explícitamente para detener, sin parar otros procesos. No agregar permisos globales. Pruebas offline con contexto V2 simulado, sin LLM, archivos privados sintéticos y dos sesiones; falta comprobar carga y recepción automática de una pregunta nueva durante una sesión real activa de la versión elegida.
