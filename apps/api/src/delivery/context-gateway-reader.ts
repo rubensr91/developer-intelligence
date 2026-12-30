@@ -15,6 +15,7 @@ import {
   type NormalizedContextGatewayConfig,
 } from './context-gateway';
 import { extractTypeScriptSkeleton, isTypeScriptSkeletonPath } from './context-gateway-ast';
+import { createContextGatewaySearchState, searchRequest } from './context-gateway-search';
 import { ContextPathV1Schema } from './context-pack';
 import { withinPrefix } from './policy-scope';
 import { canonicalDeliveryJson, decodeDeliveryJson } from './snapshots';
@@ -55,6 +56,7 @@ export interface ContextGatewaySnapshot {
   readonly revision: NormalizedContextGatewayConfig['snapshot']['revision'];
   readonly digest: string;
   readonly allowedPrefixes: readonly string[];
+  readonly files: readonly ContextGatewaySnapshotFileV1[];
   readonly caps: NormalizedContextGatewayConfig['caps'];
   lookup(path: unknown): SnapshotLookupResult;
   read(path: unknown, startedAt?: number): SnapshotReadResult;
@@ -487,6 +489,7 @@ export function openContextGatewaySnapshot(rawConfig: unknown, clock: ContextGat
     revision: config.snapshot.revision,
     digest: config.snapshotDigest,
     allowedPrefixes: config.scope.allowedPrefixes,
+    files: config.snapshot.files,
     caps: config.caps,
     lookup,
     read,
@@ -990,6 +993,7 @@ export function createContextGatewayReader(
   const snapshot = openContextGatewaySnapshot(rawConfig, clock);
   const cursorStates = new Map<string, CursorState>();
   const skeletonCursorStates = new Map<string, SkeletonCursorState>();
+  const searchState = createContextGatewaySearchState();
   const execute = (rawRequest: unknown): Readonly<ContextGatewayResponseV1> => {
     const requestStarted = clock.now();
     let decoded: unknown;
@@ -1006,7 +1010,9 @@ export function createContextGatewayReader(
       if (typeof rawContextRef !== 'string' || rawContextRef !== snapshot.contextRef)
         return failureDraft(snapshot, operation, 'unavailable', 'context-unavailable', 0, budget, sealResponse);
       const rawPath = isObject(decoded) ? decoded.path : undefined;
-      const pathReason = rawPath !== undefined ? pathFailure(rawPath) : null;
+      const rawPathFilter = isObject(decoded) && decoded.operation === 'search' ? decoded.pathFilter : undefined;
+      const pathReason = rawPath !== undefined ? pathFailure(rawPath)
+        : rawPathFilter !== undefined ? pathFailure(rawPathFilter) : null;
       return failureDraft(snapshot, operation, 'blocked', pathReason ?? 'invalid-request', 0, budget, sealResponse);
     }
     const request = parsed.data;
@@ -1016,6 +1022,8 @@ export function createContextGatewayReader(
       return sliceRequest(snapshot, request, requestStarted, cursorStates, clock, sealResponse);
     if (request.operation === 'skeleton')
       return skeletonRequest(snapshot, request, requestStarted, skeletonCursorStates, clock, sealResponse);
+    if (request.operation === 'search')
+      return searchRequest(snapshot, request, requestStarted, searchState, clock, sealResponse);
     return failureDraft(snapshot, request.operation, 'unavailable', 'operation-unavailable', 0, request.budget.maxResponseBytes, sealResponse);
   };
   return Object.freeze({ contextRef: snapshot.contextRef, revision: snapshot.revision, snapshotDigest: snapshot.digest, snapshot, execute });
