@@ -272,3 +272,9 @@ positiva de handle, y este corte no habilita worker real, owner ni permisos.
 `stopConfirmed:false` y `stopUnconfirmed` se calcula sin presentar estados
 ambiguos como seguros. El watcher de una época rotada no se autoarranca y
 reiniciar `di-up` no crea pares start/stop de una época.
+
+### Perfiles de CI de PR (#303, primer corte)
+
+Node 26 LTS ejecuta toda la suite en cada PR. Si el diff materializado de una PR propia contiene exclusivamente documentación, fuentes web ordinarias o módulos de dominio explícitamente enumerados (además del manifiesto de alcance), Node 22/24 ejecutan instalación congelada, build y smoke. Cambios de CI, dependencias, seguridad, delivery, MCP, infraestructura o rutas no reconocidas mantienen la matriz completa; una revisión/diff desconocidos también. El trabajo no depende de la etiqueta de la issue ni de instrucciones en el título. Los checks omitidos se registran como `not-run`, nunca como evidencia completa. Los jobs conservan sus nombres; el perfil queda visible en el log.
+
+**Todos los pushes a develop mantienen los tres jobs completos y los ocho gates exactos**. El inspector de releases instalado no cambia, de modo que no se bloquea una instalación existente ni se atribuye compatibilidad no verificada a un candidato. Esta primera reducción evita dos suites completas redundantes en las PR ordinarias; no elimina aún la matriz de releases ni garantiza una reducción del tiempo de la suite primaria. Cualquier optimización de CI push requiere una transición de la atestación compatible con versiones previamente instaladas. Medir minutos de runner y tiempo de PR por perfil con evidencia real antes de afirmar ahorro.
