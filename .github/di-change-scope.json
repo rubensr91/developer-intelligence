@@ -15,8 +15,9 @@
     "docs/diagnostic-rotation.md", "docs/relay-conversation-history.md", "docs/relay-destination-preflight.md"
   ],
   "sensitivePrefixes": [
-    ".github/di-change-scope.json", ".github/scripts/di-diagnostic-relay.mjs", ".github/scripts/di-diagnostic-relay.test.mjs",
+    ".github", ".github/di-change-scope.json", ".github/scripts/di-diagnostic-relay.mjs", ".github/scripts/di-diagnostic-relay.test.mjs",
     ".github/scripts/di-diagnostic-rotation-operator.test.mjs", ".github/scripts/di-remote-agent-pilot.test.mjs", ".github/scripts/di-up.mjs", ".github/scripts/di-up.test.mjs",
+    "apps/api/src/delivery-relay-conversation-history.test.ts", "apps/api/src/delivery-relay-destination-preflight.test.ts", "apps/api/src/delivery-relay-github.test.ts",
     "apps/api/src/delivery/relay-conversation-history-observer.ts", "apps/api/src/delivery/relay-conversation-history-store.ts", "apps/api/src/delivery/relay-conversation-history.ts",
     "apps/api/src/delivery/relay-github.ts", "apps/api/src/delivery/relay-inbox.ts", "apps/api/src/delivery/relay-limits.js",
     "apps/api/src/delivery/relay-notice.ts", "apps/api/src/delivery/relay-watch.ts", "apps/api/src/delivery/snapshots.ts"
