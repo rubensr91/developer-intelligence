@@ -3,7 +3,7 @@
   "taskId": "TASK-DI-311",
   "base": {
     "algorithm": "sha1",
-    "hash": "0aaf67d56ed243cee472f0fe5992d8336ee77bf9"
+    "hash": "2d3b5b2e860f8eab024799713e454b66157a1a6a"
   },
   "allowedPrefixes": [
     ".github/di-scopes/TASK-DI-311/DEL-METRICS-INVENTORY-01.json",

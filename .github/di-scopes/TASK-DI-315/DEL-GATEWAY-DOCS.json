@@ -1,0 +1,45 @@
+{
+  "schemaVersion": 1,
+  "taskId": "TASK-DI-315",
+  "base": {
+    "algorithm": "sha1",
+    "hash": "0aaf67d56ed243cee472f0fe5992d8336ee77bf9"
+  },
+  "allowedPrefixes": [
+    ".github/di-scopes/TASK-DI-315/DEL-GATEWAY-DOCS.json",
+    "docs/context-gateway.md",
+    "docs/context-gateway-output.md"
+  ],
+  "sensitivePrefixes": [
+    ".github",
+    ".github/di-scopes/TASK-DI-315/DEL-GATEWAY-DOCS.json"
+  ],
+  "trace": {
+    "revision": 1,
+    "objective": "Documentar el manifiesto por entrega del Context Gateway.",
+    "requirements": [
+      {
+        "id": "REQ-GW-DOCS",
+        "statement": "Documentar el manifiesto por entrega del Context Gateway.",
+        "criteria": [
+          {
+            "id": "AC-GW-DOCS",
+            "expected": "Los ejemplos de verificaci\u00f3n del gateway y de logs usan SCOPE_FILE de la entrega y no el archivo legado, sin confundirlo con aprobaci\u00f3n.",
+            "checks": [
+              "scope",
+              "test",
+              "lint",
+              "build",
+              "secrets"
+            ],
+            "paths": [
+              ".github/di-scopes/TASK-DI-315/DEL-GATEWAY-DOCS.json",
+              "docs/context-gateway.md",
+              "docs/context-gateway-output.md"
+            ]
+          }
+        ]
+      }
+    ]
+  }
+}
