@@ -13,9 +13,11 @@ const hex=z.string().regex(/^[a-f0-9]{64}$/);
 const amount=z.number().int().min(0).max(Number.MAX_SAFE_INTEGER);
 const invalid=():never=>{throw new Error('Invalid delivery report or benchmark input');};
 const interval=z.strictObject({kind:z.enum(['human','active']),start:utc,end:utc,proofRef:ref}).refine(x=>x.end>=x.start);
+const reportInterval=z.strictObject({kind:z.enum(['human','active','ci-wait','review','rework','runner-active']),
+  start:utc,end:utc,proofRef:ref}).refine(x=>x.end>=x.start);
 const reportInput=z.strictObject({schemaVersion:z.literal(1),metricSnapshots:z.array(z.unknown()).max(256),
   metricPresence:z.array(z.unknown()).max(128),conflictingSourceKeys:z.array(hex).max(256),
-  intervals:z.array(interval).max(256)});
+  intervals:z.array(reportInterval).max(256)});
 function unionMs(intervals:readonly {start:string;end:string}[]){
   if(!intervals.length)return null;
   const ordered=intervals.map(i=>[Date.parse(i.start),Date.parse(i.end)] as const).sort((a,b)=>a[0]-b[0]);
@@ -62,9 +64,15 @@ export function deliveryReport(bundleInput:VerifiedPlanBundleV1,ledger:Execution
   if(wall!==null&&(!Number.isSafeInteger(wall)||wall<0))return invalid();
   const timing={wallMs:wall,wallState:wall===null?'unknown':closed?'closed':'elapsed-as-of',
     humanKnownUnionMs:unionMs(input.intervals.filter(x=>x.kind==='human')),activeKnownUnionMs:unionMs(input.intervals.filter(x=>x.kind==='active')),
+    ciWaitKnownUnionMs:unionMs(input.intervals.filter(x=>x.kind==='ci-wait')),
+    reviewKnownUnionMs:unionMs(input.intervals.filter(x=>x.kind==='review')),
+    reworkKnownUnionMs:unionMs(input.intervals.filter(x=>x.kind==='rework')),
+    runnerActiveKnownUnionMs:unionMs(input.intervals.filter(x=>x.kind==='runner-active')),
+    runnerBilledMs:null,crossCategoryTotalMs:null,
     intervalCoverage:'reported-partial-or-unknown',sumHumanAndActiveMs:null,settledReservationWallMs:ledger.committed.wallMs};
   return {schemaVersion:1,mode:'manual-only',taskId:p.taskId,planDigest:p.planDigest,phase:s.phase,asOf,
     outcome:attempt?.outcome??'not-run',humanAcceptance:s.reviewApproval?{state:'recorded',approvalId:s.reviewApproval.id,candidate:s.reviewApproval.candidate.hash}:{state:'not-recorded'},
+    attemptSummary:{observedAttempts:s.attempts.length,additionalObservedAttempts:Math.max(0,s.attempts.length-1),retryCount:null},
     attempts:s.attempts.map(a=>({number:a.number,runId:a.runId,planDigest:a.planDigest,outcome:a.outcome,receiptStatus:a.receiptStatus,candidate:a.candidate?.hash??null,
       validation:a.validation?{outcome:a.validation.outcome,digest:a.validation.digest,blockingFindings:a.validation.blockingFindings}:null,
       audit:a.audit?{outcome:a.audit.outcome,digest:a.audit.digest,blockingFindings:a.audit.blockingFindings}:null})),

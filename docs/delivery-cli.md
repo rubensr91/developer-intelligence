@@ -146,11 +146,19 @@ Forma v1 (vacío significa sin observaciones, no cero):
 {"schemaVersion":1,"metricSnapshots":[],"metricPresence":[],"conflictingSourceKeys":[],"intervals":[]}
 ```
 Usa snapshots B2.1, no logs del IDE. Por intervalo:
-`{"kind":"human"|"active","start":"...Z","end":"...Z","proofRef":"REF-..." }`
+`{"kind":"human"|"active"|"ci-wait"|"review"|"rework"|"runner-active","start":"...Z","end":"...Z","proofRef":"REF-..." }`
 (en JSON real, elegir un kind, ISO UTC con milisegundos). Estos intervalos
 son reportados y pueden ser parciales; se acotan al intervalo de tarea.
-La unión temporal por dimensión evita sumar intervalos solapados; no se
-suman humano y activo, ni se confunde wall de reserva con wall de tarea.
+La unión temporal por dimensión evita sumar intervalos solapados o repetidos.
+`ciWaitKnownUnionMs`, `reviewKnownUnionMs`, `reworkKnownUnionMs` y
+`runnerActiveKnownUnionMs` son tiempos declarados parciales, no totales
+verificados. Sin intervalos, cada campo es null. La unión de actividad de
+runner mide cobertura temporal, no suma de minutos de runners paralelos;
+`runnerBilledMs` queda null y no se infiere facturación. Las categorías
+pueden solaparse y `crossCategoryTotalMs` es null. Tampoco se confunde wall
+de reserva con wall de tarea o aceptación humana.
+`attemptSummary` cuenta intentos observados en el ledger y los adicionales
+al primero; no los clasifica como reintentos (`retryCount` es null).
 Solo muestra streams explícitamente vinculados a la tarea y proyecto.
 No suma costes estimados, cargos, allowance ni streams solapados.
 Sin liquidación o con reservas sin resolver, no hay total completo.

@@ -106,6 +106,10 @@ function fixture(){
     assert.equal(empty.timing.reviewKnownUnionMs,null);
     assert.equal(empty.timing.reworkKnownUnionMs,null);
     assert.equal(empty.timing.runnerActiveKnownUnionMs,null);
+    assert.throws(()=>deliveryReport(bundle,ledger,at(ledger.execution.stateVersion),{
+      schemaVersion:1,metricSnapshots:[],metricPresence:[],conflictingSourceKeys:[],intervals:[
+        {kind:'ci-wait',start:at(0),end:at(1),proofRef:'REF-OUTSIDE'},
+      ]}),/Invalid/);
     assert.equal(report.humanAcceptance.state,'not-recorded');
     return observation;
   }
