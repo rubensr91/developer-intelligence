@@ -38,4 +38,10 @@ En otra terminal, `pnpm dev:web` y abrir `http://127.0.0.1:4200`. La interfaz co
 - Perfil privado configurado por el operador (no API de modificación ni lectura directa), ruta absoluta real fuera del proyecto, sin symlinks, archivo regular de propiedad del usuario del proceso y sin permisos de grupo/otros en POSIX (600 o lectura exclusiva). Solo conjunto local de habilidades; recomendaciones pueden revelar inferencias al propietario. No se persiste ni se envía al proveedor. No publicar ni sincronizar notas/perfil sin revisar destino, acceso y contenido.
 - Secretos solo en entorno del servidor/gestor, no en código, bundles, prompts ni registros. Variables ficticias comentadas en .env.example; .env/local/vault ignorados. Escaneo de secretos en CI con detector fijado sobre el rango de commits (#19); [alcance y rotación](security-secrets.md). Cualquier exposición: revocar/rotar de inmediato y revisar accesos; borrar el commit no revoca la credencial.
 
+- Espacio de trabajo observado: las rutas de `workspaceRoots` son ajustes locales
+  privados. El observador Linux abre cada segmento sin seguir enlaces simbólicos y
+  solo procesa un `package.json` regular y acotado. Guarda carpeta y metadatos
+  declarados en el snapshot privado; la ruta recibida no se persiste ni se devuelve.
+  La API con origen HTTPS remoto excluye estos campos junto con el título.
+
 Referencias de implementación: [arquitectura](architecture.md), [integraciones](integrations.md), [estado](STATUS.md). Pruebas automatizadas locales y CI con datos sintéticos, sin desplegar públicamente ni usar credenciales reales.

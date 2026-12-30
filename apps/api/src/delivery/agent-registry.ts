@@ -6,6 +6,7 @@ import { AgentQuestionSchema } from './agent-interaction';
 import { metricsView } from './metrics';
 import openCodeContract from './opencode-contract.js';
 import type { CacheUsage } from './cache-efficiency-math';
+import { observedWorkspaceSchema } from './agent-workspace';
 
 const id = (prefix: string) => z.string().regex(new RegExp('^'+prefix+'-[A-Z0-9][A-Z0-9_-]{0,62}$'));
 const label = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$/);
@@ -70,6 +71,7 @@ const observedTitle = z.string().min(1).max(OBSERVED_TITLE_MAX_LENGTH * 4)
 const session = z.strictObject({sessionId:id('SESSION'),agentId:id('AGENT'),binding:binding.nullable(),model:model.nullable(),
   observedRole:label.optional(),observedVersion:version.optional(),
   observedTitle:observedTitle.optional(),
+  observedWorkspace:observedWorkspaceSchema.optional(),
   parentSessionId:id('SESSION').optional(),
   executionStartedAt:utc.optional(),executionRef:id('REF').optional(),
   startedAt:utc,heartbeatAt:utc,lastActivityAt:utc,state,revision:sequence,declaredCapabilities:z.array(capability).max(5),probedCapabilities:z.array(z.literal('observe')).max(1),

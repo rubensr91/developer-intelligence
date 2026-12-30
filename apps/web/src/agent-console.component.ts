@@ -26,6 +26,7 @@ type Binding={projectId:string;taskId:string;runId:string;attempt:number;roleId:
 type Event={revision:number;at:string;state:State;kind:'registered'|'heartbeat'|'state-changed'|'milestone'|'evidence';referenceId:string|null};
 export type AgentRow={instanceId:string;sessionId:string;agentId:string;adapter:string;adapterVersion:string;mode:'external'|'fixture';binding:Binding|null;model:string|null;
   observedRole?:string;observedTitle?:string;mcpUsageObserved?:boolean;parentSessionId?:string;
+  observedWorkspace?:{folder:string;name?:string;version?:string};
   startedAt:string;heartbeatAt:string;lastActivityAt:string;executionStartedAt?:string;executionRef?:string;
   effectiveState:State;revision?:number;usage:Stream[]|null;events:Event[];readOnly:true};
 type Source={instanceId:string;adapter:string;version:string;mode:'external'|'fixture';status:'observed'|'unknown'|'stale';observedAt:string|null;coverage?:{selected:number;unavailable:number};parentCoverage?:{candidates:number;observed:number;unavailable:number;omitted:number}};
@@ -46,10 +47,15 @@ const stream=(v:unknown)=>obj(v)&&text(v.id)&&metric(v.tokens,count)&&['estimate
    v.cacheBreakdown.aggregate.observations===v.tokens.knownObservations+v.tokens.missingObservations);
 const event=(v:unknown)=>obj(v)&&count(v.revision)&&date(v.at)&&state(v.state)&&['registered','heartbeat','state-changed','milestone','evidence'].includes(String(v.kind))&&(v.referenceId===null||text(v.referenceId));
 const binding=(v:unknown)=>obj(v)&&['projectId','taskId','runId','roleId'].every(k=>text(v[k]))&&count(v.attempt)&&v.attempt>0;
+const workspace=(v:unknown)=>obj(v)&&Object.keys(v).every(key=>['folder','name','version'].includes(key))&&
+  typeof v.folder==='string'&&/^[\p{L}\p{N}_-][\p{L}\p{N}_. -]{0,95}$/u.test(v.folder)&&
+  (v.name===undefined||typeof v.name==='string'&&v.name.length<=128&&/^(?:@[a-z\d][a-z\d._-]*\/)?[a-z\d][a-z\d._-]*$/i.test(v.name))&&
+  (v.version===undefined||typeof v.version==='string'&&v.version.length<=80&&/^\d+\.\d+\.\d+(?:-[a-z\d.-]+)?(?:\+[a-z\d.-]+)?$/i.test(v.version));
 const row=(v:unknown)=>obj(v)&&['instanceId','sessionId','agentId','adapter','adapterVersion'].every(k=>text(v[k]))&&mode(v.mode)&&
   (v.binding===null||binding(v.binding))&&(v.model===null||text(v.model))&&
   (v.observedRole===undefined||roleName(v.observedRole))&&
   (v.observedTitle===undefined||titleName(v.observedTitle))&&
+  (v.observedWorkspace===undefined||workspace(v.observedWorkspace))&&
   (v.mcpUsageObserved===undefined||typeof v.mcpUsageObserved==='boolean')&&
   (v.parentSessionId===undefined||text(v.parentSessionId)&&v.parentSessionId!==v.sessionId)&&date(v.startedAt)&&date(v.heartbeatAt)&&date(v.lastActivityAt)&&
   (v.executionStartedAt===undefined?v.executionRef===undefined:date(v.executionStartedAt)&&text(v.executionRef))&&
@@ -183,7 +189,7 @@ export class AgentConsole {
   }
   roleLabel(row:AgentRow){return row.binding?.roleId??row.observedRole??'Rol no observado';}
   titleLabel(row:AgentRow){return sanitizeObservedTitle(row.observedTitle)??'Título no observado';}
-  projectLabel(row:AgentRow){return row.binding?.projectId??'Proyecto no observado';}
+  projectLabel(row:AgentRow){return row.observedWorkspace?.name??row.observedWorkspace?.folder??'Proyecto no observado';}
   parentOf(row:AgentRow){return row.parentSessionId?this.relations().byKey.get(row.instanceId+':'+row.parentSessionId)??null:null;}
   childrenOf(row:AgentRow){return this.relations().children.get(key(row))??[];}
   relationshipSummary(row:AgentRow){

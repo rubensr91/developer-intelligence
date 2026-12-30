@@ -79,6 +79,14 @@
                         <div>
                           <dt>Proyecto</dt>
                           <dd>{{ projectLabel(agent) }}</dd>
+                          <dt>Carpeta observada</dt>
+                          <dd>{{ agent.observedWorkspace?.folder ?? 'Carpeta no observada' }}</dd>
+                          <dt>Versión del proyecto</dt>
+                          <dd>{{ agent.observedWorkspace?.version ?? 'Sin versión declarada' }}</dd>
+                          @if (agent.binding; as binding) {
+                            <dt>Proyecto de ejecución</dt>
+                            <dd>{{ binding.projectId }}</dd>
+                          }
                         </div>
                         <div>
                           <dt>Tarea</dt>
@@ -134,10 +142,13 @@
           <dl class="facts">
             <div><dt>Título observado en OpenCode</dt><dd>{{ titleLabel(agent) }}</dd></div>
             <div><dt>Proyecto</dt><dd>{{ projectLabel(agent) }}</dd></div>
+            <div><dt>Carpeta observada</dt><dd>{{ agent.observedWorkspace?.folder ?? 'Carpeta no observada' }}</dd></div>
+            <div><dt>Versión del proyecto</dt><dd>{{ agent.observedWorkspace?.version ?? 'Sin versión declarada' }}</dd></div>
             @if (mcpUsageLabel(agent); as usageLabel) {
               <div><dt>Uso de herramientas DI</dt><dd>{{ usageLabel }}</dd></div>
             }
             @if (agent.binding; as binding) {
+              <div><dt>Proyecto de ejecución</dt><dd>{{ binding.projectId }}</dd></div>
               <div><dt>Tarea</dt><dd>{{ binding.taskId }}</dd></div>
               <div><dt>Rol</dt><dd>{{ roleLabel(agent) }}</dd></div>
               <div><dt>Intento</dt><dd>{{ binding.attempt }}</dd></div>

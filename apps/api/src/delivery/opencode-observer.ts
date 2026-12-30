@@ -12,14 +12,17 @@ import { OpenCodeInterruptJournal, type InterruptJournalCandidate, type Interrup
 import { autoOpenCodeSessionKey } from './opencode-session-key';
 import openCodeContract from './opencode-contract.js';
 import { canonicalDeliveryJson } from './snapshots';
+import { observeAgentWorkspace } from './agent-workspace';
 
 const isOpenCodeVersion = openCodeContract.isOpenCodeVersion;
 const maxDiscoveredSessions = 64;
 const openCodeId = z.string().regex(/^ses_[A-Za-z0-9]{1,96}$/);
 const localId = (prefix: string) => z.string().regex(new RegExp(`^${prefix}-[A-Z0-9][A-Z0-9_-]{0,62}$`));
+const workspaceRoots = z.array(z.string().min(1).max(4096)).max(64).optional();
 const explicitSelectionSchema = z.strictObject({
   instanceId: localId('INSTANCE'),
   includeTitle: z.boolean().optional(),
+  workspaceRoots,
   sessions: z.array(z.strictObject({
     openCodeSessionId: openCodeId,
     agentId: localId('AGENT'),
@@ -31,7 +34,8 @@ const autoSelectionSchema = z.strictObject({
   schemaVersion: z.literal(2),
   instanceId: localId('INSTANCE'),
   discovery: z.literal('active'),
-  includeTitle: z.boolean().optional()
+  includeTitle: z.boolean().optional(),
+  workspaceRoots
 });
 const selectionSchema = z.union([explicitSelectionSchema, autoSelectionSchema]);
 const milliseconds = z.number().int().min(0).max(253402300799999);
@@ -40,11 +44,13 @@ const sessionSchema = z.object({
   parentID: openCodeId.nullable().optional(),
   agent: z.unknown().optional(),
   title: z.unknown().optional(),
+  location: z.unknown().optional(),
   time: z.object({created: milliseconds, updated: milliseconds, busy: milliseconds.optional()}),
   model: z.unknown().optional(),
   tokens: z.unknown().optional()
 });
 const choicesSchema = z.object({providerID:z.string(), id:z.string()});
+const workspaceLocation = z.object({directory:z.string()});
 const count = z.number().int().min(0).max(Number.MAX_SAFE_INTEGER);
 const tokensSchema = z.object({input:count, output:count});
 const activeSchema = z.record(z.string(), z.unknown());
@@ -318,6 +324,7 @@ export async function observeOpenCode(directory: string, port: number, credentia
   const {root, selection, source} = registeredSelection(directory);
   const explicit = 'sessions' in selection ? selection.sessions : null;
   const includeTitle = selection.includeTitle === true;
+  const allowedRoots = new Set(selection.workspaceRoots);
   const name = `${source.instanceId}.json`;
   const lock = join(directory, `${source.instanceId}.lock`);
   mkdirSync(lock, {mode:0o700});
@@ -449,10 +456,13 @@ export async function observeOpenCode(directory: string, port: number, credentia
       const parentSessionId = selected.parentOnly ? old?.parentSessionId : observedParent ?? old?.parentSessionId;
       const observedRole = agentObservedRoleSchema.safeParse(data.agent);
       const observedTitle = includeTitle ? sanitizeObservedTitle(data.title) : undefined;
+      const location = workspaceLocation.safeParse(data.location);
+      const observedWorkspace = location.success ? observeAgentWorkspace(location.data.directory, allowedRoots) : undefined;
       return {
         sessionId, agentId:selected.agentId, binding:selected.binding, model, observedVersion,
         ...(observedRole.success ? {observedRole:observedRole.data} : {}),
         ...(observedTitle ? {observedTitle} : {}),
+        ...(observedWorkspace ? {observedWorkspace} : {}),
         ...(parentSessionId ? {parentSessionId} : {}),
         ...evidence(data, work, now.getTime()),
         startedAt:new Date(data.time.created).toISOString(), lastActivityAt:new Date(data.time.updated).toISOString(),

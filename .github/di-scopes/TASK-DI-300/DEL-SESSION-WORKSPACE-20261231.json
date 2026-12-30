@@ -1,0 +1,53 @@
+{
+  "schemaVersion": 1,
+  "taskId": "TASK-DI-300",
+  "base": {"algorithm": "sha1", "hash": "28e0cceb4399b0e64537212c91b24b3f1cd892e3"},
+  "allowedPrefixes": [
+    ".github/di-scopes/TASK-DI-300/DEL-SESSION-WORKSPACE-20261231.json",
+    "apps/api/src/delivery/opencode-observer.ts",
+    "apps/api/src/delivery/agent-workspace.ts",
+    "apps/api/src/delivery/agent-registry.ts",
+    "apps/api/src/app.ts",
+    "apps/api/src/delivery-opencode-observer.test.ts",
+    "apps/api/src/delivery-agent-registry.test.ts",
+    "apps/web/src/agent-console.component.ts",
+    "apps/web/src/agent-console.component.html",
+    "apps/web/e2e/agent-console.spec.ts",
+    "docs/agent-console.md",
+    "docs/security.md"
+  ],
+  "sensitivePrefixes": [
+    ".github",
+    ".github/di-scopes/TASK-DI-300/DEL-SESSION-WORKSPACE-20261231.json",
+    "apps/api/src/delivery-opencode-observer.test.ts",
+    "apps/api/src/delivery-agent-registry.test.ts",
+    "apps/web/e2e/agent-console.spec.ts"
+  ],
+  "trace": {
+    "revision": 1,
+    "objective": "Mostrar carpeta, proyecto y versión declarada desde la sesión autenticada y su raíz local autorizada.",
+    "requirements": [{
+      "id": "REQ-WORKSPACE",
+      "statement": "Resolver metadata local por sesión sin LLM, sin persistir rutas observadas y sin exponer metadata de workspace por canales remotos.",
+      "criteria": [{
+        "id": "AC-WORKSPACE",
+        "expected": "Dos sesiones separadas; raíces exactas, lecturas acotadas, fallbacks y aislamiento verificados; API y consola distinguen workspace observado de binding de ejecución. Aceptación real separada de pruebas sintéticas.",
+        "checks": ["scope", "test", "lint", "build", "secrets", "browser"],
+        "paths": [
+          ".github/di-scopes/TASK-DI-300/DEL-SESSION-WORKSPACE-20261231.json",
+          "apps/api/src/delivery-opencode-observer.test.ts",
+          "apps/api/src/delivery-agent-registry.test.ts",
+          "apps/web/e2e/agent-console.spec.ts",
+          "docs/agent-console.md",
+          "docs/security.md",
+          "apps/api/src/delivery/opencode-observer.ts",
+          "apps/api/src/delivery/agent-workspace.ts",
+          "apps/api/src/delivery/agent-registry.ts",
+          "apps/api/src/app.ts",
+          "apps/web/src/agent-console.component.ts",
+          "apps/web/src/agent-console.component.html"
+        ]
+      }]
+    }]
+  }
+}
