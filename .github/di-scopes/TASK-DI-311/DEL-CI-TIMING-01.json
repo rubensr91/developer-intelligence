@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "taskId": "TASK-DI-311",
-  "base": { "algorithm": "sha1", "hash": "0aaf67d56ed243cee472f0fe5992d8336ee77bf9" },
+  "base": { "algorithm": "sha1", "hash": "27d375c2cf6988d9cd54cf9d5be0811d32d9d87b" },
   "allowedPrefixes": [
     ".github/di-scopes/TASK-DI-311/DEL-CI-TIMING-01.json",
     "apps/api/src/delivery/ci-timing.ts",

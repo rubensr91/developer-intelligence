@@ -47,6 +47,28 @@ distintos. No almacenar prompts, código, secretos ni datos personales en
 evidencia pública. Exportación, ejecución, transferencia, inferencia y gasto
 requieren sus permisos y controles propios; este checklist no los autoriza.
 
+### Informe comparativo offline (#311)
+
+`pnpm --silent delivery dogfood-comparison < comparacion.json` reutiliza el
+contrato emparejado de #198: misma tarea, base, criterios, entorno, ventana y
+stream declarados; rechaza duplicados y pares incompatibles. Es una proyección
+sin escritura ni red. La entrada es una declaración privada no verificada;
+no aporta autoridad, aceptación independiente ni causalidad.
+
+Para cada dimensión completa, muestra número de tareas declaradas aceptadas,
+denominador total, mínimo, máximo y mediana racional exacta por brazo. Cada
+valor por tarea incluye todos sus intentos observados, también los fallidos o
+cancelados; streams y dimensiones de dinero no se mezclan. No presenta
+distribuciones si la comparación es incompleta o incompatible. Denominador
+cero produce mediana `null`.
+
+La recomendación es orientativa y basada solo en declaraciones: `disable`
+si un candidato pierde aceptación frente a su pareja; `adjust` cuando empeoran coste o tiempo
+por tarea aceptada; `maintain` solo cuando ambos están disponibles y no
+empeoran; `insufficient-evidence` en otro caso. No ejecuta acciones. Una
+revisión humana debe comprobar alcance, calidad, origen, tarifas y
+comparabilidad antes de tomar decisiones; no es una medición de ahorro real.
+
 ## Manifiestos independientes (#315)
 
 Cada entrega nueva reserva su identificador de archivo, que es diferente
@@ -268,3 +290,12 @@ primer y último timestamp de los logs de cada job fue aproximadamente 8,0 min
 no minutos facturados ni tiempo de cola. El perfil `context` habría
 seleccionado las pruebas de contexto para los dos primeros; se debe medir
 la próxima PR elegible con el mismo método antes de afirmar ahorro real.
+
+## Visualización local de un informe (#311)
+
+La consola permite seleccionar manualmente un JSON de informe emparejado,
+hasta 256 KiB. El navegador lo valida y proyecta solo campos acotados, sin
+enviarlo al servidor ni persistirlo. El botón de borrado elimina la vista de
+memoria; cerrar o recargar también la descarta. La información es declarada y
+no verificada: no acredita aceptación independiente ni causalidad. La vista
+no ejecuta recomendaciones ni obtiene fuentes automáticamente.

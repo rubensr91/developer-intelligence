@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { closeSync, constants, fstatSync, lstatSync, openSync, opendirSync, readSync, realpathSync } from 'node:fs';
 import { isAbsolute, join, normalize } from 'node:path';
-import type { MetricsAdapterV1, MetricsImportV1, ObservedMetricV1, TaskMetricsV1, TaskOutcome, UsageV1 } from './contract';
+import type { MetricsAdapterV1, MetricsImportV1, ObservedMetricV1, TaskInventoryV1, TaskMetricsV1, TaskOutcome, UsageV1 } from './contract';
 
 // Mirrors the actual myopencode v1 per-event store schema. Strict allowlists
 // intentionally reject future schema versions and unrecognized payload fields.
@@ -167,8 +167,7 @@ function taskMetrics(task: string, rows: Row[]): TaskMetricsV1 {
   };
 }
 
-export const opencodeMetricsAdapter: MetricsAdapterV1<string> = {
-  import(path: string): MetricsImportV1 {
+function readGroups(path: string): {groups: Map<string, Row[]>; omittedEvents: number} {
     if (!isAbsolute(path) || normalize(path) !== path || realpathSync(path) !== path) throw new Error('invalid directory');
     const stat = lstatSync(path);
     if (!stat.isDirectory() || !privateOwner(stat)) throw new Error('invalid directory');
@@ -188,7 +187,37 @@ export const opencodeMetricsAdapter: MetricsAdapterV1<string> = {
         } catch { omittedEvents++; }
       }
     } finally { directory.closeSync(); }
+    return { groups, omittedEvents };
+}
+
+const adapterIdentity = () => ({ id: 'myopencode-events', version: 1 });
+
+export const opencodeMetricsAdapter: MetricsAdapterV1<string> = {
+  import(path: string): MetricsImportV1 {
+    const { groups, omittedEvents } = readGroups(path);
     const tasks = [...groups].map(([task, rows]) => taskMetrics(task, rows)).sort((a,b) => a.taskId.localeCompare(b.taskId));
-    return { schemaVersion: 1, adapter: { id: 'myopencode-events', version: 1 }, coverage: 'partial', omittedEvents, tasks };
+    return { schemaVersion: 1, adapter: adapterIdentity(), coverage: 'partial', omittedEvents, tasks };
   },
 };
+
+export function importOpencodeTaskInventory(path: string): TaskInventoryV1 {
+  const { groups, omittedEvents } = readGroups(path);
+  const tasks: TaskInventoryV1['tasks'] = [...groups].map(([task, rows]) => {
+    const count = (type: Row['type'], outcome?: string) =>
+      rows.filter(row => row.type === type && (outcome === undefined || row.outcome === outcome)).length;
+    return {
+      metrics: taskMetrics(task, rows),
+      activity: {
+        retries: { observed: count('retry'), coverage: 'partial' },
+        blocked: { observed: count('blocked'), coverage: 'partial' },
+        reviews: { approved: count('review', 'approved'), changesRequested: count('review', 'changes-requested'),
+          commented: count('review', 'commented'), unknown: count('review', 'unknown'), coverage: 'partial' },
+        validations: { passed: count('validation', 'passed'), failed: count('validation', 'failed'),
+          skipped: count('validation', 'skipped'), unknown: count('validation', 'unknown'), coverage: 'partial' },
+      },
+      attempts: null, acceptance: null, ciWaitMs: null, activeMs: null, reworkMs: null,
+    };
+  });
+  tasks.sort((a,b) => a.metrics.taskId.localeCompare(b.metrics.taskId));
+  return { schemaVersion: 1, adapter: adapterIdentity(), coverage: 'partial', omittedEvents, tasks };
+}
