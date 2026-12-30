@@ -339,11 +339,12 @@ test('single-user local without HTTPS origin keeps observed titles on authentica
   }finally{await app.close();f.clean();}
 });
 
-test('remote HTTPS deployment omits observed titles from the authenticated agent feed',async()=>{
+test('remote HTTPS deployment omits observed titles and workspace from the authenticated agent feed',async()=>{
   const f=fixture();const exampleCredential=createHash('sha256').update('synthetic remote title test').digest('hex');
   const auth='Basic '+Buffer.from('operator:'+exampleCredential).toString('base64');
   const t=new Date().toISOString();
   f.put(snapshot(1,[{...session,observedTitle:'Título ficticio remoto',startedAt:t,heartbeatAt:t,lastActivityAt:t,
+    observedWorkspace:{folder:'workspace-fixture',name:'remote-fixture',version:'8.9.10'},
     events:[{...session.events[0],at:t}]}],'snapshot',t));
   const app=await NestFactory.create(AppModule.register({pool:null,env:{DI_AUTH_MODE:'single-user',DI_AUTH_PASSWORD:exampleCredential,
     DI_HTTPS_ORIGIN:'https://di.example.invalid',DI_AGENT_REGISTRY_DIR:f.root,RADAR_SOURCES:'none'}}),{logger:false,bodyParser:false});
@@ -354,6 +355,7 @@ test('remote HTTPS deployment omits observed titles from the authenticated agent
     const body=await response.json();
     assert.equal(body.sessions[0].observedRole,'persistente-coder');
     assert.equal(Object.hasOwn(body.sessions[0],'observedTitle'),false);
+    assert.equal(Object.hasOwn(body.sessions[0],'observedWorkspace'),false);
     assert.equal(JSON.stringify(body).includes('Título ficticio remoto'),false);
   }finally{await app.close();f.clean();}
 });

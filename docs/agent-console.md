@@ -482,11 +482,10 @@ cobertura de padres, no herencia, filtros, axe y peticiones sin cambios.
 
 ### Título observado y proyecto en la consola (#254)
 
-La consola muestra en cada fila y en el detalle «Proyecto» con el valor
-`binding.projectId` cuando existe un binding explícito, y «Proyecto no
-observado» en ausencia. No se infiere ni se inventa un nombre de proyecto a
-partir de rutas, título, `projectID` de OpenCode, carpeta o relación padre; si
-solo hay `projectID` crudo del proveedor no se publica como nombre. El título
+La consola muestra en cada fila y en el detalle «Proyecto de ejecución» con
+`binding.projectId` cuando existe un binding explícito. «Proyecto» corresponde
+al espacio de trabajo observado. El `projectID` crudo del proveedor no se
+publica como nombre. El título
 observado (`observedTitle`) se rotula «Título de sesión» en la fila y «Título
 observado en OpenCode» en el detalle, con «Título no observado» cuando falta. El
 título puede contener fragmentos o resúmenes de mensajes y no es un texto neutro
@@ -1028,3 +1027,20 @@ versión y protocolo antes de implementar captura SSE u observación viva.
 ## Observación MCP local (#241, primera etapa)
 
 El CLI stdio opcional puede mostrar el registro de agentes mediante la concesión privada y explícita `DI_MCP_AGENT_REGISTRY_DIR` y `DI_MCP_ENABLED=true`; véase [MCP local](mcp.md). No incorpora, inicia ni reconfigura OpenCode: las sesiones deben estar correctamente seleccionadas en el observador. El resultado distingue fuente externa/fixture, estado observado y tarea vinculada o desconocida. La salida omite prompts, preguntas, mensajes, modelos, rutas y métricas. Los diagnósticos del PC no prueban una sesión real. Este mecanismo no habilita ChatGPT móvil ni ofrece control, por lo que #241 continúa pendiente de conexión y validación real separada.
+
+## Espacio de trabajo observado
+
+En Linux, `workspaceRoots` en los ajustes privados `opencode-observer.json`
+autoriza hasta 64 rutas absolutas canónicas por instancia. Configura una vez
+cada raíz de proyecto o worktree; varias sesiones pueden compartir raíz sin
+configurar bindings. `includeTitle: true` en el mismo archivo habilita títulos.
+
+El observador usa `location.directory` de la respuesta autenticada de la propia sesión.
+Solo acepta raíces exactas y consulta `package.json` directamente en esa raíz
+(hasta 64 KiB); no sube a otros paquetes de un monorepo. Si falta un nombre válido,
+usa el nombre de carpeta; si falta versión válida, muestra «Sin versión declarada».
+El proyecto de ejecución se muestra aparte, desde `binding.projectId`.
+
+Piloto aislado en PC con OpenCode 2.7.0: dos sesiones reales de API en dos
+workspaces de prueba, dos títulos, dos nombres de carpeta y dos versiones
+declaradas verificados en el snapshot. Sin inferencia ni rutas en el snapshot.

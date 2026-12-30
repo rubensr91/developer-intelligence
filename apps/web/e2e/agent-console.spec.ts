@@ -296,6 +296,7 @@ test('agent console shows mutable observed titles and explicit project labels wi
   const base:AgentRow={...waiting,instanceId:local.instanceId,mode:'external',adapter:local.adapter,effectiveState:'active',revision:1,
     observedTitle:xssTitle};
   const parent:AgentRow={...base,sessionId:'SESSION-PARENT',agentId:'AGENT-PARENT',
+    observedWorkspace:{folder:'worktree-demo',name:'@fixture/project',version:'1.2.3'},
     binding:{projectId:'PROJECT-DEMO',taskId:'TASK-PARENT',runId:'RUN-PARENT',attempt:1,roleId:'ROLE-ORCH'}};
   const child:AgentRow={...base,sessionId:'SESSION-CHILD',agentId:'AGENT-CHILD',parentSessionId:'SESSION-PARENT',
     observedTitle:undefined,binding:null,usage:null,model:null};
@@ -310,6 +311,9 @@ test('agent console shows mutable observed titles and explicit project labels wi
   await expect(row('AGENT-PARENT').getByText('Título de sesión',{exact:true})).toBeVisible();
   await expect(row('AGENT-PARENT').getByText(xssTitle,{exact:true})).toBeVisible();
   await expect(row('AGENT-PARENT').getByText('Proyecto',{exact:true})).toBeVisible();
+  await expect(row('AGENT-PARENT').getByText('@fixture/project',{exact:true})).toBeVisible();
+  await expect(row('AGENT-PARENT').getByText('worktree-demo',{exact:true})).toBeVisible();
+  await expect(row('AGENT-PARENT').getByText('1.2.3',{exact:true})).toBeVisible();
   await expect(row('AGENT-PARENT').getByText('PROJECT-DEMO',{exact:true})).toBeVisible();
   await expect(row('AGENT-PARENT').getByText('TASK-PARENT',{exact:true})).toBeVisible();
   await expect(row('AGENT-PARENT').locator('img')).toHaveCount(0);
@@ -322,6 +326,7 @@ test('agent console shows mutable observed titles and explicit project labels wi
   await expect(inspector.getByText('Título observado en OpenCode',{exact:true})).toBeVisible();
   await expect(inspector.getByText(xssTitle,{exact:true})).toBeVisible();
   await expect(inspector.getByText('Proyecto',{exact:true})).toBeVisible();
+  await expect(inspector.getByText('@fixture/project',{exact:true})).toBeVisible();
   await expect(inspector.getByText('PROJECT-DEMO',{exact:true})).toBeVisible();
   await expect(inspector.getByText('Título de esta sesión en OpenCode; puede contener fragmentos o resúmenes de mensajes y no es el nombre de la tarea.',{exact:true})).toBeVisible();
   await expect(inspector.getByText('Se guarda en el snapshot local privado 0600 aunque la API remota omita el título.',{exact:true})).toBeVisible();
@@ -329,10 +334,15 @@ test('agent console shows mutable observed titles and explicit project labels wi
   inspector=panel.getByRole('complementary',{name:'AGENT-UNBOUND'});
   await expect(inspector.getByText('Título no observado',{exact:true})).toBeVisible();
   await expect(inspector.getByText('Proyecto no observado',{exact:true})).toBeVisible();
+  await expect(inspector.getByText('Sin versión declarada',{exact:true})).toBeVisible();
   await expect(inspector.getByText('Sin atribución explícita a un plan o tarea.',{exact:true})).toBeVisible();
   await panel.getByRole('button',{name:'Actualizar ahora'}).click();
   await expect(row('AGENT-PARENT').getByText('Título ficticio actualizado',{exact:true})).toBeVisible();
   await expect(panel.getByText(xssTitle,{exact:true})).toHaveCount(0);
+  await page.setViewportSize({width:390,height:844});
+  await expect(row('AGENT-PARENT').getByText('@fixture/project',{exact:true})).toBeVisible();
+  await expect(row('AGENT-PARENT').getByText('1.2.3',{exact:true})).toBeVisible();
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
   const axe=await new AxeBuilder({page}).withTags(['wcag2a','wcag2aa','wcag21a','wcag21aa','wcag22aa']).analyze();
   expect(axe.violations).toEqual([]);
   expect(mock.unexpectedApiRequests).toEqual([]);expect(mock.externalRequests).toEqual([]);

@@ -4,7 +4,8 @@ import { execFile } from 'node:child_process';
 import { createRequire } from 'node:module';
 import { promisify } from 'node:util';
 import { createServer } from 'node:http';
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
+import { observeAgentWorkspace } from './delivery/agent-workspace';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { test } from 'node:test';
@@ -358,6 +359,34 @@ test('observed role is optional, validated and never invented from missing or in
   }
 });
 
+test('workspace lookup is exact, bounded and rejects symlinks', {skip:process.platform!=='linux'}, () => {
+  const tmp=mkdtempSync(join(tmpdir(),'di-workspace-'));
+  try {
+    const root=realpathSync(tmp);
+    const workspace=join(root,'workspace');
+    const child=join(workspace,'child');
+    const sibling=join(root,'sibling');
+    const alias=join(root,'alias');
+    mkdirSync(child,{recursive:true});
+    mkdirSync(sibling);
+    symlinkSync(sibling,alias);
+    const roots=new Set([workspace,alias]);
+    const manifest=join(workspace,'package.json');
+    const outside=join(sibling,'package.json');
+    writeFileSync(outside,'{"name":"unrelated","version":"1.0.0"}');
+    const fallback={folder:'workspace'};
+    assert.deepEqual(observeAgentWorkspace(workspace,roots),fallback);
+    symlinkSync(outside,manifest);
+    assert.deepEqual(observeAgentWorkspace(workspace,roots),fallback);
+    rmSync(manifest);
+    writeFileSync(manifest,' '.repeat(65537));
+    assert.deepEqual(observeAgentWorkspace(workspace,roots),fallback);
+    for (const directory of [child,sibling,alias,`${workspace}/../sibling`]) {
+      assert.equal(observeAgentWorkspace(directory,roots),undefined);
+    }
+  } finally { rmSync(tmp,{recursive:true,force:true}); }
+});
+
 test('opt-in observed title is sanitized, mutable, cleared when absent and never inherited from the parent', async () => {
   const root=mkdtempSync(join(tmpdir(),'di-opencode-title-'));
   const credential=randomUUID();
@@ -366,6 +395,12 @@ test('opt-in observed title is sanitized, mutable, cleared when absent and never
   const a='ses_titlea',b='ses_titleb',c='ses_titlec';
   const sid=(id:string)=>'SESSION-'+createHash('sha256').update(`di-opencode-auto-session-v1\0${sourceAuto.instanceId}:${id}`).digest('hex').slice(0,40).toUpperCase();
   const started=Date.now()-10_000;
+  const firstWorkspace=join(realpathSync(root),'worktree-a');
+  const secondWorkspace=join(realpathSync(root),'worktree-b');
+  mkdirSync(firstWorkspace);
+  mkdirSync(secondWorkspace);
+  writeFileSync(join(firstWorkspace,'package.json'),'{"name":"@fixture/project","version":"1.2.3"}');
+  writeFileSync(join(secondWorkspace,'package.json'),'{"name":"second-project"}');
   let phase=1;
   const server=createServer((req,res)=>{
     if(req.headers.authorization!==`Basic ${Buffer.from(`opencode:${credential}`).toString('base64')}`){res.statusCode=401;return res.end();}
@@ -379,11 +414,13 @@ test('opt-in observed title is sanitized, mutable, cleared when absent and never
       {[a]:'  Buscador\u202e de sesión\tficticia e\u200B\u0301  ',[b]:undefined,[c]:'<img src=x onerror=alert(1)>'}:
       {[a]:'Título ficticio actualizado',[b]:'Sesión hija ficticia',[c]:42};
     res.end(JSON.stringify({data:{id,...(id===b?{parentID:a}:{}),...(titles[id as keyof typeof titles]===undefined?{}:{title:titles[id as keyof typeof titles]}),
+      location:{directory:id===a?firstWorkspace:id===b&&phase===1?secondWorkspace:`${firstWorkspace}/../worktree-b`},
       agent:id===a?'parent-role':id===b?'child-role':'other-role',time:{created:started,updated:started}}}));
   });
   try{
     writeFileSync(join(root,'registry.json'),JSON.stringify({schemaVersion:1,sources:[sourceAuto]}),{mode:0o600});
-    writeFileSync(join(root,'opencode-observer.json'),JSON.stringify({schemaVersion:2,instanceId:sourceAuto.instanceId,discovery:'active',includeTitle:true}),{mode:0o600});
+    writeFileSync(join(root,'opencode-observer.json'),JSON.stringify({schemaVersion:2,instanceId:sourceAuto.instanceId,discovery:'active',includeTitle:true,
+      workspaceRoots:[firstWorkspace,secondWorkspace]}),{mode:0o600});
     await new Promise<void>(resolve=>server.listen(0,'127.0.0.1',resolve));
     const address=server.address();assert.ok(address&&typeof address!=='string');
     const registry=new AgentRegistry(root);
@@ -396,19 +433,28 @@ test('opt-in observed title is sanitized, mutable, cleared when absent and never
     assert.equal(row(b)?.observedTitle,undefined);
     assert.equal(row(b)?.parentSessionId,row(a)?.sessionId);
     assert.equal(row(c)?.observedTitle,'<img src=x onerror=alert(1)>');
+    if(process.platform==='linux'){
+      assert.deepEqual(row(a)?.observedWorkspace,{folder:'worktree-a',name:'@fixture/project',version:'1.2.3'});
+      assert.deepEqual(row(b)?.observedWorkspace,{folder:'worktree-b',name:'second-project'});
+    }
+    assert.equal(row(c)?.observedWorkspace,undefined);
     assert(snapshot.sessions.every(item=>item.binding===null));
     const first=readFileSync(filename,'utf8');
     assert.equal(first.includes('\u202e'),false);
     assert.equal(first.includes('\u200b'),false);
     assert(first.includes('"observedTitle":"Buscador de sesión ficticia é"'));
     assert.equal(first.includes('ses_title'),false);
+    assert.equal(first.includes(firstWorkspace),false);
 
     phase=2;
+    writeFileSync(join(firstWorkspace,'package.json'),'{broken');
     assert.equal(await observeOpenCode(root,address.port,credential),3);
     snapshot=registry.snapshot();
     assert.equal(snapshot.status,'ok');assert.equal(snapshot.sessions.length,3);
     assert.equal(row(a)?.observedTitle,'Título ficticio actualizado');
     assert.equal(row(a)?.revision,2);
+    if(process.platform==='linux')assert.deepEqual(row(a)?.observedWorkspace,{folder:'worktree-a'});
+    assert.equal(row(b)?.observedWorkspace,undefined);
     assert.equal(row(b)?.observedTitle,'Sesión hija ficticia');
     assert.equal(row(b)?.parentSessionId,row(a)?.sessionId);
     assert.equal(row(c)?.observedTitle,undefined);

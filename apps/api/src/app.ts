@@ -54,7 +54,10 @@ export class IntelligenceController {
       (source as { retention?: string }).retention === 'live') ? usage.instanceId : null;
     const sessions = snapshot.sessions.map(row => {
       const copy = {...row} as typeof row & { mcpUsageObserved?: boolean };
-      if (!this.agentTitleLocal && copy.observedTitle !== undefined) delete copy.observedTitle;
+      if (!this.agentTitleLocal) {
+        delete copy.observedTitle;
+        delete copy.observedWorkspace;
+      }
       if (usageInstance && copy.mode === 'external' && copy.adapter === 'opencode' && copy.instanceId === usageInstance) {
         copy.mcpUsageObserved = usage!.sessionIds.has(copy.sessionId);
       }
