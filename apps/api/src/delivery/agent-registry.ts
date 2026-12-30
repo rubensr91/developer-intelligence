@@ -4,10 +4,13 @@ import { z } from 'zod';
 import { canonicalDeliveryJson, decodeDeliveryJson } from './snapshots';
 import { AgentQuestionSchema } from './agent-interaction';
 import { metricsView } from './metrics';
+import openCodeContract from './opencode-contract.js';
 import type { CacheUsage } from './cache-efficiency-math';
 
 const id = (prefix: string) => z.string().regex(new RegExp('^'+prefix+'-[A-Z0-9][A-Z0-9_-]{0,62}$'));
 const label = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$/);
+const version = z.string().regex(/^(?:0|[1-9]\d{0,5})(?:\.(?:0|[1-9]\d{0,5})){0,3}(?:[-+][0-9A-Za-z.-]{1,32})?$/);
+const isOpenCodeVersion = openCodeContract.isOpenCodeVersion;
 export const OBSERVED_TITLE_MAX_LENGTH = 160;
 export function sanitizeObservedTitle(value: unknown): string | undefined {
   if (typeof value !== 'string') return undefined;
@@ -65,7 +68,7 @@ const event = z.strictObject({revision:sequence,at:utc,state,kind:z.enum(['regis
 const observedTitle = z.string().min(1).max(OBSERVED_TITLE_MAX_LENGTH * 4)
   .refine(value => sanitizeObservedTitle(value) === value);
 const session = z.strictObject({sessionId:id('SESSION'),agentId:id('AGENT'),binding:binding.nullable(),model:model.nullable(),
-  observedRole:label.optional(),
+  observedRole:label.optional(),observedVersion:version.optional(),
   observedTitle:observedTitle.optional(),
   parentSessionId:id('SESSION').optional(),
   executionStartedAt:utc.optional(),executionRef:id('REF').optional(),
@@ -91,7 +94,8 @@ const coverage = z.strictObject({selected:z.number().int().min(1).max(64),unavai
 const parentCoverage = z.strictObject({candidates:z.number().int().min(0).max(64),observed:z.number().int().min(0).max(64),
   unavailable:z.number().int().min(0).max(64),omitted:z.number().int().min(0).max(64)})
   .refine(p=>p.observed+p.unavailable+p.omitted===p.candidates);
-const envelope = z.strictObject({schemaVersion:z.literal(1),instanceId:id('INSTANCE'),adapter:label,version:label,sequence,observedAt:utc,
+const envelope = z.strictObject({schemaVersion:z.literal(1),instanceId:id('INSTANCE'),adapter:label,version:label,
+  observedVersion:version.optional(),sequence,observedAt:utc,
   kind:z.enum(['snapshot','delta']),sessions:z.array(session).max(64),coverage:coverage.optional(),
   parentCoverage:parentCoverage.optional(),discovery:z.literal('active').optional(),history:z.array(session).max(64).optional()})
   .refine(e=>!e.parentCoverage||e.discovery==='active');
@@ -129,10 +133,11 @@ function read(root:Root,name:string):unknown {
     return decodeDeliveryJson(bytes.subarray(0,n));
   }finally{closeSync(fd);}
 }
+function sessionIdentity(row:Session){const copy={...row};delete copy.observedVersion;return copy;}
 function checkSessionChange(old:Session,next:Session){
   if(old.agentId!==next.agentId||old.startedAt!==next.startedAt||!same(old.binding,next.binding)||next.revision<old.revision||next.heartbeatAt<old.heartbeatAt||next.lastActivityAt<old.lastActivityAt)return invalid();
   if(old.parentSessionId!==undefined&&old.parentSessionId!==next.parentSessionId)return invalid();
-  if(next.revision===old.revision){if(!same(old,next))invalid();return;}
+  if(next.revision===old.revision){if(!same(sessionIdentity(old),sessionIdentity(next)))invalid();return;}
   if(['stopped','failed'].includes(old.state)&&next.state!==old.state)return invalid();
   for(const q of old.questions??[]){const n=next.questions?.find(x=>x.id===q.id);if(n&&(n.revision<q.revision||n.revision===q.revision&&!same(n,q)))return invalid();}
   // Any overlapping history must be immutable. A newer full snapshot can cover a retention gap.
@@ -162,7 +167,9 @@ export function restoreAgentSnapshot(input:unknown,now:Date):SourceState {
 }
 function apply(reg:Registration,previous:SourceState|undefined,input:unknown,now:Date):SourceState {
   const e=envelope.parse(input);
-  if(e.instanceId!==reg.instanceId||e.adapter!==reg.adapter||e.version!==reg.version||Date.parse(e.observedAt)>now.getTime())return invalid();
+  if(e.instanceId!==reg.instanceId||e.adapter!==reg.adapter||e.version!==reg.version||
+    (reg.adapter==='opencode'&&!isOpenCodeVersion(e.version))||
+    Date.parse(e.observedAt)>now.getTime())return invalid();
   const historyRows=e.history??[];
   const active=e.discovery==='active';
   if(new Set([...e.sessions,...historyRows].map(s=>s.sessionId)).size!==e.sessions.length+historyRows.length||
@@ -184,10 +191,14 @@ function apply(reg:Registration,previous:SourceState|undefined,input:unknown,now
   const modeChanged=Boolean(previous&&previousMode!==currentMode);
   if(active&&previous){
     const expected=previousMode==='active'?previous.history:previous.sessions;
+    const expectedObserved=previous.last.observedVersion??previous.last.version;
     const given=new Map(historyRows.map(s=>[s.sessionId,s]));
     if(given.size!==expected.size||[...expected].some(([id,s])=>{
       const current=given.get(id);
-      return !current||!same(s,current);
+      if(!current)return true;
+      if(same(s,current))return false;
+      return !(s.observedVersion===undefined&&current.observedVersion===expectedObserved&&
+        same(sessionIdentity(s),sessionIdentity(current)));
     }))return invalid();
   }
   const sessions=new Map(active?undefined:modeChanged&&previous?previous.history:previous?.sessions);
@@ -253,14 +264,17 @@ export class AgentRegistry {
       const cached=this.cache.get(reg.instanceId);
       const coverage=cached?.last.coverage;
       const parentCoverage=cached?.last.parentCoverage;
-      sources.push({...reg,status:sourceStatus,observedAt:cached?.last.observedAt??null,
+      const declaredVersion=cached?.last.version??reg.version;
+      const snapshotObservedVersion=cached?.last.observedVersion??declaredVersion;
+      sources.push({...reg,version:declaredVersion,observedVersion:snapshotObservedVersion,status:sourceStatus,observedAt:cached?.last.observedAt??null,
         ...(coverage?{coverage:{selected:coverage.selected,unavailable:coverage.unavailable}}:{}),
         ...(parentCoverage?{parentCoverage}: {})});
       for(const s of cached?.sessions.values()??[]){
         const omitted=!cached?.present.has(s.sessionId);
         const terminal=s.state==='stopped'||s.state==='failed';
         const effectiveState=terminal?s.state:sourceStatus==='unknown'?'unknown':sourceStatus==='stale'||omitted||now.getTime()-Date.parse(s.heartbeatAt)>ttl?'stale':s.state;
-        sessions.push({...s,instanceId:reg.instanceId,adapter:reg.adapter,adapterVersion:reg.version,mode:reg.mode,effectiveState,readOnly:true});
+        sessions.push({...s,
+          instanceId:reg.instanceId,adapter:reg.adapter,adapterVersion:declaredVersion,mode:reg.mode,effectiveState,readOnly:true});
       }
     }
     const status=incomplete||sources.some(s=>s.status!=='observed')?

@@ -269,6 +269,32 @@ test('active snapshot coverage counts linked parent rows separately from selecte
   }finally{rmSync(root,{recursive:true,force:true});}
 });
 
+test('declared source version stays bound while observedVersion is recorded and foreign adapters require exact version',()=>{
+  const root=mkdtempSync(join(tmpdir(),'di-agents-version-'));
+  const opencode={instanceId:'INSTANCE-OC-MIGRATE',adapter:'opencode',version:'2.6.7',mode:'external'};
+  const foreign={instanceId:'INSTANCE-FOREIGN-VERSION',adapter:'fixture',version:'1',mode:'fixture'};
+  try{
+    writeFileSync(join(root,'registry.json'),JSON.stringify({schemaVersion:1,sources:[opencode,foreign]}),{mode:0o600});
+    writeFileSync(join(root,opencode.instanceId+'.json'),JSON.stringify({
+      schemaVersion:1,instanceId:opencode.instanceId,adapter:opencode.adapter,version:'2.6.7',observedVersion:'2.7.0',
+      sequence:1,observedAt:at,kind:'snapshot',sessions:[session]
+    }),{mode:0o600});
+    writeFileSync(join(root,foreign.instanceId+'.json'),JSON.stringify({
+      schemaVersion:1,instanceId:foreign.instanceId,adapter:foreign.adapter,version:'2',
+      sequence:1,observedAt:at,kind:'snapshot',sessions:[session]
+    }),{mode:0o600});
+    const result=new AgentRegistry(root,()=>new Date(at)).snapshot();
+    assert.equal(result.status,'partial');
+    assert.equal(result.sessions.length,1);
+    assert.equal(result.sessions[0].instanceId,opencode.instanceId);
+    assert.equal(result.sessions[0].adapterVersion,'2.6.7');
+    assert.equal(result.sessions[0].observedVersion,undefined);
+    assert.equal(result.sources.find(s=>s.instanceId===opencode.instanceId)?.version,'2.6.7');
+    assert.equal(result.sources.find(s=>s.instanceId===opencode.instanceId)?.observedVersion,'2.7.0');
+    assert.equal(result.sources.find(s=>s.instanceId===foreign.instanceId)?.status,'unknown');
+  }finally{rmSync(root,{recursive:true,force:true});}
+});
+
 test('HTTP agent registry is guarded and no-store, with no mutation route',async()=>{
   const f=fixture();const t=new Date().toISOString();f.put(snapshot(1,[{...session,observedTitle:'Título ficticio local',startedAt:t,heartbeatAt:t,lastActivityAt:t,events:[{...session.events[0],at:t}]}],'snapshot',t));
   const app=await NestFactory.create(AppModule.register({pool:null,env:{DI_AGENT_REGISTRY_DIR:f.root,RADAR_SOURCES:'none'}}),{logger:false,bodyParser:false});

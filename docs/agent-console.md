@@ -108,9 +108,82 @@ Configurar el servidor MCP local con `DI_MCP_USAGE_EVIDENCE_DIR` y `DI_MCP_AGENT
 
 ## Piloto #114: observar sesiones reales de OpenCode
 
-El observador integrado con el registro admite la versión exacta **2.6.6** o
-**2.6.7** declarada en el manifiesto y comprobada en `/api/info`; no acepta
-otras versiones ni un cambio silencioso. Apunta al puerto de una instancia
+El observador integrado con el registro ya no usa una allowlist fija de
+versiones. Acepta cualquier versión OpenCode con sintaxis semántica válida
+(`major.minor.patch`, con pre-release/build opcional) cuando el contrato HTTP
+real que consume (`/api/info`, `/api/session/active`, `/api/shell` y
+`/api/session/{id}`) valida cerrado: campos obligatorios, tipos, límites,
+autenticación `401/403` y JSON de tamaño acotado. Un cambio inocuo de versión
+(por ejemplo `2.6.7` a `2.7.0`) no bloquea por el número; una respuesta
+incompatible, malformada o no autenticada falla sin reemplazar el último
+snapshot válido. El manifiesto conserva su versión declarada (debe tener
+sintaxis semántica válida) y el snapshot mantiene esa versión declarada para
+no reetiquetar filas históricas; la versión viva verificada se guarda aparte
+en `observedVersion` sin cambiar `version`. La versión declarada del manifiesto
+es la identidad estable del registro y no se contrasta con la versión viva de
+`/api/info`: la compatibilidad la decide el contrato de la versión observada,
+nunca el número. `version`/`adapterVersion` son esa identidad declarada
+(estable para enlace de uso y claves de presupuesto); `observedVersion` guarda
+la versión viva verificada y se publica en `sources[]` y filas. En despliegue
+remoto también se expone como metadato de versión del motor, aceptado como no
+sensible (sin credenciales, rutas ni datos personales; la versión declarada ya
+se publicaba en `sources[].version`). Un snapshot
+previo con versión válida distinta se migra automáticamente al nuevo `version`
+declarado; solo una versión de snapshot no-semver falla con motivo
+`OpenCode snapshot source mismatch` (revisar/corregir el snapshot o usar un
+`instanceId` nuevo), sin mezclar motores ni borrar historial. Al
+observar una versión nueva válida se conservan `sequence`, sesiones, `binding`,
+roles, eventos e historial sin borrarlos. Si `model` o `tokens` están presentes
+pero dejan de cumplir el contrato esperado, la observación falla cerrada en
+lugar de publicar nulos silenciosos; su ausencia (`model`/`tokens` no enviados
+o `null`) es válida y se publica como `null`, sin inventar valores. Una
+versión de manifiesto para OpenCode fuera de la gramática semver hace fallar
+la fuente con motivo observable `unsupported-opencode-version` en la CLI y
+`opencode-version-unconfigured` en `di-up`, en lugar de quedar sin señal. El `service.json` compartido sí exige que la versión del
+descriptor coincida con la versión de `/api/info` del mismo PID verificado:
+una discrepancia indica servicio/descriptor equivocado y falla cerrado. Esta
+compatibilidad cubre solo las rutas HTTP y campos descritos en esta sección;
+no certifica otras APIs de OpenCode ni amplía el piloto remoto, que mantiene
+su pin propio; el plugin opcional de notificación relay también conserva su
+pin exacto `expectedVersion` y queda fuera de esta compatibilidad; un upgrade
+deja ese plugin en `disabled` silencioso hasta revisar su pin; el seguimiento
+es la issue propia #292 de tipo bug en `area: relay`, referenciada desde #141
+y #290 (no dentro de #141; motivo cerrado en vez de `disabled`), y esta entrega
+solo afirma sobre las superficies que cubre (observer, registro y supervisor).
+Si el operador actualiza la versión declarada en `registry.json`
+con snapshot previo de versión válida, el observador migra automáticamente el
+envelope a la nueva versión declarada conservando `sequence`, sesiones,
+`binding`, roles, eventos, historial y el `observedVersion` por fila; un
+snapshot previo con versión no-semver falla cerrado con `OpenCode snapshot
+source mismatch` / CLI `{"status":"unavailable"}` (revisar el fichero o usar
+un `instanceId` nuevo). Tras cambiar la versión declarada en `registry.json`,
+la fuente aparece no disponible y se recupera sola en el siguiente ciclo si el
+observador está en ejecución (si está parado, queda no disponible de forma
+indefinida hasta arrancarlo): el snapshot almacenado aún tiene la versión
+anterior y `apply()` exige igualdad estricta entre versión declarada y del
+envelope, aunque el observador sepa tolerar y reescribir ese desajuste de
+versión en el envelope al observar. Sin `observedVersion` por fila (snapshot legacy o fila retenida
+heredada), sin observación no hay versión observada: fila sin versión observada
+propia se publica sin versión observada (no se afirma versión de motor) y la
+interrupción devuelve 409 conservador sin reserva hasta re-observar bajo la
+versión viva; `sources[].observedVersion` es diagnóstico y no valida filas.
+La disponibilidad de interrupción es solo una oferta; la mutación revalida la
+versión observada propia de la fila y falla cerrada con motivo
+`OpenCode version changed` si falta o cambió. Tras un cambio de motor hay una
+ventana transitoria de hasta un sondeo (~15 s) —también normal para filas
+anteriores al upgrade— en la que la interrupción devuelve 409 porque la fila
+aún refleja el sondeo anterior; pasado el sondeo se permite (caso B) y la
+evidencia viva de la tercera puerta rechaza si el motor reinició o cambió el
+turno. El API `/api/agents` publica `observedVersion` en `sources[]` y en
+cada fila, manteniendo `version`/`adapterVersion` como identidad declarada
+estable; el feed remoto lleva versión declarada y observada, el cliente ignora
+el campo nuevo (su tipo `Source` no lo declara y su validación tolera claves
+desconocidas) y no se muestra en la consola; no se amplía `allowedPrefixes` a
+`apps/api/src/app.ts`. Solo se publica la cadena de versión: sin rutas,
+credenciales ni identificadores del motor. La prueba de contrato
+2.7.0 de esta entrega usa fixtures locales; no accede, detiene ni reinicia el
+servicio OpenCode real del operador.
+Apunta al puerto de una instancia
 dedicada que el operador haya iniciado con
 `opencode serve --hostname 127.0.0.1 --port <puerto>` en un proyecto de
 prueba, usando la interfaz HTTP documentada
@@ -149,7 +222,23 @@ Si la parada no se confirma, conservar los procesos y diagnosticar el bloqueo.
 Con un controlador compatible, `di-up.sh update` relee la configuración.
 
 En un directorio dedicado privado (`0700`, fuera del checkout), registrar
-la fuente en `registry.json` (`0600`):
+la fuente en `registry.json` (`0600`). Para OpenCode la versión declarada debe
+ser semántica de 3 componentes (`major.minor.patch`, con pre-release/build
+opcional); observador, registro, servicio compartido y `di-up` consumen la
+regex semver 3 del módulo único `opencode-contract.js` (única definición; CJS
+con `checkJs:false` y fuera del glob eslint de `.ts`, cubierto por tests; el
+supervisor aplica lo que sabe manejar, no la verdad del contrato) y si no la fuente falla
+con motivo observable (`unsupported-opencode-version` /
+`opencode-version-unconfigured`) en vez de quedar muda. Para otros adaptadores
+`version` sigue siendo `label`. La versión declarada es identidad estable e
+inmutable; `sources[].version` y `sessions[].adapterVersion` la conservan
+(validFeed exige `src.version===adapterVersion`), y la compatibilidad la
+resuelve el contrato de la versión observada, nunca el número.
+`sources[].observedVersion` es la versión viva verificada: se expone también
+en remoto porque `app.ts` esparce `sources[]`, y no se muestra en la consola
+(cambio web fuera de alcance). `delivery-agent-console-health.test.ts` queda
+revisado y sin cambios: solo cuenta `status` de sources. No es una allowlist
+de versiones admisibles. Ejemplo ficticio:
 
 ```json
 {"schemaVersion":1,"sources":[{"instanceId":"INSTANCE-OPENCODE","adapter":"opencode","version":"2.6.7","mode":"external"}]}
@@ -257,9 +346,15 @@ conserva la última observación publicada y la CLI sin `--watch` emite el motiv
 cerrado `active-session-limit` (en `--watch`, `status: unavailable` con ese
 motivo). Los padres inmediatos enlazados no amplían ese límite de sesiones
 activas: solo ocupan huecos libres hasta 64 filas totales y los sobrantes se
-cuentan en `parentCoverage.omitted` sin bloquear el snapshot. Una versión no coincidente, autenticación/redirección rechazada o
-fallo global de `/api/info`, `/api/session/active` o `/api/shell` también falla
-cerrado y conserva la última observación publicada. Un `parentID` que cambie
+cuentan en `parentCoverage.omitted` sin bloquear el snapshot. Una versión con
+sintaxis inválida o un contrato HTTP incompatible, autenticación/redirección
+rechazada o fallo global de `/api/info`, `/api/session/active` o `/api/shell`
+también falla cerrado y conserva la última observación publicada. Un cambio
+entre dos versiones válidas no se trata como error por sí mismo: se valida el
+contrato real de la sesión, la versión observada queda en `observedVersion` y
+se conserva la versión declarada; si cambia la versión declarada, el snapshot
+previo de versión válida se migra al nuevo `version` conservando filas e
+historial; un snapshot previo no-semver falla cerrado. Un `parentID` que cambie
 respecto a la relación ya observada para la misma sesión es un conflicto real:
 si hay otras observaciones hermanas, esa sesión se aísla como no disponible en
 `coverage`, se conserva su fila previa omitida y marcada `stale`/`unknown` y no

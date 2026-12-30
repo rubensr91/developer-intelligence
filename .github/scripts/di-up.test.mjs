@@ -16,8 +16,9 @@ import { beginRotationStartupGuard } from './di-rotation-startup-guard.mjs';
 import {
   cleanupProvisionalOpenCodeHandle, diagnosticCapacityStatus, diagnosticWorkerPlan, diagnosticsEpochStatus, layout,
   diUpPreflightRotation, diUpRotationGuard, diUpStartPreflight, diUpSupervisorLaunch,
-  diUpWatcherRotationGuard, grantMutationRequiresConfirmedStop, ownsLoopbackListener,
-  probeDiUpRotationGuard, registryEvidence, relayEvidence, releaseStatusFromEvent,
+  diUpWatcherRotationGuard, grantMutationRequiresConfirmedStop, openCodeSourceVersionConfigured,
+  openCodeVersionFromToolOutput, ownsLoopbackListener,
+  probeDiUpRotationGuard, registryEvidence, relayEvidence, releaseStatusFromEvent, verifiedOpenCodeHealth,
   settleProvisionalOpenCode, settings, supervisorReadinessConfirmed, waitForAuthenticatedOpenCode,
   withDiUpRotationGate
 } from './di-up.mjs';
@@ -155,16 +156,62 @@ test('registry distinguishes fresh idle observations, missing selections and old
   assert.deepEqual(registryEvidence(api, snapshot, instance, now - 2000, now), {
     state: 'healthy', reason: 'registry-observed', observed: 1
   });
-  assert.deepEqual(registryEvidence(api, { ...snapshot, version: '2.6.7' }, instance, now - 2000, now), {
-    state: 'healthy', reason: 'registry-observed', observed: 1
-  });
-  assert.equal(registryEvidence(api, { ...snapshot, version: '2.6.8' }, instance, now - 2000, now).reason,
-    'registry-observation-unverified');
+  for (const version of ['2.6.7', '2.6.8', '2.7.0', '3.0.0-rc.1']) {
+    assert.deepEqual(registryEvidence(api, { ...snapshot, version }, instance, now - 2000, now), {
+      state: 'healthy', reason: 'registry-observed', observed: 1
+    });
+  }
+  for (const version of ['unsupported', '2.7', 2.7, undefined]) {
+    assert.equal(registryEvidence(api, { ...snapshot, version }, instance, now - 2000, now).reason,
+      'registry-observation-unverified');
+  }
   assert.equal(registryEvidence(api, snapshot, instance, now, now).reason, 'registry-observation-unverified');
   assert.equal(registryEvidence(api, { ...snapshot, observedAt: iso(-121000) }, instance, 0, now).state, 'degraded');
   assert.equal(registryEvidence({ status: 'unavailable' },
     { ...snapshot, sessions: [], coverage: { selected: 1, unavailable: 1 } }, instance, 0, now).reason,
   'selected-session-unavailable');
+});
+
+test('OpenCode tool version parser accepts valid upgrades and rejects malformed output', () => {
+  assert.equal(openCodeVersionFromToolOutput('opencode v2.6.6'), '2.6.6');
+  assert.equal(openCodeVersionFromToolOutput('opencode v2.7.0'), '2.7.0');
+  assert.equal(openCodeVersionFromToolOutput('opencode v3.0.0-rc.1'), '3.0.0-rc.1');
+  assert.equal(openCodeVersionFromToolOutput('warning: update available\nopencode v2.7.0\n'), '2.7.0');
+  for (const output of ['', 'opencode v2.7', 'opencode v02.7.0', 'opencode 2.7.0', 'other v2.7.0',
+    'opencode v2.7.0\nopencode v2.7.1', undefined]) {
+    assert.equal(openCodeVersionFromToolOutput(output), null);
+  }
+});
+
+test('OpenCode authenticated health requires expected version, verified pid and 200 JSON contract', () => {
+  const valid = { code: 200, value: { version: '2.7.0', pid: 123 } };
+  assert.equal(verifiedOpenCodeHealth(valid, { pid: 123, expected: '2.7.0' }), true);
+  for (const [member, options] of [
+    [valid, { pid: 123, expected: undefined }],
+    [{ code: 401, value: null }, { pid: 123, expected: '2.7.0' }],
+    [{ code: 200, value: { version: '2.6.6', pid: 123 } }, { pid: 123, expected: '2.7.0' }],
+    [{ code: 200, value: { version: '2.7.0' } }, { pid: 123, expected: '2.7.0' }],
+    [{ code: 200, value: { version: '2.7.0', pid: 999 } }, { pid: 123, expected: '2.7.0' }],
+    [{ code: 200, value: { version: '2.7.0', pid: '123' } }, { pid: 123, expected: '2.7.0' }],
+    [{ code: 200, value: { version: 'unsupported', pid: 123 } }, { pid: 123, expected: '2.7.0' }]
+  ]) {
+    assert.equal(verifiedOpenCodeHealth(member, options), false);
+  }
+});
+
+test('OpenCode source registration version mismatch is observable and never silently accepted', () => {
+  const manifest = { schemaVersion: 1, sources: [
+    { instanceId: 'INSTANCE-OK', adapter: 'opencode', version: '2.7.0', mode: 'external' },
+    { instanceId: 'INSTANCE-SHORT', adapter: 'opencode', version: '2.7', mode: 'external' },
+    { instanceId: 'INSTANCE-LABEL', adapter: 'opencode', version: 'latest', mode: 'external' },
+    { instanceId: 'INSTANCE-OTHER', adapter: 'fixture', version: '1', mode: 'fixture' }
+  ] };
+  assert.equal(openCodeSourceVersionConfigured(manifest, 'INSTANCE-OK'), true);
+  assert.equal(openCodeSourceVersionConfigured(manifest, 'INSTANCE-SHORT'), false);
+  assert.equal(openCodeSourceVersionConfigured(manifest, 'INSTANCE-LABEL'), false);
+  assert.equal(openCodeSourceVersionConfigured(manifest, 'INSTANCE-OTHER'), false);
+  assert.equal(openCodeSourceVersionConfigured(manifest, 'INSTANCE-MISSING'), false);
+  assert.equal(openCodeSourceVersionConfigured(null, 'INSTANCE-OK'), false);
 });
 
 test('fresh private relay requires a current correlated reply and capacity; stale or unavailable is not healthy', () => {
@@ -824,8 +871,10 @@ int main(int argc, char **argv) {
     }
     buf[used] = 0;
     int auth = strstr(buf, "Authorization:") != 0 || strstr(buf, "authorization:") != 0;
-    const char *body = auth ? "{\\"version\\":\\"2.6.6\\"}" : "{\\"error\\":\\"auth\\"}";
-    int len = (int)strlen(body);
+    char body[128];
+    int len;
+    if (auth) len = snprintf(body, sizeof(body), "{\\"version\\":\\"2.6.6\\",\\"pid\\":%d}", (int)getpid());
+    else { strcpy(body, "{\\"error\\":\\"auth\\"}"); len = (int)strlen(body); }
     char head[512];
     int h = snprintf(head, sizeof(head),
       "HTTP/1.1 %d %s\\r\\nContent-Type: application/json\\r\\nContent-Length: %d\\r\\nConnection: close\\r\\n\\r\\n",
@@ -901,6 +950,8 @@ async function controllerFixture(t, { dedicated = false } = {}) {
     join(repo, 'apps', 'api', 'src', 'delivery', 'directory-lock.js'));
   copyFileSync(join(scripts, '..', '..', 'apps', 'api', 'src', 'delivery', 'diagnostic-epoch-pointer-core.js'),
     join(repo, 'apps', 'api', 'src', 'delivery', 'diagnostic-epoch-pointer-core.js'));
+  copyFileSync(join(scripts, '..', '..', 'apps', 'api', 'src', 'delivery', 'opencode-contract.js'),
+    join(repo, 'apps', 'api', 'src', 'delivery', 'opencode-contract.js'));
   writeFileSync(join(bin, 'pnpm'), '#!/bin/sh\nif [ "$1" = "--version" ]; then printf "10.28.0\\n"; exit 0; fi\nexit 1\n', { mode: 0o755 });
   await provisionAnchor(base);
   const paths = {

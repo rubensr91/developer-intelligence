@@ -41,7 +41,7 @@ test('real loopback HTTP publishes only selected agent observations and preserve
   let running = true;
   let broken = false;
   let oversized = false;
-  let version = source.version;
+  let infoPayload:unknown = {version:source.version, paths:{home:'/private/example'}};
   const server = createServer((req, res) => {
     requests.push(`${req.method} ${req.url}`);
     if (req.headers.authorization !== `Basic ${Buffer.from(`opencode:${credential}`).toString('base64')}`) {
@@ -49,7 +49,7 @@ test('real loopback HTTP publishes only selected agent observations and preserve
       return res.end();
     }
     res.setHeader('content-type', 'application/json');
-    if (req.url === '/api/info') return res.end(JSON.stringify({version, paths:{home:'/private/example'}}));
+    if (req.url === '/api/info') return res.end(JSON.stringify(infoPayload));
     if (req.url === '/api/session/active') return res.end(JSON.stringify({data:running ? {[first]:{type:'running'}, ses_foreign:{type:'running'}} : {}}));
     if (req.url === '/api/shell') return res.end(JSON.stringify({data:[]}));
     if (req.url === `/api/session/${second}` && broken) {
@@ -113,13 +113,13 @@ test('real loopback HTTP publishes only selected agent observations and preserve
     assert.equal(requests.includes('GET /unexpected'), false);
 
     requests.length = 0;
-    version = '2.7.0';
+    infoPayload = {version:'unsupported'};
     await assert.rejects(observeOpenCode(root, address.port, credential));
     assert.deepEqual(requests, ['GET /api/info']);
     assert.equal(readFileSync(filename, 'utf8'), previous);
+    infoPayload = {version:source.version, paths:{home:'/private/example'}};
     await assert.rejects(observeOpenCode(root, address.port, 'invalid'));
     assert.equal(readFileSync(filename, 'utf8'), previous);
-    version = source.version;
     broken = false;
     oversized = true;
     await assert.rejects(observeOpenCode(root, address.port, credential), /response too large/);
@@ -133,6 +133,149 @@ test('real loopback HTTP publishes only selected agent observations and preserve
     await new Promise<void>(resolve => server.close(() => resolve()));
     rmSync(root, {recursive:true,force:true});
   }
+});
+
+test('OpenCode version upgrade migrates snapshot preserving history and fails closed on incompatible contract, auth or malformed data', async () => {
+  const root=mkdtempSync(join(tmpdir(),'di-opencode-version-upgrade-'));
+  const credential=randomUUID();
+  const sourceUpgrade={instanceId:'INSTANCE-UPGRADE',adapter:'opencode',version:'2.6.7',mode:'external'};
+  const filename=join(root,`${sourceUpgrade.instanceId}.json`);
+  const started=Date.now()-10_000;
+  let version='2.6.7';
+  let malformed=false;
+  let badUsage=false;
+  let badModel=false;
+  let activeContract='valid';
+  let interrupted=false;
+  let rejectAuth=false;
+  const server=createServer((req,res)=>{
+    if(rejectAuth||req.headers.authorization!==`Basic ${Buffer.from(`opencode:${credential}`).toString('base64')}`){res.statusCode=401;return res.end();}
+    res.setHeader('content-type','application/json');
+    if(req.url==='/api/info')return res.end(JSON.stringify({version,paths:{home:'/private/example'}}));
+    if(req.method==='POST'&&req.url===`/api/session/${first}/interrupt`){interrupted=true;return res.end(JSON.stringify({interrupted:true}));}
+    if(req.url==='/api/session/active')return res.end(JSON.stringify(activeContract==='valid'?{data:interrupted?{}:{[first]:{type:'running'}}}:{data:null}));
+    if(req.url==='/api/shell')return res.end(JSON.stringify({data:[]}));
+    if(req.url===`/api/session/${first}`)return res.end(JSON.stringify({
+      data: malformed?{id:first}:{id:first,title:'private upgrade title',time:{created:started,updated:started,busy:started},
+        ...(badUsage?{tokens:{input:'invalid',output:1}}:{tokens:{input:120,output:20}}),
+        ...(badModel?{model:{providerID:42,id:'bad'}}:{model:{providerID:'fixture',id:'model'}})}
+    }));
+    res.statusCode=404;return res.end();
+  });
+  try{
+    writeFileSync(join(root,'registry.json'),JSON.stringify({schemaVersion:1,sources:[sourceUpgrade]}),{mode:0o600});
+    writeFileSync(join(root,'opencode-observer.json'),JSON.stringify({instanceId:sourceUpgrade.instanceId,sessions:[
+      {openCodeSessionId:first,agentId:'AGENT-UPGRADE',binding,allowInterrupt:true}
+    ]}),{mode:0o600});
+    initializeOpenCodeInterruptJournal(root);
+    await new Promise<void>(resolve=>server.listen(0,'127.0.0.1',resolve));
+    const address=server.address();assert.ok(address&&typeof address!=='string');
+    let registry=new AgentRegistry(root);
+    assert.equal(await observeOpenCode(root,address.port,credential),1);
+    assert.equal(await observeOpenCode(root,address.port,credential),1);
+    const beforeUpgrade=JSON.parse(readFileSync(filename,'utf8'));
+    assert.equal(beforeUpgrade.version,'2.6.7');
+    assert.equal(beforeUpgrade.observedVersion,'2.6.7');
+    assert.equal(beforeUpgrade.sessions[0].revision,2);
+    assert.equal(beforeUpgrade.sessions[0].events.length,2);
+    assert.equal(beforeUpgrade.sessions[0].binding.taskId,binding.taskId);
+    assert.equal(beforeUpgrade.sessions[0].model,'fixture/model');
+    assert.equal(beforeUpgrade.sessions[0].usage?.[0].tokens.knownSubtotal,140);
+
+    const legacy=JSON.parse(JSON.stringify(beforeUpgrade));
+    for(const row of legacy.sessions) delete row.observedVersion;
+    writeFileSync(filename,JSON.stringify(legacy),{mode:0o600});
+    version='2.7.0';
+    registry=new AgentRegistry(root);
+    const legacyFeed=registry.snapshot();
+    assert.equal(legacyFeed.sessions[0].observedVersion,undefined);
+    const legacyTarget=legacyFeed.sessions[0];
+    await assert.rejects(new OpenCodeInterrupt(root,address.port,credential).interrupt({
+      instanceId:sourceUpgrade.instanceId,sessionId:legacyTarget.sessionId,executionRef:legacyTarget.executionRef,
+      revision:legacyTarget.revision,confirmed:true
+    },registry),/OpenCode version changed/);
+    assert.deepEqual(new OpenCodeInterruptJournal(root).snapshot(),[]);
+
+    assert.equal(await observeOpenCode(root,address.port,credential),1);
+    const migrated=JSON.parse(readFileSync(filename,'utf8'));
+    assert.equal(migrated.version,'2.6.7');
+    assert.equal(migrated.observedVersion,'2.7.0');
+    assert.equal(migrated.sequence,beforeUpgrade.sequence+1);
+    assert.equal(migrated.sessions[0].sessionId,beforeUpgrade.sessions[0].sessionId);
+    assert.equal(migrated.sessions[0].agentId,'AGENT-UPGRADE');
+    assert.deepEqual(migrated.sessions[0].binding,binding);
+    assert.equal(migrated.sessions[0].revision,3);
+    assert.deepEqual(migrated.sessions[0].events.slice(0,2),beforeUpgrade.sessions[0].events);
+    const feed=registry.snapshot();
+    assert.equal(feed.status,'ok');assert.equal(feed.sessions[0].adapterVersion,'2.6.7');
+    assert.equal(feed.sessions[0].observedVersion,'2.7.0');
+    assert.equal(feed.sources[0].observedVersion,'2.7.0');
+    assert.equal(feed.sessions[0].revision,3);
+    const target=feed.sessions[0];
+    assert.deepEqual(await new OpenCodeInterrupt(root,address.port,credential).interrupt({
+      instanceId:sourceUpgrade.instanceId,sessionId:target.sessionId,executionRef:target.executionRef,
+      revision:target.revision,confirmed:true
+    },registry),{status:'interrupted'});
+    interrupted=false;
+    const afterUpgrade=readFileSync(filename,'utf8');
+
+    activeContract='malformed';
+    await assert.rejects(observeOpenCode(root,address.port,credential));
+    assert.equal(readFileSync(filename,'utf8'),afterUpgrade);
+    activeContract='valid';
+    malformed=true;
+    await assert.rejects(observeOpenCode(root,address.port,credential));
+    const partial=JSON.parse(readFileSync(filename,'utf8'));
+    assert.deepEqual(partial.coverage,{selected:1,unavailable:1,
+      omittedSessionIds:[beforeUpgrade.sessions[0].sessionId]});
+    assert.equal(partial.sessions[0].sessionId,beforeUpgrade.sessions[0].sessionId);
+    assert.equal(partial.sessions[0].revision,3);
+    assert.equal(partial.sessions[0].binding.taskId,binding.taskId);
+    malformed=false;
+    const beforeAuth=readFileSync(filename,'utf8');
+    badUsage=true;
+    await assert.rejects(observeOpenCode(root,address.port,credential));
+    assert.equal(readFileSync(filename,'utf8'),beforeAuth);
+    badUsage=false;
+    badModel=true;
+    await assert.rejects(observeOpenCode(root,address.port,credential));
+    assert.equal(readFileSync(filename,'utf8'),beforeAuth);
+    badModel=false;
+    rejectAuth=true;
+    await assert.rejects(observeOpenCode(root,address.port,credential));
+    assert.equal(readFileSync(filename,'utf8'),beforeAuth);
+    rejectAuth=false;
+    version='unsupported';
+    await assert.rejects(observeOpenCode(root,address.port,credential));
+    assert.equal(readFileSync(filename,'utf8'),beforeAuth);
+    version='2.7.0';
+    const nonSemver=JSON.parse(beforeAuth);nonSemver.version='2.7';nonSemver.observedVersion='2.7';
+    writeFileSync(filename,JSON.stringify(nonSemver),{mode:0o600});
+    await assert.rejects(observeOpenCode(root,address.port,credential),/snapshot source mismatch/);
+    assert.equal(readFileSync(filename,'utf8'),JSON.stringify(nonSemver));
+  }finally{
+    await new Promise<void>(resolve=>server.close(()=>resolve()));
+    rmSync(root,{recursive:true,force:true});
+  }
+});
+
+test('observer CLI reports unsupported OpenCode manifest version explicitly', async () => {
+  const root=mkdtempSync(join(tmpdir(),'di-opencode-cli-version-'));
+  try{
+    writeFileSync(join(root,'registry.json'),JSON.stringify({schemaVersion:1,sources:[
+      {instanceId:'INSTANCE-BADVER',adapter:'opencode',version:'2.6',mode:'external'}
+    ]}),{mode:0o600});
+    writeFileSync(join(root,'opencode-observer.json'),JSON.stringify({instanceId:'INSTANCE-BADVER',sessions:[
+      {openCodeSessionId:first,agentId:'AGENT-BADVER',binding:null}
+    ]}),{mode:0o600});
+    await assert.rejects(promisify(execFile)(process.execPath,['--import','tsx',join(__dirname,'opencode-observer-cli.ts'),
+      '--execute','--port','9'],{cwd:resolve(__dirname,'..'),timeout:12000,
+      env:{PATH:process.env.PATH,HOME:process.env.HOME,DI_AGENT_REGISTRY_DIR:root,OPENCODE_SERVER_PASSWORD:'fixture'}}),(error:unknown)=>{
+      const e=error as {code?:number;stderr?:string};
+      try{return e.code===1&&JSON.stringify(JSON.parse(e.stderr?.trim()??''))===JSON.stringify({status:'unavailable',reason:'unsupported-opencode-version'});}
+      catch{return false;}
+    });
+  }finally{rmSync(root,{recursive:true,force:true});}
 });
 
 test('explicit selection of a parent does not request or expose unselected child sessions', async () => {
@@ -793,7 +936,7 @@ test('auto discovery keeps active sessions first and omits surplus linked parent
   }
 });
 
-test('auto discovery enforces exact supported version, live retention, deterministic rows and active-session limit', async () => {
+test('auto discovery accepts valid version changes and enforces live retention, deterministic rows and active-session limit', async () => {
   const root=mkdtempSync(join(tmpdir(),'di-opencode-auto-limits-'));
   const credential=randomUUID();
   const sourceAuto={instanceId:'INSTANCE-AUTO-L',adapter:'opencode',version:'2.6.7',mode:'external',retention:'live'};
@@ -831,16 +974,36 @@ test('auto discovery enforces exact supported version, live retention, determini
     });
     assert.equal(readFileSync(join(root,`${sourceAuto.instanceId}.json`),'utf8'),before);
     activeIds=['ses_one'];version='2.6.6';
-    await assert.rejects(observeOpenCode(root,address.port,credential),/version/);
-    assert.equal(readFileSync(join(root,`${sourceAuto.instanceId}.json`),'utf8'),before);
+    assert.equal(await observeOpenCode(root,address.port,credential),1);
+    const downgraded=readFileSync(join(root,`${sourceAuto.instanceId}.json`),'utf8');
+    assert.equal(JSON.parse(downgraded).version,sourceAuto.version);
+    assert.equal(JSON.parse(downgraded).observedVersion,'2.6.6');
+    version='unsupported';
+    await assert.rejects(observeOpenCode(root,address.port,credential));
+    assert.equal(readFileSync(join(root,`${sourceAuto.instanceId}.json`),'utf8'),downgraded);
+    version='2.6.7';
+    assert.equal(await observeOpenCode(root,address.port,credential),1);
+    const beforeRetention=readFileSync(join(root,`${sourceAuto.instanceId}.json`),'utf8');
     writeFileSync(join(root,'registry.json'),JSON.stringify({schemaVersion:1,sources:[{...sourceAuto,retention:undefined}]}),{mode:0o600});
     await assert.rejects(observeOpenCode(root,address.port,credential),/retention/);
     writeFileSync(join(root,'registry.json'),JSON.stringify({schemaVersion:1,sources:[sourceAuto]}),{mode:0o600});
     write({instanceId:sourceAuto.instanceId,sessions:[{openCodeSessionId:'ses_one',agentId:'AGENT-LEGACY',binding:null}]});
     await assert.rejects(observeOpenCode(root,address.port,credential),/retention/);
+    assert.equal(readFileSync(join(root,`${sourceAuto.instanceId}.json`),'utf8'),beforeRetention);
     write();
+    const beforeManifestChange=JSON.parse(readFileSync(join(root,`${sourceAuto.instanceId}.json`),'utf8'));
     writeFileSync(join(root,'registry.json'),JSON.stringify({schemaVersion:1,sources:[{...sourceAuto,version:'2.6.8'}]}),{mode:0o600});
-    await assert.rejects(observeOpenCode(root,address.port,credential),/Unsupported/);
+    assert.equal(await observeOpenCode(root,address.port,credential),1);
+    const migratedManifest=JSON.parse(readFileSync(join(root,`${sourceAuto.instanceId}.json`),'utf8'));
+    assert.equal(migratedManifest.version,'2.6.8');
+    assert.equal(migratedManifest.observedVersion,'2.6.7');
+    assert.equal(migratedManifest.sequence,beforeManifestChange.sequence+1);
+    assert.equal(migratedManifest.sessions[0].sessionId,beforeManifestChange.sessions[0].sessionId);
+    assert.equal(migratedManifest.sessions[0].observedVersion,'2.6.7');
+    const beforeInvalidManifest=readFileSync(join(root,`${sourceAuto.instanceId}.json`),'utf8');
+    writeFileSync(join(root,'registry.json'),JSON.stringify({schemaVersion:1,sources:[{...sourceAuto,version:'unsupported'}]}),{mode:0o600});
+    await assert.rejects(observeOpenCode(root,address.port,credential));
+    assert.equal(readFileSync(join(root,`${sourceAuto.instanceId}.json`),'utf8'),beforeInvalidManifest);
   }finally{
     await new Promise<void>(resolve=>server.close(()=>resolve()));
     rmSync(root,{recursive:true,force:true});
@@ -1274,11 +1437,12 @@ test('shared CLI observes selected sessions through a verified read-only peer an
   const key=randomUUID();
   const calls:string[]=[];
   const now=Date.now()-10000;
+  let version=source.version;
   const server=createServer((req,res)=>{
     calls.push(`${req.method} ${req.url}`);
     assert.equal(req.headers.authorization,`Basic ${Buffer.from(`opencode:${key}`).toString('base64')}`);
     res.setHeader('content-type','application/json');
-    if(req.url==='/api/info') return res.end(JSON.stringify({version:source.version,pid:process.pid}));
+    if(req.url==='/api/info') return res.end(JSON.stringify({version,pid:process.pid}));
     if(req.url==='/api/session/active'||req.url==='/api/shell')return res.end(JSON.stringify({data:req.url==='/api/shell'?[]:{}}));
     res.end(JSON.stringify({data:{id:first,title:'private fixture',time:{created:now,updated:now}}}));
   });
@@ -1299,11 +1463,21 @@ test('shared CLI observes selected sessions through a verified read-only peer an
     assert.deepEqual(JSON.parse(output.stdout),{status:'observed',sessions:1});
     assert.deepEqual(new Set(calls),new Set(['GET /api/info','GET /api/session/active','GET /api/shell',`GET /api/session/${first}`]));
     const before=readFileSync(join(root,`${source.instanceId}.json`),'utf8');
+    assert.equal(JSON.parse(before).version,source.version);
     assert.doesNotMatch(before,/private fixture|ses_fixture/);assert(!before.includes(key));
+    calls.length=0;
+    version='2.7.0';
+    const upgraded=await invoke(identity);
+    assert.deepEqual(JSON.parse(upgraded.stdout),{status:'observed',sessions:1});
+    const afterUpgrade=readFileSync(join(root,`${source.instanceId}.json`),'utf8');
+    assert.equal(JSON.parse(afterUpgrade).version,source.version);
+    assert.equal(JSON.parse(afterUpgrade).observedVersion,'2.7.0');
+    assert.equal(JSON.parse(afterUpgrade).sequence,2);
+    assert.doesNotMatch(afterUpgrade,/private fixture|ses_fixture/);assert(!afterUpgrade.includes(key));
     calls.length=0;
     await assert.rejects(invoke({...identity,started:'0'}));
     assert.deepEqual(calls,[]);
-    assert.equal(readFileSync(join(root,`${source.instanceId}.json`),'utf8'),before);
+    assert.equal(readFileSync(join(root,`${source.instanceId}.json`),'utf8'),afterUpgrade);
   } finally{
     await new Promise<void>(resolve=>server.close(()=>resolve()));
     rmSync(root,{recursive:true,force:true});
@@ -1318,7 +1492,7 @@ test('authenticated exact interruption reserves before HTTP, isolates siblings a
   let turnStart=started;
   const active = new Set([first, second]);
   const shellTimes = new Map([['sh_foreign',started]]);
-  let malformedAfterStop=false, lostReply=false, holdCompletionLock=false, changeRevision=false, revokeSelection=false, badVersion=false;
+  let malformedAfterStop=false, lostReply=false, holdCompletionLock=false, changeRevision=false, revokeSelection=false, badVersion=false, changedServiceVersion=false;
   const commands:string[]=[];
   const reservations:string[]=[];
   const filename=join(root,source.instanceId+'.json'), selectionPath=join(root,'opencode-observer.json');
@@ -1345,7 +1519,7 @@ test('authenticated exact interruption reserves before HTTP, isolates siblings a
   };
   const server=createServer((req,res)=>{
     res.setHeader('content-type','application/json');
-    if(req.url==='/api/info')return res.end(JSON.stringify({version:badVersion?'unsupported':source.version}));
+    if(req.url==='/api/info')return res.end(JSON.stringify({version:badVersion?'unsupported':changedServiceVersion?'2.7.0':source.version}));
     if(req.url==='/api/session/active')return res.end(JSON.stringify({data:Object.fromEntries([...active].map(id=>[id,{type:'running'}]))}));
     if(req.url==='/api/shell'){
       if(changeRevision){changeRevision=false;changed();}
@@ -1420,6 +1594,8 @@ test('authenticated exact interruption reserves before HTTP, isolates siblings a
     writeFileSync(journalFile,'{');assert.deepEqual((await getFeed()).interruptible,[]);
     assert.equal((await send(request)).status,409);writeFileSync(journalFile,saved); // fixture restores original bytes only
     badVersion=true;assert.equal((await send(request)).status,409);badVersion=false;
+    changedServiceVersion=true;assert.equal((await send(request)).status,409);changedServiceVersion=false;
+    assert.deepEqual(new OpenCodeInterruptJournal(root).snapshot(),[]);
     turnStart=Date.now();assert.equal((await send(request)).status,409); // observed workload changed before live preflight
     await observeOpenCode(root,address.port,credential);
     [dev]=(await getFeed()).sessions;request=buildRequest(dev);
