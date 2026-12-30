@@ -16,12 +16,36 @@ const ordinary = path => path === 'README.md' || /^docs\/[A-Za-z0-9_.@/-]+\.md$/
   /^apps\/web\/e2e\/(?:jobs|job-intelligence|skill-gap|learning-intelligence|dashboard)\.spec\.ts$/.test(path) ||
   /^apps\/api\/src\/(?:domain|jobs(?:-filters|-service)?|job-sources|lever-sources|radar(?:-filters|-metadata|-rss|-service|-sources)?|skill-taxonomy|skills-(?:profile|service))(?:\.test)?\.ts$/.test(path);
 
+// The context family has runtime-sensitive file IO and parser/MCP contracts.
+// Run its ENTIRE fixed suite on compatibility runtimes, rather than repeating
+// unrelated database, release, relay and browser suites. No wildcard or
+// transitive/shared admission: a new or cross-cutting path defaults to full.
+export const contextCompatibilityTests = Object.freeze([
+  'src/delivery-context-gateway.test.ts',
+  'src/delivery-context-gateway-security.test.ts',
+  'src/delivery-context-gateway-ast.test.ts',
+  'src/delivery-context-gateway-search.test.ts',
+  'src/delivery-context-gateway-output.test.ts',
+  'src/delivery-context-gateway-cache.test.ts',
+  'src/mcp-context-gateway.test.ts',
+]);
+const contextPaths = new Set([
+  ...contextCompatibilityTests.map(path => 'apps/api/' + path),
+  ...['context-gateway.ts', 'context-gateway-reader.ts', 'context-gateway-ast.ts',
+    'context-gateway-search.ts', 'context-gateway-output.ts', 'context-gateway-cache.ts']
+    .map(path => 'apps/api/src/delivery/' + path),
+  'apps/api/src/context-gateway-cli.ts',
+  'apps/api/src/context-gateway-output-cli.ts',
+  'apps/api/src/mcp/context-gateway.ts',
+]);
+
 export function classifyCiPaths(paths) {
   if (!Array.isArray(paths) || !paths.length || paths.length > 10000 ||
       paths.some(p => typeof p !== 'string' || p.length > 4096 || !safePath.test(p) ||
       p.split('/').some(part => !part || part === '.' || part === '..'))) return 'full';
   const substantive = paths.filter(path => path !== scopePath);
-  return substantive.length && substantive.every(ordinary) ? 'compatibility' : 'full';
+  if (!substantive.length || !substantive.every(path => ordinary(path) || contextPaths.has(path))) return 'full';
+  return substantive.some(path => contextPaths.has(path)) ? 'context' : 'compatibility';
 }
 
 export function selectCiProfile({ event, runtime, sameRepo, base, candidate, readPaths = readChangedPaths }) {

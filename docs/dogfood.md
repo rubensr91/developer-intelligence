@@ -152,3 +152,39 @@ ni crea un actor, ni sustituye la revisión independiente de requisitos.
 La frontera confiable es el operador/UID local, no una autenticación por
 persona dentro del mismo UID. No se proporciona una identidad ficticia para
 el trabajo real de #128.
+
+
+## Perfiles de validación CI (#303)
+
+La matriz mantiene los tres majors soportados, pero no obliga a repetir todo
+el trabajo en cada PR. Node 26 es el runtime primario y siempre ejecuta los
+gates completos. Los otros runtimes siempre instalan el lockfile frozen,
+compilan y ejecutan el smoke. Sólo las PR del mismo repositorio con diff Git
+exacto, verificable y conocido reciben un perfil reducido:
+
+- `compatibility`: documentación, presentación no protegida y módulos
+  expresamente establecidos en el primer corte #304.
+- `context`: cambios cerrados a la familia Context Gateway y su adaptador
+  MCP. Ejecuta las siete suites explícitas del gateway en **cada** runtime
+  compatible, incluyendo IO sellado, seguridad, digest, cursor, AST, búsqueda,
+  compactación de salida, caché y stdio. No necesita repetir PostgreSQL,
+  Playwright completo ni las pruebas de release/relay ajenas al cambio: todas
+  se mantienen en el primario. El perfil no admite cambios del servidor MCP
+  compartido, el lector privado compartido, Context Pack, aplicación, base de
+  datos, seguridad general, dependencias, configuración CI/release ni rutas
+  desconocidas. Si un test declarado falta, falla el comando.
+- `full`: falta evidencia del diff, cambios críticos/no reconocidos, forks,
+  runtime primario, **cualquier push a develop**. Un cambio de pipeline (como
+  este) se valida completo en los tres runners.
+
+No se cambia el contrato de attestation de release: los supervisores instalados
+siguen exigiendo las ocho observaciones completas en cada runtime del push
+exacto. Los checks omitidos del perfil reducido constan como `not-run`; el
+resultado de la suite enfocada no se registra como gate `test` completo.
+
+Medición de referencia: en la PR #306 (run 52783465288), el intervalo entre el
+primer y último timestamp de los logs de cada job fue aproximadamente 8,0 min
+(22), 6,4 min (24) y 6,0 min (26): suma 20,4 minutos de actividad de runners,
+no minutos facturados ni tiempo de cola. El perfil `context` habría
+seleccionado las pruebas de contexto para los dos primeros; se debe medir
+la próxima PR elegible con el mismo método antes de afirmar ahorro real.

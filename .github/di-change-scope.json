@@ -1,37 +1,36 @@
 {
   "schemaVersion": 1,
-  "taskId": "TASK-DI-270",
+  "taskId": "TASK-DI-303",
   "base": {
     "algorithm": "sha1",
-    "hash": "b6b751ee86d58ae32ab5f16753d83704fbf50967"
+    "hash": "ebd1a15b9555653e96c865088f2efe5ecc32ea4b"
   },
   "allowedPrefixes": [
     ".github/di-change-scope.json",
-    "apps/api/src/delivery/context-gateway-reader.ts",
-    "apps/api/src/delivery/context-gateway-cache.ts",
-    "apps/api/src/delivery-context-gateway-cache.test.ts",
-    "apps/api/src/mcp-context-gateway.test.ts",
-    "docs/context-gateway.md"
+    ".github/scripts/di-ci-profile.mjs",
+    ".github/scripts/di-ci-profile.test.mjs",
+    ".github/workflows/ci.yml",
+    "README.md",
+    "docs/dogfood.md"
   ],
   "sensitivePrefixes": [
     ".github",
     ".github/di-change-scope.json",
-    "apps/api/src/delivery/context-gateway-reader.ts",
-    "apps/api/src/delivery/context-gateway-cache.ts",
-    "apps/api/src/delivery-context-gateway-cache.test.ts",
-    "apps/api/src/mcp-context-gateway.test.ts"
+    ".github/scripts/di-ci-profile.mjs",
+    ".github/scripts/di-ci-profile.test.mjs",
+    ".github/workflows/ci.yml"
   ],
   "trace": {
     "revision": 1,
-    "objective": "Issue #270: caché de cómputo AST privada por lector tras cada relectura y verificación, con métricas agregadas locales.",
+    "objective": "Issue #303: perfilar compatibilidad dirigida de contexto en PR sin duplicar validaciones ajenas ni modificar attestation push.",
     "requirements": [
       {
-        "id": "REQ-GATEWAY-CACHE",
-        "statement": "Reutilizar exclusivamente extracción sintáctica completa en memoria acotada al lector autorizado, revalidando bytes, hash, permisos y presupuesto antes de reutilizar; no cachear respuesta ni cursor.",
+        "id": "REQ-CI-FOCUS",
+        "statement": "Node 26 full; Node 22/24 en PR de contexto verificado ejecutan suite de contexto completa y build/smoke; desconocido/crítico, dependencia y push siguen full.",
         "criteria": [
           {
-            "id": "AC-GATEWAY-CACHE",
-            "expected": "Repetición hit, variación docs, nuevos lectores miss; fallos, timeout y cambios no entregan datos cacheados; LRU y límite bytes; contadores agregados sin rutas ni tokens estimados, respuesta y cursor originales; MCP real stdio, sin inferencia ni Repomix.",
+            "id": "AC-CI-FOCUS",
+            "expected": "Clasificar diff exacto #306 elegible; #305 cruza MCP compartido y mantiene full; suites de contrato/seguridad/AST/búsqueda/salida/cache/stdio fijas; conservar full primario/push y gates exactos sin atribuir targeted a suite completa; paths falsos, renames, cambios CI/seguridad cruzada o missing evidence fallan a full.",
             "checks": [
               "scope",
               "test",
@@ -41,11 +40,11 @@
             ],
             "paths": [
               ".github/di-change-scope.json",
-              "apps/api/src/delivery/context-gateway-reader.ts",
-              "apps/api/src/delivery/context-gateway-cache.ts",
-              "apps/api/src/delivery-context-gateway-cache.test.ts",
-              "apps/api/src/mcp-context-gateway.test.ts",
-              "docs/context-gateway.md"
+              ".github/scripts/di-ci-profile.mjs",
+              ".github/scripts/di-ci-profile.test.mjs",
+              ".github/workflows/ci.yml",
+              "README.md",
+              "docs/dogfood.md"
             ]
           }
         ]
