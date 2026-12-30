@@ -6,7 +6,7 @@
     ".github/di-change-scope.json"
   ],
   "sensitivePrefixes": [
-    ".github/di-change-scope.json"
+    ".github"
   ],
   "trace": {
     "revision": 1,
