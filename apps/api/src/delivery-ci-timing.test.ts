@@ -10,7 +10,7 @@ const job = (id: number, start: number, end: number) => ({
   createdAt: time(0), startedAt: time(start), completedAt: time(end),
 });
 const fixture = () => ({ schemaVersion: 1, runId: 7, runAttempt: 1, inventoryCoverage: 'complete',
-  jobs: [job(1, 1, 5), job(2, 2, 6)], billing: null });
+  link: { issue: null, pr: null, headSha: null }, jobs: [job(1, 1, 5), job(2, 2, 6)], billing: null });
 
 test('CI timing separates queue, summed job duration, parallel wall and declared billing', () => {
   const f = fixture();
@@ -41,6 +41,10 @@ test('incomplete inventory and unfinished jobs keep totals unknown, not zero', (
   const empty = summarizeCiTiming({ ...fixture(), jobs: [] });
   assert.equal(empty.queueMs.knownSubtotal, null);
   assert.equal(empty.queueMs.completeTotal, null);
+  const zero = summarizeCiTiming({ ...fixture(), jobs: [job(1, 0, 0)] });
+  assert.equal(zero.queueMs.completeTotal, 0);
+  assert.equal(zero.jobElapsedMs.completeTotal, 0);
+  assert.equal(zero.concurrentJobWallMs, 0);
 });
 
 test('conflicts, wrong run attempt, invalid chronology and unsupported fields fail closed', () => {
@@ -59,6 +63,7 @@ test('conflicts, wrong run attempt, invalid chronology and unsupported fields fa
 test('billing remains a separate explicit declaration and CLI does not echo invalid payload', () => {
   const withBilling = { ...fixture(), billing: { billedMs: 120000, proofRef: 'REF-BILLING' } };
   assert.equal(summarizeCiTiming(withBilling).billing.billedMs, 120000);
+  assert.equal(summarizeCiTiming({ ...fixture(), billing: { billedMs: 0, proofRef: 'REF-BILLING' } }).billing.billedMs, 0);
   const run = (input: unknown) => spawnSync(process.execPath, ['--import', 'tsx', join(__dirname, 'delivery-cli.ts'), 'ci-timing'],
     { input: JSON.stringify(input), encoding: 'utf8' });
   const result = run(fixture());

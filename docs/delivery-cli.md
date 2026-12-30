@@ -180,3 +180,35 @@ condicional no-go: modelos, tarifas y presupuesto sin seleccionar,
 cuatro rondas ficticias previstas, controles pendientes. No abre
 un cliente, no reserva recursos, no ejecuta ni autoriza un piloto.
 [Protocolo y límites C/D](delivery-pilot-readiness.md).
+
+## Metadatos de tiempos CI (#311)
+
+`pnpm --silent delivery ci-timing < jobs.json` proyecta únicamente metadatos
+explícitos de un run y un intento, sin leer logs, conectarse a GitHub ni
+guardar archivos. La entrada es una declaración no verificada:
+
+```json
+{"schemaVersion":1,"runId":1,"runAttempt":1,
+ "link":{"issue":null,"pr":null,"headSha":null},"inventoryCoverage":"partial",
+ "jobs":[{"jobId":2,"runAttempt":1,"status":"completed","conclusion":"success",
+          "createdAt":"2026-01-01T10:00:00.000Z",
+          "startedAt":"2026-01-01T10:00:01.000Z",
+          "completedAt":"2026-01-01T10:01:01.000Z"}],"billing":null}
+```
+
+Los tiempos son UTC con milisegundos. La vinculación issue/PR/SHA y la
+cobertura son declaradas por el operador, no verificadas por la herramienta.
+Un identificador de job repetido con datos idénticos cuenta una sola vez;
+versiones contradictorias, intentos mezclados y cronología inválida fallan.
+La salida separa suma de esperas por job, suma de duraciones de jobs y unión
+temporal de jobs paralelos. La ventana entre primer `createdAt` y último
+`completedAt` no es necesariamente duración del workflow completo. La
+duración de un job no mide CPU activa ni minutos facturados.
+
+Con inventario parcial, fechas ausentes o jobs en curso se conserva el
+subtotal conocido y el número de valores faltantes, pero no se presenta
+un total completo ni una ventana completa. Cero observado no es dato ausente.
+La facturación permanece null salvo una declaración explícita separada
+`{"billedMs":120000,"proofRef":"REF-..."}`; se marca como reportada, no
+verificada ni convertida a cargo. No sumar facturación y duraciones como
+si fueran métricas equivalentes.

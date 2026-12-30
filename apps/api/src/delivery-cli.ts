@@ -1,5 +1,6 @@
 import { dogfoodReview, prepareDogfoodTrustedDraft } from './delivery/dogfood-review';
 import { dogfoodTraceReport } from './delivery/dogfood-trace';
+import { summarizeCiTiming } from './delivery/ci-timing';
 import { buildDogfoodDraft, dogfoodCheck } from './delivery/dogfood';
 import { relayFixture } from './delivery/relay';
 import { randomUUID } from 'node:crypto';
@@ -43,6 +44,7 @@ const help = {
     'trace-plan': 'trace-plan < scope.json (read-only unapproved specification and plan)',
     'trace-prepare': 'trace-prepare < private-policy-input.json (protected catalogue; importable draft only)',
     'trace-report': 'trace-report < report-input.json (observed only)',
+    'ci-timing': 'ci-timing < job-metadata.json (offline, caller-declared)',
     'trace-review': 'trace-review --task TASK --checkout ABS [--confirm DIGEST] < review-input.json (protected local authority; preview without confirm)',
     'self-check': 'self-check --checkout ABS --base SHA --candidate SHA --head SHA (read-only real DI materialized Git)',
     'relay-fixture': 'relay-fixture (synthetic private-mailbox conversation, no connection or process)',
@@ -81,6 +83,7 @@ const commands: Record<string, { required: string[]; optional?: string[]; write?
   'trace-plan': { required: [] },
   'trace-prepare': { required: [] },
   'trace-report': { required: [] },
+  'ci-timing': { required: [] },
   'trace-review': { required: ['task','checkout'], optional: ['confirm'] },
   'self-check': { required: ['checkout','base','candidate','head'] },
   'task-link-rebuild': { required: ['source','destination','confirm'], write: true },
@@ -212,6 +215,7 @@ function main() {
   if (command === 'benchmark-fixture') return preview(benchmarkFixture());
   if (command === 'pilot-preparation') return preview(pilotPreparation());
   if (command === 'trace-plan') { const {scope,bundle}=buildDogfoodDraft(decodeDeliveryJson(stdin())); return preview({status:'read-only-draft',scope,bundle,approved:false,executionAuthorized:false}); }
+  if (command === 'ci-timing') return preview(summarizeCiTiming(decodeDeliveryJson(stdin())));
   if (command === 'trace-report') return preview(dogfoodTraceReport(decodeDeliveryJson(stdin())));
   if (command === 'self-check') return preview(dogfoodCheck(get(flags,'checkout'),get(flags,'base'),get(flags,'candidate'),get(flags,'head')));
   if (command === 'relay-fixture') return preview(relayFixture());
