@@ -1,12 +1,12 @@
 {
   "schemaVersion": 1,
-  "taskId": "TASK-DI-303",
-  "base": { "algorithm": "sha1", "hash": "491ed055ecd62856d9e5c03ffaabc1aacfc4084a" },
-  "allowedPrefixes": [".github/di-change-scope.json", ".github/workflows/ci.yml", ".github/scripts/di-ci-profile.mjs", ".github/scripts/di-ci-profile.test.mjs", "docs/reconcile.md"],
-  "sensitivePrefixes": [".github", ".github/di-change-scope.json", ".github/workflows/ci.yml", ".github/scripts/di-ci-profile.mjs", ".github/scripts/di-ci-profile.test.mjs"],
+  "taskId": "TASK-DI-270",
+  "base": { "algorithm": "sha1", "hash": "dc8e26bc11f43a5bd2c9676127b109ee7887ca29" },
+  "allowedPrefixes": [".github/di-change-scope.json", "apps/api/src/mcp/context-gateway.ts", "apps/api/src/mcp/private-read.ts", "apps/api/src/mcp/server.ts", "apps/api/src/mcp-context-gateway.test.ts", "docs/mcp.md", "docs/context-gateway.md"],
+  "sensitivePrefixes": [".github", ".github/di-change-scope.json", "apps/api/src/mcp/context-gateway.ts", "apps/api/src/mcp/private-read.ts", "apps/api/src/mcp/server.ts", "apps/api/src/mcp-context-gateway.test.ts"],
   "trace": {
     "revision": 1,
-    "objective": "Issue #303: reducir CI redundante de PR normales sin alterar la atestación de release push.",
-    "requirements": [{"id":"REQ-CI-PROFILES", "statement":"Ejecutar suite completa en Node 26 y compatibilidad en 22/24 para PR ordinarias; conservar matriz completa para cambios sensibles y todo push a develop.", "criteria":[{"id":"AC-CI-PROFILES", "expected":"Selección determinista, fail-closed ante rutas o revisiones desconocidas; frozen install/build/smoke en todos, gates completos en primary y push, checks omitidos no se acreditan. Pruebas incluidas, attestation existente intacta.", "checks":["scope","test","lint","build","secrets"], "paths":[".github/di-change-scope.json",".github/workflows/ci.yml",".github/scripts/di-ci-profile.mjs",".github/scripts/di-ci-profile.test.mjs","docs/reconcile.md"]}]}]
+    "objective": "Issue #270: integrar operaciones GW.1–4 vía MCP local stdio con concesión explícita y una sola respuesta compacta.",
+    "requirements": [{"id":"REQ-GATEWAY-MCP", "statement":"Exponer solo un tool MCP opt-in vinculado por digest/identidad de configuración privada; reutilizar lectores exactos y capturas autorizadas, sin ejecución/red.", "criteria":[{"id":"AC-GATEWAY-MCP", "expected":"Stdio real, concesión válida o rechazo, source/output independientes, configuración no seleccionable desde herramienta, revocación latched, bytes exactos y no duplicación; sin contenido en metadatos/errores, sin inferencia ni Repomix.", "checks":["scope","test","lint","build","secrets"], "paths":[".github/di-change-scope.json","apps/api/src/mcp/context-gateway.ts","apps/api/src/mcp/private-read.ts","apps/api/src/mcp/server.ts","apps/api/src/mcp-context-gateway.test.ts","docs/mcp.md","docs/context-gateway.md"]}]}]
   }
 }

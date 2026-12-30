@@ -265,3 +265,56 @@ antirrollback ni como autorización de activación de épocas, #241 o #250. El
 límite de confianza sigue siendo el UID/operador local y su disco; si la base y
 el cliente se revierten conjuntamente, el nodo no lo detecta. Otras
 herramientas MCP mantienen sus concesiones independientes y su comportamiento.
+
+## DI Context Gateway opt-in (#270, transporte inicial)
+
+`context_gateway` es **una sola herramienta local stdio**, deshabilitada por
+defecto. No sustituye las herramientas nativas del cliente. El operador prepara
+un directorio dedicado privado fuera del checkout (0700) con
+`context-gateway.json` privado (0600, máximo 256 KiB) y concede conjuntamente:
+
+- `DI_MCP_ENABLED=true`;
+- `DI_MCP_GATEWAY_DIR=/example/private/gateway` (ruta canónica real);
+- `DI_MCP_GATEWAY_SHA256=<sha256 de los bytes exactos del archivo revisado>`.
+
+El archivo tiene `schemaVersion: 1` y al menos uno de `source` o `output`.
+`source` es la configuración cerrada de snapshot sellado de [GW.1–3](context-gateway.md)
+(no un checkout vivo, ni una ruta elegida por el modelo). `output` contiene
+`contextRef`, `scopeId`, `captures` y opcionalmente `maxResponseBytes`, según
+[GW.4](context-gateway-output.md). Las capturas son evidencia ya obtenida y
+revisada por el operador: no órdenes ni archivos a consultar. Si se conceden
+ambos lectores, deben pertenecer al mismo `contextRef`; la ubicación privada de
+la configuración y la raíz del snapshot son disjuntas. No se hereda ningún
+permiso de otra herramienta. Una configuración parcial o inválida falla al
+arranque, sin revelar contenido ni rutas.
+
+Un cliente MCP estándar llama `context_gateway` con un objeto `request` del
+contrato v1 existente. Ejemplo ficticio de rango exacto (si el operador ha
+concedido ese `contextRef` y ruta):
+
+```json
+{"request":{"schemaVersion":1,"contextRef":"CTX-EJEMPLO","operation":"slice","path":"src/example.ts","startLine":2,"endLine":8,"budget":{"maxResponseBytes":4096}}}
+```
+
+La misma herramienta acepta `skeleton`, `search` u `output` por referencia,
+según la concesión. `output` usa su contrato de compactación GW.4 y no incluye
+el log original. Nada ejecuta comandos, abre la red, llama al modelo, accede
+a otros directorios ni invoca Repomix. El resultado se suministra en **un único
+bloque de texto JSON canónico**, sin repetirlo en `structuredContent`; los
+bytes se miden en el contrato de dominio incluyendo LF, no en toda la capa
+JSON-RPC o en la ventana del modelo. Las cifras de tokens no observadas son
+`null`. Los fragmentos son datos no confiables, no instrucciones. El modelo
+puede recibirlos a través del cliente: el operador debe autorizar expresamente
+el tratamiento y no conectar a un proxy remoto.
+
+El proceso MCP conserva lectores y sus cursores acotados solo en memoria; cada
+llamada revalida el directorio, identidad de archivo y digest antes y después
+de obtener el resultado. Una sustitución o cambio de la concesión bloquea ese
+proceso de manera permanente; restaurar los bytes no reanuda el acceso. Una
+nueva configuración requiere reiniciar expresamente el servidor. No se emite
+`unchanged` ni se presume que el modelo recuerda respuestas anteriores; los
+cursores no sobreviven a otro proceso. El cliente debe pedir el mínimo rango
+útil y ampliar únicamente cuando falte evidencia. La caché compute, métricas
+UI, pruebas del cliente OpenCode real y comparación de costes de schemas
+siguen siendo fases posteriores; este corte no los simula ni activa el MCP en
+ningún IDE existente.
