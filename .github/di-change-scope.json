@@ -19,6 +19,8 @@
   ],
   "sensitivePrefixes": [
     ".github",
+    ".github/scripts/di-opencode-service.test.mjs",
+    ".github/scripts/di-up.test.mjs",
     "apps/api/src/delivery/agent-registry.ts",
     "apps/api/src/delivery-agent-registry.test.ts",
     "apps/api/src/delivery-agent-attention.test.ts",
