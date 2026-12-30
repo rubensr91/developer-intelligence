@@ -314,7 +314,38 @@ proceso de manera permanente; restaurar los bytes no reanuda el acceso. Una
 nueva configuración requiere reiniciar expresamente el servidor. No se emite
 `unchanged` ni se presume que el modelo recuerda respuestas anteriores; los
 cursores no sobreviven a otro proceso. El cliente debe pedir el mínimo rango
-útil y ampliar únicamente cuando falte evidencia. La caché compute, métricas
-UI, pruebas del cliente OpenCode real y comparación de costes de schemas
-siguen siendo fases posteriores; este corte no los simula ni activa el MCP en
-ningún IDE existente.
+útil y ampliar únicamente cuando falte evidencia. La caché de cómputo y observación local se describen en GW.5. Las pruebas del
+cliente OpenCode real y la comparación de costes de schemas siguen pendientes;
+este transporte no activa el MCP en ningún IDE existente.
+
+### Observación local opt-in de GW.5
+
+Para ver la última respuesta registrada en el centro de control de agentes,
+el operador puede seleccionar un nuevo directorio dedicado, canónico, 0700,
+Linux, fuera del repositorio y disjunto de la concesión y snapshot. Configurar
+**la misma ruta** en `DI_MCP_GATEWAY_OBSERVATION_DIR` en los procesos MCP y API.
+No se crea automáticamente, ni se concede acceso a código, logs u otros
+directorios. No configurar esta variable equivale a no registrar/leer nada.
+La API con origen HTTPS remoto no lee ni expone este registro.
+
+Sólo tras serializar la respuesta exacta y revalidar la concesión, el MCP
+intenta reemplazar atómicamente `gateway-observation.json` (0600, máximo 1 KiB)
+con una proyección cerrada: operación, estado, instante, número de elementos
+devueltos y omisiones declaradas, bytes, estimaciones GW.4 y tokens observados
+`null`. No contiene texto, rutas, referencias, hashes, cursores, sesión,
+prompts ni logs. La escritura usa un directorio dedicado verificado; nunca
+se sobreescribe un archivo inválido. Si falla la identidad del directorio, la observación queda deshabilitada
+en ese proceso hasta reinicio; si hay contención o un registro inválido, se
+descarta esa medición sin reintentar. La respuesta de la herramienta no cambia.
+Los archivos temporales accidentales no se reusan ni se eliminan por la API.
+No es un diario ni una prueba contra otro proceso con el mismo UID.
+
+El panel aprovecha el GET local existente de agentes, sin sondeo adicional.
+La evidencia es la última escritura válida de cualquier proceso que comparta
+la ruta, **no un total, una clasificación de sesiones ni una cobertura garantizada**.
+Se oculta la muestra después de 120 segundos, un fallo de lectura o una
+desconexión. Los bytes de respuesta son del texto JSON (incluye LF), no toda
+la petición MCP. Las estimaciones sólo existen para salida GW.4 (heurística
+UTF-8 / 4 sobre las magnitudes de su propio contrato); no son tokens reales
+ni ahorro certificado. Para fuente GW.1–3 no se inventa una estimación.
+La prueba de impacto medido por tarea sigue siendo #271.

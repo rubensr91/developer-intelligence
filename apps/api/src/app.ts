@@ -21,8 +21,10 @@ import { McpUsageEvidence } from './delivery/mcp-usage-evidence';
 import { TaskUsageModule } from './metrics/task-usage-http';
 import { TaskUsageLinkModule } from './metrics/task-usage-link-http';
 import { CvStore } from './cv-store';
+import { gatewayObservationView } from './delivery/context-gateway-observation';
 const PUBLIC_CONFIG = Symbol('public-config');
 const AGENT_TITLE_LOCAL = Symbol('agent-title-local');
+const GATEWAY_OBSERVATION = Symbol('gateway-observation');
 
 @Controller('api')
 export class IntelligenceController {
@@ -39,6 +41,7 @@ export class IntelligenceController {
     @Inject(CvStore) private readonly cvStore: CvStore,
     @Inject(AGENT_TITLE_LOCAL) private readonly agentTitleLocal: boolean,
     @Inject(McpUsageEvidence) private readonly mcpUsageEvidence: McpUsageEvidence,
+    @Inject(GATEWAY_OBSERVATION) private readonly gatewayObservation: () => ReturnType<typeof gatewayObservationView>,
   ) {}
   @Get('health') health() { return { status: 'ok' }; }
   @Get('agents')
@@ -58,6 +61,7 @@ export class IntelligenceController {
       return copy;
     });
     return {...snapshot, sessions, attention:projectAgentAttention(snapshot),
+      contextGatewayObservation:this.gatewayObservation(),
       interruptible:this.openCodeInterrupt.available(snapshot.sessions)};
   }
   @Get('agents/health')
@@ -153,6 +157,7 @@ export class AppModule {
         { provide: APP_GUARD, useValue: new ApiSecurityGuard(config,Date.now,{questions:writable,control:controlWritable,profile:profileEnabled,interrupt:interruptTransport.enabled,taskLink:taskLinkEnabled}) },
         { provide: PUBLIC_CONFIG, useValue: deployment.public },
         { provide: AGENT_TITLE_LOCAL, useValue: agentLocal },
+        { provide: GATEWAY_OBSERVATION, useValue: () => gatewayObservationView(env.DI_MCP_GATEWAY_OBSERVATION_DIR, agentLocal) },
         { provide: McpUsageEvidence, useFactory: () => new McpUsageEvidence(
           agentLocal ? env.DI_MCP_USAGE_EVIDENCE_DIR : undefined, Date.now, agentLocal ? env.DI_AGENT_REGISTRY_DIR : undefined) },
         { provide: CvStore, useFactory: () => new CvStore(env.DI_CV_PROFILE_DIR,profileEnabled) },

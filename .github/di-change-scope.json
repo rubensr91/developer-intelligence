@@ -1,36 +1,45 @@
 {
   "schemaVersion": 1,
-  "taskId": "TASK-DI-303",
+  "taskId": "TASK-DI-270",
   "base": {
     "algorithm": "sha1",
-    "hash": "ebd1a15b9555653e96c865088f2efe5ecc32ea4b"
+    "hash": "b1987e660d0b35739cee96d2ceeed3ebaf02390a"
   },
   "allowedPrefixes": [
     ".github/di-change-scope.json",
-    ".github/scripts/di-ci-profile.mjs",
-    ".github/scripts/di-ci-profile.test.mjs",
-    ".github/workflows/ci.yml",
-    "README.md",
-    "docs/dogfood.md"
+    "apps/api/src/delivery/context-gateway-observation.ts",
+    "apps/api/src/delivery-context-gateway-observation.test.ts",
+    "apps/api/src/mcp/context-gateway.ts",
+    "apps/api/src/mcp-context-gateway.test.ts",
+    "apps/api/src/app.ts",
+    "apps/web/src/agent-console.component.ts",
+    "apps/web/src/agent-console.component.html",
+    "apps/web/src/agent-context-observation.component.ts",
+    "apps/web/e2e/agent-context-observation.spec.ts",
+    "docs/context-gateway.md",
+    "docs/mcp.md"
   ],
   "sensitivePrefixes": [
     ".github",
     ".github/di-change-scope.json",
-    ".github/scripts/di-ci-profile.mjs",
-    ".github/scripts/di-ci-profile.test.mjs",
-    ".github/workflows/ci.yml"
+    "apps/api/src/mcp",
+    "apps/api/src/app.ts",
+    "apps/api/src/delivery/context-gateway-observation.ts",
+    "apps/api/src/delivery-context-gateway-observation.test.ts",
+    "apps/api/src/mcp-context-gateway.test.ts",
+    "apps/web/e2e/agent-context-observation.spec.ts"
   ],
   "trace": {
     "revision": 1,
-    "objective": "Issue #303: perfilar compatibilidad dirigida de contexto en PR sin duplicar validaciones ajenas ni modificar attestation push.",
+    "objective": "Issue #270: observación local opt-in de última respuesta sellada del gateway, sin exponer contenido ni atribuir tokens facturados.",
     "requirements": [
       {
-        "id": "REQ-CI-FOCUS",
-        "statement": "Node 26 full; Node 22/24 en PR de contexto verificado ejecutan suite de contexto completa y build/smoke; desconocido/crítico, dependencia y push siguen full.",
+        "id": "REQ-GW-OBSERVE",
+        "statement": "Registrar únicamente metadata cerrada de respuesta aprobada y validada, con almacenamiento privado acotado y lectura local sin red ni autoridad. Mostrar selección, omisiones, bytes y estimaciones distinguidas de consumo real.",
         "criteria": [
           {
-            "id": "AC-CI-FOCUS",
-            "expected": "Clasificar diff exacto #306 elegible; #305 cruza MCP compartido y mantiene full; suites de contrato/seguridad/AST/búsqueda/salida/cache/stdio fijas; conservar full primario/push y gates exactos sin atribuir targeted a suite completa; paths falsos, renames, cambios CI/seguridad cruzada o missing evidence fallan a full.",
+            "id": "AC-GW-OBSERVE",
+            "expected": "Última observación válida de cualquier proceso, sin suma ni atribución; no guardar paths, payloads, IDs o texto. Falla cerrada ante ausencia, stale, identidad, permisos, schema y configuración remota; MCP devuelve texto único sin cambios y sin bloqueo por métricas. UI muestra ausencia y desconexión, cifras exactas y estimación heurística sólo donde existe.",
             "checks": [
               "scope",
               "test",
@@ -40,11 +49,17 @@
             ],
             "paths": [
               ".github/di-change-scope.json",
-              ".github/scripts/di-ci-profile.mjs",
-              ".github/scripts/di-ci-profile.test.mjs",
-              ".github/workflows/ci.yml",
-              "README.md",
-              "docs/dogfood.md"
+              "apps/api/src/delivery/context-gateway-observation.ts",
+              "apps/api/src/delivery-context-gateway-observation.test.ts",
+              "apps/api/src/mcp/context-gateway.ts",
+              "apps/api/src/mcp-context-gateway.test.ts",
+              "apps/api/src/app.ts",
+              "apps/web/src/agent-console.component.ts",
+              "apps/web/src/agent-console.component.html",
+              "apps/web/src/agent-context-observation.component.ts",
+              "apps/web/e2e/agent-context-observation.spec.ts",
+              "docs/context-gateway.md",
+              "docs/mcp.md"
             ]
           }
         ]

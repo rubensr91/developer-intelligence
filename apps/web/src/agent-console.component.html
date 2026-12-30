@@ -284,6 +284,7 @@
   </div>
 </dialog>
 
+<app-agent-context-observation [value]="feed()?.contextGatewayObservation" [connectionFailed]="failed() || !feed()" />
 <app-agent-task-usage />
 <app-agent-question-inbox />
 <app-agent-control-panel />
