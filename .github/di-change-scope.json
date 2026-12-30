@@ -34,24 +34,38 @@
     "objective": "Issue #290: sustituir la allowlist fija de versiones OpenCode por compatibilidad basada en contrato HTTP real y validación estricta, migrando snapshots existentes sin borrar historial y sin ampliar el piloto remoto.",
     "requirements": [{
       "id": "REQ-OPENCODE-CONTRACT",
-      "statement": "Declarada fija (sources[].version/fila.adapterVersion); registro igualdad versión/envelope; observer tolera/reescribe; contrato decide por observada; observedVersion en sources[]/filas; sin ella no afirma ni interrumpe (409); remoto declarada+observada; oferta/mutación revalida; ventana ~15s 409; issue #292 area relay #141/#290; motivo cerrado.",
+      "statement": "La version declarada es identidad estable e inmutable: sources[].version y la fila la conservan, y el cliente exige que coincidan. La compatibilidad la resuelve el contrato de la version observada, nunca el numero. El registro mantiene igualdad estricta con el envelope y solo el observador tolera y reescribe el desajuste.",
       "criteria": [{
         "id": "AC-OPENCODE-CONTRACT",
-        "expected": "Tras editar registro fuente no disponible; se recupera en siguiente ciclo si observer corre (parado: indefinida); tests cubren upgrade/migración/interrupción B/A, malformados, auth, contrato; regex compartida semver 3; docs declaran límites; remoto cliente ignora; alcance observer/registro/supervisor; relay issue #292 propia area:relay referenciada #141/#290; console-health OK.",
+        "expected": "Migracion solo si ambas versiones tienen tres componentes numericos validos y el desajuste es solo de version: mismo identificador y mismo adaptador. Cualquier otro desajuste falla con motivo cerrado. La fila sin version observada propia se publica sin ella. Pruebas de upgrade, historia, contrato, malformados, auth e interrupcion.",
         "checks": ["scope", "test", "lint", "build", "secrets"],
         "paths": [
           ".github/di-change-scope.json",
           ".github/scripts/di-opencode-service.mjs",
           ".github/scripts/di-opencode-service.test.mjs",
+          "apps/api/src/delivery/agent-registry.ts",
+          "apps/api/src/delivery/opencode-contract.js",
+          "apps/api/src/delivery/opencode-observer.ts",
+          "apps/api/src/delivery-agent-registry.test.ts",
+          "apps/api/src/delivery-opencode-observer.test.ts",
+          "apps/api/src/delivery-agent-attention.test.ts"
+        ]
+      }]
+    }, {
+      "id": "REQ-OPENCODE-CONTRACT-OBS",
+      "statement": "observedVersion es el motor vivo verificado: se publica en sources[] y en las filas, visible en remoto como no sensible porque solo es la cadena de version, y no se muestra en consola.",
+      "criteria": [{
+        "id": "AC-OPENCODE-CONTRACT-OBS",
+        "expected": "Entre la edicion del registro y la siguiente observacion la fuente no esta disponible y se recupera sola en el siguiente ciclo si el observador esta en ejecucion; si esta parado, queda no disponible de forma indefinida. Cubierto: observer, registro y supervisor. El pin del plugin relay se resuelve en su issue propia #292 (referenciada en #141 y #290).",
+        "checks": ["scope", "test", "lint", "build", "secrets"],
+        "paths": [
+          ".github/di-change-scope.json",
           ".github/scripts/di-up.mjs",
           ".github/scripts/di-up.test.mjs",
           "apps/api/src/delivery/agent-registry.ts",
-          "apps/api/src/delivery-agent-registry.test.ts",
-          "apps/api/src/delivery-agent-attention.test.ts",
-          "apps/api/src/delivery/opencode-contract.js",
           "apps/api/src/delivery/opencode-observer.ts",
-          "apps/api/src/delivery-opencode-observer.test.ts",
           "apps/api/src/opencode-observer-cli.ts",
+          "apps/api/src/delivery-opencode-observer.test.ts",
           "docs/agent-console.md"
         ]
       }]
