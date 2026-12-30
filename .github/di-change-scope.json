@@ -1,33 +1,12 @@
 {
   "schemaVersion": 1,
   "taskId": "TASK-DI-290",
-  "base": {"algorithm": "sha1", "hash": "ced3ac4eb52bf3a4a522656c9f94d14a1d5eb053"},
+  "base": {"algorithm": "sha1", "hash": "fc5d2c736d2069c2a3e9c38192b4772c37f49220"},
   "allowedPrefixes": [
-    ".github/di-change-scope.json",
-    ".github/scripts/di-opencode-service.mjs",
-    ".github/scripts/di-opencode-service.test.mjs",
-    ".github/scripts/di-up.mjs",
-    ".github/scripts/di-up.test.mjs",
-    "apps/api/src/delivery/agent-registry.ts",
-    "apps/api/src/delivery-agent-registry.test.ts",
-    "apps/api/src/delivery-agent-attention.test.ts",
-    "apps/api/src/delivery/opencode-contract.js",
-    "apps/api/src/delivery/opencode-observer.ts",
-    "apps/api/src/delivery-opencode-observer.test.ts",
-    "apps/api/src/opencode-observer-cli.ts",
-    "docs/agent-console.md"
+    ".github/di-change-scope.json"
   ],
   "sensitivePrefixes": [
-    ".github",
-    ".github/scripts/di-opencode-service.test.mjs",
-    ".github/scripts/di-up.test.mjs",
-    "apps/api/src/delivery/agent-registry.ts",
-    "apps/api/src/delivery-agent-registry.test.ts",
-    "apps/api/src/delivery-agent-attention.test.ts",
-    "apps/api/src/delivery/opencode-contract.js",
-    "apps/api/src/delivery/opencode-observer.ts",
-    "apps/api/src/delivery-opencode-observer.test.ts",
-    "apps/api/src/opencode-observer-cli.ts"
+    ".github"
   ],
   "trace": {
     "revision": 1,
@@ -40,15 +19,7 @@
         "expected": "Migracion solo si ambas versiones tienen tres componentes numericos validos y el desajuste es solo de version: mismo identificador y mismo adaptador. Conserva sequence, sesiones, bindings, eventos e historial. Cualquier otro desajuste falla con motivo cerrado. Pruebas de upgrade, historia, contrato, malformados, auth e interrupcion.; roles; console-health sin cambios",
         "checks": ["scope", "test", "lint", "build", "secrets"],
         "paths": [
-          ".github/di-change-scope.json",
-          ".github/scripts/di-opencode-service.mjs",
-          ".github/scripts/di-opencode-service.test.mjs",
-          "apps/api/src/delivery/agent-registry.ts",
-          "apps/api/src/delivery/opencode-contract.js",
-          "apps/api/src/delivery/opencode-observer.ts",
-          "apps/api/src/delivery-agent-registry.test.ts",
-          "apps/api/src/delivery-opencode-observer.test.ts",
-          "apps/api/src/delivery-agent-attention.test.ts"
+          ".github/di-change-scope.json"
         ]
       }]
     }, {
@@ -59,14 +30,7 @@
         "expected": "Entre editar el registro y el siguiente sondeo la fuente no esta disponible; se recupera en el siguiente ciclo si el observador corre (parado: indefinida). Fila sin observacion propia se publica sin observedVersion y no permite interrumpir: 409 sin reserva. Cubre observer/registro/supervisor; relay en #292 (#141/#290).; remota declara+observa, cliente la ignora",
         "checks": ["scope", "test", "lint", "build", "secrets"],
         "paths": [
-          ".github/di-change-scope.json",
-          ".github/scripts/di-up.mjs",
-          ".github/scripts/di-up.test.mjs",
-          "apps/api/src/delivery/agent-registry.ts",
-          "apps/api/src/delivery/opencode-observer.ts",
-          "apps/api/src/opencode-observer-cli.ts",
-          "apps/api/src/delivery-opencode-observer.test.ts",
-          "docs/agent-console.md"
+          ".github/di-change-scope.json"
         ]
       }]
     }]
