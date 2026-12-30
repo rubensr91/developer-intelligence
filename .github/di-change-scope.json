@@ -1,72 +1,36 @@
 {
   "schemaVersion": 1,
   "taskId": "TASK-DI-290",
-  "base": {"algorithm": "sha1", "hash": "ced3ac4eb52bf3a4a522656c9f94d14a1d5eb053"},
+  "base": {"algorithm": "sha1", "hash": "fc5d2c736d2069c2a3e9c38192b4772c37f49220"},
   "allowedPrefixes": [
-    ".github/di-change-scope.json",
-    ".github/scripts/di-opencode-service.mjs",
-    ".github/scripts/di-opencode-service.test.mjs",
-    ".github/scripts/di-up.mjs",
-    ".github/scripts/di-up.test.mjs",
-    "apps/api/src/delivery/agent-registry.ts",
-    "apps/api/src/delivery-agent-registry.test.ts",
-    "apps/api/src/delivery-agent-attention.test.ts",
-    "apps/api/src/delivery/opencode-contract.js",
-    "apps/api/src/delivery/opencode-observer.ts",
-    "apps/api/src/delivery-opencode-observer.test.ts",
-    "apps/api/src/opencode-observer-cli.ts",
-    "docs/agent-console.md"
+    ".github/di-change-scope.json"
   ],
   "sensitivePrefixes": [
-    ".github",
-    ".github/scripts/di-opencode-service.test.mjs",
-    ".github/scripts/di-up.test.mjs",
-    "apps/api/src/delivery/agent-registry.ts",
-    "apps/api/src/delivery-agent-registry.test.ts",
-    "apps/api/src/delivery-agent-attention.test.ts",
-    "apps/api/src/delivery/opencode-contract.js",
-    "apps/api/src/delivery/opencode-observer.ts",
-    "apps/api/src/delivery-opencode-observer.test.ts",
-    "apps/api/src/opencode-observer-cli.ts"
+    ".github"
   ],
   "trace": {
     "revision": 1,
     "objective": "Issue #290: sustituir la allowlist fija de versiones OpenCode por compatibilidad basada en contrato HTTP real y validación estricta, migrando snapshots existentes sin borrar historial y sin ampliar el piloto remoto.",
     "requirements": [{
       "id": "REQ-OPENCODE-CONTRACT",
-      "statement": "La version declarada es identidad estable e inmutable: sources[].version y la fila la conservan, y el cliente exige que coincidan. La compatibilidad la resuelve el contrato de la version observada, nunca el numero. El registro mantiene igualdad estricta con el envelope y solo el observador tolera y reescribe el desajuste.",
+      "statement": "La version declarada es identidad estable e inmutable: sources[].version y la fila la conservan, y el cliente exige que coincidan. La compatibilidad la resuelve el contrato de la version observada y del payload, nunca el numero. El registro mantiene igualdad estricta con el envelope y solo el observador tolera y reescribe el desajuste.; regex compartida semver 3; docs declaran limites",
       "criteria": [{
         "id": "AC-OPENCODE-CONTRACT",
-        "expected": "Migracion solo si ambas versiones tienen tres componentes numericos validos y el desajuste es solo de version: mismo identificador y mismo adaptador. Conserva sequence, sesiones, bindings, eventos e historial. Cualquier otro desajuste falla con motivo cerrado. Pruebas de upgrade, historia, contrato, malformados, auth e interrupcion.",
+        "expected": "Migracion solo si ambas versiones tienen tres componentes numericos validos y el desajuste es solo de version: mismo identificador y mismo adaptador. Conserva sequence, sesiones, bindings, eventos e historial. Cualquier otro desajuste falla con motivo cerrado. Pruebas: upgrade, historia, contrato, malformados, auth, interrupcion.; roles; console-health sin cambios; otros: etiqueta libre",
         "checks": ["scope", "test", "lint", "build", "secrets"],
         "paths": [
-          ".github/di-change-scope.json",
-          ".github/scripts/di-opencode-service.mjs",
-          ".github/scripts/di-opencode-service.test.mjs",
-          "apps/api/src/delivery/agent-registry.ts",
-          "apps/api/src/delivery/opencode-contract.js",
-          "apps/api/src/delivery/opencode-observer.ts",
-          "apps/api/src/delivery-agent-registry.test.ts",
-          "apps/api/src/delivery-opencode-observer.test.ts",
-          "apps/api/src/delivery-agent-attention.test.ts"
+          ".github/di-change-scope.json"
         ]
       }]
     }, {
       "id": "REQ-OPENCODE-CONTRACT-OBS",
-      "statement": "observedVersion de fuente es diagnostico del ultimo sondeo; por fila es la version de observacion propia y nunca se rellena desde la fuente. Se publica en sources[] y filas, visible en remoto como no sensible, y no se muestra en consola.",
+      "statement": "observedVersion de fuente es diagnostico del ultimo sondeo; por fila es la version de observacion propia y nunca se rellena desde la fuente. Se publica en sources[] y filas, visible en remoto como no sensible, y no se muestra en consola.; oferta/mutacion revalida; ventana ~15s 409; desajuste observable con motivo, nunca mudo",
       "criteria": [{
         "id": "AC-OPENCODE-CONTRACT-OBS",
-        "expected": "Entre editar el registro y el siguiente sondeo la fuente no esta disponible; se recupera en el siguiente ciclo si el observador corre (parado: indefinida). Fila sin observacion propia se publica sin observedVersion y no permite interrumpir: 409 sin reserva. Cubre observer/registro/supervisor; relay en #292 (#141/#290).",
+        "expected": "Entre editar el registro y el siguiente sondeo la fuente no esta disponible; se recupera en el siguiente ciclo si el observador corre (parado: indefinida). Fila sin observacion propia se publica sin observedVersion y no permite interrumpir: 409 sin reserva. Cubre observer/registro/supervisor; relay en #292 (#141/#290).; remota declara+observa, cliente la ignora; payload invalido falla cerrado",
         "checks": ["scope", "test", "lint", "build", "secrets"],
         "paths": [
-          ".github/di-change-scope.json",
-          ".github/scripts/di-up.mjs",
-          ".github/scripts/di-up.test.mjs",
-          "apps/api/src/delivery/agent-registry.ts",
-          "apps/api/src/delivery/opencode-observer.ts",
-          "apps/api/src/opencode-observer-cli.ts",
-          "apps/api/src/delivery-opencode-observer.test.ts",
-          "docs/agent-console.md"
+          ".github/di-change-scope.json"
         ]
       }]
     }]
