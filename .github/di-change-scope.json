@@ -1,114 +1,61 @@
 {
   "schemaVersion": 1,
-  "taskId": "TASK-DI-268",
+  "taskId": "TASK-DI-269",
   "base": {
     "algorithm": "sha1",
-    "hash": "316d06e3e1ba3e2c7e3307815369e3b28297685a"
+    "hash": "c9689cba97b3505ebb78c895aaee97133253c20e"
   },
   "allowedPrefixes": [
     ".github/di-change-scope.json",
-    "apps/api/src/delivery/context-gateway-search.ts",
-    "apps/api/src/delivery/context-gateway-reader.ts",
-    "apps/api/src/delivery/context-gateway.ts",
-    "apps/api/src/delivery-context-gateway-search.test.ts",
-    "apps/api/src/delivery-context-gateway.test.ts",
-    "apps/api/src/delivery-context-gateway-security.test.ts",
-    "docs/context-gateway.md"
+    "apps/api/src/delivery/context-gateway-output.ts",
+    "apps/api/src/delivery-context-gateway-output.test.ts",
+    "apps/api/src/context-gateway-output-cli.ts",
+    "docs/context-gateway-output.md"
   ],
   "sensitivePrefixes": [
     ".github",
-    "apps/api/src/delivery/context-gateway-search.ts",
-    "apps/api/src/delivery/context-gateway-reader.ts",
-    "apps/api/src/delivery/context-gateway.ts",
-    "apps/api/src/delivery-context-gateway-search.test.ts",
-    "apps/api/src/delivery-context-gateway.test.ts",
-    "apps/api/src/delivery-context-gateway-security.test.ts"
+    "apps/api/src/delivery/context-gateway-output.ts",
+    "apps/api/src/delivery-context-gateway-output.test.ts",
+    "apps/api/src/context-gateway-output-cli.ts"
   ],
   "trace": {
     "revision": 1,
-    "objective": "GW.3 #268: búsqueda compacta y determinista sobre el contrato y lector autorizado de GW.1; retrabajo de revisión con regex leftmost-longest, pathFilter obligatorio sin recorte, convención BOM, causa de parcial y concurrencia por lector, sin MCP, caché, métricas, shell ni ejecución.",
+    "objective": "GW.4 #269: compactacion determinista y acotada de salidas de tests y herramientas para fixtures/CLI y resultados capturados autorizados, sin ejecutar procesos ni ocultar fallos y con referencia original solo si esta legitimamente retenida.",
     "requirements": [
       {
-        "id": "REQ-SEARCH-LITERAL",
-        "statement": "Búsqueda literal por defecto sobre la allowlist autorizada del snapshot, agrupada por fichero con líneas y offsets UTF-8 reales (Unicode/CRLF sin normalizar), recorte explícito de líneas largas con rango recuperable, determinismo por archivo y ranking estable.",
+        "id": "REQ-CTX-OUTPUT-GW4",
+        "statement": "Dominio determinista para salidas de tests y herramientas con contrato cerrado, salida textual acotada para fixture/CLI y resultados capturados autorizados, sin parametros command/cwd ni ejecucion de procesos o relanzamiento.",
         "criteria": [
           {
-            "id": "AC-SEARCH-LITERAL",
-            "expected": "Fixtures Unicode/CRLF/líneas largas producen matches con line, column, offset UTF-8, length en caracteres y text recortado marcado truncated=true con offset/recuperación; agregación por fichero y orden deterministas; líneas largas no rompen UTF-8 ni JSON.",
-            "checks": ["scope", "test", "lint", "build", "secrets"],
+            "id": "AC-OUTPUT-DOMAIN",
+            "expected": "Pruebas cubren logs masivos/repetidos, stderr, ANSI, fallos intermedios sin keyword, exitCode 0/!=0, crash/timeout/cancel/unknown, warnings, secretos redactados o bloqueados, dedupe solo de identicas consecutivas, truncacion/blocked con evidencia, bytes/tokens etiquetados sin claim de ahorro y original-unavailable o referencia autorizada por retencion/alcance/digest.",
+            "checks": [
+              "scope",
+              "test",
+              "lint",
+              "build",
+              "secrets"
+            ],
             "paths": [
               ".github/di-change-scope.json",
-              "apps/api/src/delivery/context-gateway-search.ts",
-              "apps/api/src/delivery/context-gateway-reader.ts",
-              "apps/api/src/delivery/context-gateway.ts",
-              "apps/api/src/delivery-context-gateway-search.test.ts",
-              "apps/api/src/delivery-context-gateway.test.ts"
+              "apps/api/src/delivery/context-gateway-output.ts",
+              "apps/api/src/delivery-context-gateway-output.test.ts",
+              "apps/api/src/context-gateway-output-cli.ts"
             ]
-          }
-        ]
-      },
-      {
-        "id": "REQ-SEARCH-REGEX",
-        "statement": "Modo regex-safe opt-in con restricción verificable de longitud/complejidad y ejecución acotada por pasos y tiempo: rechaza cuantificadores anidados/backreferences/lookaround no admitidos o coste excesivo, y nunca evalúa una regex del usuario sin cota.",
-        "criteria": [
+          },
           {
-            "id": "AC-SEARCH-REGEX",
-            "expected": "Patrones lineales admitidos funcionan; patrones catastróficos como (a+)+$, backreferences, lookaround o exceso de longitud se rechazan con invalid-request/budget antes de evaluar; fixtures de regex costosa no bloquean el proceso ni superan el presupuesto de pasos/tiempo.",
-            "checks": ["scope", "test", "lint", "build", "secrets"],
+            "id": "AC-OUTPUT-DOCS",
+            "expected": "Documentacion independiente describe contrato, limites, salida fixture por stdin sin shell/red/MCP, autoridad conservada, original-unavailable y ausencia de claim de ahorro real.",
+            "checks": [
+              "scope",
+              "test",
+              "lint",
+              "build",
+              "secrets"
+            ],
             "paths": [
-              "apps/api/src/delivery/context-gateway-search.ts",
-              "apps/api/src/delivery/context-gateway-reader.ts",
-              "apps/api/src/delivery/context-gateway.ts",
-              "apps/api/src/delivery-context-gateway-search.test.ts"
-            ]
-          }
-        ]
-      },
-      {
-        "id": "REQ-SEARCH-BUDGET-CURSOR",
-        "statement": "Presupuestos de bytes/tiempo/cantidad/concurrencia y pathFilter sobre allowlist; paginación por cursor ligado a scope, revisión, query, modo y pathFilter con caducidad; priorizar ficheros obligatorios sin truncar evidencia obligatoria; declarar omisiones/escaneo parcial/total desconocido y bloquear si no cabe lo obligatorio.",
-        "criteria": [
-          {
-            "id": "AC-SEARCH-BUDGET-CURSOR",
-            "expected": "Límites de ficheros/matches/presupuesto producen partial con omittedCount nulo cuando el total es desconocido y reasons budget/result-limit/file-limit/scan-limit; cursor alterado/ajeno/caducado/otra query/revisión/scope falla; evidencia obligatoria (pathFilter/paths requeridos) no se trunca y bloquea con razón; concurrencia acotada por scope.",
-            "checks": ["scope", "test", "lint", "build", "secrets"],
-            "paths": [
-              "apps/api/src/delivery/context-gateway-search.ts",
-              "apps/api/src/delivery/context-gateway-reader.ts",
-              "apps/api/src/delivery/context-gateway.ts",
-              "apps/api/src/delivery-context-gateway-search.test.ts"
-            ]
-          }
-        ]
-      },
-      {
-        "id": "REQ-SEARCH-SECURITY",
-        "statement": "La búsqueda usa sólo el lector autorizado actual, allowlist del manifiesto y prefijos del scope, sin shell interpolado, ejecución de código del repo, red, MCP, Repomix ni acceso a archivos excluidos; errores seguros sin rutas privadas ni contenido denegado.",
-        "criteria": [
-          {
-            "id": "AC-SEARCH-SECURITY",
-            "expected": "Rutas fuera de scope/excluidas/ausentes/binarias/sensibles fallan cerrado; no hay child_process/eval/red/MCP/Repomix en módulos de búsqueda; pruebas negativas demuestran cero escapes, sin fuga de raíz ni contenido denegado, y API/CLI offline respetan la misma allowlist.",
-            "checks": ["scope", "test", "lint", "build", "secrets"],
-            "paths": [
-              "apps/api/src/delivery/context-gateway-search.ts",
-              "apps/api/src/delivery/context-gateway-reader.ts",
-              "apps/api/src/delivery/context-gateway.ts",
-              "apps/api/src/delivery-context-gateway-security.test.ts",
-              "apps/api/src/delivery-context-gateway.test.ts"
-            ]
-          }
-        ]
-      },
-      {
-        "id": "REQ-SEARCH-DOCS",
-        "statement": "Documentación española de la operación search (literal/regex-safe, ranking, recorte, parciales, cursores con caducidad, límites y fuera de alcance sin MCP/caché/métricas) y verificación reproducible.",
-        "criteria": [
-          {
-            "id": "AC-SEARCH-DOCS",
-            "expected": "docs/context-gateway.md describe search, códigos estables, límites, cursores ligados/caducidad, omisiones y total desconocido, privacidad y comandos de prueba; mantiene referencia a #265 §4.3 y fuera de alcance #269/#270.",
-            "checks": ["scope", "test", "lint", "build", "secrets"],
-            "paths": [
-              "docs/context-gateway.md"
+              "docs/context-gateway-output.md",
+              ".github/di-change-scope.json"
             ]
           }
         ]
