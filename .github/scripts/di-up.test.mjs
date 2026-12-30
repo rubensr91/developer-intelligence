@@ -950,6 +950,8 @@ async function controllerFixture(t, { dedicated = false } = {}) {
     join(repo, 'apps', 'api', 'src', 'delivery', 'directory-lock.js'));
   copyFileSync(join(scripts, '..', '..', 'apps', 'api', 'src', 'delivery', 'diagnostic-epoch-pointer-core.js'),
     join(repo, 'apps', 'api', 'src', 'delivery', 'diagnostic-epoch-pointer-core.js'));
+  copyFileSync(join(scripts, '..', '..', 'apps', 'api', 'src', 'delivery', 'opencode-contract.js'),
+    join(repo, 'apps', 'api', 'src', 'delivery', 'opencode-contract.js'));
   writeFileSync(join(bin, 'pnpm'), '#!/bin/sh\nif [ "$1" = "--version" ]; then printf "10.28.0\\n"; exit 0; fi\nexit 1\n', { mode: 0o755 });
   await provisionAnchor(base);
   const paths = {
