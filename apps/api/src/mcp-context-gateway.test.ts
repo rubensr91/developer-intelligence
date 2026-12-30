@@ -151,8 +151,11 @@ test('source grant uses sealed exact reader; unsupported mount topology fails cl
       assert.equal(text, serializeContextGatewayResponse(response));
       assert.ok(!text.includes(root));
     }
+    const skeletonRequest = { schemaVersion: 1, contextRef, operation: 'skeleton', path: 'src/example.ts', budget: { maxResponseBytes: 4096 } };
+    const warm = oneText(await call(client, skeletonRequest));
+    assert.equal(oneText(await call(client, skeletonRequest)), warm);
     await chmod(path, 0o600);
-    const denied = ContextGatewayResponseV1Schema.parse(JSON.parse(oneText(await call(client, sliceRequest))));
+    const denied = ContextGatewayResponseV1Schema.parse(JSON.parse(oneText(await call(client, skeletonRequest))));
     assert.equal(denied.status, 'blocked');
     assert.equal(denied.completeness.reason, 'snapshot-mutable');
     assert.deepEqual(denied.data.items, []);
