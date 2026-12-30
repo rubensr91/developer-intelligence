@@ -1,0 +1,39 @@
+{
+  "schemaVersion": 1,
+  "taskId": "TASK-DI-311",
+  "base": { "algorithm": "sha1", "hash": "0aaf67d56ed243cee472f0fe5992d8336ee77bf9" },
+  "allowedPrefixes": [
+    ".github/di-scopes/TASK-DI-311/DEL-PAIRED-REPORT-01.json",
+    "apps/api/src/delivery/dogfood-comparison.ts",
+    "apps/api/src/delivery-dogfood-comparison.test.ts",
+    "apps/api/src/delivery-cli.ts",
+    "docs/dogfood.md"
+  ],
+  "sensitivePrefixes": [
+    ".github",
+    ".github/di-scopes/TASK-DI-311/DEL-PAIRED-REPORT-01.json",
+    "apps/api/src/delivery/dogfood-comparison.ts",
+    "apps/api/src/delivery-dogfood-comparison.test.ts",
+    "apps/api/src/delivery-cli.ts"
+  ],
+  "trace": {
+    "revision": 1,
+    "objective": "Issue #311: informe offline de resultados emparejados usando el comparador existente.",
+    "requirements": [{
+      "id": "REQ-PAIRED-REPORT",
+      "statement": "Resumir comparaciones declaradas sin ocultar fallos ni atribuir causalidad o aceptación independiente.",
+      "criteria": [{
+        "id": "AC-PAIRED-REPORT",
+        "expected": "Medianas y dispersión por tarea aceptada con denominadores; evidencia parcial, pares incompatibles o calidad regresiva impiden recomendar mejora; CLI sin red ni escritura.",
+        "checks": ["scope", "test", "lint", "build", "secrets"],
+        "paths": [
+          ".github/di-scopes/TASK-DI-311/DEL-PAIRED-REPORT-01.json",
+          "apps/api/src/delivery/dogfood-comparison.ts",
+          "apps/api/src/delivery-dogfood-comparison.test.ts",
+          "apps/api/src/delivery-cli.ts",
+          "docs/dogfood.md"
+        ]
+      }]
+    }]
+  }
+}
