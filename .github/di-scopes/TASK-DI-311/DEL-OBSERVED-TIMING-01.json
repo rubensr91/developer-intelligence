@@ -1,0 +1,36 @@
+{
+  "schemaVersion": 1,
+  "taskId": "TASK-DI-311",
+  "base": { "algorithm": "sha1", "hash": "0aaf67d56ed243cee472f0fe5992d8336ee77bf9" },
+  "allowedPrefixes": [
+    ".github/di-scopes/TASK-DI-311/DEL-OBSERVED-TIMING-01.json",
+    "apps/api/src/delivery/report.ts",
+    "apps/api/src/delivery-progress.test.ts",
+    "docs/delivery-cli.md"
+  ],
+  "sensitivePrefixes": [
+    ".github",
+    ".github/di-scopes/TASK-DI-311/DEL-OBSERVED-TIMING-01.json",
+    "apps/api/src/delivery/report.ts",
+    "apps/api/src/delivery-progress.test.ts"
+  ],
+  "trace": {
+    "revision": 1,
+    "objective": "Issue #311: tiempos parciales y recuento de intentos en informe de delivery existente.",
+    "requirements": [{
+      "id": "REQ-OBSERVED-TIMING",
+      "statement": "Conservar intervalos declarados de espera CI, revisión, retrabajo y actividad runner sin inferir facturación ni sumar categorías solapadas.",
+      "criteria": [{
+        "id": "AC-OBSERVED-TIMING",
+        "expected": "Unión de intervalos por categoría evita duplicados; sin datos devuelve null; conserva límite temporal, cobertura parcial e intentos del ledger sin inventar aceptación ni reintentos.",
+        "checks": ["scope", "test", "lint", "build", "secrets"],
+        "paths": [
+          ".github/di-scopes/TASK-DI-311/DEL-OBSERVED-TIMING-01.json",
+          "apps/api/src/delivery/report.ts",
+          "apps/api/src/delivery-progress.test.ts",
+          "docs/delivery-cli.md"
+        ]
+      }]
+    }]
+  }
+}

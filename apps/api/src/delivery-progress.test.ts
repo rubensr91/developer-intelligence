@@ -82,12 +82,30 @@ function fixture(){
         {kind:'human',start:at(2),end:at(4),proofRef:'REF-TIME-1'},
         {kind:'human',start:at(3),end:at(5),proofRef:'REF-TIME-2'},
         {kind:'active',start:at(3),end:at(5),proofRef:'REF-TIME-3'},
+        {kind:'ci-wait',start:at(2),end:at(4),proofRef:'REF-TIME-4'},
+        {kind:'ci-wait',start:at(3),end:at(5),proofRef:'REF-TIME-5'},
+        {kind:'review',start:at(3),end:at(4),proofRef:'REF-TIME-6'},
+        {kind:'rework',start:at(3),end:at(5),proofRef:'REF-TIME-7'},
+        {kind:'runner-active',start:at(2),end:at(3),proofRef:'REF-TIME-8'},
       ]},{manifest,reported:[],independent:partial?evidence.slice(0,-1):evidence,links});
     assert.equal(report.matrix.state,'locally-corroborated-view');
     if(report.matrix.state==='locally-corroborated-view'&&'recordedValidationMatches' in report.matrix)
       assert.equal(report.matrix.recordedValidationMatches,true);
     assert.equal(report.timing.humanKnownUnionMs,3000);assert.equal(report.timing.activeKnownUnionMs,2000);
     assert.equal(report.timing.sumHumanAndActiveMs,null);
+    assert.equal(report.timing.ciWaitKnownUnionMs,3000);
+    assert.equal(report.timing.reviewKnownUnionMs,1000);
+    assert.equal(report.timing.reworkKnownUnionMs,2000);
+    assert.equal(report.timing.runnerActiveKnownUnionMs,1000);
+    assert.equal(report.timing.runnerBilledMs,null);
+    assert.equal(report.timing.crossCategoryTotalMs,null);
+    assert.equal(report.attemptSummary.observedAttempts,attempt);
+    assert.equal(report.attemptSummary.additionalObservedAttempts,attempt-1);
+    const empty=deliveryReport(bundle,ledger,at(ledger.execution.stateVersion));
+    assert.equal(empty.timing.ciWaitKnownUnionMs,null);
+    assert.equal(empty.timing.reviewKnownUnionMs,null);
+    assert.equal(empty.timing.reworkKnownUnionMs,null);
+    assert.equal(empty.timing.runnerActiveKnownUnionMs,null);
     assert.equal(report.humanAcceptance.state,'not-recorded');
     return observation;
   }
