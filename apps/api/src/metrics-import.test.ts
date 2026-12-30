@@ -4,7 +4,7 @@ import { chmod, mkdir, mkdtemp, readFile, readdir, realpath, rm, symlink, writeF
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { spawnSync } from 'node:child_process';
-import { opencodeMetricsAdapter as adapter } from './metrics/opencode';
+import { opencodeMetricsAdapter as adapter, importOpencodeTaskInventory } from './metrics/opencode';
 
 const uuid = (n: number) => '00000000-0000-0000-0000-' + String(n).padStart(12, '0');
 const timestamp = (n: number) => '2026-01-01T00:00:' + String(n).padStart(2, '0') + '.000Z';
@@ -28,6 +28,38 @@ async function temp(fn: (dir: string) => Promise<void>) {
 async function event(dir: string, value: Record<string, unknown>, mode = 0o600) {
   await writeFile(join(dir, value.id + '.json'), JSON.stringify(value), { mode });
 }
+
+test('inventory retains observed lifecycle events without attributing attempts or inferring acceptance', async () => {
+  await temp(async dir => {
+    const failedTask = uuid(10);
+    for (const value of [
+      start, native, go, finish,
+      { ...base(5, 'retry'), session: start.session, role: start.role },
+      { ...base(6, 'retry'), session: start.session, role: start.role },
+      { ...base(7, 'review'), session: start.session, role: start.role, outcome: 'changes-requested' },
+      { ...base(8, 'validation'), session: start.session, role: start.role, check: 'tests', outcome: 'failed' },
+      { ...base(11, 'finish', failedTask), outcome: 'failed' },
+    ]) await event(dir, value);
+    const result = importOpencodeTaskInventory(dir);
+    assert.deepEqual(result, importOpencodeTaskInventory(dir));
+    assert.equal(result.coverage, 'partial');
+    assert.equal(result.tasks.length, 2);
+    const complete = result.tasks.find(x => x.metrics.outcome === 'completed')!;
+    const failed = result.tasks.find(x => x.metrics.outcome === 'failed')!;
+    assert.equal(complete.metrics.streams.length, 2);
+    assert.equal(complete.activity.retries.observed, 2);
+    assert.equal(complete.activity.retries.coverage, 'partial');
+    assert.equal(complete.activity.reviews.changesRequested, 1);
+    assert.equal(complete.activity.validations.failed, 1);
+    assert.equal(complete.attempts, null);
+    assert.equal(complete.acceptance, null);
+    assert.equal(complete.ciWaitMs, null);
+    assert.equal(failed.metrics.durationMs, null);
+    assert.equal(failed.activity.retries.observed, 0);
+    assert.equal(failed.activity.retries.coverage, 'partial');
+    assert.doesNotMatch(JSON.stringify(result), /session-[a-f0-9]{32}|orquestador/);
+  });
+});
 
 test('schema v1 separates native and Go observations, avoids reasoning double count and retains real zero balance charge', async () => {
   await temp(async dir => {
