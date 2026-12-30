@@ -1,0 +1,48 @@
+{
+  "schemaVersion": 1,
+  "taskId": "TASK-DI-281",
+  "base": {
+    "algorithm": "sha1",
+    "hash": "0aaf67d56ed243cee472f0fe5992d8336ee77bf9"
+  },
+  "allowedPrefixes": [
+    ".github/di-scopes/TASK-DI-281/DEL-INVENTORY-PROJECTION.json",
+    "apps/api/src/delivery/issue-inventory.ts",
+    "apps/api/src/delivery-issue-inventory.test.ts",
+    "docs/issue-planner-inventory.md"
+  ],
+  "sensitivePrefixes": [
+    ".github",
+    ".github/di-scopes/TASK-DI-281/DEL-INVENTORY-PROJECTION.json",
+    "apps/api/src/delivery-issue-inventory.test.ts"
+  ],
+  "trace": {
+    "revision": 1,
+    "objective": "Normalizar evidencia de inventario de issues y PRs para previsualizaci\u00f3n, sin asumir autoridad.",
+    "requirements": [
+      {
+        "id": "REQ-INVENTORY",
+        "statement": "Normalizar evidencia de inventario de issues y PRs para previsualizaci\u00f3n, sin asumir autoridad.",
+        "criteria": [
+          {
+            "id": "AC-INVENTORY",
+            "expected": "Metadata cerrada acotada, estado y propiedad desconocidos conservados, cobertura incompleta sin autoridad y sin candidatos; pruebas de desalineaci\u00f3n y l\u00edmites.",
+            "checks": [
+              "scope",
+              "test",
+              "lint",
+              "build",
+              "secrets"
+            ],
+            "paths": [
+              ".github/di-scopes/TASK-DI-281/DEL-INVENTORY-PROJECTION.json",
+              "apps/api/src/delivery/issue-inventory.ts",
+              "apps/api/src/delivery-issue-inventory.test.ts",
+              "docs/issue-planner-inventory.md"
+            ]
+          }
+        ]
+      }
+    ]
+  }
+}
