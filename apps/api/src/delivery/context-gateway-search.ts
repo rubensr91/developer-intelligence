@@ -517,7 +517,7 @@ function matchAt(
 ): number | null | 'limit' {
   let current = epsilonClosure(program, [program.start], start, chars.length, ctx);
   if (!current) return 'limit';
-  if (current.has(program.accept)) return start;
+  let lastAccept: number | null = current.has(program.accept) ? start : null;
   for (let position = start; position < chars.length; position++) {
     const cp = chars[position]!.codePointAt(0)!;
     const next: number[] = [];
@@ -528,12 +528,12 @@ function matchAt(
     ctx.steps++;
     if (ctx.steps > ctx.maxSteps) return 'limit';
     if ((ctx.steps & 4095) === 0 && ctx.timedOut()) return 'limit';
-    if (!next.length) return null;
+    if (!next.length) return lastAccept;
     current = epsilonClosure(program, next, position + 1, chars.length, ctx);
     if (!current) return 'limit';
-    if (current.has(program.accept)) return position + 1;
+    if (current.has(program.accept)) lastAccept = position + 1;
   }
-  return null;
+  return lastAccept;
 }
 
 type RegexLineMatch = { startChar: number; endChar: number };
@@ -794,7 +794,8 @@ function runSearch(
         const prefix = lineText.slice(0, found.startUnit);
         const matched = lineText.slice(found.startUnit, found.endUnit);
         const offset = byteStarts[lineIndex]! + byteLength(prefix);
-        const column = Array.from(prefix).length + 1;
+        const columnPrefix = lineIndex === 0 && prefix.startsWith('\uFEFF') ? prefix.slice(1) : prefix;
+        const column = Array.from(columnPrefix).length + 1;
         const length = byteLength(matched);
         const snippet = snippetFor(lineText, found.startUnit, found.endUnit);
         if (snippet.truncated) anyTruncated = true;
@@ -833,7 +834,8 @@ function runSearch(
   if (stopReason === null && !matchLimitHit) scanComplete = true;
   if (timedOut()) return fail('blocked', 'limit-exceeded', totalReadBytes);
 
-  if (requiredMode && stopReason !== null) return fail('blocked', 'limit-exceeded', totalReadBytes);
+  if (requiredMode && (stopReason !== null || anyTruncated))
+    return fail('blocked', 'limit-exceeded', totalReadBytes);
 
   const itemsFor = (count: number): unknown[] => {
     const items: Array<{ path: string; fileDigest: string; matches: SearchMatch[]; trust: 'untrusted-data' }> = [];
@@ -866,10 +868,10 @@ function runSearch(
       return searchResponseDraft(snapshot, itemsFor(count), 'ok', null, null, totalReadBytes);
     }
     let reason: ContextGatewayReason;
-    if (count < flat.length) reason = 'budget';
-    else if (stopReason === 'result-limit') reason = 'result-limit';
+    if (stopReason === 'result-limit') reason = 'result-limit';
     else if (stopReason === 'file-limit') reason = 'file-limit';
     else if (stopReason === 'scan-limit') reason = 'scan-limit';
+    else if (count < flat.length) reason = 'budget';
     else if (anyTruncated) reason = 'range-limit';
     else reason = 'result-limit';
     const position = nextPositionFor(count);

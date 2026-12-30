@@ -3,7 +3,7 @@
   "taskId": "TASK-DI-268",
   "base": {
     "algorithm": "sha1",
-    "hash": "ebbf8087d27f6142b22e528a4772c2c2dc3cbae2"
+    "hash": "316d06e3e1ba3e2c7e3307815369e3b28297685a"
   },
   "allowedPrefixes": [
     ".github/di-change-scope.json",
@@ -26,7 +26,7 @@
   ],
   "trace": {
     "revision": 1,
-    "objective": "GW.3 #268: búsqueda compacta y determinista sobre el contrato y lector autorizado de GW.1, con literal por defecto, regex segura acotada, ranking estable, líneas/offsets Unicode reales, recorte explícito, cursores ligados con caducidad y presupuestos, sin MCP, caché, métricas, shell ni ejecución.",
+    "objective": "GW.3 #268: búsqueda compacta y determinista sobre el contrato y lector autorizado de GW.1; retrabajo de revisión con regex leftmost-longest, pathFilter obligatorio sin recorte, convención BOM, causa de parcial y concurrencia por lector, sin MCP, caché, métricas, shell ni ejecución.",
     "requirements": [
       {
         "id": "REQ-SEARCH-LITERAL",
