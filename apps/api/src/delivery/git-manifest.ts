@@ -5,6 +5,7 @@ import { z } from 'zod';
 import { GitRevisionV1Schema, RelativePrefixV1Schema, sha256, type GitRevisionV1 } from './contracts';
 import { candidatePathAllowed, withinPrefix } from './policy-scope';
 import { canonicalDeliveryJson, decodeDeliveryJson, deliveryDigest, verifyPlanBundle, type VerifiedPlanBundleV1 } from './snapshots';
+import { isScopeNamespace, validScopeChange } from './dogfood-scope-path.js';
 
 const MAX_OUTPUT = 1024 * 1024;
 const MAX_CHANGES = 256;
@@ -182,10 +183,10 @@ export function verifyManifest(bundleInput:VerifiedPlanBundleV1,input:unknown):G
   return freeze(m);
 }
 
-// Read the fixed DI dogfood declaration from the exact materialized commit.
+// Select the only changed declaration from the exact materialized commit.
 // No arbitrary path or ref syntax may be supplied. A PR merge candidate must
 // have precisely the declared base and head as parents; pushes use head=SHA.
-export function readDogfoodDeclaration(checkout:string,baseInput:unknown,candidateInput:unknown,headInput:unknown):unknown {
+export function readDogfoodDeclaration(checkout:string,baseInput:unknown,candidateInput:unknown,headInput:unknown):{path:string;declaration:unknown} {
   const base=GitRevisionV1Schema.parse(baseInput),candidate=GitRevisionV1Schema.parse(candidateInput),head=GitRevisionV1Schema.parse(headInput);
   if(base.algorithm!==candidate.algorithm||head.algorithm!==candidate.algorithm||base.hash===candidate.hash)return invalid();
   const repo=privateGitRoot(checkout);
@@ -195,7 +196,23 @@ export function readDogfoodDeclaration(checkout:string,baseInput:unknown,candida
     if(!equal(parents,[candidate.hash,base.hash,head.hash]))return invalid();
   }
   git(repo,['merge-base','--is-ancestor',base.hash,candidate.hash]);
-  const bytes=git(repo,['cat-file','blob',candidate.hash+':.github/di-change-scope.json']);
+  // Use the same literal no-rename diff and revision identities as capture.
+  // A legacy or new declaration must actually occur in this delivery.
+  // Historical v2 declarations are immutable on develop.
+  const raw=chunks(git(repo,['diff','--name-status','--no-renames','--no-ext-diff','--no-textconv',
+    '-z',base.hash,candidate.hash,'--']));
+  if(raw.length%2!==0||raw.length/2>MAX_CHANGES)return invalid();
+  const matches:{status:string;path:string}[]=[];
+  for(let i=0;i<raw.length;i+=2){
+    if(!['A','M','D','T'].includes(raw[i])||!RelativePrefixV1Schema.safeParse(raw[i+1]).success)return invalid();
+    if(isScopeNamespace(raw[i+1]))matches.push({status:raw[i],path:raw[i+1]});
+  }
+  if(matches.length!==1||!validScopeChange(matches[0].path,matches[0].status))return invalid();
+  const {path}=matches[0];
+  const bytes=git(repo,['cat-file','blob',candidate.hash+':'+path]);
   if(bytes.length>32*1024)return invalid();
-  return decodeDeliveryJson(bytes);
+  // Check that the selected declaration belongs to the tested PR head.
+  // A merge candidate may not substitute a declaration from develop.
+  if(head.hash!==candidate.hash&&!bytes.equals(git(repo,['cat-file','blob',head.hash+':'+path])))return invalid();
+  return {path,declaration:decodeDeliveryJson(bytes)};
 }

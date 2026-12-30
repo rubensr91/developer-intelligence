@@ -110,3 +110,36 @@ test('real materialized Git candidate, rename and HEAD mismatch', () => {
     assert.equal(profile(movedHead), 'full');
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
+
+test('independent scope path gets ordinary profile only as a unique added declaration', () => {
+  const valid='.github/di-scopes/TASK-DI-315/DEL-FIXTURE.json';
+  const other='.github/di-scopes/TASK-DI-315/DEL-OTHER.json';
+  assert.equal(classifyCiPaths([valid,'docs/guide.md']),'compatibility');
+  assert.equal(classifyCiPaths([valid,'apps/api/src/delivery/context-gateway.ts']),'context');
+  for(const paths of [[valid,other,'docs/guide.md'],[scope,valid,'docs/guide.md'],
+    ['.github/di-scopes/TASK-DI-315/invalid.json','docs/guide.md'],
+    ['.github/DI-SCOPES/TASK-DI-315/DEL-FIXTURE.json','docs/guide.md'],
+    [valid+'\n','docs/guide.md'],[valid,'.github/workflows/ci.yml'],[valid]])assert.equal(classifyCiPaths(paths),'full');
+  const dir=mkdtempSync(join(tmpdir(),'di-ci-scope-v2-'));
+  try{
+    const git=(...args)=>{
+      const result=spawnSync('git',args,{cwd:dir,encoding:'utf8'});
+      assert.equal(result.status,0);return result.stdout.trim();
+    };
+    git('init','-q');git('config','user.name','Fixture');git('config','user.email','fixture@example.invalid');
+    mkdirSync(join(dir,'docs'));writeFileSync(join(dir,'docs/guide.md'),'base');
+    git('add','.');git('commit','-qm','base');const from=git('rev-parse','HEAD');
+    mkdirSync(join(dir,valid,'..'),{recursive:true});writeFileSync(join(dir,valid),'{}');
+    writeFileSync(join(dir,'docs/guide.md'),'updated');
+    git('add','.');git('commit','-qm','new declaration');const head=git('rev-parse','HEAD');
+    const script=fileURLToPath(new URL('./di-ci-profile.mjs',import.meta.url));
+    const profile=(base,candidate)=>spawnSync(process.execPath,[script],{cwd:dir,encoding:'utf8',env:{...process.env,
+      DI_CI_EVENT:'pull_request',EXPECTED_NODE:'22.22.3',DI_CI_SAME_REPO:'true',DI_CI_BASE:base,DI_CI_CANDIDATE:candidate}}).stdout.trim();
+    assert.equal(profile(from,head),'compatibility');
+    writeFileSync(join(dir,valid),'{"changed":true}');writeFileSync(join(dir,'docs/guide.md'),'again');
+    git('add','.');git('commit','-qm','historical declaration edit');
+    assert.equal(profile(head,git('rev-parse','HEAD')),'full');
+    git('rm',valid);git('commit','-qm','historical deletion');
+    assert.equal(profile(head,git('rev-parse','HEAD')),'full');
+  }finally{rmSync(dir,{recursive:true,force:true});}
+});

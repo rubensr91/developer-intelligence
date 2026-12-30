@@ -1,33 +1,66 @@
 {
   "schemaVersion": 1,
-  "taskId": "TASK-DI-169",
-  "base": { "algorithm": "sha1", "hash": "cf99de269edb42af6f56024610af0991297568f2" },
+  "taskId": "TASK-DI-315",
+  "base": {
+    "algorithm": "sha1",
+    "hash": "36af1145afd3aaefbadbb8e0235e40071cef96a5"
+  },
   "allowedPrefixes": [
     ".github/di-change-scope.json",
-    ".github/scripts/di-diagnostic-relay.mjs", ".github/scripts/di-diagnostic-relay.test.mjs",
-    ".github/scripts/di-diagnostic-rotation-operator.test.mjs", ".github/scripts/di-remote-agent-pilot.test.mjs",
-    ".github/scripts/di-up.mjs", ".github/scripts/di-up.test.mjs",
-    "apps/api/src/delivery-relay-conversation-history.test.ts", "apps/api/src/delivery-relay-destination-preflight.test.ts", "apps/api/src/delivery-relay-github.test.ts",
-    "apps/api/src/delivery/relay-conversation-history-observer.ts", "apps/api/src/delivery/relay-conversation-history-store.ts", "apps/api/src/delivery/relay-conversation-history.ts",
-    "apps/api/src/delivery/relay-github.ts", "apps/api/src/delivery/relay-inbox.ts", "apps/api/src/delivery/relay-limits.js",
-    "apps/api/src/delivery/relay-notice.ts", "apps/api/src/delivery/relay-watch.ts", "apps/api/src/delivery/snapshots.ts",
-    "apps/web/src/relay-history.component.ts", "docs/agent-relay.md", "docs/diagnostics.md",
-    "docs/diagnostic-rotation.md", "docs/relay-conversation-history.md", "docs/relay-destination-preflight.md"
+    "apps/api/src/delivery/dogfood-scope-path.js",
+    "apps/api/src/delivery/git-manifest.ts",
+    "apps/api/src/delivery/dogfood.ts",
+    "apps/api/src/delivery-dogfood.test.ts",
+    "apps/api/src/delivery-dogfood-trace.test.ts",
+    ".github/scripts/di-ci-profile.mjs",
+    ".github/scripts/di-ci-profile.test.mjs",
+    "AGENTS.md",
+    "docs/dogfood.md"
   ],
   "sensitivePrefixes": [
-    ".github", ".github/di-change-scope.json", ".github/scripts/di-diagnostic-relay.mjs", ".github/scripts/di-diagnostic-relay.test.mjs",
-    ".github/scripts/di-diagnostic-rotation-operator.test.mjs", ".github/scripts/di-remote-agent-pilot.test.mjs", ".github/scripts/di-up.mjs", ".github/scripts/di-up.test.mjs",
-    "apps/api/src/delivery-relay-conversation-history.test.ts", "apps/api/src/delivery-relay-destination-preflight.test.ts", "apps/api/src/delivery-relay-github.test.ts",
-    "apps/api/src/delivery/relay-conversation-history-observer.ts", "apps/api/src/delivery/relay-conversation-history-store.ts", "apps/api/src/delivery/relay-conversation-history.ts",
-    "apps/api/src/delivery/relay-github.ts", "apps/api/src/delivery/relay-inbox.ts", "apps/api/src/delivery/relay-limits.js",
-    "apps/api/src/delivery/relay-notice.ts", "apps/api/src/delivery/relay-watch.ts", "apps/api/src/delivery/snapshots.ts"
+    ".github",
+    ".github/di-change-scope.json",
+    "apps/api/src/delivery/dogfood-scope-path.js",
+    "apps/api/src/delivery/git-manifest.ts",
+    "apps/api/src/delivery/dogfood.ts",
+    "apps/api/src/delivery-dogfood.test.ts",
+    "apps/api/src/delivery-dogfood-trace.test.ts",
+    ".github/scripts/di-ci-profile.mjs",
+    ".github/scripts/di-ci-profile.test.mjs"
   ],
   "trace": {
     "revision": 1,
-    "objective": "Issues #169 and #241: increase verified relay capacity and restore supervised diagnostic and read-only observation traffic.",
+    "objective": "Issue #315: manifiestos \u00fanicos por entrega con verificaci\u00f3n Git exacta y compatibilidad legado.",
     "requirements": [
-      {"id":"REQ-MAILBOX","statement":"Verify up to 200 comments without dropping existing history or reservations, and reject incomplete or inconsistent pagination.","criteria":[{"id":"AC-MAILBOX","expected":"Legacy single-page mailboxes and journals remain valid; cross-page correlation works; provider pagination, durable capacity, history and UI boundaries agree; no unchecked page URLs or additional permissions.","checks":["scope","test","lint","build","secrets"],"paths":[".github/di-change-scope.json",".github/scripts/di-diagnostic-relay.mjs",".github/scripts/di-diagnostic-relay.test.mjs",".github/scripts/di-diagnostic-rotation-operator.test.mjs",".github/scripts/di-remote-agent-pilot.test.mjs",".github/scripts/di-up.mjs",".github/scripts/di-up.test.mjs","apps/api/src/delivery-relay-conversation-history.test.ts","apps/api/src/delivery-relay-destination-preflight.test.ts","apps/api/src/delivery-relay-github.test.ts","apps/api/src/delivery/relay-conversation-history-observer.ts","apps/api/src/delivery/relay-conversation-history-store.ts","apps/api/src/delivery/relay-conversation-history.ts","apps/api/src/delivery/relay-github.ts","apps/api/src/delivery/relay-inbox.ts","apps/api/src/delivery/relay-limits.js","apps/api/src/delivery/relay-notice.ts","apps/api/src/delivery/relay-watch.ts","apps/api/src/delivery/snapshots.ts","apps/web/src/relay-history.component.ts","docs/agent-relay.md","docs/diagnostics.md","docs/diagnostic-rotation.md","docs/relay-conversation-history.md","docs/relay-destination-preflight.md"]}]},
-      {"id":"REQ-SUPERVISED","statement":"Run V2 and pinned read-only V3 through the existing verified supervisor lease in initial installations.","criteria":[{"id":"AC-SUPERVISED","expected":"Require the complete existing V3 pin, confirm provider readiness, preserve revocation and stop checks, reject unpinned supervised V3, and keep V4 excluded.","checks":["scope","test","lint","build","secrets"],"paths":[".github/scripts/di-diagnostic-relay.mjs",".github/scripts/di-diagnostic-relay.test.mjs",".github/scripts/di-up.mjs",".github/scripts/di-up.test.mjs","docs/diagnostics.md"]}]}
+      {
+        "id": "REQ-SCOPE-INDEPENDENT",
+        "statement": "Resolver una declaraci\u00f3n \u00fanica desde diff exacto, vincular identidad/path al plan y candidato sin autoridad; preservar hist\u00f3rico y perfil CI.",
+        "criteria": [
+          {
+            "id": "AC-SCOPE-INDEPENDENT",
+            "expected": "Dos ramas disjuntas con manifiestos nuevos distintos se integran sin conflicto artificial; legacy funciona; rechazar m\u00faltiples, borrados, modificaciones hist\u00f3ricas, nombre/task incorrectos, base vieja, scope ajeno y PR head incorrecto. Perfil reducido s\u00f3lo para nueva declaraci\u00f3n a\u00f1adida inequ\u00edvoca y paths permitidos; push y cambios cr\u00edticos full.",
+            "checks": [
+              "scope",
+              "test",
+              "lint",
+              "build",
+              "secrets"
+            ],
+            "paths": [
+              ".github/di-change-scope.json",
+              "apps/api/src/delivery/dogfood-scope-path.js",
+              "apps/api/src/delivery/git-manifest.ts",
+              "apps/api/src/delivery/dogfood.ts",
+              "apps/api/src/delivery-dogfood.test.ts",
+              "apps/api/src/delivery-dogfood-trace.test.ts",
+              ".github/scripts/di-ci-profile.mjs",
+              ".github/scripts/di-ci-profile.test.mjs",
+              "AGENTS.md",
+              "docs/dogfood.md"
+            ]
+          }
+        ]
+      }
     ]
   }
 }

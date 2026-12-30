@@ -3,9 +3,9 @@ import { captureGitManifest, readDogfoodDeclaration, type GitManifestV1 } from '
 import { GitRevisionV1Schema, RelativePrefixV1Schema, type GateDefinitionV1, type SpecificationV1 } from './contracts';
 import { deliveryDigest, policySnapshot, sealPlan, specificationSnapshot, type PolicySnapshotV1 } from './snapshots';
 import { withinPrefix } from './policy-scope';
+import { legacyScopePath, independentScopeTask, isScopeNamespace, isScopePath, validScopeChange } from './dogfood-scope-path.js';
 
 const rootPrefixes=['.github','.gitignore','AGENTS.md','LICENSE','README.md','apps','compose.yaml','docs','fixtures','package.json','packages','pnpm-lock.yaml','pnpm-workspace.yaml','templates'];
-const scopeFile='.github/di-change-scope.json';
 const prefixes=z.array(RelativePrefixV1Schema).min(1).max(128).refine(a=>new Set(a).size===a.length);
 export const dogfoodChecks=['secrets','scope','lint','test','build','postgres','smoke','browser'] as const;
 export type DogfoodCheckName=typeof dogfoodChecks[number];
@@ -28,9 +28,20 @@ const kinds:Record<DogfoodCheckName,GateDefinitionV1['kind']>={secrets:'security
 // Non-admissible, read-only snapshot for integrity observation. The identities
 // describe the check, not real actors and not a catalogue with approvals.
 // An expired zero-budget plan cannot be used to authorize agent work.
+function declaredScopePath(scope:DogfoodDeclaration):string {
+  const paths=scope.allowedPrefixes.filter(isScopeNamespace);
+  if(paths.length!==1||!isScopePath(paths[0])||
+    (paths[0]!==legacyScopePath&&independentScopeTask(paths[0])!==scope.taskId))return invalid();
+  return paths[0];
+}
+function requireScopeChange(scope:DogfoodDeclaration,manifest:GitManifestV1):void {
+  const path=declaredScopePath(scope);
+  const changes=manifest.changes.filter(c=>isScopeNamespace(c.path));
+  if(changes.length!==1||changes[0].path!==path||!validScopeChange(path,changes[0].status))return invalid();
+}
 export function buildDogfoodDraft(input:unknown){
-  const scope=declaration.parse(input),base=scope.base;
-  if(!scope.allowedPrefixes.includes(scopeFile)||scope.allowedPrefixes.some(p=>!rootPrefixes.some(r=>withinPrefix(p,r)))||
+  const scope=declaration.parse(input),base=scope.base,scopeFile=declaredScopePath(scope);
+  if(scope.allowedPrefixes.some(p=>!rootPrefixes.some(r=>withinPrefix(p,r)))||
     scope.sensitivePrefixes.some(p=>!rootPrefixes.some(r=>withinPrefix(p,r))||!scope.allowedPrefixes.some(a=>withinPrefix(p,a)||withinPrefix(a,p))))return invalid();
   const projectId='PROJECT-DI',roleId='ROLE-DOGFOOD',profileId='PROFILE-DOGFOOD';
   const descriptor={schemaVersion:1,check:'git-manifest-real-candidate',scopeFile,authority:'none',rootPrefixes};
@@ -80,9 +91,10 @@ export function buildDogfoodDraft(input:unknown){
   const bundle=sealPlan(spec,policy,{schemaVersion:1,taskId:scope.taskId,projectId,specVersion:1,specDigest:specificationSnapshot(spec).digest,
     policy:{id:policy.id,revision:1,digest:policySnapshot(policy).digest},base,mode:'manual',scope:{allowedPrefixes:scope.allowedPrefixes,
       excludedPrefixes:[],deliverableIds:['DEL-MANIFEST'],preserve:[]},profileId,roleIds:[roleId],gates,budget});
-  return {scope,bundle};
+  return {scope,bundle,scopeFile};
 }
 export function declaredChangeLinks(scope:DogfoodDeclaration,manifest:GitManifestV1){
+  requireScopeChange(scope,manifest);
   if(!scope.trace)return [];
   const criteria=scope.trace.requirements.flatMap(r=>r.criteria);
   const links=manifest.changes.map(c=>({changeId:c.id,criterionIds:criteria.filter(cr=>cr.paths.some(p=>withinPrefix(c.path,p))).map(cr=>cr.id),deliverableIds:['DEL-MANIFEST']}));
@@ -92,10 +104,10 @@ export function declaredChangeLinks(scope:DogfoodDeclaration,manifest:GitManifes
 
 export function dogfoodCheck(checkout:string,baseHash:string,candidateHash:string,headHash:string){
   const base=revision(baseHash),candidate=revision(candidateHash),head=revision(headHash);
-  const {scope,bundle}=buildDogfoodDraft(readDogfoodDeclaration(checkout,base,candidate,head));
-  if(scope.base.hash!==base.hash||scope.base.algorithm!==base.algorithm)return invalid();
+  const selected=readDogfoodDeclaration(checkout,base,candidate,head);
+  const {scope,bundle,scopeFile}=buildDogfoodDraft(selected.declaration);
+  if(selected.path!==scopeFile||scope.base.hash!==base.hash||scope.base.algorithm!==base.algorithm)return invalid();
   const manifest=captureGitManifest(bundle,{id:bundle.plan.projectId,checkout},candidate);
-  if(!manifest.changes.some(c=>c.path===scopeFile&&c.status!=='D'))return invalid();
   const links=declaredChangeLinks(scope,manifest);
   return {schemaVersion:1,status:'checked',source:'materialized-git',head,scope,manifest,
     ...(scope.trace?{draftPlan:bundle,declaredLinks:links}:{}),
