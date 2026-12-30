@@ -253,7 +253,7 @@ test('preflight --execute uses synthetic HTTP fixture and rejects all non-empty 
     pullRequest: true, draft: true, refs: true,
   });
   assert.deepEqual(result.capacity, {
-    limit: 100, used: 0, remaining: 100, fullCapacity: true, completePagination: true,
+    limit: 200, used: 0, remaining: 200, fullCapacity: true, completePagination: true,
   });
   assert.equal(result.readOnly, true);
   assert.equal(result.executionAuthorized, false);

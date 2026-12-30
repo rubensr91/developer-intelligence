@@ -185,8 +185,11 @@ pnpm --silent relay:local inbox --config /ruta/privada/canonica/relay.json --exe
 sin texto del operador; el estado es posted-awaiting-ack, no recepción
 real hasta que el otro extremo responda. `inbox` consulta comentarios
 válidos dirigidos al agente y deja fuera stale/ajenos; IDs para consumo
-idempotente. Se limita a 100 comentarios por mailbox, no seguir páginas
-ni perder historia; rotar explícitamente la PR y binding si se llena.
+idempotente. El buzón admite 200 comentarios, incluidos los descartados.
+Se consultan hasta dos páginas de GitHub, por rutas fijas. Si hay una
+segunda página, el recuento debe coincidir con el de la PR; una lectura
+parcial, solapada o fuera del límite bloquea el envío. Si se llena, rota
+explícitamente la PR y el binding.
 Para otras preguntas/respuestas/ACK, preparar JSON v1 local y revisar:
 ```bash
 pnpm --silent relay:local preview < envelope.json

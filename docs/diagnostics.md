@@ -53,7 +53,7 @@ pnpm --silent relay:diagnostics --config "$R" --state-dir "$D" \
 
 `--expect api,web` indica que el operador espera esos servicios activos: envía un estado inicial y posteriores cambios significativos, no cada lectura. Omitir `--expect` para responder únicamente a solicitudes de diagnóstico autenticadas. El worker lee los snapshots del doctor desde `--doctor-state-dir` si se indica (por defecto, `--state-dir` para compatibilidad); el diario, sus locks, marcadores y estado/revocaciones del grant siguen siempre en `--state-dir`. En el layout de `di-up`, los snapshots propios van a `$STATE/di-doctor-state` (0700) y `$STATE/di-diagnostics` conserva diario/marcadores/grant; el supervisor recibe `--diagnostic-dir` para los snapshots y `--journal-dir` para la guardia de rotación. No arranca ni reinicia servicios, ni ejecuta código de comentarios, ni llama a un LLM. Usa el doctor local en el mismo proceso, con consultas fijas loopback, y transmite únicamente la proyección cerrada de categorías, recuentos, SHA y estado; los indicadores de configuración pertenecen al entorno de observación y no demuestran configuración efectiva de otro proceso. Los registros históricos no certifican salud actual. Un puerto no disponible no demuestra por sí solo fallo de DI; distinguir parada deliberada o instalación pendiente del estado esperado. No se envían logs brutos, rutas, CV o secretos.
 
-El protocolo versión 2 admite solo `diagnostic-request` (Dot, literal `di-health`), `diagnostic-result` (agente, respuesta correlacionada) y `diagnostic-status` (agente, estado observado). La App verifica identidad, privacidad y binding como en v1. El modo normal de MCP/watcher solo recibe v1; el worker recibe v2 y no interpreta preguntas de texto. Caducidad máxima 15 min, reportes recientes ≤2 min, tamaño máximo 4 KiB, sin claves adicionales. El ledger privado mantiene reservas antes de POST y no reintenta automáticamente una petición incierta, incluso tras reinicio; nueva consulta con ID nuevo solo tras reconciliar. Una respuesta como máximo por solicitud, intervalo mínimo 60 s entre envíos y 5 min entre avisos de cambio; desde #169 no hay cuota independiente de 20 publicaciones: se conserva el ledger de la misma vinculación y se limita a la capacidad de su buzón verificado (100 comentarios en una página completa, incluyendo los descartados, y hasta 100 reservas durables para no reutilizar intentos inciertos). El worker avisa `mailbox-near-capacity` con huecos restantes cuando quedan 20 o menos, y se detiene antes de recopilar o publicar cuando no quedan huecos. El transport revalida la capacidad antes del POST. Rotación de mailbox explícita, no borrar el ledger para saltar límites. Una excepción POST detiene el worker como estado desconocido; fallos temporales de lectura tienen backoff acotado. Ctrl+C detiene el worker sin parar DI ni OpenCode; revocar la App si se necesita desconectar.
+El protocolo versión 2 admite solo `diagnostic-request` (Dot, literal `di-health`), `diagnostic-result` (agente, respuesta correlacionada) y `diagnostic-status` (agente, estado observado). La App verifica identidad, privacidad y binding como en v1. El modo normal de MCP/watcher solo recibe v1; el worker recibe v2 y no interpreta preguntas de texto. Caducidad máxima 15 min, reportes recientes ≤2 min, tamaño máximo 4 KiB, sin claves adicionales. El ledger privado mantiene reservas antes de POST y no reintenta automáticamente una petición incierta, incluso tras reinicio; nueva consulta con ID nuevo solo tras reconciliar. Una respuesta como máximo por solicitud, intervalo mínimo 60 s entre envíos y 5 min entre avisos de cambio. El presupuesto restante es el menor entre los huecos del buzón verificado (200 comentarios, incluyendo los descartados) y las plazas del diario (100 reservas durables). El worker avisa `mailbox-near-capacity` cuando quedan 20 o menos y se detiene antes de recopilar o publicar cuando no quedan huecos. El transporte revalida la capacidad antes del POST. La rotación es explícita y conserva el ledger. Una excepción POST detiene el worker como estado desconocido; fallos temporales de lectura tienen backoff acotado. Ctrl+C detiene el worker manual; `di-up stop` confirma la parada del worker supervisado.
 
 El aviso de salud es una observación, no una orden de reparación. Dot debe verificar el actor/fecha, correlación y alcance, identificar causa con evidencia, hacer PR/CI y fusionar únicamente el SHA validado en develop según el permiso del propietario. El mismo worker puede verificar la salud y versión del checkout tras una actualización previamente autorizada; no aplica git pull, instala dependencias ni reinicia por recibir un mensaje. Un git pull del usuario sin reiniciar no demuestra que cambió el binario en ejecución. La prueba real sin intervención después de activar el worker, y la corrección + nueva observación en la instalación del operador, quedan pendientes hasta ejecutar el piloto. No atribuir el fallo actual a una causa sin evidencia local.
 
@@ -272,8 +272,9 @@ cobertura parcial no es total.
 
 La respuesta comparte la misma reserva durable previa al POST, identidad,
 protecciones de replay, cooldown, lock y capacidad del diagnóstico existente.
-Con 20 o menos plazas se conservan para solicitudes explícitas; al alcanzar
-100 comentarios verificados se bloquea. Una entrega incierta no se repite.
+Con 20 o menos plazas se conservan para solicitudes explícitas. Se bloquea
+al alcanzar 200 comentarios verificados o 100 reservas durables. Una
+entrega incierta no se repite.
 Las precomprobaciones offline de rotación también bloquean IDs V3 reservados
 en épocas anteriores; no activan ni renuevan un buzón automáticamente.
 Los clientes antiguos pueden ignorar V3; el historial local anterior lo omite
@@ -366,9 +367,10 @@ clave en los settings de DI.
 
 Arranca con el comando habitual `bash .github/scripts/di-up.sh`. Si ya
 ejecutas un controlador que admite este ajuste, `bash .github/scripts/di-up.sh update`
-lo relee incluso si el SHA del release no cambia. El arranque supervisado de
-#298 solo admite diagnóstico V2: si hay una concesión configurada, no
-arranca ese worker ni activa V3 o V4. El modo manual conserva su contrato.
+lo relee incluso si el SHA del release no cambia. El arranque supervisado
+admite V2 y, en una instalación inicial con lease verificado, V3 con la
+concesión persistente completa. El worker supervisado no habilita V4.
+El modo manual conserva su contrato.
 Para revocar de forma durable, si hay supervisor vivo detén primero **solo DI**
 con `bash .github/scripts/di-up.sh stop` y confirma estado saludable; un
 `update` con el supervisor aún vivo y retirada/cambio de grant responde

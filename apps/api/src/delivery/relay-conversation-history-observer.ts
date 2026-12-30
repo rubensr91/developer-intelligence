@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { setTimeout as sleep } from 'node:timers/promises';
-import { fetchGitHubRelayJson, GitHubRelayTransientError, parseGitHubRelayConfig, signRelayAppJwt, type GitHubRelayWire } from './relay-github';
+import { fetchGitHubRelayJson, GitHubRelayTransientError, parseGitHubRelayConfig, readGitHubRelayComments, signRelayAppJwt, type GitHubRelayWire } from './relay-github';
 import { parseRelayEnvelope, receiveRelayFixture, startRelayFixture } from './relay';
 import { projectRelayConversationHistory } from './relay-conversation-history';
 import { withRelayConversationHistoryWriter, writeRelayConversationHistory, type RelayConversationHistorySnapshot } from './relay-conversation-history-store';
@@ -10,7 +10,7 @@ const id=z.number().int().positive().max(Number.MAX_SAFE_INTEGER);
 const branch=z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._/-]{0,127}$/).refine(v=>!v.includes('..')&&!v.includes('//')&&!v.endsWith('/')&&!v.endsWith('.')&&!v.split('/').some(s=>s.endsWith('.lock')||s.startsWith('.')));
 const refsSchema=z.strictObject({baseRef:branch,headRef:branch}).refine(v=>v.baseRef!==v.headRef);
 const repoSchema=z.object({id,private:z.boolean(),visibility:z.string().optional(),full_name:z.string()});
-const prSchema=z.object({number:id,state:z.string(),merged:z.boolean(),draft:z.boolean(),base:z.object({ref:z.string(),repo:repoSchema}),head:z.object({ref:z.string(),repo:repoSchema})});
+const prSchema=z.object({number:id,state:z.string(),merged:z.boolean(),draft:z.boolean(),comments:z.number().int().nonnegative().optional(),base:z.object({ref:z.string(),repo:repoSchema}),head:z.object({ref:z.string(),repo:repoSchema})});
 const commentSchema=z.object({id,user:z.object({id,login:z.string(),type:z.string()}),created_at:z.string(),updated_at:z.string(),body:z.string().max(4096)});
 const date=(v:string)=>{const t=Date.parse(v);if(!Number.isFinite(t))return invalid();return new Date(t).toISOString();};
 const safeAuth=(v:unknown)=>typeof v==='string'&&v.length>0&&v.length<=16384&&/^[A-Za-z0-9_.-]+$/.test(v)?v:invalid();
@@ -31,11 +31,12 @@ export function createRelayConversationObserver(input:unknown,refsInput:unknown,
   const r=repoSchema.parse(v);if(String(r.id)!==b.repositoryId||!r.private||r.full_name.toLowerCase()!==c.repository.toLowerCase()||
     (rootCheck?r.visibility!=='private':r.visibility!==undefined&&r.visibility!=='private'))return invalid();
  };
- async function checkMailbox(credential:string,signal:AbortSignal){
+  async function checkMailbox(credential:string,signal:AbortSignal,commentCount?:number){
   expectedRepo(await ask(root,credential,signal),true);
   const pr=prSchema.parse(await ask(prPath,credential,signal));
   if(pr.number!==b.pullRequestNumber||pr.state!=='open'||pr.merged||!pr.draft||pr.base.ref!==refs.baseRef||pr.head.ref!==refs.headRef)return invalid();
-  expectedRepo(pr.base.repo);expectedRepo(pr.head.repo);
+   expectedRepo(pr.base.repo);expectedRepo(pr.head.repo);
+   if(commentCount!==undefined&&(commentCount>100||pr.comments!==undefined)&&pr.comments!==commentCount)return invalid();
  }
  async function connect(signal:AbortSignal){
   if(cached&&cached.expiresAt>+clock()+120_000){await checkMailbox(cached.credential,signal);return cached.credential;}
@@ -56,8 +57,14 @@ export function createRelayConversationObserver(input:unknown,refsInput:unknown,
  const matchesBinding=(m:ReturnType<typeof parseRelayEnvelope>)=>m.mailboxId===b.mailboxId&&m.sessionId===b.sessionId&&m.taskId===b.taskId&&m.runId===b.runId&&m.attempt===b.attempt;
  async function read(signal:AbortSignal=new AbortController().signal):Promise<RelayConversationHistorySnapshot>{
   try{
-   const credential=await connect(signal),raw=z.array(z.unknown()).max(100).parse(await ask(commentsPath+'?per_page=100&page=1',credential,signal));
-   await checkMailbox(credential,signal);const checkedAt=clock().toISOString();
+    const credential=await connect(signal);
+    const raw=await readGitHubRelayComments(commentsPath,async path=>{
+     if(signal.aborted)return invalid();
+     const response=await wire({path,auth:credential,method:'GET'});
+     if(signal.aborted)return invalid();
+     return response;
+    });
+    await checkMailbox(credential,signal,raw.length);const checkedAt=clock().toISOString();
    let ledger=startRelayFixture(b),ignored=0;
    const candidateIds=new Set<string>();
    const candidates=raw.flatMap(item=>{

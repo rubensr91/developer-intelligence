@@ -14,7 +14,7 @@ const cfg={schemaVersion:1,repository:'fixture/private-mailbox',appId:'55',appSl
 const base={schemaVersion:1,mailboxId:binding.mailboxId,sessionId:binding.sessionId,taskId:binding.taskId,runId:binding.runId,attempt:1,createdAt:now,expiresAt:expires};
 const q={...base,kind:'question',messageId:'MSG-Q',sender:'dot',receiver:'agent',text:'¿Está lista la revisión?'};
 const a={...base,kind:'response',messageId:'MSG-A',sender:'agent',receiver:'dot',replyTo:'MSG-Q',text:'Lista.'};
-function harness(overrides:{publicRepo?:boolean;wrongBot?:boolean;broaderToken?:boolean;morePages?:boolean;failPost?:boolean;diagnostics?:boolean;agent?:boolean;pilot?:boolean;wrongRefs?:boolean;notDraft?:boolean;unknownDraft?:boolean;transientPR?:boolean}={}){
+function harness(overrides:{publicRepo?:boolean;wrongBot?:boolean;broaderToken?:boolean;morePages?:boolean;commentCount?:number;failPost?:boolean;diagnostics?:boolean;agent?:boolean;pilot?:boolean;wrongRefs?:boolean;notDraft?:boolean;unknownDraft?:boolean;transientPR?:boolean}={}){
   const repo={id:101,private:!overrides.publicRepo,visibility:overrides.publicRepo?'public':'private',full_name:'fixture/private-mailbox'};
   const comments=[{id:1,user:{id:11},created_at:now,updated_at:now,body:JSON.stringify(q)}];
   const calls:string[]=[];let posts=0;
@@ -31,13 +31,14 @@ function harness(overrides:{publicRepo?:boolean;wrongBot?:boolean;broaderToken?:
     else if(req.path==='/repos/fixture/private-mailbox')response=repo;
     else if(req.path==='/repos/fixture/private-mailbox/pulls/2'){
       if(overrides.transientPR)throw new GitHubRelayTransientError(60000);
-      response={number:2,state:'open',merged:false,...(overrides.unknownDraft?{}:{draft:!overrides.notDraft}),base:{repo,ref:overrides.wrongRefs?'fixture/other':'relay/base'},head:{repo,ref:'relay/head'}};
+       response={number:2,state:'open',merged:false,comments:overrides.commentCount??comments.length,...(overrides.unknownDraft?{}:{draft:!overrides.notDraft}),base:{repo,ref:overrides.wrongRefs?'fixture/other':'relay/base'},head:{repo,ref:'relay/head'}};
     }
-    else if(req.path==='/repos/fixture/private-mailbox/issues/2/comments?per_page=100&page=1')return{body:[...comments],hasMore:!!overrides.morePages};
+     else if(req.path==='/repos/fixture/private-mailbox/issues/2/comments?per_page=100&page=1')return{body:comments.slice(0,100),hasMore:comments.length>100||!!overrides.morePages};
+     else if(req.path==='/repos/fixture/private-mailbox/issues/2/comments?per_page=100&page=2')return{body:comments.slice(100,200),hasMore:comments.length>200};
     else if(req.path==='/repos/fixture/private-mailbox/issues/2/comments'&&req.method==='POST'){
       posts++;if(overrides.failPost)throw Error('fake lost response');
       const body=(req.body as {body:string}).body;
-      const item={id:posts+1,user:{id:22},created_at:now,updated_at:now,body};
+       const item={id:comments.length+1,user:{id:22},created_at:now,updated_at:now,body};
       comments.push(item);response=item;
     }else throw Error('unexpected fixture request');
     return {body:response,hasMore:false};
@@ -58,7 +59,7 @@ test('synthetic HTTP provider passes scoped token, private mailbox, inbox, send 
   await h.transport.check();
   assert.equal(h.calls.filter(c=>c==='POST /app/installations/77/access_tokens').length,1);
   const inbox=await h.transport.inbox();
-  assert.equal(inbox.messages.length,1);assert.equal(inbox.messages[0].envelope.kind,'question');assert.equal(inbox.mailboxCount,1);assert.equal(inbox.mailboxLimit,100);
+   assert.equal(inbox.messages.length,1);assert.equal(inbox.messages[0].envelope.kind,'question');assert.equal(inbox.mailboxCount,1);assert.equal(inbox.mailboxLimit,200);
   const body=JSON.stringify(a),confirmation=relayEnvelopeConfirmation(body);
   const sent=await h.transport.send(body,confirmation);
   assert.equal(sent.outcome,'posted-awaiting-ack');assert.equal(h.postCount(),1);
@@ -72,7 +73,7 @@ test('synthetic HTTP provider passes scoped token, private mailbox, inbox, send 
   assert.equal(h.postCount(),1);
 });
 test('deny public repo, wrong bot, broad credential, unread mailbox and uncertain POST, no automatic retry',async()=>{
-  for(const flags of [{publicRepo:true},{wrongBot:true},{broaderToken:true},{morePages:true}]){
+   for(const flags of [{publicRepo:true},{wrongBot:true},{broaderToken:true},{morePages:true},{commentCount:2}]){
     const h=harness(flags);await assert.rejects(h.transport.send(JSON.stringify(a),relayEnvelopeConfirmation(JSON.stringify(a))));
     assert.equal(h.postCount(),0);
   }
@@ -133,10 +134,17 @@ test('HTTP boundary requires exact comments 200, rejects partial ranges and cons
    globalThis.fetch=async()=>reply([],{status:200,headers:{link}});
    await assert.rejects(fetchGitHubRelayJson(commentsReq),/invalid/);
   }
-  for(const link of ['<https://api.github.com/x>; rel="next"','<https://api.github.com/x>; rel=next','<https://api.github.com/x>; rel="NEXT prev"','<https://api.github.com/x>; rel="prev"']){
+   for(const link of ['<https://api.github.com/x>; rel="next"','<https://api.github.com/x?per_page=100&page=3>; rel=next','<https://api.github.com/x?per_page=100&page=1>; rel="prev"']){
+    globalThis.fetch=async()=>reply([],{status:200,headers:{link}});
+    await assert.rejects(fetchGitHubRelayJson(commentsReq),/invalid/);
+   }
+   for(const link of ['<https://api.github.com/x?per_page=100&page=2>; rel="next"','<https://api.github.com/x?per_page=100&page=2>; rel=next']){
    globalThis.fetch=async()=>reply([],{status:200,headers:{link}});
-   const result=await fetchGitHubRelayJson(commentsReq);assert.equal(result.hasMore,true);
-  }
+    const result=await fetchGitHubRelayJson(commentsReq);assert.equal(result.hasMore,true);
+   }
+   globalThis.fetch=async()=>reply([],{status:200,headers:{link:'<https://api.github.com/x?per_page=100&page=1>; rel="prev"'}});
+   const pageTwo=await fetchGitHubRelayJson({...commentsReq,path:commentsReq.path.replace('&page=1','&page=2')});
+   assert.equal(pageTwo.hasMore,false);
   globalThis.fetch=async()=>reply({ok:true},{status:200,headers:{link:'<https://api.github.com/x>; rel="prev"'}});
   assert.equal((await fetchGitHubRelayJson(appReq)).hasMore,false);
   globalThis.fetch=async()=>reply({ok:true},{status:200,headers:{link:'<https://api.github.com/x>; rel="next"'}});
@@ -235,7 +243,7 @@ test('HTTP JSON boundary accepts unique constructor/prototype/__proto__ keys in 
  }finally{globalThis.fetch=original;}
 });
 
-test('70 valid 4096-byte comments between 256 and 512 KiB still reach POST under the 100-comment limit',async()=>{
+test('70 valid 4096-byte comments between 256 and 512 KiB still reach POST on a single page',async()=>{
  const original=globalThis.fetch;
  const pad=(value:unknown)=>{const raw=JSON.stringify(value);return raw+' '.repeat(4096-Buffer.byteLength(raw,'utf8'));};
  const question=pad(q);
@@ -280,11 +288,22 @@ test('70 valid 4096-byte comments between 256 and 512 KiB still reach POST under
 });
 
 test('capacity includes every provider comment, including ignored ones, and full mailbox rejects send',async()=>{
- const h=harness();
- for(let i=2;i<=100;i++)h.comments.push({id:i,user:{id:11},created_at:now,updated_at:now,body:'legacy fixture'});
- const inbox=await h.transport.inbox();assert.equal(inbox.mailboxCount,100);assert.equal(inbox.mailboxLimit,100);
- assert.equal(inbox.ignored,99);assert.equal(inbox.messages.length,1);
- const body=JSON.stringify(a);await assert.rejects(h.transport.send(body,relayEnvelopeConfirmation(body)));assert.equal(h.postCount(),0);
+  const h=harness();
+  for(let i=2;i<=199;i++)h.comments.push({id:i,user:{id:11},created_at:now,updated_at:now,body:'legacy fixture'});
+  const inbox=await h.transport.inbox();
+  assert.equal(inbox.mailboxCount,199);assert.equal(inbox.mailboxLimit,200);
+  assert.equal(inbox.ignored,198);assert.equal(inbox.messages.length,1);
+  const body=JSON.stringify(a),confirmation=relayEnvelopeConfirmation(body);
+  assert.equal((await h.transport.send(body,confirmation)).outcome,'posted-awaiting-ack');
+  assert.equal((await h.transport.send(body,confirmation)).outcome,'already-recorded');
+  const extra=JSON.stringify({...base,kind:'heartbeat',sender:'agent',receiver:'dot',messageId:'MSG-EXTRA'});
+  await assert.rejects(h.transport.send(extra,relayEnvelopeConfirmation(extra)));
+  assert.equal(h.postCount(),1);
+  h.comments[100]={...h.comments[99]};
+  await assert.rejects(h.transport.inbox());
+  h.comments[100]={...h.comments[99],id:101};
+  h.comments.push({...h.comments[99],id:201});
+  await assert.rejects(h.transport.inbox());
 });
 
 
