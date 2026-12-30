@@ -3,33 +3,33 @@
   "taskId": "TASK-DI-281",
   "base": {
     "algorithm": "sha1",
-    "hash": "2784231be08b49ddb937c19b5974b69e1758b2cf"
+    "hash": "dbc4711bc070d3a96a7b8ce17c7aa9f62a1a13a3"
   },
   "allowedPrefixes": [
     ".github/di-change-scope.json",
-    "apps/api/src/delivery/issue-planner.ts",
-    "apps/api/src/issue-planner-cli.ts",
-    "apps/api/src/delivery-issue-planner.test.ts",
+    "apps/api/src/delivery/private-store.ts",
+    "apps/api/src/delivery/issue-reservations.ts",
+    "apps/api/src/delivery-issue-reservations.test.ts",
     "docs/issue-planner.md"
   ],
   "sensitivePrefixes": [
     ".github",
     ".github/di-change-scope.json",
-    "apps/api/src/delivery/issue-planner.ts",
-    "apps/api/src/issue-planner-cli.ts",
-    "apps/api/src/delivery-issue-planner.test.ts"
+    "apps/api/src/delivery/private-store.ts",
+    "apps/api/src/delivery/issue-reservations.ts",
+    "apps/api/src/delivery-issue-reservations.test.ts"
   ],
   "trace": {
     "revision": 1,
-    "objective": "Issue #281 primer corte: planificador de issues offline, determinista y sin autoridad de ejecución.",
+    "objective": "Issue #281 segundo corte: diario privado de reservas shadow, fencing y reconciliaci\u00f3n sin dispatch.",
     "requirements": [
       {
-        "id": "REQ-ISSUE-PLANNER",
-        "statement": "Normalizar inventario explícito de issue, base, dependencias, trabajo ajeno, reservas y capacidad; ordenar y proponer assignments disjuntos sin red, Git, modelo, reserva ni dispatch.",
+        "id": "REQ-SHADOW-RESERVATIONS",
+        "statement": "Recalcular propuesta dentro de exclusi\u00f3n local, reservar generaciones durables sin doble asignaci\u00f3n; retener expiradas y exigir reconciliaci\u00f3n expl\u00edcita.",
         "criteria": [
           {
-            "id": "AC-ISSUE-PLANNER",
-            "expected": "Escoger dos issues disjuntas con agentes aptos, excluir scope desconocido, conflictos por prefijo/recurso, claims expirados o inciertos, estado/PR/owner/dependencias inválidos, falta de permiso/capacidad/presupuesto e inventario parcial/stale; determinismo y CLI acotada sin efectos secundarios.",
+            "id": "AC-SHADOW-RESERVATIONS",
+            "expected": "Persistencia y relectura estrictas, carrera entre procesos a lo sumo un ganador, replay idempotente, conflictos y falta de evidencia bloquean; no autoridad, gasto ni worktree real.",
             "checks": [
               "scope",
               "test",
@@ -39,9 +39,9 @@
             ],
             "paths": [
               ".github/di-change-scope.json",
-              "apps/api/src/delivery/issue-planner.ts",
-              "apps/api/src/issue-planner-cli.ts",
-              "apps/api/src/delivery-issue-planner.test.ts",
+              "apps/api/src/delivery/private-store.ts",
+              "apps/api/src/delivery/issue-reservations.ts",
+              "apps/api/src/delivery-issue-reservations.test.ts",
               "docs/issue-planner.md"
             ]
           }
