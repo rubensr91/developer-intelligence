@@ -31,11 +31,9 @@ no arranca workers.
   distintas.
 - Paginación y capacidad completas: GET de comentarios con estado HTTP 200
   exacto; se rechazan respuestas 206 o con `Content-Range`, y cualquier `Link`
-  malformado o ambiguo. En comentarios se parsea de forma conservadora (rel
-  entre comillas o token, mayúsculas, múltiples valores) y cualquier `Link`
-  válido presente bloquea como paginación ambigua, sin interpretarlo como
-  página completa. Una sola página de hasta 100 comentarios; el buzón debe
-  estar vacío para acreditar capacidad completa (0 usados, 100 disponibles).
+  malformado o ambiguo. Se usa el mismo lector de hasta dos páginas del relay.
+  El buzón debe estar vacío para acreditar capacidad completa (0 usados,
+  200 disponibles); una segunda página nunca es compatible con un destino vacío.
   Cualquier comentario (incluso no válido) falla cerrado.
 - Tras leer los comentarios se revalidan el repositorio raíz (ID,
   privacidad/visibilidad y `full_name`) y la PR (número, abierta, no fusionada,

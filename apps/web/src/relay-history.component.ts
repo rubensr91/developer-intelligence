@@ -41,7 +41,7 @@ function parseHistory(v:unknown):RelayHistoryView|null{
  if(!obj(v.snapshot)||v.snapshot.schemaVersion!==1||v.snapshot.readOnly!==true||v.snapshot.executionAuthorized!==false||!utc(v.snapshot.checkedAt)||v.snapshot.checkedAt>v.checkedAt||v.snapshot.state!==(v.status==='stopped'?'stopped':'observed'))return null;
  if(v.status==='stopped'&&v.snapshot.history===null&&v.snapshot.reportedSource===null)return {...base,observedAt:v.snapshot.checkedAt};
  const h=v.snapshot.history;
- if(!one(v.snapshot.reportedSource,['github-provider-observation','synthetic-http-fixture'])||!obj(h)||h.schemaVersion!==1||h.source!=='validated-history-projection'||h.readOnly!==true||h.executionAuthorized!==false||h.providerIdentityVerified!==false||h.checkedAt!==v.snapshot.checkedAt||!Array.isArray(h.entries)||h.entries.length>100)return null;
+  if(!one(v.snapshot.reportedSource,['github-provider-observation','synthetic-http-fixture'])||!obj(h)||h.schemaVersion!==1||h.source!=='validated-history-projection'||h.readOnly!==true||h.executionAuthorized!==false||h.providerIdentityVerified!==false||h.checkedAt!==v.snapshot.checkedAt||(h.historyLimit!==100&&h.historyLimit!==200)||!Array.isArray(h.entries)||h.entries.length>h.historyLimit)return null;
  const rows=h.entries.map(parseRow);if(rows.some(r=>r===null))return null;
  const valid=rows as Row[];if(new Set(valid.map(r=>r.messageId)).size!==valid.length)return null;
  return {...base,observedAt:v.snapshot.checkedAt,source:v.snapshot.reportedSource as RelayHistoryView['source'],rows:valid};

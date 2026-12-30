@@ -22,7 +22,7 @@ import { linuxMonotonicMs, provisionRotationAnchor, spawnRotationBootstrapped } 
 const b={schemaVersion:1,mailboxId:'MAILBOX-TEST',sessionId:'SESSION-TEST',taskId:'TASK-TEST',runId:'RUN-TEST',attempt:1,repositoryId:'101',pullRequestNumber:2,dotPrincipalId:'11',agentPrincipalId:'22'};
 let time=new Date('2026-01-01T10:00:00.000Z');const now=()=>time;
 function report(health='not-listening'){return {schemaVersion:1,mode:'di-local-diagnostics',observedAt:now().toISOString(),node:'24.24.0',nodeCompatible:true,checkout:{sha:null,trackedChanges:'unknown'},dependencies:{managerExpected:'10.28.0',managerInstalled:null,lock:'missing',files:{pdfjs:'missing',angular:'missing',angularCli:'missing',nest:'missing',tsx:'missing'}},configurationPresence:{privateConfigSelected:false,authModeConfigured:false,databaseConfigured:false},loopback:{api:health,web:health,proxy:health},logs:{api:{status:'not-recorded'},web:{status:'not-recorded'}},executionAuthorized:false,externalNetworkUsed:false,rawLogsIncluded:false};}
-function inbox(envelope,mailboxCount=envelope?1:0){return {mode:'synthetic-http-fixture',privateMailboxVerified:true,executionAuthorized:false,mailboxLimit:100,mailboxCount,messages:envelope?[{messageId:envelope.messageId,commentId:'1',digest:relayEnvelopeConfirmation(JSON.stringify(envelope)),envelope}]:[]};}
+function inbox(envelope,mailboxCount=envelope?1:0){return {mode:'synthetic-http-fixture',privateMailboxVerified:true,executionAuthorized:false,mailboxLimit:200,mailboxCount,messages:envelope?[{messageId:envelope.messageId,commentId:'1',digest:relayEnvelopeConfirmation(JSON.stringify(envelope)),envelope}]:[]};}
 function request(id='MSG-Q'){return {schemaVersion:2,mailboxId:b.mailboxId,sessionId:b.sessionId,taskId:b.taskId,runId:b.runId,attempt:1,createdAt:now().toISOString(),expiresAt:new Date(+now()+600000).toISOString(),sender:'dot',receiver:'agent',kind:'diagnostic-request',messageId:id,request:'di-health'};}
 const temp=()=>realpathSync(mkdtempSync(join(tmpdir(),'di-diagnostics-relay-')));
 
@@ -108,6 +108,14 @@ test('relay accepts optional doctor-state dir while preserving legacy default an
  assert.equal(split.dir,'/private/di-diagnostics');assert.equal(split.doctorDir,'/private/di-doctor-state');
  assert.throws(()=>parseRelayArgs(['--config','/private/relay.json','--state-dir','/private/di-diagnostics','--doctor-state-dir']));
  assert.throws(()=>parseRelayArgs(['--config','/private/relay.json','--state-dir','/private/di-diagnostics','--doctor-state-dir','--execute']));
+});
+
+test('supervised observation rejects manual grants without a persistent pin',()=>{
+ const args=['--config','/private/relay.json','--state-dir','/private/di-diagnostics',
+  '--doctor-state-dir','/private/di-doctor-state','--execute','--agent-observation-dir','/private/registry',
+  '--agent-observation-base-ref','relay/base','--agent-observation-head-ref','relay/head'];
+ assert.equal(parseRelayArgs(args).agentGrant.pin,null);
+ assert.throws(()=>parseRelayArgs([...args,'--supervised-diagnostics']));
 });
 
 test('relay main rejects overlapping, symlink, noncanonical or nonprivate doctor-state dirs before lock or writes',()=>{
@@ -227,11 +235,11 @@ test('existing twenty-report ledger continues without reset or replay; complete 
   assert.deepEqual(journal.read().requests.slice(0,20),before.requests);assert.equal(sent,21);
   time=new Date(+time+60001);journal=openDiagnosticJournal(dir,root,b);
   assert.equal((await tick(inbox(twentyFirst,42))).sent,false);assert.equal(sent,21);
-  assert.deepEqual(diagnosticCapacity(inbox(undefined,80),journal.read()),{remaining:20,nearCapacity:true,full:false});
-  assert.deepEqual(await tick(inbox(request('MSG-FULL'),100)),{state:'limit-reached',sent:false});assert.equal(collected,21);assert.equal(sent,21);
+   assert.deepEqual(diagnosticCapacity(inbox(undefined,180),journal.read()),{remaining:20,nearCapacity:true,full:false});
+   assert.deepEqual(await tick(inbox(request('MSG-FULL'),200)),{state:'limit-reached',sent:false});assert.equal(collected,21);assert.equal(sent,21);
   await assert.rejects(tick({...inbox(request('MSG-BAD')),mailboxCount:0}));
-  await assert.rejects(tick({...inbox(request('MSG-BAD')),mailboxLimit:101}));
-  await assert.rejects(tick({...inbox(request('MSG-BAD')),mailboxCount:101}));
+   await assert.rejects(tick({...inbox(request('MSG-BAD')),mailboxLimit:201}));
+   await assert.rejects(tick({...inbox(request('MSG-BAD')),mailboxCount:201}));
   assert.throws(()=>journal.reserve({...journal.read(),posts:0,requests:[],lastPostAt:null,lastFingerprint:null}));
   assert.deepEqual(diagnosticCapacity(inbox(undefined,1),{posts:100}),{remaining:0,nearCapacity:true,full:true});
  }finally{rmSync(root,{recursive:true,force:true});rmSync(dir,{recursive:true,force:true});}
@@ -243,20 +251,20 @@ test('last twenty mailbox slots are reserved for validated diagnostic requests, 
   let journal=openDiagnosticJournal(dir,root,b),sent=0,collected=0;
   const tick=i=>diagnosticTick({binding:b,expectedServices:['api'],journal,inbox:i,clock:now,
    collect:async()=>{collected++;return report();},send:async()=>{sent++;}});
-  assert.equal((await tick(inbox(undefined,79))).state,'posted');
+   assert.equal((await tick(inbox(undefined,179))).state,'posted');
   const before=journal.read();time=new Date(+time+300001);
-  assert.equal((await tick(inbox(undefined,80))).state,'capacity-reserved');
+   assert.equal((await tick(inbox(undefined,180))).state,'capacity-reserved');
   assert.deepEqual(journal.read(),before);
   assert.equal(collected,1);
   const q=request('MSG-LOW-CAPACITY');
-  assert.equal((await tick(inbox(q,99))).state,'posted');
+   assert.equal((await tick(inbox(q,199))).state,'posted');
   const reserved=journal.read();
   assert.equal(reserved.posts,before.posts+1);
   time=new Date(+time+60001);
   journal=openDiagnosticJournal(dir,root,b);
-  assert.equal((await tick(inbox(q,99))).state,'capacity-reserved');
+   assert.equal((await tick(inbox(q,199))).state,'capacity-reserved');
   assert.deepEqual(journal.read(),reserved);
-  assert.equal((await tick(inbox(request('MSG-FULL'),100))).state,'limit-reached');
+   assert.equal((await tick(inbox(request('MSG-FULL'),200))).state,'limit-reached');
   assert.equal(sent,2);
  }finally{rmSync(root,{recursive:true,force:true});rmSync(dir,{recursive:true,force:true});}
 });
@@ -435,17 +443,17 @@ test('V3 read uses same durable journal and reserve, never reads or posts sponta
   const tick=(i,grant=observe,send=async body=>sent.push(JSON.parse(body)),expected=['api'])=>diagnosticTick({binding:b,expectedServices:expected,journal,inbox:i,clock:now,collect:()=>{diagnosed++;return report();},collectAgentObservations:grant,send});
   // New read grant does not add unsolicited agent reports. Existing safe
   // diagnostic status remains independent of the grant.
-  assert.equal((await tick(inbox(undefined,79))).state,'posted');assert.equal(collected,0);assert.equal(diagnosed,1);
+   assert.equal((await tick(inbox(undefined,179))).state,'posted');assert.equal(collected,0);assert.equal(diagnosed,1);
   const fingerprint=journal.read().lastFingerprint;time=new Date(+time+300001);
-  assert.equal((await tick(inbox(undefined,80))).state,'capacity-reserved');assert.equal(collected,0);
-  await assert.rejects(tick(inbox(q(),99),null));assert.equal(collected,0);assert.equal(journal.read().posts,1);
-  const pending=q();assert.equal((await tick(inbox(pending,99))).state,'posted');assert.equal(collected,1);assert.equal(diagnosed,1);
+   assert.equal((await tick(inbox(undefined,180))).state,'capacity-reserved');assert.equal(collected,0);
+   await assert.rejects(tick(inbox(q(),199),null));assert.equal(collected,0);assert.equal(journal.read().posts,1);
+   const pending=q();assert.equal((await tick(inbox(pending,199))).state,'posted');assert.equal(collected,1);assert.equal(diagnosed,1);
   assert.equal(sent[1].kind,'agent-observation-result');assert.equal(sent[1].schemaVersion,3);assert.equal(sent[1].replyTo,pending.messageId);assert.equal(sent[1].report.knownTotal,null);assert.equal(journal.read().lastFingerprint,fingerprint);
-  time=new Date(+time+60001);journal=openDiagnosticJournal(dir,root,b);assert.equal((await tick(inbox(pending,99))).state,'capacity-reserved');assert.equal(collected,1);
-  assert.equal((await tick(inbox(q('MSG-OBS-FULL'),100))).state,'limit-reached');assert.equal(collected,1);
-  const uncertain=q('MSG-OBS-UNCERTAIN');await assert.rejects(tick(inbox(uncertain,80),observe,async()=>{throw Error('uncertain');}),/uncertain/);
-  time=new Date(+time+60001);journal=openDiagnosticJournal(dir,root,b);assert.equal((await tick(inbox(uncertain,80))).state,'capacity-reserved');assert.equal(collected,2);assert.equal(journal.read().requests.length,2);
-  await assert.rejects(tick(inbox({...uncertain,expiresAt:new Date(+now()+600000).toISOString()},80)));assert.equal(collected,2);
+   time=new Date(+time+60001);journal=openDiagnosticJournal(dir,root,b);assert.equal((await tick(inbox(pending,199))).state,'capacity-reserved');assert.equal(collected,1);
+   assert.equal((await tick(inbox(q('MSG-OBS-FULL'),200))).state,'limit-reached');assert.equal(collected,1);
+   const uncertain=q('MSG-OBS-UNCERTAIN');await assert.rejects(tick(inbox(uncertain,180),observe,async()=>{throw Error('uncertain');}),/uncertain/);
+   time=new Date(+time+60001);journal=openDiagnosticJournal(dir,root,b);assert.equal((await tick(inbox(uncertain,180))).state,'capacity-reserved');assert.equal(collected,2);assert.equal(journal.read().requests.length,2);
+   await assert.rejects(tick(inbox({...uncertain,expiresAt:new Date(+now()+600000).toISOString()},180)));assert.equal(collected,2);
  }finally{rmSync(root,{recursive:true,force:true});rmSync(dir,{recursive:true,force:true});}
 });
 

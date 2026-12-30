@@ -5,8 +5,9 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { z } from 'zod';
 import { decodeDeliveryJson } from './snapshots';
 import { GitHubRelayTransientError } from './relay-github';
+import { RELAY_SNAPSHOT_BYTES } from './relay-limits';
 
-const maxSpool = 256 * 1024;
+const maxSpool = RELAY_SNAPSHOT_BYTES;
 const invalid = ():never=>{throw new Error('Invalid relay spool or another watcher already holds its lock');};
 const spoolSchema=z.strictObject({schemaVersion:z.literal(1),kind:z.literal('relay-local-spool'),state:z.enum(['observed','unknown','stopped']),
   checkedAt:z.string(),snapshot:z.unknown(),deliveryOnly:z.literal(true),executionAuthorized:z.literal(false)});
@@ -42,7 +43,7 @@ export function readRelaySpool(path:string,now:Date=new Date()){
     if(!st.isFile()||st.uid!==process.getuid?.()||(st.mode&0o077)!==0||st.nlink!==1||st.size>maxSpool)return invalid();
     const bytes=Buffer.alloc(st.size);const count=readSync(fd,bytes,0,bytes.length,null);
     if(count!==bytes.length||fstatSync(fd).size!==st.size)return invalid();
-    const raw=spoolSchema.parse(decodeDeliveryJson(bytes));
+    const raw=spoolSchema.parse(decodeDeliveryJson(bytes,maxSpool));
     const t=Date.parse(raw.checkedAt);
     const stale=raw.state!=='observed'||!Number.isFinite(t)||!Number.isFinite(now.getTime())||now.getTime()<t||now.getTime()-t>120_000;
     return {...raw,stale,currentSnapshot:stale?null:raw.snapshot};

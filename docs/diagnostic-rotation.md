@@ -15,8 +15,9 @@ reciente del worker: si caduca o falta, el estado es no verificado, no
 saludable. Este mecanismo no reserva físicamente comentarios frente a otros
 escritores, no amplía límites y no implementa la renovación B.4.
 
-El límite independiente de 20 informes ya se eliminó (#170), pero se conserva
-la capacidad completa de 100 comentarios por binding. Una renovación no debe
+El límite independiente de 20 informes ya se eliminó (#170). Cada buzón
+admite hasta 200 comentarios y el diario conserva hasta 100 reservas durables
+por binding. Una renovación no debe
 borrar el diario antiguo ni reutilizar su buzón. Esta fase aporta un
 **planificador offline de solo lectura**, no la activación del siguiente
 worker ni la creación automática de repositorios, ramas, PR o permisos.

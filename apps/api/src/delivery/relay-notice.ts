@@ -26,7 +26,7 @@ export function createRelayNotice({sessionID,spool,binding,clock=()=>new Date(),
       const inbox=readValidatedRelayInbox(spool,b,clock());if(inbox.stale)return 'stale';if(inbox.mode!=='github-provider-observation'&&!allowFixture)return 'unknown';
       const next=inbox.messages.filter(x=>x.envelope.kind==='question'||x.envelope.kind==='response');
       if(next.some(x=>seen.has(x.messageId)&&seen.get(x.messageId)!==x.digest))return 'unknown';
-      const fresh=next.filter(x=>!seen.has(x.messageId));if(!fresh.length)return 'no-new-message';if(seen.size+fresh.length>100)return 'limit-reached';
+      const fresh=next.filter(x=>!seen.has(x.messageId));if(!fresh.length)return 'no-new-message';if(seen.size+fresh.length>RELAY_MAILBOX_LIMIT)return 'limit-reached';
       if(!event.system.some(p=>p?.type==='text'&&p.text===RELAY_CONTEXT_NOTICE))event.system.push({type:'text',text:RELAY_CONTEXT_NOTICE});
       for(const row of fresh)seen.set(row.messageId,row.digest);return 'noticed';
     }catch{return 'unknown';}
@@ -59,3 +59,4 @@ export async function registerRelayNotice(ctx:NoticeContext,report:(state:Notice
     return async()=>{notice.stop();await registration.dispose();emit('stopped');};
   }catch{emit('disabled');return;}
 }
+import { RELAY_MAILBOX_LIMIT } from './relay-limits';

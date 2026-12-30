@@ -23,6 +23,7 @@ import {
 } from './di-rotation-startup-guard.mjs';
 import epochPointerCore from '../../apps/api/src/delivery/diagnostic-epoch-pointer-core.js';
 import { spawnRotationBootstrapped } from './di-rotation-startup-bootstrap.mjs';
+import relayLimits from '../../apps/api/src/delivery/relay-limits.js';
 
 const script = fileURLToPath(import.meta.url);
 const root = realpathSync(resolve(dirname(script), '../..'));
@@ -32,6 +33,7 @@ const interval = 5000;
 const PROVISIONAL_OPENCODE_TIMEOUT_MS = 15000;
 const STOP_OWNED_TIMEOUT_MS = 18000;
 const CONTROL_REQUEST_TIMEOUT_MS = STOP_OWNED_TIMEOUT_MS * 2 + PROVISIONAL_OPENCODE_TIMEOUT_MS + 10000;
+const { RELAY_MAILBOX_LIMIT, RELAY_SNAPSHOT_BYTES } = relayLimits;
 const snapshotLimit = 256 * 1024;
 const commands = ['start', 'update', 'status', 'stop', 'logs'];
 const processNames = ['supervisor', 'opencode', 'observer', 'history', 'inbox', 'diagnostics'];
@@ -651,7 +653,7 @@ export function relayEvidence(inbox, history, capacity, now = Date.now()) {
       snapshot?.mode !== 'github-provider-observation' || snapshot.privateMailboxVerified !== true ||
       snapshot.executionAuthorized !== false || !Number.isSafeInteger(snapshot.mailboxCount) ||
       !Number.isSafeInteger(snapshot.mailboxLimit) || snapshot.mailboxCount < 0 ||
-      snapshot.mailboxLimit < snapshot.mailboxCount || snapshot.mailboxLimit === 0) {
+      snapshot.mailboxLimit < snapshot.mailboxCount || ![100, RELAY_MAILBOX_LIMIT].includes(snapshot.mailboxLimit)) {
     return status('degraded', 'inbox-unverified');
   }
   const rawRemaining = snapshot.mailboxLimit - snapshot.mailboxCount;
@@ -1408,16 +1410,19 @@ function startController(paths) {
       supervisor && !supervisor.closing && alive('supervisor') && children.get('supervisor') === supervisor &&
       supervisorLease === lease && active === sha && releaseState.state !== 'blocked';
     const check = () => linked() ? diUpWatcherRotationGuard(paths, config, lease).decision : blockedRotationDecision();
-    if (check().state !== 'clear' || config.agentObservation) {
-      outcomes.set('diagnostics', status('blocked', config.agentObservation ? 'agent-observation-release-unavailable' : 'rotation-startup-guard'));
+    if (check().state !== 'clear') {
+      outcomes.set('diagnostics', status('blocked', 'rotation-startup-guard'));
       return;
     }
+    const grant = config.agentObservation;
+    const plan = diagnosticWorkerPlan(paths, sha, grant, true);
+    if (grant) agentObservation = plan.observation;
     const repo = watcherRoot(), target = join(repo, '.github/scripts/di-diagnostic-relay.mjs');
     if (realpathSync(target) !== target || !lstatSync(target).isFile()) blocked('release-worker-unavailable');
     log('diagnostics', 'bootstrap');
     const spawned = await spawnRotationBootstrapped({
       input: diUpGuardInput(paths, config), cwd: join(repo, 'apps/api'), env, confirmAck: true,
-      args: ['--import', 'tsx', target, ...diagnosticWorkerPlan(paths, sha, undefined, false).args, '--supervised-diagnostics'],
+      args: ['--import', 'tsx', target, ...plan.args, '--supervised-diagnostics'],
       gate: { ...lease, recheck: check }
     });
     spawned.child?.stderr?.resume();
@@ -1445,6 +1450,13 @@ function startController(paths) {
         log('diagnostics', event.state);
       } else if (run.initialized && event.state === 'mailbox-checked' && Number.isSafeInteger(event.remaining) && event.remaining >= 0 && event.remaining <= 100) {
         capacity = { remaining: event.remaining, at: new Date().toISOString() };
+        log('diagnostics', event.state);
+      } else if (grant && event.state === 'agent-observation-revoked') {
+        agentObservation = status('blocked', 'agent-observation-revoked');
+        log('diagnostics', event.state);
+      } else if (grant && run.initialized && capacity && event.state === 'agent-observation-ready' &&
+                 agentObservation.reason !== 'agent-observation-revoked') {
+        agentObservation = status('healthy', 'agent-observation-grant-authenticated');
         log('diagnostics', event.state);
       } else if (event.state === 'posted') {
         log('diagnostics', event.state);
@@ -1635,7 +1647,9 @@ function startController(paths) {
     const ui = ownedRelease && checks.every(x => x === 'healthy') && api ?
       status('healthy', 'api-ui-proxy-agents-health') : status('degraded', 'owned-health-unverified');
     const readJson = path => {
-      try { return JSON.parse(privateFile(path, snapshotLimit, true)); } catch { return null; }
+      const limit = path === paths.spool || path === join(paths.history, 'di-relay-conversation-history.json')
+        ? RELAY_SNAPSHOT_BYTES : snapshotLimit;
+      try { return JSON.parse(privateFile(path, limit, true)); } catch { return null; }
     };
     const sourceReady = observerTarget?.source === (config.observerSource??'dedicated') && oc.state==='healthy';
     const selected = sourceReady && instance && alive('observer') ? children.get('observer') : null;

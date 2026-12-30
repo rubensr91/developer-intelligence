@@ -1,0 +1,5 @@
+'use strict';
+
+exports.RELAY_MAILBOX_LIMIT = 200;
+exports.RELAY_DIAGNOSTIC_JOURNAL_BYTES = 16 * 1024;
+exports.RELAY_SNAPSHOT_BYTES = 1024 * 1024;

@@ -65,7 +65,7 @@ test('replay rejects modified digest, duplicate and reordered records, wrong bin
  assert.throws(()=>projectRelayConversationHistory({...ledger,records:[records[1],records[0],...records.slice(2)]},at(100),0));
  assert.throws(()=>projectRelayConversationHistory({...ledger,binding:{...ledger.binding,attempt:2}},at(100),0));
  assert.throws(()=>projectRelayConversationHistory(ledger,at(3),0));
- assert.throws(()=>projectRelayConversationHistory(ledger,at(100),95));
+  assert.throws(()=>projectRelayConversationHistory(ledger,at(100),195));
  const p=projectRelayConversationHistory(ledger,at(100),0);
  const forged=structuredClone(p);forged.entries[1].answeredBy='MSG-H';assert.throws(()=>relayConversationHistorySchema.parse(forged));
  const unknown=structuredClone(p);Object.assign(unknown.entries[5].payload,{raw:'private'});assert.throws(()=>relayConversationHistorySchema.parse(unknown));

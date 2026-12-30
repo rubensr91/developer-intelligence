@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { RELAY_MAILBOX_LIMIT } from './relay-limits';
 import { parseRelayBinding, parseRelayEnvelope, receiveRelayFixture, startRelayFixture, type RelayEnvelope, type RelayFixtureStateV1 } from './relay';
 import { expectedServicesSchema, type DiagnosticReport } from './relay-diagnostics';
 
@@ -48,7 +49,7 @@ const expectedVersion=(v:RelayConversationEntry)=>v.payload.kind.startsWith('dia
 const relationship=(v:RelayConversationEntry,original:RelayConversationEntry)=>v.direction!==original.direction&&v.sentAt>=original.sentAt&&v.sentAt<original.expiresAt&&
   (v.payload.kind==='ack'?original.protocolVersion===1&&original.payload.kind!=='ack':v.payload.kind==='response'?original.payload.kind==='question':v.payload.kind==='diagnostic-result'&&original.payload.kind==='diagnostic-request');
 export const relayConversationHistorySchema=z.strictObject({schemaVersion:z.literal(1),source:z.literal('validated-history-projection'),
-  checkedAt:utc,ignored:z.number().int().min(0).max(100),historyLimit:z.literal(100),entries:z.array(entry).max(100),readOnly:z.literal(true),
+  checkedAt:utc,ignored:z.number().int().min(0).max(RELAY_MAILBOX_LIMIT),historyLimit:z.literal([100,RELAY_MAILBOX_LIMIT]),entries:z.array(entry).max(RELAY_MAILBOX_LIMIT),readOnly:z.literal(true),
   providerIdentityVerified:z.literal(false),executionAuthorized:z.literal(false)}).refine(h=>{
  const rows=new Map<string,RelayConversationEntry>();let prev='';
  if(h.entries.length+h.ignored>h.historyLimit)return false;
@@ -101,8 +102,8 @@ function projectPayload(m:RelayEnvelope):z.infer<typeof payload>{
  * expired message deliverable. The caller still needs independent provider checks
  * and a separately authorized private snapshot before any UI integration. */
 export function projectRelayConversationHistory(input:RelayFixtureStateV1,checkedAtInput:string,ignoredInput:number):RelayConversationHistory{
- const checkedAt=utc.parse(checkedAtInput),ignored=z.number().int().min(0).max(100).parse(ignoredInput),binding=parseRelayBinding(input.binding);
- if(!Array.isArray(input.records)||input.records.length+ignored>100)return invalid();
+  const checkedAt=utc.parse(checkedAtInput),ignored=z.number().int().min(0).max(RELAY_MAILBOX_LIMIT).parse(ignoredInput),binding=parseRelayBinding(input.binding);
+  if(!Array.isArray(input.records)||input.records.length+ignored>RELAY_MAILBOX_LIMIT)return invalid();
  let replay=startRelayFixture(binding);
  // The transport already sorts authenticated records by provider creation time;
  // reject reordered evidence instead of letting an input invent chronology.
@@ -133,6 +134,6 @@ export function projectRelayConversationHistory(input:RelayFixtureStateV1,checke
   if(v.payload.kind==='ack')original.acknowledgedBy=v.messageId;
   if(responseKind(v))original.answeredBy=v.messageId;
  }
- return relayConversationHistorySchema.parse({schemaVersion:1,source:'validated-history-projection',checkedAt,ignored:ignored+replay.records.length-historyRecords.length,historyLimit:100,entries:rows,
+  return relayConversationHistorySchema.parse({schemaVersion:1,source:'validated-history-projection',checkedAt,ignored:ignored+replay.records.length-historyRecords.length,historyLimit:RELAY_MAILBOX_LIMIT,entries:rows,
   readOnly:true,providerIdentityVerified:false,executionAuthorized:false});
 }

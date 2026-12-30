@@ -114,7 +114,7 @@ test('read-only destination preflight verifies identity, refs, draft, complete e
     pullRequest: true, draft: true, refs: true,
   });
   assert.deepEqual(result.capacity, {
-    limit: 100, used: 0, remaining: 100, fullCapacity: true, completePagination: true,
+    limit: 200, used: 0, remaining: 200, fullCapacity: true, completePagination: true,
   });
   assert.deepEqual(h.calls.map(c => `${c.method} ${c.path}`), [
     'GET /app',
