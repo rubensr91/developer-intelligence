@@ -1,49 +1,32 @@
 {
   "schemaVersion": 1,
-  "taskId": "TASK-DI-281",
+  "taskId": "TASK-DI-311",
   "base": {
     "algorithm": "sha1",
-    "hash": "2784231be08b49ddb937c19b5974b69e1758b2cf"
+    "hash": "dbc4711bc070d3a96a7b8ce17c7aa9f62a1a13a3"
   },
   "allowedPrefixes": [
     ".github/di-change-scope.json",
-    "apps/api/src/delivery/issue-planner.ts",
-    "apps/api/src/issue-planner-cli.ts",
-    "apps/api/src/delivery-issue-planner.test.ts",
-    "docs/issue-planner.md"
+    "AGENTS.md",
+    "docs/dogfood.md"
   ],
   "sensitivePrefixes": [
     ".github",
-    ".github/di-change-scope.json",
-    "apps/api/src/delivery/issue-planner.ts",
-    "apps/api/src/issue-planner-cli.ts",
-    "apps/api/src/delivery-issue-planner.test.ts"
+    ".github/di-change-scope.json"
   ],
   "trace": {
     "revision": 1,
-    "objective": "Issue #281 primer corte: planificador de issues offline, determinista y sin autoridad de ejecución.",
+    "objective": "Issue #311 primer corte: checklist de dogfood por entrega y separación explícita de evidencia.",
     "requirements": [
       {
-        "id": "REQ-ISSUE-PLANNER",
-        "statement": "Normalizar inventario explícito de issue, base, dependencias, trabajo ajeno, reservas y capacidad; ordenar y proponer assignments disjuntos sin red, Git, modelo, reserva ni dispatch.",
+        "id": "REQ-DOGFOOD-CHECKLIST",
+        "statement": "Declarar antes de editar capacidades reales, baseline y límites; registrar evidencia y campos desconocidos sin atribuciones inventadas ni autorización implícita.",
         "criteria": [
           {
-            "id": "AC-ISSUE-PLANNER",
-            "expected": "Escoger dos issues disjuntas con agentes aptos, excluir scope desconocido, conflictos por prefijo/recurso, claims expirados o inciertos, estado/PR/owner/dependencias inválidos, falta de permiso/capacidad/presupuesto e inventario parcial/stale; determinismo y CLI acotada sin efectos secundarios.",
-            "checks": [
-              "scope",
-              "test",
-              "lint",
-              "build",
-              "secrets"
-            ],
-            "paths": [
-              ".github/di-change-scope.json",
-              "apps/api/src/delivery/issue-planner.ts",
-              "apps/api/src/issue-planner-cli.ts",
-              "apps/api/src/delivery-issue-planner.test.ts",
-              "docs/issue-planner.md"
-            ]
+            "id": "AC-DOGFOOD-CHECKLIST",
+            "expected": "AGENTS.md exige checklist por entrega; docs/dogfood.md define baseline, versión, capacidades usadas y no usadas, calidad, aceptación, métricas observadas y ausentes, y controles para piloto real.",
+            "checks": ["scope", "test", "lint", "build", "secrets"],
+            "paths": [".github/di-change-scope.json", "AGENTS.md", "docs/dogfood.md"]
           }
         ]
       }
