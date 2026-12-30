@@ -11,6 +11,7 @@ import { ContextGatewayOutputCompactionResponseV1Schema, serializeContextGateway
 import { snapshotMountTopologyAllowed, supportsAnchoredNofollowRead } from './delivery/context-gateway-reader';
 import { openContextGatewayGrant } from './mcp/context-gateway';
 import { createReadOnlyMcp } from './mcp/server';
+import { gatewayObservationView } from './delivery/context-gateway-observation';
 
 const digest = (v: string) => createHash('sha256').update(v, 'utf8').digest('hex');
 const cli = join(__dirname, 'mcp-cli.ts');
@@ -133,7 +134,9 @@ test('source grant uses sealed exact reader; unsupported mount topology fails cl
   const source = { schemaVersion: 1, projectId: 'PROJECT-TEST', sessionId: 'SESSION-TEST', contextRef,
     snapshot: { root, revision: { algorithm: 'sha1', hash: 'a'.repeat(40) }, files: [{ path: 'src/example.ts', size: Buffer.byteLength(content), sha256: digest(content) }] },
     scope: { allowedPrefixes: ['src'] } };
-  const env = await f.set({ schemaVersion: 1, source, output });
+  const observations = join(f.root, 'observations');
+  await mkdir(observations, { mode: 0o700 });
+  const env = { ...await f.set({ schemaVersion: 1, source, output }), DI_MCP_GATEWAY_OBSERVATION_DIR: observations };
   let supported = false;
   try { supported = supportsAnchoredNofollowRead() && snapshotMountTopologyAllowed(await readFile('/proc/self/mountinfo', 'utf8'), root); } catch { /* fail closed */ }
   if (!supported && process.env.GITHUB_ACTIONS !== 'true') {
@@ -150,6 +153,12 @@ test('source grant uses sealed exact reader; unsupported mount topology fails cl
       assert.equal(response.status, 'ok');
       assert.equal(text, serializeContextGatewayResponse(response));
       assert.ok(!text.includes(root));
+      const sample = gatewayObservationView(observations, true).observation;
+      assert.equal(sample?.operation, request.operation);
+      assert.equal(sample?.responseBytes, Buffer.byteLength(text));
+      assert.equal(sample?.sourceBytes, response.metrics.sourceBytes);
+      assert.equal(sample?.estimatedTokens, null);
+      assert.equal(sample?.observedTokens, null);
     }
     const skeletonRequest = { schemaVersion: 1, contextRef, operation: 'skeleton', path: 'src/example.ts', budget: { maxResponseBytes: 4096 } };
     const warm = oneText(await call(client, skeletonRequest));
@@ -185,4 +194,32 @@ test('continuation stays in the granted server process; new generation does not 
     const refused = ContextGatewayOutputCompactionResponseV1Schema.parse(JSON.parse(oneText(await call(second, { ...req, cursor }))));
     assert.equal(refused.status, 'blocked'); assert.equal(refused.completeness.reason, 'cursor-invalid');
   } finally { await second.close(); }
+});
+
+test('real stdio observation is opt-in, metadata-only and never modifies a revoked result', { timeout: 20000 }, async t => {
+  const f = await fixture(t);
+  const dir = join(f.root, 'observations');
+  await mkdir(dir, { mode: 0o700 });
+  const env = await f.set({ schemaVersion: 1, output });
+  const disabled = await openClient(env);
+  try { oneText(await call(disabled, outputRequest)); } finally { await disabled.close(); }
+  assert.equal(gatewayObservationView(dir, true).status, 'missing');
+  const client = await openClient({ ...env, DI_MCP_GATEWAY_OBSERVATION_DIR: dir });
+  try {
+    const text = oneText(await call(client, outputRequest));
+    const view = gatewayObservationView(dir, true);
+    assert.equal(view.status, 'observed');
+    assert.equal(view.observation?.responseBytes, Buffer.byteLength(text));
+    assert.equal(view.observation?.observedTokens, null);
+    const file = join(dir, 'gateway-observation.json');
+    const before = await readFile(file, 'utf8');
+    assert.doesNotMatch(before, /OUT-TEST|CTX-TEST|fixture|scopeId|cursor/);
+    await chmod(f.file, 0o644);
+    assert.equal((await call(client, outputRequest)).isError, true);
+    assert.equal(await readFile(file, 'utf8'), before);
+  } finally { await client.close(); }
+  await chmod(f.file, 0o600);
+  const unsafe = await openClient({ ...env, DI_MCP_GATEWAY_OBSERVATION_DIR: f.dir });
+  try { oneText(await call(unsafe, outputRequest)); } finally { await unsafe.close(); }
+  await assert.rejects(readFile(join(f.dir, 'gateway-observation.json')));
 });

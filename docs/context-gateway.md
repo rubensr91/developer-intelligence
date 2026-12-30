@@ -626,5 +626,18 @@ locales de hits, misses de extracción, expulsiones, invalidaciones, entradas
 y bytes serializados. No contiene rutas, identificadores, texto, ni estima
 tokens o dinero. No se añade otra herramienta MCP ni se modifica la respuesta
 enviada al modelo. Esto optimiza trabajo de cómputo local, **no demuestra
-reducción de tokens** por sí mismo; métricas UI, benchmark #271 y piloto real
+reducción de tokens** por sí mismo; benchmark #271 y piloto real
 continúan pendientes.
+
+### GW.5 tercer corte: observación de contexto en la consola
+
+La [configuración opt-in](mcp.md#observación-local-opt-in-de-gw5) permite mostrar
+la última respuesta sellada registrada localmente. El panel distingue datos
+incompletos, ausencia, caducidad y desconexión. Registra el número de elementos
+devueltos (la unidad depende de la operación) y omisiones declaradas, no el
+contenido de los elementos. Las magnitudes de respuesta y fuente están en bytes;
+los tokens reales permanecen desconocidos. Las estimaciones disponibles son
+las heurísticas GW.4, no una comparación de facturas ni una prueba de ahorro.
+La evidencia no se agrega entre procesos, no se vincula a agentes y no se
+envía por el relay. El impacto real por tarea aceptada y el piloto de IDE
+siguen pendientes en #271 y la validación opt-in correspondiente.

@@ -5,6 +5,7 @@ import { z } from 'zod/v4';
 import { privateDirectory, readPrivateSnapshot } from './private-read';
 import { decodeDeliveryJson } from '../delivery/snapshots';
 import { CONTEXT_GATEWAY_INPUT_MAX_BYTES, ContextGatewayRequestV1Schema, serializeContextGatewayResponse, validateContextGatewayConfig } from '../delivery/context-gateway';
+import { openGatewayObservationWriter } from '../delivery/context-gateway-observation';
 import type { ContextGatewayReader } from '../delivery/context-gateway-reader';
 import { CONTEXT_GATEWAY_OUTPUT_LIMITS, createContextGatewayOutputReader, serializeContextGatewayOutputResponse, type ContextGatewayOutputReader } from '../delivery/context-gateway-output';
 
@@ -67,9 +68,11 @@ export async function openContextGatewayGrant(env: NodeJS.ProcessEnv) {
   const pinned = await readGrant(dir, digest.data);
   const grant = grantSchema.parse(decodeDeliveryJson(Buffer.from(pinned.raw, 'utf8')));
   let source: ContextGatewayReader | null = null;
+  const excludedRoots = [dir];
   let output: ContextGatewayOutputReader | null = null;
   if (grant.source !== undefined) {
     const config = validateContextGatewayConfig(grant.source);
+    excludedRoots.push(config.snapshot.root);
     if (inside(dir, config.snapshot.root) || inside(config.snapshot.root, dir)) throw invalid();
     const { createContextGatewayReader } = await import('../delivery/context-gateway-reader');
     source = createContextGatewayReader(grant.source);
@@ -80,6 +83,7 @@ export async function openContextGatewayGrant(env: NodeJS.ProcessEnv) {
     if (source && output.contextRef !== source.contextRef) throw invalid();
   }
   await readGrant(dir, digest.data, pinned.identity);
+  const observations = openGatewayObservationWriter(env.DI_MCP_GATEWAY_OBSERVATION_DIR, excludedRoots);
   let revoked = false;
   let busy = false;
   const revalidate = async () => {
@@ -102,14 +106,18 @@ export async function openContextGatewayGrant(env: NodeJS.ProcessEnv) {
       try {
         await revalidate();
         let text: string;
+        let response;
         if (request.operation === 'output') {
           if (!output) throw invalid();
-          text = serializeContextGatewayOutputResponse(output.execute(request), request.budget.maxResponseBytes);
+          response = output.execute(request);
+          text = serializeContextGatewayOutputResponse(response, request.budget.maxResponseBytes);
         } else {
           if (!source) throw invalid();
-          text = serializeContextGatewayResponse(source.execute(request), request.budget.maxResponseBytes);
+          response = source.execute(request);
+          text = serializeContextGatewayResponse(response, request.budget.maxResponseBytes);
         }
         await revalidate();
+        observations?.record(response);
         return text;
       } finally { busy = false; }
     },
