@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { openStageJournal, openSupervisorJournal, rotationCandidate, rotateStageJournal, verifyReleaseDirectory, withStageLock, withSupervisorLock } from './di-release-state.mjs';
-import { prepareRelease, requirePinnedPnpmVersion, stageCommandPlan, stageFailureReport, stageFixture, validateProject, validateReleaseTree, verifyPreparedRelease, verifyRuntimeExecutable } from './di-release-stage.mjs';
+import { prepareRelease, requirePinnedPnpmVersion, stageCommandPlan, stageFailureReport, stageFixture, validateProject, validateReleaseTree, verifyPreparedRelease, verifyRuntimeExecutable, verifyStagePnpm } from './di-release-stage.mjs';
 const config={schemaVersion:1,repository:'fixture/di',repositoryId:'101',origin:'https://github.com/fixture/di.git',branch:'develop',workflowId:'200'},a='a'.repeat(40),b='b'.repeat(40),now='2026-01-01T10:00:00.000Z';
 const temp=()=>mkdtempSync(join(realpathSync(tmpdir()),'di-stage-'));
 const record=(sha=a)=>({sha,previous:null,runId:'300',updatedAt:now,state:'preparing',reason:'reserved',tree:null,lockDigest:null});
@@ -59,6 +59,24 @@ test('pinned version mismatch and unknown exception never expose subprocess text
  assert.throws(()=>requirePinnedPnpmVersion('arbitrary private output'),e=>{assert.deepEqual(stageFailureReport(e),{state:'blocked',reason:'runtime',detail:'pnpm-version-mismatch',activationAuthorized:false});return true;});
  assert.deepEqual(stageFailureReport(new Error('private message')), {state:'blocked',reason:'unknown',activationAuthorized:false});
  assert.deepEqual(stageFailureReport({reason:'runtime',detail:'private message'}),{state:'blocked',reason:'unknown',activationAuthorized:false});
+});
+
+test('stage checks pnpm with a fresh HOME before reserving or attesting a candidate', async t=>{
+ const fixture=temp(),state=temp();
+ t.after(()=>{rmSync(fixture,{recursive:true,force:true});rmSync(state,{recursive:true,force:true});});
+ const configPath=join(fixture,'release.json'),shim=join(fixture,'shim'),standalone=join(fixture,'standalone');
+ writeFileSync(configPath,JSON.stringify(config),{mode:0o600});
+ writeFileSync(shim,'#!/bin/sh\n[ "$1" = --version ] && [ "$HOME" = "$OPERATOR_HOME" ] && printf "10.28.0\\n"\n',{mode:0o700});
+ const ordinary=spawnSync(shim,['--version'],{env:{HOME:fixture,OPERATOR_HOME:fixture},encoding:'utf8'});
+ assert.equal(ordinary.stdout.trim(),'10.28.0');
+ await assert.rejects(prepareRelease({configPath,stateDir:state,pnpmPath:shim,execute:true,allowNetworkInstall:true}),
+  error=>stageFailureReport(error).detail==='pnpm-version-unavailable');
+ assert.equal(openStageJournal(state,new URL('../..',import.meta.url).pathname,config).read().records.length,0);
+ writeFileSync(standalone,`#!/bin/sh
+[ "$1" = --version ] && [ -d "$HOME" ] && [ ! -e "$HOME/.cache" ] &&
+[ "$COREPACK_ENABLE_NETWORK" = 0 ] && [ -z "$COREPACK_HOME" ] && printf '10.28.0\\n'
+`,{mode:0o700});
+ assert.equal(await verifyStagePnpm(standalone,fixture),standalone);
 });
 
 test('fifth release migrates v1 atomically, preserves active and rollback, files and replay evidence',async()=>{
