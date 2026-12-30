@@ -129,6 +129,16 @@ El artefacto `di-release-pilot-<head SHA>` contiene solo metadatos de CI y resul
 
 El piloto local detectó un ejecutable pnpm con permisos 775: el gestor y Node eran compatibles, pero el grupo podía escribir en el ejecutable. El bloqueo previo a la reserva protegió la identidad de la herramienta. A partir de este corte el stage conserva `reason: runtime` y añade un `detail` cerrado, por ejemplo `pnpm-writable-by-group-or-others`, `pnpm-not-canonical`, `git-not-executable`, `pnpm-version-mismatch` o `unsupported-node`. No imprime rutas, UID, entorno, stderr ni texto de subprocesos. El operador puede comprobar propietario y retirar únicamente escritura para grupo/otros de un ejecutable **propio**, o seleccionar otro ejecutable de confianza con la versión fijada; el sistema nunca cambia permisos ni instala automáticamente otro gestor. Una reserva ya fallida o unknown sigue bloqueada; el detalle no reinicia intentos ni relaja la política.
 
+`di-up` usa por defecto `pnpm` de `PATH`. En `$STATE/di-up/settings.json`
+puede fijarse `"pnpmPath": "/ruta/privada/pnpm/bin/pnpm.cjs"` para seleccionar
+una instalación confiable de `pnpm 10.28.0`. Debe ser una ruta absoluta
+canónica al ejecutable, del operador o root, sin escritura para grupo u
+otros. Si cambia, aplica el ajuste con `di-up stop` y `di-up start`.
+El staging comprueba `pnpm --version` con un `HOME` privado nuevo y
+Corepack sin red antes de reservar. Un shim que solo funciona con el caché
+del operador devuelve `runtime/pnpm-version-unavailable`. `di-up` comprueba
+el mismo entorno antes de lanzar el supervisor.
+
 El CLI supervisor diferencia `invalid-arguments` (por ejemplo un flag desconocido), `missing-opt-in-or-argument` y `state-or-configuration-unverified`. En errores de stage muestra la causa saneada en `update-unverified` o `release-unverified`. No repite los argumentos introducidos ni permite adoptar procesos ajenos. El formato de journal y la política de CI/stop/rollback permanecen iguales. La actualización de un release cambia los procesos API/web que el supervisor posee; el proceso supervisor que ya está en memoria no se auto-reemplaza. Para usar esta nueva versión de sus mensajes posteriormente se requiere una nueva ejecución local explícita, no se confunde con la comprobación de SHA de API/web.
 
 ### Verificación de CI y cuota de GitHub

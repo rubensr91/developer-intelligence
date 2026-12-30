@@ -1,81 +1,41 @@
 {
   "schemaVersion": 1,
   "taskId": "TASK-DI-298",
-  "base": { "algorithm": "sha1", "hash": "914d269e02bb2d4ef53b37fc2aa7f914b0d3d5f1" },
+  "base": { "algorithm": "sha1", "hash": "dfcdd978f35bf145e8dd07b9d6a30f87ea61d838" },
   "allowedPrefixes": [
     ".github/di-change-scope.json",
-    ".github/scripts/di-agent-observation-grant.mjs",
-    ".github/scripts/di-diagnostic-relay.mjs",
-    ".github/scripts/di-diagnostic-relay.test.mjs",
-    ".github/scripts/di-release-supervisor.mjs",
-    ".github/scripts/di-rotation-startup-bootstrap.mjs",
-    ".github/scripts/di-rotation-startup-bootstrap.test.mjs",
-    ".github/scripts/di-rotation-startup-guard.mjs",
-    ".github/scripts/di-rotation-startup-guard.test.mjs",
+    ".github/scripts/di-release-stage.mjs",
+    ".github/scripts/di-release-stage.test.mjs",
     ".github/scripts/di-up.mjs",
     ".github/scripts/di-up.test.mjs",
-    ".github/workflows/ci.yml",
-    "docs/diagnostic-rotation.md",
-    "docs/diagnostics.md",
-    "docs/reconcile.md",
-    "apps/api/src/delivery/relay-github.ts"
+    "docs/reconcile.md"
   ],
   "sensitivePrefixes": [
     ".github",
-    ".github/scripts/di-agent-observation-grant.mjs",
-    ".github/scripts/di-diagnostic-relay.mjs",
-    ".github/scripts/di-diagnostic-relay.test.mjs",
-    ".github/scripts/di-release-supervisor.mjs",
-    ".github/scripts/di-rotation-startup-bootstrap.mjs",
-    ".github/scripts/di-rotation-startup-bootstrap.test.mjs",
-    ".github/scripts/di-rotation-startup-guard.mjs",
-    ".github/scripts/di-rotation-startup-guard.test.mjs",
+    ".github/di-change-scope.json",
+    ".github/scripts/di-release-stage.mjs",
+    ".github/scripts/di-release-stage.test.mjs",
     ".github/scripts/di-up.mjs",
-    ".github/scripts/di-up.test.mjs",
-    ".github/workflows/ci.yml",
-    "apps/api/src/delivery/relay-github.ts"
+    ".github/scripts/di-up.test.mjs"
   ],
   "trace": {
     "revision": 1,
-    "objective": "Issue #298: desbloquear el arranque supervisado del worker diagnóstico en instalación inicial reutilizando verificablemente el lease/FD del supervisor, sin liberar el gate ni asumir procesos ajenos.",
+    "objective": "Issue #298: desbloquear el despliegue supervisado usando pnpm fijado e independiente del HOME del operador, sin repetir un SHA fallido.",
     "requirements": [
       {
-        "id": "REQ-DIAGNOSED-LEASE",
-        "statement": "El worker diagnóstico supervisado coopera con el bootstrap VALIDATED-GO-ACK y reutiliza el lease anclado heredado verificando FDs, identidad de layout, plazo monotónico y marcadores antes de abrir diario, reservar, leer credenciales o tocar red; sin LOCK_UN en copias ni segundo flock sobre el mismo inodo; el worker manual legacy queda separado.",
+        "id": "REQ-STAGE-PINNED-PNPM",
+        "statement": "Verificar pnpm en el entorno aislado antes de reservar un candidato y permitir al operador elegir explícitamente un ejecutable canónico y confiable desde los ajustes privados de di-up.",
         "criteria": [
           {
-            "id": "AC-DIAGNOSED-LEASE",
-            "expected": "Pruebas de reproducción de doble titular DI_EXCLUSION_BUSY, reutilización verificable del lease, rechazo de FD/identidad/plazo/manipulación y ausencia de efectos antes de la frontera; guardia y bootstrap sin relajaciones.",
+            "id": "AC-STAGE-PINNED-PNPM",
+            "expected": "Un ejecutable que depende del HOME del operador falla sin reserva; pnpm 10.28.0 funciona con HOME aislado, sin heredar cachés ni habilitar red de Corepack. di-up aplica el ejecutable explícito sin relajar permisos, pin, locks ni historial de intentos.",
             "checks": ["scope", "test", "lint", "build", "secrets"],
             "paths": [
               ".github/di-change-scope.json",
-              ".github/scripts/di-agent-observation-grant.mjs",
-              ".github/scripts/di-diagnostic-relay.mjs",
-              ".github/scripts/di-rotation-startup-bootstrap.mjs",
-              ".github/scripts/di-rotation-startup-guard.mjs",
-              ".github/scripts/di-diagnostic-relay.test.mjs",
-              ".github/scripts/di-rotation-startup-bootstrap.test.mjs",
-              ".github/scripts/di-rotation-startup-guard.test.mjs",
-              "apps/api/src/delivery/relay-github.ts"
-            ]
-          }
-        ]
-      },
-      {
-        "id": "REQ-DIAGNOSED-SUPERVISED",
-        "statement": "di-up arranca el worker diagnóstico solo con gate y supervisor vivos y enlazados, readiness verificable del worker, reconciliación y stop por handle hijo confirmado sin procesos alternativos; handoff, retiro y estados inciertos siguen fail-closed; diagnóstico redacted por etapas.",
-        "criteria": [
-          {
-            "id": "AC-DIAGNOSED-SUPERVISED",
-            "expected": "Pruebas de controlador con worker supervisado, readiness verificable, actualización/parada confirmada, rechazo fail-closed y positivo con proveedor HTTP fixture, diario/cooldown conservados y reinicio sin replay; docs actualizadas.",
-            "checks": ["scope", "test", "lint", "build", "secrets"],
-            "paths": [
+              ".github/scripts/di-release-stage.mjs",
+              ".github/scripts/di-release-stage.test.mjs",
               ".github/scripts/di-up.mjs",
-              ".github/scripts/di-release-supervisor.mjs",
               ".github/scripts/di-up.test.mjs",
-              ".github/workflows/ci.yml",
-              "docs/diagnostic-rotation.md",
-              "docs/diagnostics.md",
               "docs/reconcile.md"
             ]
           }

@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { spawn } from 'node:child_process';
-import { accessSync, constants, lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, statfsSync } from 'node:fs';
+import { accessSync, constants, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, statfsSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { dirname, isAbsolute, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { attestPublicRelease, readReleaseConfig, releaseFailureDetails, requireFreshPublicRelease } from './di-release-attestation.mjs';
@@ -73,6 +74,21 @@ function runBounded(command,args,cwd,env,ms,reason,signal){
     child.once('close',(code)=>{if(stopping){finish(new StageFailure('unknown',true));return;}if(code!==0){finish(new StageFailure(reason));return;}finish(null,Buffer.concat(chunks).toString('utf8'));});
   });
 }
+async function checkPnpmVersion(pnpm,cwd,env,signal){
+  let version;
+  try{version=await runBounded(pnpm,['--version'],cwd,env,10000,'runtime',signal);}
+  catch(error){
+    if(error instanceof StageFailure&&error.reason==='runtime')throw new StageFailure('runtime',false,'pnpm-version-unavailable');
+    throw error;
+  }
+  requirePinnedPnpmVersion(version);
+}
+export async function verifyStagePnpm(pnpmPath,cwd,signal){
+  const pnpm=verifyRuntimeExecutable(pnpmPath,'pnpm');
+  const home=mkdtempSync(join(tmpdir(),'di-pnpm-check-'));
+  try{await checkPnpmVersion(pnpm,cwd,cleanEnv(home),signal);return pnpm;}
+  finally{rmSync(home,{recursive:true,force:true});}
+}
 export function stageCommandPlan(proof,paths,pnpm,previous=null){
   need(proof&&releaseSha(proof.sha)&&typeof proof.origin==='string'&&/^https:\/\/github\.com\/[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+\.git$/.test(proof.origin)&&proof.branch==='develop'&&(previous===null||releaseSha(previous)),'project-policy');
   const {release,repo,home,store}=paths;
@@ -95,7 +111,7 @@ export async function prepareRelease({configPath,stateDir,pnpmPath,execute,allow
   need(execute===true&&allowNetworkInstall===true,'project-policy');const root=realpathSync(ROOT),dir=verifyReleaseDirectory(stateDir,root),config=readReleaseConfig(configPath);
   return withStageLock(dir,root,async()=>{
     const journal=openStageJournal(dir,root,config),old=journal.read();need(!old.records.some(r=>r.state==='preparing'||r.state==='unknown'),'unknown');need(old.records.length<4,'journal-capacity');if(signal?.aborted)throw new StageFailure('cancelled');
-    need(compatibleNode(process.versions.node),'runtime','unsupported-node');const pnpm=verifyRuntimeExecutable(pnpmPath,'pnpm');verifyRuntimeExecutable(GIT,'git');checkDisk(dir);
+    need(compatibleNode(process.versions.node),'runtime','unsupported-node');const pnpm=await verifyStagePnpm(pnpmPath,root,signal);verifyRuntimeExecutable(GIT,'git');checkDisk(dir);
     const proof=await attestPublicRelease(config);requireFreshPublicRelease(proof,config);const sha=proof.sha;
     const existing=[...old.records,...(old.archive??[])].find(r=>r.sha===sha);need(!existing,'unknown');const previous=previousSha??old.records.filter(r=>r.state==='ready').at(-1)?.sha??null;need(previous===null||old.records.some(r=>r.sha===previous&&r.state==='ready'),'checkout');
     const base={sha,previous,runId:proof.ci.runId,updatedAt:new Date().toISOString(),state:'preparing',reason:'reserved',tree:null,lockDigest:null};journal.reserve(base);
@@ -111,8 +127,7 @@ export async function prepareRelease({configPath,stateDir,pnpmPath,execute,allow
       validateReleaseTree(await git(repo,['ls-tree','-r','-z',sha],'tree-policy'));
       if(previous!==null){need(previous!==sha,'checkout');await git(repo,['merge-base','--is-ancestor',previous,sha],'checkout');}
       await git(repo,['checkout','--detach',sha],'checkout');const originalTree=await verifyCheckout(repo,sha,git),lockDigest=validateProject(repo);
-      let managerVersion;try{managerVersion=await runBounded(pnpm,['--version'],repo,env,10000,'runtime',signal);}catch(e){if(e instanceof StageFailure&&e.reason==='runtime')throw new StageFailure('runtime',false,'pnpm-version-unavailable');throw e;}
-      requirePinnedPnpmVersion(managerVersion);
+      await checkPnpmVersion(pnpm,repo,env,signal);
       checkDisk(release);await run(plan.install,'install');checkSize(release);
       const deps=dependencyEvidence(repo);need(deps.managerExpected===PIN&&deps.managerInstalled===PIN&&deps.lock==='match'&&Object.values(deps.files).every(s=>s==='present'),'lock-or-dependency');
       for(const s of [plan.buildApi,plan.buildWeb]){const p=realpathSync(join(s.cwd,s.args[1]));need(within(repo,p)&&lstatSync(p).isFile(),'build');await run(s,'build');checkSize(release);}
@@ -127,9 +142,10 @@ export async function prepareLocalRelease({localRepo,stateDir,pnpmPath,execute,a
   const config=parseLocalReleaseConfig({schemaVersion:1,mode:LOCAL_HEAD_MODE,repo:localRepo});
   return withStageLock(dir,root,async()=>{
     const journal=openStageJournal(dir,root,config),old=journal.read();need(!old.records.some(r=>r.state==='preparing'||r.state==='unknown'),'unknown');need(old.records.length<4,'journal-capacity');if(signal?.aborted)throw new StageFailure('cancelled');
-    need(compatibleNode(process.versions.node),'runtime','unsupported-node');const pnpm=verifyRuntimeExecutable(pnpmPath,'pnpm');verifyRuntimeExecutable(GIT,'git');checkDisk(dir);
+    need(compatibleNode(process.versions.node),'runtime','unsupported-node');verifyRuntimeExecutable(GIT,'git');checkDisk(dir);
     const head=localHead(config.repo,[dir]),sha=head.sha;
     const existing=[...old.records,...(old.archive??[])].find(r=>r.sha===sha);need(!existing,'unknown');const previous=previousSha??old.records.filter(r=>r.state==='ready').at(-1)?.sha??null;need(previous===null||old.records.some(r=>r.sha===previous&&r.state==='ready'),'checkout');
+    const pnpm=await verifyStagePnpm(pnpmPath,head.repo,signal);
     const base={sha,previous,source:LOCAL_HEAD_MODE,updatedAt:new Date().toISOString(),state:'preparing',reason:'reserved',tree:null,lockDigest:null};journal.reserve(base);
     try{
       const release=join(dir,`release-${sha}`),repo=join(release,'repo'),home=join(release,'home'),store=join(release,'store');mkdirSync(release,{mode:0o700});mkdirSync(home,{mode:0o700});mkdirSync(store,{mode:0o700});
@@ -145,8 +161,7 @@ export async function prepareLocalRelease({localRepo,stateDir,pnpmPath,execute,a
       validateReleaseTree(await git(repo,['ls-tree','-r','-z',sha],'tree-policy'));
       if(previous!==null){need(previous!==sha,'checkout');await git(repo,['merge-base','--is-ancestor',previous,sha],'checkout');}
       await git(repo,['checkout','--detach',sha],'checkout');const originalTree=await verifyCheckout(repo,sha,git),lockDigest=validateProject(repo);
-      let managerVersion;try{managerVersion=await runBounded(pnpm,['--version'],repo,env,10000,'runtime',signal);}catch(e){if(e instanceof StageFailure&&e.reason==='runtime')throw new StageFailure('runtime',false,'pnpm-version-unavailable');throw e;}
-      requirePinnedPnpmVersion(managerVersion);
+      await checkPnpmVersion(pnpm,repo,env,signal);
       checkDisk(release);await run(plan.install,'install');checkSize(release);
       const deps=dependencyEvidence(repo);need(deps.managerExpected===PIN&&deps.managerInstalled===PIN&&deps.lock==='match'&&Object.values(deps.files).every(s=>s==='present'),'lock-or-dependency');
       for(const s of [plan.buildApi,plan.buildWeb]){const p=realpathSync(join(s.cwd,s.args[1]));need(within(repo,p)&&lstatSync(p).isFile(),'build');await run(s,'build');checkSize(release);}

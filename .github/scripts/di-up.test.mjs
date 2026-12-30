@@ -1005,6 +1005,10 @@ async function controllerFixture(t, { dedicated = false } = {}) {
 
 test('di-up owns a lease-bound diagnostic worker through HTTP readiness, drain, update and restart', { timeout: 75000 }, async t => {
   const f = await controllerFixture(t);
+  const pinnedPnpm = join(f.bin, 'explicit-pnpm');
+  await writeFile(pinnedPnpm, '#!/bin/sh\n[ "$COREPACK_ENABLE_NETWORK" = 0 ] && printf "10.28.0\\n"\n', { mode: 0o700 });
+  await writeFile(join(f.bin, 'pnpm'), '#!/bin/sh\nexit 1\n', { mode: 0o755 });
+  await writeFile(join(f.control, 'settings.json'), JSON.stringify({ observerSource: 'shared', pnpmPath: pinnedPnpm }), { mode: 0o600 });
   const sockets = [createServer(), createServer()];
   await Promise.all(sockets.map(socket => new Promise(resolve => socket.listen(0, '127.0.0.1', resolve))));
   const ports = { 3000: sockets[0].address().port, 4200: sockets[1].address().port };

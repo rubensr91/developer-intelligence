@@ -11,7 +11,7 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { compatibleNode, loopbackProbe } from './di-doctor.mjs';
 import { readReleaseConfig, releaseFailureCodes } from './di-release-attestation.mjs';
-import { requirePinnedPnpmVersion, verifyRuntimeExecutable } from './di-release-stage.mjs';
+import { verifyStagePnpm } from './di-release-stage.mjs';
 import { archivePreviousBootLock, releaseSha, verifyReleaseDirectory } from './di-release-state.mjs';
 import { linuxBootTime, portsFree } from './di-release-supervisor.mjs';
 import { isOpenCodeVersion, openCodeInfoContract, readSharedOpenCodeService, sameSharedOpenCodeIdentity } from './di-opencode-service.mjs';
@@ -505,8 +505,9 @@ export function settings(paths) {
   const value = JSON.parse(privateFile(join(paths.control, 'settings.json'), 8192, true) ?? '{}');
   const validRef = ref => typeof ref === 'string' && /^[A-Za-z0-9][A-Za-z0-9._/-]{0,127}$/.test(ref);
   if (!value || Array.isArray(value) || typeof value !== 'object' ||
-      Object.keys(value).some(key => !['historyBaseRef', 'historyHeadRef', 'taskMetricsDir', 'allowJournalRotation', 'observerSource', 'agentObservation', 'releaseMode'].includes(key)) ||
+      Object.keys(value).some(key => !['historyBaseRef', 'historyHeadRef', 'taskMetricsDir', 'allowJournalRotation', 'observerSource', 'agentObservation', 'releaseMode', 'pnpmPath'].includes(key)) ||
       ('releaseMode' in value && !['attested', 'local-head'].includes(value.releaseMode)) ||
+      ('pnpmPath' in value && (typeof value.pnpmPath !== 'string' || !isAbsolute(value.pnpmPath) || resolve(value.pnpmPath) !== value.pnpmPath)) ||
       ('agentObservation' in value && !validAgentObservation(value.agentObservation)) ||
       ('allowJournalRotation' in value && typeof value.allowJournalRotation !== 'boolean') ||
       ('observerSource' in value && !['dedicated', 'shared'].includes(value.observerSource)) ||
@@ -1093,6 +1094,9 @@ function startController(paths) {
     if (alive('supervisor') && (nextConfig.releaseMode ?? 'attested') !== (config.releaseMode ?? 'attested')) {
       return status('blocked', 'release-mode-requires-stop');
     }
+    if (alive('supervisor') && nextConfig.pnpmPath !== config.pnpmPath) {
+      return status('blocked', 'pnpm-change-requires-stop');
+    }
     const before=diagnosticWorkerPlan(paths,null,knownGrant ?? undefined,false).key;
     const after=diagnosticWorkerPlan(paths,null,nextConfig.agentObservation ?? undefined,false).key;
     if (!handoffMode && before!==after) {
@@ -1231,9 +1235,9 @@ function startController(paths) {
       privateDirectory(dirname(paths.releaseConfig));
       readReleaseConfig(paths.releaseConfig);
     }
-    const pnpm = executable('pnpm');
+    const pnpm = config.pnpmPath ?? executable('pnpm');
     if (!pnpm) return status('blocked', 'install-pinned-pnpm');
-    try { requirePinnedPnpmVersion(toolVersion(verifyRuntimeExecutable(pnpm, 'pnpm'), env)); }
+    try { await verifyStagePnpm(pnpm, root); }
     catch { return status('blocked', 'install-pinned-pnpm'); }
     if (!rotationLaunchAllowed(diUpRotationGuard(paths,config))) {
       return status('blocked', 'rotation-startup-guard');
