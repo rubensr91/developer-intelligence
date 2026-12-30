@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "taskId": "TASK-DI-311",
-  "base": { "algorithm": "sha1", "hash": "0aaf67d56ed243cee472f0fe5992d8336ee77bf9" },
+  "base": { "algorithm": "sha1", "hash": "d8b658b13238cdb9f30882548283dd443259eb8d" },
   "allowedPrefixes": [
     ".github/di-scopes/TASK-DI-311/DEL-PAIRED-REPORT-01.json",
     "apps/api/src/delivery/dogfood-comparison.ts",

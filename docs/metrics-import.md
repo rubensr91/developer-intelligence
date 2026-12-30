@@ -28,6 +28,23 @@ credenciales. La salida contiene métricas, identificadores opacos y
 fechas: no publicar el JSON ni añadirlo a Git. El operador puede
 redirigir la salida a un archivo privado fuera del checkout si lo desea.
 
+### Inventario de actividad observada (#311)
+
+`node apps/api/dist/metrics-cli.js --opencode-inventory RUTA` usa el mismo
+lector privado y una sola instantánea de eventos. Devuelve las métricas v1
+sin sumar streams y, por tarea, recuentos observados de reintentos, bloqueos,
+revisiones y validaciones. Incluye tareas fallidas y sin inicio. La cobertura
+de cada recuento es parcial: cero eventos observados no prueba ausencia de
+reintentos o revisiones. Eventos inválidos se cuentan en `omittedEvents`.
+
+Los eventos no identifican unívocamente intentos ni permiten medir tiempo
+activo, retrabajo o espera CI: esos campos son `null`. Tampoco convierten
+una revisión aprobada o una PR fusionada en aceptación independiente; ésta
+permanece `null`. No se infieren issue, PR, commit, modelo o estrategia a
+partir de rama, sesión o título. Vinculaciones explícitas y su validación
+siguen siendo responsabilidad de los contratos de delivery existentes.
+La salida contiene identificadores opacos y métricas: mantenerla privada.
+
 Se aceptan como máximo 10.000 entradas por importación y 4 KiB por
 evento, fichero UUID canónico con extensión JSON. Versiones o campos
 inesperados, valores inválidos, ficheros ilegibles, symlinks y permisos no

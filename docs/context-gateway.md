@@ -554,8 +554,13 @@ operador; no deben commitearse ni enviarse a un modelo sin revisión.
 
 ## Verificación
 
+Antes de editar una entrega nueva, declarar su propio `SCOPE_FILE` siguiendo
+[los manifiestos independientes](dogfood.md#manifiestos-independientes-315).
+No reutilizar el manifiesto fijo ni modificar declaraciones históricas.
+
 ```bash
-pnpm --silent delivery trace-plan < .github/di-change-scope.json
+# SCOPE_FILE: ruta literal del manifiesto propio, declarado antes de editar.
+pnpm --silent delivery trace-plan < "$SCOPE_FILE"
 pnpm --filter @di/api exec tsx --test \
   src/delivery-context-gateway.test.ts \
   src/delivery-context-gateway-ast.test.ts \
