@@ -641,3 +641,11 @@ las heurísticas GW.4, no una comparación de facturas ni una prueba de ahorro.
 La evidencia no se agrega entre procesos, no se vincula a agentes y no se
 envía por el relay. El impacto real por tarea aceptada y el piloto de IDE
 siguen pendientes en #271 y la validación opt-in correspondiente.
+
+### GW.6: benchmark offline y prueba de impacto
+
+Ver [benchmark reproducible de contexto](context-gateway-benchmark.md):
+medición de coste de transporte y recall exacto con fixtures pequeños y
+largos, búsqueda/rangos, skeleton/ampliación, relecturas y veredictos de
+capturas. No representa tokens facturados ni adopción automática. El
+piloto real por tarea aceptada sigue pendiente.

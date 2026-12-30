@@ -1,45 +1,32 @@
 {
   "schemaVersion": 1,
-  "taskId": "TASK-DI-270",
+  "taskId": "TASK-DI-271",
   "base": {
     "algorithm": "sha1",
-    "hash": "b1987e660d0b35739cee96d2ceeed3ebaf02390a"
+    "hash": "f2af3125dab90e37fd6810f520286803bf899a01"
   },
   "allowedPrefixes": [
     ".github/di-change-scope.json",
-    "apps/api/src/delivery/context-gateway-observation.ts",
-    "apps/api/src/delivery-context-gateway-observation.test.ts",
-    "apps/api/src/mcp/context-gateway.ts",
     "apps/api/src/mcp-context-gateway.test.ts",
-    "apps/api/src/app.ts",
-    "apps/web/src/agent-console.component.ts",
-    "apps/web/src/agent-console.component.html",
-    "apps/web/src/agent-context-observation.component.ts",
-    "apps/web/e2e/agent-context-observation.spec.ts",
     "docs/context-gateway.md",
-    "docs/mcp.md"
+    "docs/context-gateway-benchmark.md"
   ],
   "sensitivePrefixes": [
     ".github",
     ".github/di-change-scope.json",
-    "apps/api/src/mcp",
-    "apps/api/src/app.ts",
-    "apps/api/src/delivery/context-gateway-observation.ts",
-    "apps/api/src/delivery-context-gateway-observation.test.ts",
-    "apps/api/src/mcp-context-gateway.test.ts",
-    "apps/web/e2e/agent-context-observation.spec.ts"
+    "apps/api/src/mcp-context-gateway.test.ts"
   ],
   "trace": {
     "revision": 1,
-    "objective": "Issue #270: observación local opt-in de última respuesta sellada del gateway, sin exponer contenido ni atribuir tokens facturados.",
+    "objective": "Issue #271: benchmark offline de GW.5 con datos sintéticos, evidencia gold y comparación explícita de overhead.",
     "requirements": [
       {
-        "id": "REQ-GW-OBSERVE",
-        "statement": "Registrar únicamente metadata cerrada de respuesta aprobada y validada, con almacenamiento privado acotado y lectura local sin red ni autoridad. Mostrar selección, omisiones, bytes y estimaciones distinguidas de consumo real.",
+        "id": "REQ-GW-BENCH",
+        "statement": "Medir protocolos de fixture, selección nativa y Code Mode representativos, DI selectivo y Gateway MCP sin ejecutar modelos ni afirmar uso real.",
         "criteria": [
           {
-            "id": "AC-GW-OBSERVE",
-            "expected": "Última observación válida de cualquier proceso, sin suma ni atribución; no guardar paths, payloads, IDs o texto. Falla cerrada ante ausencia, stale, identidad, permisos, schema y configuración remota; MCP devuelve texto único sin cambios y sin bloqueo por métricas. UI muestra ausencia y desconexión, cifras exactas y estimación heurística sólo donde existe.",
+            "id": "AC-GW-BENCH",
+            "expected": "Casos FE pequeños de rango conocido y BE largo de búsqueda, más salida truncada/concluyente/TAP; medir schema/llamadas/bytes/relecturas, recall exacto y cero escapes; no computar ahorro comparable si falta evidencia. Declarar límites del cliente/estimación y que piloto real pendiente.",
             "checks": [
               "scope",
               "test",
@@ -49,17 +36,9 @@
             ],
             "paths": [
               ".github/di-change-scope.json",
-              "apps/api/src/delivery/context-gateway-observation.ts",
-              "apps/api/src/delivery-context-gateway-observation.test.ts",
-              "apps/api/src/mcp/context-gateway.ts",
               "apps/api/src/mcp-context-gateway.test.ts",
-              "apps/api/src/app.ts",
-              "apps/web/src/agent-console.component.ts",
-              "apps/web/src/agent-console.component.html",
-              "apps/web/src/agent-context-observation.component.ts",
-              "apps/web/e2e/agent-context-observation.spec.ts",
               "docs/context-gateway.md",
-              "docs/mcp.md"
+              "docs/context-gateway-benchmark.md"
             ]
           }
         ]
