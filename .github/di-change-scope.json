@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "taskId": "TASK-DI-169",
-  "base": { "algorithm": "sha1", "hash": "2784231be08b49ddb937c19b5974b69e1758b2cf" },
+  "base": { "algorithm": "sha1", "hash": "cf99de269edb42af6f56024610af0991297568f2" },
   "allowedPrefixes": [
     ".github/di-change-scope.json",
     ".github/scripts/di-diagnostic-relay.mjs", ".github/scripts/di-diagnostic-relay.test.mjs",

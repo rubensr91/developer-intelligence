@@ -15,6 +15,9 @@ import { executionBinding, parseExecutionEvent, type ExecutionEventV1 } from './
 import { assertCorrectionDecision, type CorrectionDecisionV1 } from './progress';
 import { applyLedgerTransition, parseLedgerOperation, startLedger, type ExecutionLedgerV1, type LedgerOperationV1 } from './ledger';
 import { preparePilotInference, type PilotInferencePlan } from './pilot-inference';
+import { acquireDirectoryLock } from './directory-lock.js';
+import { createShadowReservationJournal, prepareShadowReservation, readShadowReservations,
+  SHADOW_RESERVATION_LIMIT } from './issue-reservations';
 
 const MAX_EXECUTION_ENTRIES = 512;
 const MAX_FILES = 4096;
@@ -627,6 +630,68 @@ export class PrivateDeliveryStore {
       if (e.taskId !== task || e.id !== ev) throw conflict();
       this.verifyReportedEvidence(e);
       return e;
+    });
+  }
+}
+
+
+// Dedicated operator-local coordination journal. NOT a budget ledger or an
+// authority for real execution; never place it in a worktree or share it
+// with an engine. Reuse the same private immutable-file checks as delivery.
+export class ShadowIssueReservationStore {
+  private readonly root: RootIdentity;
+
+  constructor(root: string, projectRoot: string) {
+    this.root = privateRoot(root);
+    if (!isAbsolute(projectRoot) || realpathSync(projectRoot) !== projectRoot ||
+        !lstatSync(projectRoot).isDirectory() ||
+        [realpathSync(resolve(__dirname,'../../../..')),projectRoot].some(p=>overlap(p,this.root.path))) throw fsError();
+  }
+  private exclusive<T>(fn:()=>T):T {
+    checkRoot(this.root);
+    const lock=acquireDirectoryLock(this.root.path);
+    try {
+      checkRoot(this.root); lock.assertCurrent();
+      if(!lock.matchesIdentity(lstatSync(this.root.path,{bigint:true})))throw fsError();
+      const result=fn();
+      checkRoot(this.root); lock.assertCurrent();
+      return result;
+    }finally{lock.release();}
+  }
+  private name(sequence:number) {return 'shadow-reservation.'+String(sequence).padStart(4,'0')+'.json';}
+  private entries():unknown[] {
+    const names=fileNames(this.root).sort();
+    if(!names.length||names.length>SHADOW_RESERVATION_LIMIT+1||
+      names.some((n,i)=>n!==this.name(i)))throw conflict();
+    // Any gap, residue or unknown file blocks. Never repair/delete evidence.
+    return names.map(n=>{
+      const entry=readCanonical(this.root,n);
+      if(entry===null)throw conflict();
+      return entry;
+    });
+  }
+  initialize(repository:unknown,now=Date.now()) {
+    return this.exclusive(()=>{
+      // Initialization must be explicit, on a dedicated empty root.
+      if(fileNames(this.root).length)throw conflict();
+      const entry=createShadowReservationJournal(repository,now);
+      writeImmutable(this.root,this.name(0),entry);
+      return readShadowReservations(this.entries(),now);
+    });
+  }
+  read(now=Date.now()) {
+    return this.exclusive(()=>readShadowReservations(this.entries(),now));
+  }
+  mutate(request:unknown,now=Date.now()) {
+    return this.exclusive(()=>{
+      const entries=this.entries();
+      const {entry,result}=prepareShadowReservation(entries,request,now);
+      if(entry){
+        if(writeImmutable(this.root,this.name(entry.sequence),entry)!=='created')throw conflict();
+        const actual=readShadowReservations(this.entries(),now);
+        if(actual.head!==result.head||actual.generation!==result.generation)throw conflict();
+      }
+      return result;
     });
   }
 }
