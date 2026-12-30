@@ -185,7 +185,7 @@ export function relayEnvelopeConfirmation(body:string):string {
 }
 
 export function createGitHubRelayTransport(input:unknown, pem:Uint8Array,
-  options:{wire?:GitHubRelayWire;clock?:()=>Date;diagnosticsEnabled?:boolean;agentObservationRefs?:z.infer<typeof relayAgentObservationRefsSchema>;agentPilotRefs?:z.infer<typeof relayAgentObservationRefsSchema>}={}){
+  options:{wire?:GitHubRelayWire;clock?:()=>Date;assertCurrent?:()=>void;diagnosticsEnabled?:boolean;agentObservationRefs?:z.infer<typeof relayAgentObservationRefsSchema>;agentPilotRefs?:z.infer<typeof relayAgentObservationRefsSchema>}={}){
   const c=parseGitHubRelayConfig(input),b=c.binding,wire=options.wire??fetchGitHubRelayJson,clock=options.clock??(()=>new Date());
   const agentRefs=options.agentObservationRefs===undefined?null:relayAgentObservationRefsSchema.parse(options.agentObservationRefs);
   const pilotRefs=options.agentPilotRefs===undefined?null:relayAgentObservationRefsSchema.parse(options.agentPilotRefs);
@@ -196,6 +196,7 @@ export function createGitHubRelayTransport(input:unknown, pem:Uint8Array,
   const paths=c.repository.split('/').map(encodeURIComponent).join('/');
   const root='/repos/'+paths,prPath=root+'/pulls/'+b.pullRequestNumber,commentsPath=root+'/issues/'+b.pullRequestNumber+'/comments';
   const ask=async (path:string,auth:string,method:'GET'|'POST'='GET',body?:unknown)=>{
+    options.assertCurrent?.();
     const r=await wire({path,auth,method,body});if(r.hasMore)return invalid();return r.body;
   };
   const mismatch=():never=>{if(strictRefs)throw new GitHubRelayMailboxMismatchError();return invalid();};

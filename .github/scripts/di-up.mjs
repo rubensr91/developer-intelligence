@@ -18,7 +18,7 @@ import { isOpenCodeVersion, openCodeInfoContract, readSharedOpenCodeService, sam
 import { agentObservationGrantId, openAgentObservationState, revokeStoppedAgentObservation } from './di-agent-observation-grant.mjs';
 import { verifyLocalHeadRepo } from './di-release-local.mjs';
 import {
-  beginRotationStartupGuard, probeRotationStartupGuard, revalidateRotationStartupAfter,
+  beginRotationStartupGuard, diagnosticLeaseDecision, probeRotationStartupGuard, revalidateRotationStartupAfter,
   rotationLaunchAllowed, rotationStartupGuard
 } from './di-rotation-startup-guard.mjs';
 import epochPointerCore from '../../apps/api/src/delivery/diagnostic-epoch-pointer-core.js';
@@ -42,9 +42,10 @@ const supervisorEvents = [
 const stageErrors = [
   'runtime', 'lock-or-dependency', 'install', 'disk-limit', 'journal-capacity', 'source-changed',
   'cancelled', 'unknown', 'project-policy', 'candidate-moved', 'checkout', 'build', 'git-clone', 'tree-policy',
-  'state-or-configuration-unverified', 'rotation-startup-guard', ...releaseFailureCodes
+  'state-or-configuration-unverified', 'rotation-startup-guard', 'diagnostic-stop-unconfirmed', ...releaseFailureCodes
 ];
-const childEvents = ['started', 'exited', 'retry', 'stop-unconfirmed', 'mailbox-checked', 'posted', 'agent-observation-ready', 'agent-observation-revoked'];
+const diagnosticStages = ['bootstrap', 'lease', 'configuration', 'journal', 'credential', 'provider', 'delivery'];
+const childEvents = ['started', 'exited', 'retry', 'stop-unconfirmed', 'bootstrap', 'bootstrap-verified', 'diagnostic-initialized', 'diagnostic-blocked', 'mailbox-checked', 'posted', 'agent-observation-ready', 'agent-observation-revoked'];
 const status = (state, reason, extra = {}) => ({ state, reason, ...extra });
 const blocked = reason => { throw new LocalError(reason); };
 class LocalError extends Error {}
@@ -461,8 +462,21 @@ export async function diUpSupervisorLaunch(paths, config, launch) {
   return withDiUpRotationGate(paths, config, null, launch);
 }
 
-export function diUpWatcherRotationGuard(paths, config) {
-  const observed = rotationStartupGuard(diUpGuardInput(paths, config));
+export function diUpWatcherRotationGuard(paths, config, lease = null) {
+  const input = diUpGuardInput(paths, config);
+  const observed = rotationStartupGuard(input);
+  if (lease && observed.state === 'clear') {
+    try {
+      lease.assertCurrent();
+      const checked = diagnosticLeaseDecision(input, lease.recheck());
+      const matches = [input.stateDir, input.diagnosticDir, input.controlDir, dirname(input.relayConfig)]
+        .every(path => lease.layoutFds.some(item => item.path === path));
+      if (checked.state === 'clear' && matches && lease.anchorIdentity.path === input.rotationAnchor) {
+        return { allowed: true, decision: checked, value: lease };
+      }
+      if (checked.state === 'blocked') return { allowed: false, decision: checked, value: undefined };
+    } catch { /* lease no longer verifies */ }
+  }
   const blockedDecision = observed.state === 'blocked' ? observed : Object.freeze({
     ...observed,
     state: 'blocked',
@@ -711,6 +725,9 @@ function startController(paths) {
   let config = {};
   let handoffLatched = false;
   let supervisorLease = null;
+  let diagnosticsRun = null;
+  let diagnosticsStarting = null;
+  let diagnosticsDraining = false;
   let provisionalOpencode = null;
   let provisionalHealth = null;
   let provisionalCleanupPromise = null;
@@ -764,33 +781,31 @@ function startController(paths) {
           updatePending = false;
         }
         if (name === 'supervisor') {
-          const finish = () => {
-            releaseSupervisorLease();
+          const finish = diagnosticsStopped => {
+            if (diagnosticsStopped) releaseSupervisorLease();
             if (children.get(name) === owned) children.delete(name);
             done({ code, signal });
           };
-          if (provisionalCleanupPromise || provisionalOpencode) {
-            const pending = provisionalCleanupPromise ?? cleanupProvisionalOpencode();
-            void pending.then(cleaned => {
-              if (!cleaned) {
-                provisionalCleanupFailed = true;
-                recordStopUnconfirmed('opencode');
-              }
-              finish();
-            });
-            return;
-          }
-          finish();
+          const pending = provisionalCleanupPromise ?? (provisionalOpencode ? cleanupProvisionalOpencode() : true);
+          const diagnosticsStopped = Promise.resolve(diagnosticsStarting).catch(() => {}).then(() => stopOwned('diagnostics'));
+          void Promise.all([pending, diagnosticsStopped]).then(([cleaned, stopped]) => {
+            if (!cleaned) {
+              provisionalCleanupFailed = true;
+              recordStopUnconfirmed('opencode');
+            }
+            finish(stopped);
+          });
           return;
         }
         if (children.get(name) === owned) children.delete(name);
         done({code, signal});
       };
       child.once('close', finalize);
-      if (child.exitCode !== null || child.signalCode !== null) {
+      if (options.isClosed ? options.isClosed() : child.exitCode !== null || child.signalCode !== null) {
         setImmediate(() => finalize(child.exitCode, child.signalCode));
       }
     });
+    if (name === 'supervisor') child.once('exit', () => { void stopOwned('diagnostics'); });
     log(name, 'started');
     return owned;
   }
@@ -897,20 +912,20 @@ function startController(paths) {
   async function stopOwned(name) {
     const owned = children.get(name);
     if (!owned) return true;
+    if (owned.stopping) return owned.stopping;
     owned.closing = true;
-    if (alive(name)) {
-      try { owned.child.kill('SIGTERM'); } catch { /* close is the only proof */ }
-    }
-    const result = await Promise.race([owned.done, sleep(STOP_OWNED_TIMEOUT_MS, null, { ref: false })]);
-    if (result === null) {
-      recordStopUnconfirmed(name);
-      return false;
-    }
-    if (name === 'supervisor' && result.code !== 0) {
-      recordStopUnconfirmed(name);
-      return false;
-    }
-    return true;
+    owned.stopping = (async () => {
+      if (alive(name)) {
+        try { owned.child.kill('SIGTERM'); } catch { /* close is the only proof */ }
+      }
+      const result = await Promise.race([owned.done, sleep(STOP_OWNED_TIMEOUT_MS, null, { ref: false })]);
+      if (result === null || (name === 'supervisor' && result.code !== 0)) {
+        recordStopUnconfirmed(name);
+        return false;
+      }
+      return true;
+    })();
+    return owned.stopping;
   }
 
   function releaseEvent(event) {
@@ -921,6 +936,7 @@ function startController(paths) {
     releaseState = observed;
     if (['running', 'rolled-back', 'up-to-date'].includes(event.state) && releaseSha(event.sha)) {
       active = event.sha;
+      if (event.state !== 'up-to-date') diagnosticsDraining = false;
     }
     if (event.state !== 'running') updatePending = false;
   }
@@ -1074,6 +1090,9 @@ function startController(paths) {
     if (!rotationLaunchAllowed(diUpRotationGuard(paths, nextConfig))) {
       return status('blocked', 'rotation-startup-guard');
     }
+    if (alive('supervisor') && (nextConfig.releaseMode ?? 'attested') !== (config.releaseMode ?? 'attested')) {
+      return status('blocked', 'release-mode-requires-stop');
+    }
     const before=diagnosticWorkerPlan(paths,null,knownGrant ?? undefined,false).key;
     const after=diagnosticWorkerPlan(paths,null,nextConfig.agentObservation ?? undefined,false).key;
     if (!handoffMode && before!==after) {
@@ -1192,6 +1211,11 @@ function startController(paths) {
         }
       }
       if (!updatePending) {
+        if (!await stopOwned('diagnostics')) return status('blocked', 'stop-unconfirmed');
+        if (!alive('supervisor') || supervisorLease !== held || !rotationLaunchAllowed(leaseDecisionFor(held))) {
+          return status('blocked', 'rotation-startup-guard');
+        }
+        capacity = null;
         updatePending = true;
         children.get('supervisor').child.kill('SIGHUP');
       }
@@ -1224,13 +1248,13 @@ function startController(paths) {
       '--rotation-anchor', paths.anchor,
       ...(epochPointerPresent(paths) ? ['--epoch-pointer', paths.epochPointer] : []),
       '--agent-registry-dir', paths.registry, '--history-dir', paths.history,
-      '--pnpm', pnpm, '--allow-network-install', '--allow-start', '--recover-after-boot', '--execute'];
+      '--pnpm', pnpm, '--allow-network-install', '--allow-start', '--recover-after-boot', '--coordinate-diagnostics', '--execute'];
     if (config.taskMetricsDir) args.push('--task-metrics-dir', config.taskMetricsDir);
     if (config.allowJournalRotation !== false) args.push('--allow-journal-rotation');
     if (!rotationLaunchAllowed(diUpRotationGuard(paths,config))) {
       return status('blocked', 'rotation-startup-guard');
     }
-    if (alive('diagnostics')) {
+    if (children.has('diagnostics')) {
       const diagnosticStop=await revalidateRotationStartupAfter(diUpGuardInput(paths,config),stopOwned('diagnostics'));
       if(!rotationLaunchAllowed(diagnosticStop.decision)) return status('blocked','rotation-startup-guard');
       if(!diagnosticStop.value){
@@ -1295,13 +1319,14 @@ function startController(paths) {
         if (!stoppedOk && spawned.child) {
           spawned.child.stdout?.resume();
           spawned.child.stderr?.resume();
-          const retained = registerOwned('supervisor', spawned.child, null);
+          const retained = registerOwned('supervisor', spawned.child, null, { isClosed: spawned.isClosed });
           retained.closing = true;
         }
         return status('blocked', stoppedOk ? 'rotation-startup-guard' : 'stop-unconfirmed');
       }
       supervisorLease = gate;
-      registerOwned('supervisor', spawned.child, event => {
+      diagnosticsDraining = false;
+      const owned = registerOwned('supervisor', spawned.child, event => {
         if (provisionalOpencode && supervisorReadinessConfirmed(event)) {
           const provisional = provisionalOpencode;
           void finalizeProvisionalReadiness(provisional, supervisorLease).then(settled => {
@@ -1325,6 +1350,18 @@ function startController(paths) {
         } else if (event.state === 'running') {
           updatePending = false;
         }
+      }, { isClosed: spawned.isClosed });
+      spawned.child.on('message', message => {
+        if (message?.type !== 'DI_DIAGNOSTICS_DRAIN' || typeof message.id !== 'string' || !/^[a-f0-9-]{36}$/.test(message.id) ||
+            children.get('supervisor') !== owned) return;
+        diagnosticsDraining = true;
+        void (async () => {
+          await diagnosticsStarting;
+          const confirmed = await stopOwned('diagnostics') && !stopUnconfirmedBlock;
+          if (spawned.child.connected) {
+            spawned.child.send({ type: 'DI_DIAGNOSTICS_DRAINED', id: message.id, confirmed }, () => {});
+          }
+        })().catch(() => {});
       });
       return status('degraded', 'reconciling');
     } catch (error) {
@@ -1347,8 +1384,7 @@ function startController(paths) {
   const watcherRoot = () => join(config.releaseMode === 'local-head' ? paths.localRelease : paths.release, `release-${active}`, 'repo');
   const locks = {
     history: join(paths.history, 'di-relay-conversation-history.json.lock'),
-    inbox: paths.spool + '.lock',
-    diagnostics: join(paths.diagnostics, 'di-relay-diagnostic-journal.lock')
+    inbox: paths.spool + '.lock'
   };
   const watchers = {
     observer: ['apps/api/dist/opencode-observer-cli.js', () => ['--execute', '--port', String(observerTarget.port), '--watch'],
@@ -1356,11 +1392,73 @@ function startController(paths) {
         ...(observerTarget.identity ? { DI_OPENCODE_OBSERVER_PEER: JSON.stringify(observerTarget.identity) } : {}) })],
     history: ['apps/api/dist/relay-conversation-history-cli.js',
       () => [...relayArgs(), '--history-dir', paths.history, '--base-ref', config.historyBaseRef, '--head-ref', config.historyHeadRef, '--watch', '--execute']],
-    inbox: ['apps/api/dist/relay-local-cli.js', () => ['watch', ...relayArgs(), '--spool', paths.spool, '--execute']],
-    diagnostics: ['.github/scripts/di-diagnostic-relay.mjs', () => diagnosticWorkerPlan(paths,active,config.agentObservation,false).args]
+    inbox: ['apps/api/dist/relay-local-cli.js', () => ['watch', ...relayArgs(), '--spool', paths.spool, '--execute']]
   };
   const retry = new Map();
   let diagnosticsRelease = null;
+
+  async function ensureDiagnostics() {
+    if (children.has('diagnostics') || outcomes.has('diagnostics') || updatePending || diagnosticsDraining || !enabled) return;
+    const supervisor = children.get('supervisor'), lease = supervisorLease, sha = active;
+    const linked = () => enabled && !updatePending && !diagnosticsDraining && !stopUnconfirmedBlock && !handoffLatched &&
+      supervisor && !supervisor.closing && alive('supervisor') && children.get('supervisor') === supervisor &&
+      supervisorLease === lease && active === sha && releaseState.state !== 'blocked';
+    const check = () => linked() ? diUpWatcherRotationGuard(paths, config, lease).decision : blockedRotationDecision();
+    if (check().state !== 'clear' || config.agentObservation) {
+      outcomes.set('diagnostics', status('blocked', config.agentObservation ? 'agent-observation-release-unavailable' : 'rotation-startup-guard'));
+      return;
+    }
+    const repo = watcherRoot(), target = join(repo, '.github/scripts/di-diagnostic-relay.mjs');
+    if (realpathSync(target) !== target || !lstatSync(target).isFile()) blocked('release-worker-unavailable');
+    log('diagnostics', 'bootstrap');
+    const spawned = await spawnRotationBootstrapped({
+      input: diUpGuardInput(paths, config), cwd: join(repo, 'apps/api'), env, confirmAck: true,
+      args: ['--import', 'tsx', target, ...diagnosticWorkerPlan(paths, sha, undefined, false).args, '--supervised-diagnostics'],
+      gate: { ...lease, recheck: check }
+    });
+    spawned.child?.stderr?.resume();
+    if (!spawned.started) {
+      outcomes.set('diagnostics', status('blocked', 'rotation-startup-guard', { stage: 'bootstrap' }));
+      log('diagnostics', 'diagnostic-blocked', 'bootstrap');
+      if (spawned.child) {
+        spawned.child.stdout?.resume();
+        registerOwned('diagnostics', spawned.child, null, { isClosed: spawned.isClosed }).closing = true;
+        recordStopUnconfirmed('diagnostics');
+      }
+      return;
+    }
+    log('diagnostics', 'bootstrap-verified');
+    const run = { owned: null, supervisor, lease, sha, initialized: false };
+    const owned = registerOwned('diagnostics', spawned.child, event => {
+      if (owned.closing || children.get('diagnostics') !== owned || event?.executionAuthorized !== false) return;
+      if (event.state === 'diagnostic-blocked' && diagnosticStages.includes(event.stage)) {
+        outcomes.set('diagnostics', status('blocked', 'diagnostic-worker-blocked', { stage: event.stage }));
+        log('diagnostics', event.state, event.stage);
+      }
+      if (!linked() || outcomes.has('diagnostics')) return;
+      if (event.state === 'diagnostic-initialized' && !run.initialized) {
+        run.initialized = true;
+        log('diagnostics', event.state);
+      } else if (run.initialized && event.state === 'mailbox-checked' && Number.isSafeInteger(event.remaining) && event.remaining >= 0 && event.remaining <= 100) {
+        capacity = { remaining: event.remaining, at: new Date().toISOString() };
+        log('diagnostics', event.state);
+      } else if (event.state === 'posted') {
+        log('diagnostics', event.state);
+      }
+    }, { isClosed: spawned.isClosed });
+    run.owned = owned;
+    diagnosticsRun = run;
+    void owned.done.then(() => {
+      if (diagnosticsRun?.owned === owned) diagnosticsRun = null;
+      if (!owned.closing && !outcomes.has('diagnostics')) {
+        const observed = diagnosticCapacityStatus(capacity);
+        outcomes.set('diagnostics', observed.reason === 'diagnostic-mailbox-capacity' ?
+          observed : status('blocked', 'diagnostic-worker-exited'));
+      }
+      capacity = null;
+    });
+    if (!linked()) await stopOwned('diagnostics');
+  }
 
   async function refreshObserverTarget() {
     if (config.observerSource !== 'shared') {
@@ -1381,17 +1479,14 @@ function startController(paths) {
   }
 
   function ensureWatcher(name) {
+    if (name === 'diagnostics') {
+      diagnosticsStarting = ensureDiagnostics().finally(() => { diagnosticsStarting = null; });
+      return diagnosticsStarting;
+    }
     if (alive(name) || outcomes.has(name)) return;
     const now = Date.now();
     const prior = retry.get(name);
     if (prior && now < prior.next) return;
-    if (name === 'diagnostics') {
-      // No verified protocol can keep the directory gate through the worker's
-      // own lock or cover controlDir markers; fail closed instead of probing
-      // and releasing the gate before spawn. Operator stop/start stays manual.
-      outcomes.set(name, status('blocked', 'rotation-startup-guard'));
-      return;
-    }
     const rotation = rotationStartupGuard(diUpGuardInput(paths, config));
     if (!rotationLaunchAllowed(rotation) || (handoffLatched && rotation.state !== 'handoff')) {
       outcomes.set(name, status('blocked', 'rotation-startup-guard'));
@@ -1429,9 +1524,15 @@ function startController(paths) {
         for (const name of ['observer', 'history', 'inbox', 'diagnostics']) {
           outcomes.set(name, status('blocked', 'rotation-startup-guard'));
         }
+        await stopOwned('diagnostics');
         return;
       }
       if (rotation.state === 'handoff') handoffLatched = true;
+      if (children.has('diagnostics') && (handoffLatched || releaseState.state === 'blocked' ||
+          !diUpWatcherRotationGuard(paths, config, supervisorLease).allowed)) {
+        outcomes.set('diagnostics', status('blocked', 'rotation-startup-guard'));
+        await stopOwned('diagnostics');
+      }
       const nextTarget=await refreshObserverTarget();
       const targetChanged=observerTarget && (!nextTarget || observerTarget.id!==nextTarget.id ||
         observerTarget.source!==nextTarget.source || observerTarget.port!==nextTarget.port || observerTarget.credential!==nextTarget.credential ||
@@ -1469,6 +1570,7 @@ function startController(paths) {
         if (!relayConfig) blocked('rotation-startup-guard');
         if (!privateFile(relayConfig, 32768, true)) {
           for (const name of ['history', 'inbox', 'diagnostics']) outcomes.set(name, status('not-configured', 'set-up-private-relay'));
+          await stopOwned('diagnostics');
           return;
         }
         privateDirectory(paths.relay);
@@ -1478,6 +1580,7 @@ function startController(paths) {
         withPrivateFile(pem, 32768, false, (_fd, info) => { if (info.size === 0) blocked('relay-configuration-invalid'); });
       } catch {
         for (const name of ['history', 'inbox', 'diagnostics']) outcomes.set(name, status('blocked', 'relay-configuration-invalid'));
+        await stopOwned('diagnostics');
         return;
       }
       if (!config.historyBaseRef) outcomes.set('history', status('not-configured', 'set-up-history-refs'));
@@ -1492,10 +1595,14 @@ function startController(paths) {
           agentObservation=status('blocked','diagnostic-stop-unconfirmed');
           return;
         }
+        const previous = outcomes.get('diagnostics');
+        if (diagnosticsRelease !== null && (previous?.stage === 'bootstrap' || previous?.reason === 'release-worker-unavailable')) {
+          outcomes.delete('diagnostics');
+        }
         capacity = null;
         diagnosticsRelease = diagnosticKey;
       }
-      try { ensureWatcher('diagnostics'); }
+      try { await ensureWatcher('diagnostics'); }
       catch (error) { outcomes.set('diagnostics', status('blocked',error instanceof LocalError?error.message:'release-worker-unavailable')); }
     } finally { busy = false; }
   }
@@ -1536,13 +1643,22 @@ function startController(paths) {
       Date.parse(api.history.observedAt) >= children.get('history')?.startedAt ?
       status('healthy', 'history-fresh') : status('degraded', 'history-stale-or-unavailable'), stopped);
     const inboxRecord = alive('inbox') ? readJson(paths.spool) : null;
+    const run = diagnosticsRun;
+    const linked = run && enabled && !updatePending && !diagnosticsDraining &&
+      run.owned === children.get('diagnostics') && !run.owned.closing && run.owned.child.connected && alive('diagnostics') &&
+      run.supervisor === children.get('supervisor') && !run.supervisor.closing && alive('supervisor') &&
+      run.lease === supervisorLease && run.sha === active && releaseState.state !== 'blocked' && !handoffLatched;
+    const leaseVerified = linked && diUpWatcherRotationGuard(paths, config, run.lease).allowed;
+    const observedCapacity = diagnosticCapacityStatus(leaseVerified ? capacity : null);
+    const diagnostics = { running: false, ready: false, supervisorLinked: false, ...(outcomes.get('diagnostics') ?? (leaseVerified && run.initialized ? {
+      ...observedCapacity, running: true, ready: observedCapacity.reason !== 'diagnostic-mailbox-unverified',
+      supervisorLinked: true, sha: run.sha
+    } : linked && !leaseVerified ? status('blocked', 'rotation-startup-guard') :
+      enabled && ownedRelease ? status('degraded', 'diagnostic-bootstrap-pending', { stage: 'bootstrap' }) : stopped)) };
     const relay = relayEvidence(Date.parse(inboxRecord?.checkedAt) >= children.get('inbox')?.startedAt ? inboxRecord : null,
-      history.state === 'healthy' ? historyRecord : null, capacity);
+      history.state === 'healthy' ? historyRecord : null, leaseVerified ? capacity : null);
     const inbox = stateFor('inbox', relay.reason === 'inbox-unverified' ? status('degraded', relay.reason) :
       status('healthy', 'private-inbox-observed'), stopped);
-    const observedCapacity = diagnosticCapacityStatus(capacity);
-    const diagnostics = !alive('diagnostics') && observedCapacity.reason === 'diagnostic-mailbox-capacity' ?
-      observedCapacity : stateFor('diagnostics', observedCapacity, stopped);
     const observation=(!config.agentObservation && agentObservation.reason!=='agent-observation-settings-invalid')?
       agentObservation : !alive('diagnostics')&&outcomes.has('diagnostics')?
         status('blocked','agent-observation-worker-blocked') :
@@ -1601,7 +1717,11 @@ function startController(paths) {
     }
     enabled = false;
     while (busy) await sleep(50);
-    const stopNames = ['observer', 'history', 'inbox', 'diagnostics', 'supervisor'];
+    if (!await stopOwned('diagnostics')) {
+      releaseState = status('blocked', 'stop-unconfirmed');
+      return releaseState;
+    }
+    const stopNames = ['observer', 'history', 'inbox', 'supervisor'];
     const stopResults = await Promise.all(stopNames.map(async name => [name, await stopOwned(name)]));
     releaseSupervisorLease();
     let provisionalCleaned = true;
@@ -1748,7 +1868,9 @@ async function main(command) {
           const { at, component, event, reason } = JSON.parse(line);
           if (new Date(at).toISOString() === at && processNames.includes(component) &&
               [...supervisorEvents, ...childEvents].includes(event)) {
-            console.log(JSON.stringify({ at, component, event, ...(stageErrors.includes(reason) ? { reason } : {}) }));
+            const allowedReason = stageErrors.includes(reason) ||
+              (component === 'diagnostics' && event === 'diagnostic-blocked' && diagnosticStages.includes(reason));
+            console.log(JSON.stringify({ at, component, event, ...(allowedReason ? { reason } : {}) }));
           }
         } catch { /* No raw output. */ }
       }
@@ -1805,7 +1927,7 @@ async function main(command) {
       result = await controlRequest(paths, 'status');
       const pendingReasons = ['server-auth-or-version-unverified', 'server-listener-unverified',
         'inbox-unverified', 'history-stale-or-unavailable', 'registry-observation-unverified',
-        'diagnostic-mailbox-unverified', 'opencode-provisional-pending', 'opencode-provisional-ready', 'opencode-health-unverified',
+        'diagnostic-mailbox-unverified', 'diagnostic-bootstrap-pending', 'opencode-provisional-pending', 'opencode-provisional-ready', 'opencode-health-unverified',
         'stop-unconfirmed'];
       const componentsReady = result.ui.state === 'healthy' && !result.updatePending &&
         !pendingReasons.some(reason => [result.opencode, result.inbox, result.history,

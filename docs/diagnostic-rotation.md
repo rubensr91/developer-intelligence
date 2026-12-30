@@ -752,14 +752,20 @@ PID/nombre/puerto ni procesos ajenos). Supervisor y `di-up` revalidan bajo el
 lease tras cada `await` antes de parar, lanzar, cambiar, preparar o continuar
 readiness.
 
-El **watcher diagnóstico sigue sin auto-arranque** en esta fase: el protocolo
-de bootstrap/lease cubre el arranque del supervisor y sus hijos, no autoriza
-automáticamente al worker de diagnóstico, que además no valida marcadores de
-`controlDir`. `diUpWatcherRotationGuard` y `ensureWatcher('diagnostics')`
-fallan cerrados sin preview ni spawn y marcan `rotation-startup-guard`; un
-arranque manual queda fuera de la garantía y un piloto offline no activa este
-watcher. Se requiere un protocolo explícito posterior. Un `diagnostics`
-bloqueado forma parte del estado agregado: `di-up.sh status` sale con código 1.
+Desde #298, `di-up` puede arrancar el watcher diagnóstico V2 de una
+instalación independiente en estado `clear`, con supervisor y SHA verificados.
+Pasa al worker copias del mismo lease y FDs que retienen controlador y
+supervisor. El modo `--supervised-diagnostics` comprueba identidad y
+exclusión de esos FDs y reescanea el layout, incluido `controlDir`, dentro
+del plazo monotónico. Tras `VALIDATED → GO → ACK` espera la confirmación
+`COMMIT` del controlador y vuelve a comprobar el lease. Solo entonces abre
+configuración, diario operativo y credencial o toca la red. Usa el
+directorio ya bloqueado para reservar y enviar; las copias se cierran sin
+`LOCK_UN`. El worker manual conserva su lock independiente y no se adopta.
+Un release que no implementa el modo supervisado, un `BUSY`, estado incierto,
+retirada, rotación, marcador de época o handoff bloquean esta ruta. El
+diagnóstico supervisado no activa grants ni V4. Un `diagnostics` bloqueado
+hace que `di-up.sh status` salga con código 1.
 El lanzamiento del supervisor también es no atómico respecto a la
 inicialización posterior del hijo y a directorios ajenos al layout; por ello
 una transición real no puede habilitarse sin coordinación y gates de las
@@ -781,8 +787,7 @@ runtime real. Sus límites son explícitos: solo ve los directorios/ancla que el
 conoce; una selección o directorio de destino ajeno al layout, un artefacto
 añadido después del arranque, un BUSY (siempre se bloquea, sin coordinar),
 renombres/sustituciones de un mismo UID no cooperante que no usen el ancla
-común, writers legacy no migrados, el auto-arranque del watcher diagnóstico
-deshabilitado o la desaparición simultánea de marcadores/diario no quedan
+común, writers legacy no migrados o la desaparición simultánea de marcadores/diario no quedan
 cubiertos por una garantía de arranque automático. No se atribuye lectura del marcador de retiro a revisiones
 antiguas ni a `9b16f0c` (#250): el piloto remoto de ese corte no consulta
 `di-relay-diagnostic-retired.json` y queda fuera de esta garantía, igual que
@@ -907,8 +912,7 @@ ni `stopped`. Este corte no afirma antirollback del journal sin pin externo.
 `scope: "offline-pre-first-start"` y flags de autoridad en falso. No deduce
 `running` de locks/sockets/marcadores ni `stopped` de lock libre o puntero
 inválido; informa no verificado sin rutas, digests ni secretos. El watcher
-diagnóstico sigue fallando cerrado (`rotation-startup-guard`) sin autoarranque
-y `ensureWatcher('diagnostics')` no se desbloquea. Reiniciar `di-up` no crea
+de una época rotada sigue bloqueado (`rotation-startup-guard`). Reiniciar `di-up` no crea
 pares start/stop ni muta el puntero.
 
 Límites vigentes: almacén del pin independiente/antirrollback (S3/pin externo)
