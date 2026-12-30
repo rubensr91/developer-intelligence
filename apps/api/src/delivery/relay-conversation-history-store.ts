@@ -3,9 +3,10 @@ import { randomUUID } from 'node:crypto';
 import { isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { z } from 'zod';
 import { decodeDeliveryJson } from './snapshots';
+import { RELAY_SNAPSHOT_BYTES } from './relay-limits';
 import { relayConversationHistorySchema } from './relay-conversation-history';
 
-const fileName='di-relay-conversation-history.json', maxBytes=256*1024, staleMs=180_000;
+const fileName='di-relay-conversation-history.json', maxBytes=RELAY_SNAPSHOT_BYTES, staleMs=180_000;
 const invalid=():never=>{throw new Error('Invalid private relay conversation history');};
 const utc=z.string().refine(v=>Number.isFinite(Date.parse(v))&&new Date(Date.parse(v)).toISOString()===v);
 const base={schemaVersion:z.literal(1),kind:z.literal('relay-conversation-history-snapshot'),checkedAt:utc,readOnly:z.literal(true),executionAuthorized:z.literal(false)};
@@ -55,7 +56,7 @@ function readSnapshot(path:string){
  try{const st=fstatSync(fd);
   if(!st.isFile()||st.uid!==process.getuid?.()||(st.mode&0o077)!==0||st.nlink!==1||st.size<=0||st.size>maxBytes)return invalid();
   const bytes=Buffer.alloc(st.size);if(readSync(fd,bytes,0,bytes.length,null)!==bytes.length||fstatSync(fd).size!==st.size)return invalid();
-  return snapshotSchema.parse(decodeDeliveryJson(bytes));
+  return snapshotSchema.parse(decodeDeliveryJson(bytes,maxBytes));
  }finally{closeSync(fd);}
 }
 /** Fixed filename, private local-only read. An older valid snapshot is useful as

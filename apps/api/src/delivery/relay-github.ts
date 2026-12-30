@@ -2,11 +2,13 @@ import { createPrivateKey, sign } from 'node:crypto';
 import { z } from 'zod';
 import { deliveryDigest } from './snapshots';
 import { parseRelayBinding, parseRelayEnvelope, receiveRelayFixture, startRelayFixture } from './relay';
+import { RELAY_MAILBOX_LIMIT } from './relay-limits';
 
 // The only production origin. No arbitrary URLs, redirects, shell, or retry
 // on a possibly-sent POST. Tests inject a fake wire, not real credentials.
 const origin = 'https://api.github.com';
-export const GITHUB_RELAY_MAILBOX_LIMIT = 100;
+export const GITHUB_RELAY_MAILBOX_LIMIT = RELAY_MAILBOX_LIMIT;
+const commentsPageSize = 100;
 const maxResponse = 512 * 1024;
 const timeoutMs = 10_000;
 const providerId = z.string().regex(/^[1-9][0-9]{0,20}$/).refine(s => Number.isSafeInteger(Number(s)));
@@ -31,7 +33,7 @@ type WireResponse={body:unknown;hasMore:boolean};
 export type GitHubRelayWire=(request:WireRequest)=>Promise<WireResponse>;
 const numericId = z.number().int().positive().max(Number.MAX_SAFE_INTEGER);
 const repoSchema=z.object({id:numericId,private:z.boolean(),visibility:z.string().optional(),full_name:z.string()});
-const prSchema=z.object({number:numericId,state:z.string(),merged:z.boolean(),draft:z.boolean().optional(),
+const prSchema=z.object({number:numericId,state:z.string(),merged:z.boolean(),draft:z.boolean().optional(),comments:z.number().int().nonnegative().optional(),
   base:z.object({repo:repoSchema,ref:z.string().optional()}),head:z.object({repo:repoSchema,ref:z.string().optional()})});
 const branch=z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._/-]{0,127}$/).refine(v=>!v.includes('..')&&!v.includes('//')&&!v.endsWith('/')&&!v.endsWith('.')&&!v.split('/').some(s=>s.endsWith('.lock')||s.startsWith('.')));
 export const relayAgentObservationRefsSchema=z.strictObject({baseRef:branch,headRef:branch}).refine(v=>v.baseRef!==v.headRef);
@@ -57,10 +59,8 @@ function retryAfterMs(value:string|null):number {
   const t=Date.parse(value);return Number.isFinite(t)?Math.max(0,t-Date.now()):0;
 }
 // Conservative RFC 8288-style Link parser: malformed or ambiguous links are
-// rejected instead of being treated as "no next page". Callers that require a
-// single complete page (comments reads) additionally treat any valid Link as
-// pagination ambiguity.
-function parseLink(header:string|null):{present:boolean;hasNext:boolean}{
+// rejected instead of being treated as "no next page".
+function parseLink(header:string|null, page?:number):{present:boolean;hasNext:boolean}{
   if(header===null)return{present:false,hasNext:false};
   if(header.length>16384||/[\r\n]/.test(header))return invalid();
   const text=header.trim();if(!text)return invalid();
@@ -113,7 +113,17 @@ function parseLink(header:string|null):{present:boolean;hasNext:boolean}{
       }
     }
     if(rel===null)return invalid();
-    for(const token of rel){if(seen.has(token))return invalid();seen.add(token);if(token==='next')hasNext=true;}
+    for(const token of rel){
+      if(seen.has(token))return invalid();
+      seen.add(token);
+      if(page!==undefined&&token==='prev'&&(page===1||linkUrl.searchParams.get('page')!==String(page-1)))return invalid();
+      if(token==='next'){
+        if(page!==undefined&&(linkUrl.searchParams.getAll('page').length!==1||
+          linkUrl.searchParams.get('page')!==String(page+1)||linkUrl.searchParams.getAll('per_page').length!==1||
+          linkUrl.searchParams.get('per_page')!==String(commentsPageSize)))return invalid();
+        hasNext=true;
+      }
+    }
   }
   return{present:true,hasNext};
 }
@@ -158,10 +168,14 @@ export async function fetchGitHubRelayJson(input:WireRequest):Promise<WireRespon
   if(response.status===206||response.headers.has('content-range')){
     await response.body?.cancel();return invalid();
   }
-  let link:{present:boolean;hasNext:boolean};
-  try{link=parseLink(response.headers.get('link'));}
-  catch(e){await response.body?.cancel();throw e;}
   const isComments=input.method==='GET'&&commentsPath.test(input.path);
+  const page=isComments?Number(url.searchParams.get('page')??'1'):undefined;
+  let link:{present:boolean;hasNext:boolean};
+  try{
+    link=parseLink(response.headers.get('link'),page);
+    if(page===1&&link.present&&!link.hasNext)return invalid();
+  }
+  catch(e){await response.body?.cancel();throw e;}
   if(isComments&&response.status!==200){await response.body?.cancel();return invalid();}
   const reader=response.body.getReader(), chunks:Uint8Array[]=[];let total=0;
   try{
@@ -169,7 +183,26 @@ export async function fetchGitHubRelayJson(input:WireRequest):Promise<WireRespon
       if(total>maxResponse){await reader.cancel();return invalid();}chunks.push(x.value);}
   }finally{reader.releaseLock();}
   const body=parseRelayTransportJson(Buffer.concat(chunks));
-  return {body,hasMore:isComments?link.present:link.hasNext};
+  return {body,hasMore:link.hasNext};
+}
+
+export async function readGitHubRelayComments(path:string, readPage:(path:string)=>Promise<WireResponse>):Promise<unknown[]> {
+  const comments:unknown[]=[];
+  let previousId=0;
+  for(let page=1;page<=GITHUB_RELAY_MAILBOX_LIMIT/commentsPageSize;page++){
+    const response=await readPage(`${path}?per_page=${commentsPageSize}&page=${page}`);
+    const rows=z.array(z.unknown()).max(commentsPageSize).parse(response.body);
+    if(page===1&&!response.hasMore)return rows;
+    if((response.hasMore&&rows.length!==commentsPageSize)||(page>1&&rows.length===0))return invalid();
+    for(const row of rows){
+      const {id}=z.object({id:numericId}).parse(row);
+      if(id<=previousId)return invalid();
+      previousId=id;
+      comments.push(row);
+    }
+    if(!response.hasMore)return comments;
+  }
+  return invalid();
 }
 export function signRelayAppJwt(appId:string,pem:Uint8Array,now:Date):string{
   providerId.parse(appId);if(!Number.isFinite(now.getTime())||pem.length>32768)return invalid();
@@ -205,7 +238,7 @@ export function createGitHubRelayTransport(input:unknown, pem:Uint8Array,
     if(String(v.id)!==b.repositoryId||!v.private||v.visibility!==undefined&&v.visibility!=='private'||v.full_name.toLowerCase()!==c.repository.toLowerCase())return mismatch();
     if(requireVisibility&&v.visibility===undefined)return invalid();
   };
-  async function checkMailbox(credential:string){
+  async function checkMailbox(credential:string, commentCount?:number){
     expectedRepo(await ask(root,credential),true);
     const pr=prSchema.parse(await ask(prPath,credential));
     if(pr.number!==b.pullRequestNumber||pr.state!=='open'||pr.merged)return mismatch();
@@ -214,6 +247,7 @@ export function createGitHubRelayTransport(input:unknown, pem:Uint8Array,
       if(pr.draft===undefined||pr.base.ref===undefined||pr.head.ref===undefined)return invalid();
     }
     expectedRepo(pr.base.repo);expectedRepo(pr.head.repo);
+    if(commentCount!==undefined&&(commentCount>commentsPageSize||pr.comments!==undefined)&&pr.comments!==commentCount)return invalid();
   }
   let cached:{credential:string;expiresAt:number}|null=null;
   async function connect(){
@@ -252,7 +286,10 @@ export function createGitHubRelayTransport(input:unknown, pem:Uint8Array,
   // Provider evidence is separately obtained above. Neither gives authority
   // to perform the requested action, invoke a model or manipulate a process.
   async function history(credential:string){
-    const comments=z.array(z.unknown()).max(GITHUB_RELAY_MAILBOX_LIMIT).parse(await ask(commentsPath+'?per_page=100&page=1',credential));
+    const comments=await readGitHubRelayComments(commentsPath,path=>{
+      options.assertCurrent?.();
+      return wire({path,auth:credential,method:'GET'});
+    });
     let ledger=startRelayFixture(b);let ignored=0;const now=clock().toISOString();
     const observed=comments.flatMap(raw=>{try{return [observation(raw)];}catch{ignored++;return [];}});
     observed.sort((x,y)=>x.createdAt.localeCompare(y.createdAt)||(BigInt(x.commentId)<BigInt(y.commentId)?-1:BigInt(x.commentId)>BigInt(y.commentId)?1:0));
@@ -293,7 +330,7 @@ export function createGitHubRelayTransport(input:unknown, pem:Uint8Array,
       repositoryId:b.repositoryId,pullRequestNumber:b.pullRequestNumber,executionAuthorized:false};},
     async inbox(){
       const credential=await connect(), h=await history(credential);
-      await checkMailbox(credential);
+      await checkMailbox(credential,h.rawCount);
       return {mode,privateMailboxVerified:true,ignored:h.ignored,mailboxLimit:GITHUB_RELAY_MAILBOX_LIMIT,mailboxCount:h.rawCount,executionAuthorized:false,
         // Poll is read-only. Caller must consume IDs idempotently; no agent
         // prompt injection and no claim that a message was executed.
@@ -317,7 +354,7 @@ export function createGitHubRelayTransport(input:unknown, pem:Uint8Array,
       receiveRelayFixture(h.ledger,{source:'synthetic-fixture',visibility:'private',repositoryId:b.repositoryId,
         pullRequestNumber:b.pullRequestNumber,pullRequestState:'open',commentId:'999999999999999999999',
         principalId:b.agentPrincipalId,createdAt:h.now,updatedAt:h.now,body},h.now);
-      await checkMailbox(credential);
+      await checkMailbox(credential,h.rawCount);
       let posted:unknown;
       try{posted=await ask(commentsPath,credential,'POST',{body});}catch{throw new Error('GitHub relay: POST outcome unknown; reconcile inbox before retry');}
       const o=observation(posted);

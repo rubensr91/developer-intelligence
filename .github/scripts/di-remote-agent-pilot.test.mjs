@@ -20,7 +20,7 @@ function setup(){
  const readService=async()=>target,opts={root:dirs.repo,dir:dirs.diag,config,workspace:join(dirs.work,'new-project'),descriptor,binary,refs,clock,readService};
  return {dir,opts,target,clean:()=>rmSync(dir,{recursive:true,force:true})};
 }
-function inbox(q,count=1){return{mode:'synthetic-http-fixture',privateMailboxVerified:true,executionAuthorized:false,mailboxLimit:100,mailboxCount:count,messages:q?[{messageId:q.messageId,digest:relayEnvelopeConfirmation(JSON.stringify(q)),commentId:'1',envelope:q}]:[]};}
+function inbox(q,count=1){return{mode:'synthetic-http-fixture',privateMailboxVerified:true,executionAuthorized:false,mailboxLimit:200,mailboxCount:count,messages:q?[{messageId:q.messageId,digest:relayEnvelopeConfirmation(JSON.stringify(q)),commentId:'1',envelope:q}]:[]};}
 function req(grant){return {schemaVersion:4,grantId:grant.grantId,mailboxId:b.mailboxId,sessionId:b.sessionId,taskId:b.taskId,runId:b.runId,attempt:1,messageId:grant.requestId,createdAt:clock().toISOString(),expiresAt:new Date(+clock()+600000).toISOString(),sender:'dot',receiver:'agent',kind:'agent-pilot-request',request:'di-agent-create-queue-pilot'};}
 function mockWire({fault,clock:now=clock}={}){let created;const calls=[];return{calls,wire:async(_t,method,path,body)=>{
  calls.push({method,path,body});if(method==='GET'&&!created)return fault==='collision'?{data:{id:'foreign'}}:null;
@@ -47,7 +47,7 @@ for(const [fault,expected,writes] of [['collision','blocked',0],['timeout-create
 test('remote tick binds a private exact request and durably reserves before mutation; near capacity preserves diagnostics',async()=>{
  const f=setup();try{const grant=await armPilot(f.opts),armed=readArmedPilot(f.opts),journal=openDiagnosticJournal(f.opts.dir,f.opts.root,b),q=req(grant),m=mockWire(),sent=[];let checks=0;
  const tick=(i)=>pilotTick({armed,binding:b,journal,inbox:i,capacity:diagnosticCapacity(i,journal.read()),clock,verifyMailbox:async()=>{checks++;},send:async(body)=>{sent.push(parseRelayEnvelope(body));},run:args=>{assert.equal(journal.read().requests[0].id,q.messageId);return executePilot({...args,wire:m.wire});}});
- assert.equal(await tick(inbox(q,80)),false);assert.equal(m.calls.length,0);assert.equal(journal.read().posts,0);
+  assert.equal(await tick(inbox(q,180)),false);assert.equal(m.calls.length,0);assert.equal(journal.read().posts,0);
  assert.equal(await tick(inbox(q)),true);assert.equal(sent[0].replyTo,q.messageId);assert.equal(sent[0].report.status,'queued');assert.equal(journal.read().posts,1);assert(checks>=3);assert.equal(await tick(inbox(q)),false);assert.equal(sent.length,1);
  }finally{f.clean();}
 });

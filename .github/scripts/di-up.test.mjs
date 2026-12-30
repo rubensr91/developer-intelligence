@@ -962,6 +962,8 @@ async function controllerFixture(t, { dedicated = false } = {}) {
     join(repo, 'apps', 'api', 'src', 'delivery', 'directory-lock.js'));
   copyFileSync(join(scripts, '..', '..', 'apps', 'api', 'src', 'delivery', 'diagnostic-epoch-pointer-core.js'),
     join(repo, 'apps', 'api', 'src', 'delivery', 'diagnostic-epoch-pointer-core.js'));
+  copyFileSync(join(scripts, '..', '..', 'apps', 'api', 'src', 'delivery', 'relay-limits.js'),
+    join(repo, 'apps', 'api', 'src', 'delivery', 'relay-limits.js'));
   copyFileSync(join(scripts, '..', '..', 'apps', 'api', 'src', 'delivery', 'opencode-contract.js'),
     join(repo, 'apps', 'api', 'src', 'delivery', 'opencode-contract.js'));
   writeFileSync(join(bin, 'pnpm'), '#!/bin/sh\nif [ "$1" = "--version" ]; then printf "10.28.0\\n"; exit 0; fi\nexit 1\n', { mode: 0o755 });
@@ -1003,7 +1005,7 @@ async function controllerFixture(t, { dedicated = false } = {}) {
   return fixture;
 }
 
-test('di-up owns a lease-bound diagnostic worker through HTTP readiness, drain, update and restart', { timeout: 75000 }, async t => {
+for (const version of [2, 3]) test(`di-up owns a lease-bound V${version} worker through HTTP readiness, drain, update and restart`, { timeout: 75000 }, async t => {
   const f = await controllerFixture(t);
   const pinnedPnpm = join(f.bin, 'explicit-pnpm');
   await writeFile(pinnedPnpm, '#!/bin/sh\n[ "$COREPACK_ENABLE_NETWORK" = 0 ] && printf "10.28.0\\n"\n', { mode: 0o700 });
@@ -1039,10 +1041,24 @@ test('di-up owns a lease-bound diagnostic worker through HTTP readiness, drain, 
   const privateKeyPath = join(f.paths.relay, 'fixture.pem');
   await writeFile(privateKeyPath, privateKey.export({ type: 'pkcs8', format: 'pem' }), { mode: 0o600 });
   await writeFile(f.paths.relayConfig, JSON.stringify({ github, privateKeyPath }), { mode: 0o600 });
+  if (version === 3) {
+    const source = { instanceId: 'INSTANCE-DEMO', adapter: 'opencode', version: '2.6.6', mode: 'external' };
+    const selection = { instanceId: source.instanceId, sessions: [{ openCodeSessionId: 'ses_example', agentId: 'AGENT-DEMO', binding: null }] };
+    await writeFile(join(f.paths.registry, 'registry.json'), JSON.stringify({ schemaVersion: 1, sources: [source] }), { mode: 0o600 });
+    await writeFile(join(f.paths.registry, 'opencode-observer.json'), JSON.stringify(selection), { mode: 0o600 });
+    const preview = await promisify(execFile)(process.execPath, ['--import', 'tsx', join(workerScripts, 'di-diagnostic-relay.mjs'),
+      '--config', f.paths.relayConfig, '--state-dir', f.paths.diagnostics, '--agent-observation-dir', f.paths.registry,
+      '--agent-observation-base-ref', 'relay/base', '--agent-observation-head-ref', 'relay/head', '--preview-agent-observation'],
+    { cwd: join(workerRepo, 'apps/api') });
+    await writeFile(join(f.control, 'settings.json'), JSON.stringify({
+      observerSource: 'shared', pnpmPath: pinnedPnpm, agentObservation: JSON.parse(preview.stdout).agentObservation
+    }), { mode: 0o600 });
+  }
   const createdAt = new Date(Date.now() - 1000).toISOString();
   const body = JSON.stringify({
-    schemaVersion: 2, mailboxId: binding.mailboxId, sessionId: binding.sessionId, taskId: binding.taskId, runId: binding.runId,
-    attempt: 1, kind: 'diagnostic-request', request: 'di-health', messageId: 'MSG-FIXTURE-DIAG',
+    schemaVersion: version, mailboxId: binding.mailboxId, sessionId: binding.sessionId, taskId: binding.taskId, runId: binding.runId,
+    attempt: 1, ...(version === 2 ? { kind: 'diagnostic-request', request: 'di-health' } :
+      { kind: 'agent-observation-request', request: 'di-agent-observations' }), messageId: 'MSG-FIXTURE-DIAG',
     sender: 'dot', receiver: 'agent', createdAt, expiresAt: new Date(Date.now() + 600000).toISOString()
   });
   const comments = [{ id: 1, user: { id: 11 }, created_at: createdAt, updated_at: createdAt, body }];
@@ -1065,7 +1081,10 @@ test('di-up owns a lease-bound diagnostic worker through HTTP readiness, drain, 
     } else if (path === '/installation/repositories') json(res, { total_count: 1, repositories: [repo] });
     else if (path === '/users/fixture-agent%5Bbot%5D') json(res, { id: 22, type: 'Bot', login: 'fixture-agent[bot]' });
     else if (path === prefix) json(res, repo);
-    else if (path === prefix + '/pulls/2') json(res, { number: 2, state: 'open', merged: false, base: { repo }, head: { repo } });
+    else if (path === prefix + '/pulls/2') json(res, {
+      number: 2, state: 'open', merged: false, draft: true, comments: comments.length,
+      base: { repo, ref: 'relay/base' }, head: { repo, ref: 'relay/head' }
+    });
     else if (path === commentsPath && req.method === 'GET') json(res, comments);
     else if (path === commentsPath && req.method === 'POST') {
       const chunks = [];
@@ -1107,7 +1126,7 @@ globalThis.fetch=(url,init)=>{
   respondApp(firstApp);
   await waitReady(1);
   assert.deepEqual(await getDiagnostics(), {
-    state: 'healthy', reason: 'diagnostic-mailbox-checked', remaining: 99,
+    state: 'healthy', reason: 'diagnostic-mailbox-checked', remaining: 100,
     running: true, ready: true, supervisorLinked: true, sha
   });
   const cli = await promisify(execFile)(process.execPath, [script, 'status'], {
@@ -1117,11 +1136,12 @@ globalThis.fetch=(url,init)=>{
     return error;
   });
   assert.equal(JSON.parse(cli.stdout).diagnostics.ready, true);
+  if (version === 3) assert.equal(JSON.parse(cli.stdout).agentObservation.reason, 'agent-observation-grant-authenticated');
   assert.equal(await waitFor(async () => (await events()).some(row => row.component === 'diagnostics' && row.event === 'posted')), true);
   assert.equal(comments.length, 2);
   const delivered = JSON.parse(comments[1].body);
-  assert.equal(delivered.schemaVersion, 2);
-  assert.equal(delivered.kind, 'diagnostic-result');
+  assert.equal(delivered.schemaVersion, version);
+  assert.equal(delivered.kind, version === 2 ? 'diagnostic-result' : 'agent-observation-result');
   assert.equal(delivered.replyTo, 'MSG-FIXTURE-DIAG');
   const reserved = await readFile(journal, 'utf8');
   assert.equal(JSON.parse(reserved).posts, 1);

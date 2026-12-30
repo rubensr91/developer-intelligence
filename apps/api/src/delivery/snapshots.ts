@@ -25,8 +25,8 @@ function validUnicode(s: string): boolean {
 }
 const permittedKey = (s: string) => validUnicode(s) && !['__proto__', 'constructor', 'prototype'].includes(s);
 
-export function decodeDeliveryJson(bytes: Uint8Array): Json {
-  if (bytes.byteLength === 0 || bytes.byteLength > DELIVERY_MAX_BYTES) invalid();
+export function decodeDeliveryJson(bytes: Uint8Array, maxBytes = DELIVERY_MAX_BYTES): Json {
+  if (bytes.byteLength === 0 || bytes.byteLength > maxBytes) invalid();
   let src: string;
   try { src = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes); }
   catch { return invalid(); }

@@ -1,52 +1,33 @@
 {
   "schemaVersion": 1,
-  "taskId": "TASK-DI-281",
-  "base": {
-    "algorithm": "sha1",
-    "hash": "4516dce4c0352e9c5e060b1844507ea45894965b"
-  },
+  "taskId": "TASK-DI-169",
+  "base": { "algorithm": "sha1", "hash": "cf99de269edb42af6f56024610af0991297568f2" },
   "allowedPrefixes": [
     ".github/di-change-scope.json",
-    "apps/api/src/delivery/private-store.ts",
-    "apps/api/src/delivery/issue-reservations.ts",
-    "apps/api/src/delivery-issue-reservations.test.ts",
-    "docs/issue-planner.md"
+    ".github/scripts/di-diagnostic-relay.mjs", ".github/scripts/di-diagnostic-relay.test.mjs",
+    ".github/scripts/di-diagnostic-rotation-operator.test.mjs", ".github/scripts/di-remote-agent-pilot.test.mjs",
+    ".github/scripts/di-up.mjs", ".github/scripts/di-up.test.mjs",
+    "apps/api/src/delivery-relay-conversation-history.test.ts", "apps/api/src/delivery-relay-destination-preflight.test.ts", "apps/api/src/delivery-relay-github.test.ts",
+    "apps/api/src/delivery/relay-conversation-history-observer.ts", "apps/api/src/delivery/relay-conversation-history-store.ts", "apps/api/src/delivery/relay-conversation-history.ts",
+    "apps/api/src/delivery/relay-github.ts", "apps/api/src/delivery/relay-inbox.ts", "apps/api/src/delivery/relay-limits.js",
+    "apps/api/src/delivery/relay-notice.ts", "apps/api/src/delivery/relay-watch.ts", "apps/api/src/delivery/snapshots.ts",
+    "apps/web/src/relay-history.component.ts", "docs/agent-relay.md", "docs/diagnostics.md",
+    "docs/diagnostic-rotation.md", "docs/relay-conversation-history.md", "docs/relay-destination-preflight.md"
   ],
   "sensitivePrefixes": [
-    ".github",
-    ".github/di-change-scope.json",
-    "apps/api/src/delivery/private-store.ts",
-    "apps/api/src/delivery/issue-reservations.ts",
-    "apps/api/src/delivery-issue-reservations.test.ts"
+    ".github", ".github/di-change-scope.json", ".github/scripts/di-diagnostic-relay.mjs", ".github/scripts/di-diagnostic-relay.test.mjs",
+    ".github/scripts/di-diagnostic-rotation-operator.test.mjs", ".github/scripts/di-remote-agent-pilot.test.mjs", ".github/scripts/di-up.mjs", ".github/scripts/di-up.test.mjs",
+    "apps/api/src/delivery-relay-conversation-history.test.ts", "apps/api/src/delivery-relay-destination-preflight.test.ts", "apps/api/src/delivery-relay-github.test.ts",
+    "apps/api/src/delivery/relay-conversation-history-observer.ts", "apps/api/src/delivery/relay-conversation-history-store.ts", "apps/api/src/delivery/relay-conversation-history.ts",
+    "apps/api/src/delivery/relay-github.ts", "apps/api/src/delivery/relay-inbox.ts", "apps/api/src/delivery/relay-limits.js",
+    "apps/api/src/delivery/relay-notice.ts", "apps/api/src/delivery/relay-watch.ts", "apps/api/src/delivery/snapshots.ts"
   ],
   "trace": {
     "revision": 1,
-    "objective": "Issue #281 segundo corte: diario privado de reservas shadow, fencing y reconciliaci\u00f3n sin dispatch.",
+    "objective": "Issues #169 and #241: increase verified relay capacity and restore supervised diagnostic and read-only observation traffic.",
     "requirements": [
-      {
-        "id": "REQ-SHADOW-RESERVATIONS",
-        "statement": "Recalcular propuesta dentro de exclusi\u00f3n local, reservar generaciones durables sin doble asignaci\u00f3n; retener expiradas y exigir reconciliaci\u00f3n expl\u00edcita.",
-        "criteria": [
-          {
-            "id": "AC-SHADOW-RESERVATIONS",
-            "expected": "Persistencia y relectura estrictas, carrera entre procesos a lo sumo un ganador, replay idempotente, conflictos y falta de evidencia bloquean; no autoridad, gasto ni worktree real.",
-            "checks": [
-              "scope",
-              "test",
-              "lint",
-              "build",
-              "secrets"
-            ],
-            "paths": [
-              ".github/di-change-scope.json",
-              "apps/api/src/delivery/private-store.ts",
-              "apps/api/src/delivery/issue-reservations.ts",
-              "apps/api/src/delivery-issue-reservations.test.ts",
-              "docs/issue-planner.md"
-            ]
-          }
-        ]
-      }
+      {"id":"REQ-MAILBOX","statement":"Verify up to 200 comments without dropping existing history or reservations, and reject incomplete or inconsistent pagination.","criteria":[{"id":"AC-MAILBOX","expected":"Legacy single-page mailboxes and journals remain valid; cross-page correlation works; provider pagination, durable capacity, history and UI boundaries agree; no unchecked page URLs or additional permissions.","checks":["scope","test","lint","build","secrets"],"paths":[".github/di-change-scope.json",".github/scripts/di-diagnostic-relay.mjs",".github/scripts/di-diagnostic-relay.test.mjs",".github/scripts/di-diagnostic-rotation-operator.test.mjs",".github/scripts/di-remote-agent-pilot.test.mjs",".github/scripts/di-up.mjs",".github/scripts/di-up.test.mjs","apps/api/src/delivery-relay-conversation-history.test.ts","apps/api/src/delivery-relay-destination-preflight.test.ts","apps/api/src/delivery-relay-github.test.ts","apps/api/src/delivery/relay-conversation-history-observer.ts","apps/api/src/delivery/relay-conversation-history-store.ts","apps/api/src/delivery/relay-conversation-history.ts","apps/api/src/delivery/relay-github.ts","apps/api/src/delivery/relay-inbox.ts","apps/api/src/delivery/relay-limits.js","apps/api/src/delivery/relay-notice.ts","apps/api/src/delivery/relay-watch.ts","apps/api/src/delivery/snapshots.ts","apps/web/src/relay-history.component.ts","docs/agent-relay.md","docs/diagnostics.md","docs/diagnostic-rotation.md","docs/relay-conversation-history.md","docs/relay-destination-preflight.md"]}]},
+      {"id":"REQ-SUPERVISED","statement":"Run V2 and pinned read-only V3 through the existing verified supervisor lease in initial installations.","criteria":[{"id":"AC-SUPERVISED","expected":"Require the complete existing V3 pin, confirm provider readiness, preserve revocation and stop checks, reject unpinned supervised V3, and keep V4 excluded.","checks":["scope","test","lint","build","secrets"],"paths":[".github/scripts/di-diagnostic-relay.mjs",".github/scripts/di-diagnostic-relay.test.mjs",".github/scripts/di-up.mjs",".github/scripts/di-up.test.mjs","docs/diagnostics.md"]}]}
     ]
   }
 }

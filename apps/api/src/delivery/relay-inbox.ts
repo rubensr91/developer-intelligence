@@ -1,10 +1,11 @@
 import { z } from 'zod';
+import { RELAY_MAILBOX_LIMIT } from './relay-limits';
 import { parseRelayBinding, parseRelayEnvelope, type RelayEnvelopeV1 } from './relay';
 import { relayEnvelopeConfirmation } from './relay-github';
 import { readRelaySpool } from './relay-watch';
 
 const digest=z.string().regex(/^[a-f0-9]{64}$/);
-const snapshotSchema=z.object({mode:z.enum(['github-provider-observation','synthetic-http-fixture']),privateMailboxVerified:z.literal(true),executionAuthorized:z.literal(false),messages:z.array(z.object({messageId:z.string(),commentId:z.string().regex(/^[1-9][0-9]{0,20}$/),digest,envelope:z.unknown()})).max(100)});
+const snapshotSchema=z.object({mode:z.enum(['github-provider-observation','synthetic-http-fixture']),privateMailboxVerified:z.literal(true),executionAuthorized:z.literal(false),messages:z.array(z.object({messageId:z.string(),commentId:z.string().regex(/^[1-9][0-9]{0,20}$/),digest,envelope:z.unknown()})).max(RELAY_MAILBOX_LIMIT)});
 export type RelayInboxMessage={messageId:string;commentId:string;digest:string;envelope:RelayEnvelopeV1};
 export function readValidatedRelayInbox(path:string,bindingInput:unknown,now:Date=new Date()){
   const b=parseRelayBinding(bindingInput),local=readRelaySpool(path,now),messages:RelayInboxMessage[]=[];
