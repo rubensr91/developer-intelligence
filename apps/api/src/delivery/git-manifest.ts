@@ -1,5 +1,6 @@
 import { spawnSync } from 'node:child_process';
-import { closeSync, constants, existsSync, fstatSync, lstatSync, openSync, readSync, realpathSync } from 'node:fs';
+import { closeSync, constants, existsSync, fstatSync, lstatSync, openSync, readSync, opendirSync, realpathSync } from 'node:fs';
+import type { Stats } from 'node:fs';
 import { isAbsolute, join, resolve } from 'node:path';
 import { z } from 'zod';
 import { GitRevisionV1Schema, RelativePrefixV1Schema, sha256, type GitRevisionV1 } from './contracts';
@@ -91,6 +92,71 @@ function privateGitRoot(path: string): string {
     return path;
   } catch { return invalid(); }
 }
+// Only examine Git registration metadata in the explicitly selected main checkout.
+// A registration is not a live process, ownership, a clean tree, or free capacity.
+// In particular, never dereference gitdir pointers into other worktree roots.
+const WORKTREE_MAX = 128;
+const WORKTREE_META_MAX = 4096;
+function ownDirectory(path:string):void {
+  const st=lstatSync(path);
+  if(!st.isDirectory()||realpathSync(path)!==path||process.getuid===undefined||st.uid!==process.getuid()||(st.mode&0o022)!==0) invalid();
+}
+function metaFile(path:string,optional=false) {
+  try {
+    const st=lstatSync(path);
+    if(!st.isFile()||realpathSync(path)!==path||st.nlink!==1||process.getuid===undefined||st.uid!==process.getuid()||(st.mode&0o022)!==0||st.size>WORKTREE_META_MAX)return invalid();
+    return st;
+  } catch(e) { if(optional&&(e as NodeJS.ErrnoException).code==='ENOENT') return null;return invalid(); }
+}
+const stamp=(st:Stats)=>[st.dev,st.ino,st.size,st.mtimeMs,st.ctimeMs];
+function metaText(path:string):string {
+  const st=metaFile(path);if(!st)return invalid();
+  const fd=openSync(path,constants.O_RDONLY|constants.O_NOFOLLOW|constants.O_NONBLOCK);
+  try {
+    const now=fstatSync(fd);
+    if(!now.isFile()||now.nlink!==1||now.uid!==st.uid||(now.mode&0o022)!==0||JSON.stringify(stamp(now))!==JSON.stringify(stamp(st)))return invalid();
+    const bytes=Buffer.alloc(WORKTREE_META_MAX+1);let offset=0;
+    while(offset<bytes.length){const n=readSync(fd,bytes,offset,bytes.length-offset,offset);if(!n)break;offset+=n;}
+    if(offset!==st.size||JSON.stringify(stamp(fstatSync(fd)))!==JSON.stringify(stamp(st)))return invalid();
+    return text(bytes.subarray(0,offset));
+  }finally{closeSync(fd);}
+}
+function headForm(raw:string) {
+  const h=raw.endsWith('\n')?raw.slice(0,-1):raw;
+  if(/^ref: refs\/heads\/[A-Za-z0-9._/@-]{1,256}$/.test(h)&&!h.includes('..')&&!h.includes('//')&&!h.includes('@{'))return {kind:'symbolic' as const,ref:h.slice(5)};
+  if(/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(h)&&/[1-9a-f]/.test(h))return {kind:'detached' as const,ref:null};
+  return invalid();
+}
+function registrationSnapshot(root:string) {
+  const dir=join(root,'.git'),registered=join(dir,'worktrees');ownDirectory(root);ownDirectory(dir);
+  const main={id:'primary',head:headForm(metaText(join(dir,'HEAD'))),lock:false,marker:null};
+  try{lstatSync(registered);}catch(e){if((e as NodeJS.ErrnoException).code==='ENOENT')return [main];return invalid();}
+  ownDirectory(registered);
+  // Stop before opening individual records if over capacity. No recursive scan.
+  const names:string[]=[];const listing=opendirSync(registered);
+  try{for(let entry=listing.readSync();entry!==null;entry=listing.readSync()){if(names.length+1>=WORKTREE_MAX)return invalid();names.push(entry.name);}}finally{listing.closeSync();}
+  names.sort();
+  const linked=names.map(id=>{
+    if(!/^[A-Za-z0-9._-]{1,128}$/.test(id)||id==='.'||id==='..')return invalid();
+    const entry=join(registered,id);ownDirectory(entry);
+    const marker=metaFile(join(entry,'gitdir'));if(!marker||marker.size===0)return invalid();
+    const common=metaText(join(entry,'commondir'));if(common!=='../..\n'&&common!=='../..')return invalid();
+    const lock=metaFile(join(entry,'locked'),true);
+    return {id,head:headForm(metaText(join(entry,'HEAD'))),lock:lock!==null,marker:[stamp(marker),lock?stamp(lock):null]};
+  });
+  return [main,...linked];
+}
+/** Local observation only; do not emit paths, ref names, commits or lock reasons. */
+export function observeRegisteredWorktrees(checkout:string) {
+  const basis={schemaVersion:1,mode:'read-only-registered-worktree-inventory',globalCoverage:'partial',liveness:'unknown',ownership:'unknown',capacity:null,worktreesCreated:false,executionAuthorized:false,networkUsed:false,modelCalls:0} as const;
+  try {
+    ownDirectory(checkout);const root=privateGitRoot(checkout),first=registrationSnapshot(root),second=registrationSnapshot(root);
+    if(JSON.stringify(first)!==JSON.stringify(second))return invalid();
+    const refs=first.flatMap(r=>r.head.ref===null?[]:[r.head.ref]);
+    return {...basis,status:'observed',registeredWorktrees:first.length,linkedRegistrations:first.length-1,symbolicHeads:refs.length,detachedHeads:first.length-refs.length,lockedLinkedRegistrations:first.filter(r=>r.lock).length,duplicateSymbolicRefs:refs.length-new Set(refs).size} as const;
+  }catch{return {...basis,status:'unavailable',registeredWorktrees:null,linkedRegistrations:null,symbolicHeads:null,detachedHeads:null,lockedLinkedRegistrations:null,duplicateSymbolicRefs:null} as const;}
+}
+
 // Only fixed read-only Git commands over a caller-selected standalone local
 // checkout. No shell, external diff, textconv, hooks, remote fetch, inherited
 // credentials or arbitrary command strings. No code from the candidate runs.
