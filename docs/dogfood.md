@@ -1,7 +1,7 @@
 # Dogfooding: DI verifica sus propios cambios (#126)
 
 Desde ahora cada entrega de DI declara **antes de editar** el alcance de la
-tarea en `.github/di-change-scope.json`: ID de issue, base Git exacta, prefijos
+tarea en un manifiesto independiente `.github/di-scopes/TASK-DI-<issue>/DEL-<id-unico>.json` (#315): ID de issue, base Git exacta, prefijos
 literales permitidos (incluido el propio archivo) y concesiones explícitas
 para superficies sensibles (por ejemplo `.github`, cada test o package.json).
 No se genera la lista a partir del diff. Una declaración heredada, una base
@@ -46,6 +46,53 @@ output no se vuelve a contar y coste estimado, precio, cargo y allowance son
 distintos. No almacenar prompts, código, secretos ni datos personales en
 evidencia pública. Exportación, ejecución, transferencia, inferencia y gasto
 requieren sus permisos y controles propios; este checklist no los autoriza.
+
+## Manifiestos independientes (#315)
+
+Cada entrega nueva reserva su identificador de archivo, que es diferente
+incluso si dos agentes trabajan en cortes separados de la misma issue:
+
+```bash
+SCOPE_FILE=.github/di-scopes/TASK-DI-315/DEL-FIXTURE-ABC123.json
+pnpm --silent delivery trace-plan < "$SCOPE_FILE"
+```
+
+El ejemplo es ilustrativo: usa un ID único y declara esa ruta literal en
+`allowedPrefixes`, con `.github` como concesión sensible. Los formatos son
+`TASK-DI-<número positivo>` y `DEL-<ASCII mayúsculas, dígitos, _ o ->`.
+No reutilizar el identificador de una entrega ya integrada. La declaración
+conserva el mismo esquema, plan, digests y garantías de alcance. No se
+genera a partir del diff. Sigue siendo un plan candidato sin autoridad.
+
+El verificador obtiene el **único** archivo de declaración del diff Git
+exacto (sin detección de renombres), comprueba que es una adición para las
+entregas nuevas, y que coincide con la ruta literal y la issue dentro del
+manifiesto. En PR debe pertenecer también al head que origina el merge de
+prueba. No se permite añadir varios, editar o borrar históricos, hacer
+renombres, mezclar nuevos y legado, ni usar rutas ambiguas/mal formadas.
+Una vez integrada, la declaración nueva se considera histórica e inmutable.
+Una push de varias entregas que resulte ambigua se bloquea, no escoge una
+por conveniencia.
+
+Puede convivir el manifiesto fijo legado de las PR abiertas durante la
+transición: no se elimina ni se incluye en el diff de una entrega nueva.
+Una PR legada debe modificar únicamente su declaración legada en cuanto
+a manifiestos se refiere. El fichero legado no es fallback ante un
+manifiesto nuevo inválido. El self-check mantiene el SHA base exacto y los
+controles sobre el árbol materializado; si develop avanza, renovar **sólo**
+el manifiesto de esa rama y repetir CI. No se garantiza integración de
+código que realmente se solape.
+
+El perfil reducido de CI reconoce una declaración nueva únicamente si
+es una adición inequívoca en el diff materializado. La versión primaria
+sigue haciendo todos los gates incluido self-check; cambios de pipeline,
+dos declaraciones, nombre inválido, edición/eliminación histórica y push
+a develop mantienen el perfil full. No se modifica la forma de artifacts
+ni la attestation de release: el plan y el manifest digest ya vinculan la
+ruta y el blob. La retirada definitiva del legado requiere verificar los
+supervisores instalados. Las pruebas Git con dos ramas y los casos
+negativos son evidencia sintética; el siguiente paso es usar dos PR reales
+de DI, medir los conflictos observados y validar los releases.
 
 ## Probar un cambio real antes de abrir PR
 
@@ -107,7 +154,7 @@ La especificación y el plan se sellan con los contratos existentes.
 Antes de implementar:
 
 ```bash
-pnpm --silent delivery trace-plan < .github/di-change-scope.json
+pnpm --silent delivery trace-plan < "$SCOPE_FILE"
 ```
 
 El plan de observación tiene autoridad ninguna y presupuesto expirado.

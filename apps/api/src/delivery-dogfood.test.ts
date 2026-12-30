@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { RelativePrefixV1Schema } from './delivery/contracts';
@@ -67,5 +67,92 @@ test('safe internal spaces in literal Git paths are supported; traversal and she
     f.writeScope({...f.declaration,allowedPrefixes:[...f.declaration.allowedPrefixes,path]});
     const next=f.commit();const r=dogfoodCheck(f.root,f.base,next,next);
     assert.ok(r.manifest.changes.some(c=>c.path===path));
+  }finally{f.clean();}
+});
+
+const independentA='.github/di-scopes/TASK-DI-126/DEL-FIRST.json';
+const independentB='.github/di-scopes/TASK-DI-126/DEL-SECOND.json';
+function writeIndependent(root:string,path:string,base:string,target:string,extras:object={}){
+  mkdirSync(join(root,path,'..'),{recursive:true});
+  writeFileSync(join(root,path),JSON.stringify({schemaVersion:1,taskId:'TASK-DI-126',
+    base:{algorithm:'sha1',hash:base},allowedPrefixes:[path,target],sensitivePrefixes:['.github'],...extras}));
+}
+test('two deliveries of the same issue integrate disjoint paths without sharing a manifest, exact PR merge and push',()=>{
+  const f=fixture();try{
+    // Keep an existing legacy manifest on the base. Both new deliveries
+    // leave it untouched and have distinct identities even for one issue.
+    const start=f.candidate;
+    git(f.root,'checkout','--detach',start);
+    writeIndependent(f.root,independentA,start,'apps/first.ts');
+    writeFileSync(join(f.root,'apps/first.ts'),'export const first=1;');
+    const a=f.commit(),first=dogfoodCheck(f.root,start,a,a);
+    assert.equal(first.manifest.changes.length,2);
+    git(f.root,'checkout','--detach',start);
+    writeIndependent(f.root,independentB,start,'apps/second.ts');
+    writeFileSync(join(f.root,'apps/second.ts'),'export const second=1;');
+    const b=f.commit();
+    assert.equal(dogfoodCheck(f.root,start,b,b).manifest.changes.length,2);
+    // Renew B's *own* exact base before integration, without touching A.
+    writeIndependent(f.root,independentB,a,'apps/second.ts');
+    const updatedB=f.commit();
+    git(f.root,'checkout','--detach',a);
+    git(f.root,'merge','--no-ff','--no-edit',updatedB);
+    const merged=git(f.root,'rev-parse','HEAD');
+    const pr=dogfoodCheck(f.root,a,merged,updatedB),push=dogfoodCheck(f.root,a,merged,merged);
+    assert.deepEqual(pr.manifest.changes.map(c=>c.path),[independentB,'apps/second.ts']);
+    assert.equal(pr.manifest.manifestDigest,push.manifest.manifestDigest);
+    assert.notEqual(pr.manifest.policyDigest,first.manifest.policyDigest);
+    assert.equal(pr.executionAuthorized,false);
+    assert.throws(()=>dogfoodCheck(f.root,start,merged,updatedB));
+  }finally{f.clean();}
+});
+test('independent declarations are immutable on base, exact task/path and unique namespace; never fall back',()=>{
+  const f=fixture();try{
+    const base=f.candidate;
+    const candidate=(path=independentA,extras:object={})=>{
+      writeIndependent(f.root,path,base,'apps/second.ts',extras);
+      writeFileSync(join(f.root,'apps/second.ts'),'fixture');
+      return f.commit();
+    };
+    const first=candidate();
+    assert.equal(dogfoodCheck(f.root,base,first,first).manifest.taskId,'TASK-DI-126');
+    // Historical edit/removal never becomes a new delivery.
+    writeIndependent(f.root,independentA,first,'apps/second.ts');
+    let next=f.commit();assert.throws(()=>dogfoodCheck(f.root,first,next,next));
+    git(f.root,'reset','--hard',first);git(f.root,'rm',independentA);next=f.commit();
+    assert.throws(()=>dogfoodCheck(f.root,first,next,next));
+    git(f.root,'reset','--hard',first);git(f.root,'mv',independentA,independentB);next=f.commit();
+    assert.throws(()=>dogfoodCheck(f.root,first,next,next));
+    git(f.root,'reset','--hard',base);
+    next=candidate(independentA,{taskId:'TASK-DI-999'});
+    assert.throws(()=>dogfoodCheck(f.root,base,next,next));
+    git(f.root,'reset','--hard',base);
+    next=candidate(independentA,{allowedPrefixes:[independentB,'apps/second.ts']});
+    assert.throws(()=>dogfoodCheck(f.root,base,next,next));
+    git(f.root,'reset','--hard',base);
+    next=candidate(independentA,{allowedPrefixes:[independentA,'apps/second.ts','.github/di-scopes']});
+    assert.throws(()=>dogfoodCheck(f.root,base,next,next));
+    git(f.root,'reset','--hard',base);
+    candidate();writeIndependent(f.root,independentB,base,'apps/second.ts');next=f.commit();
+    assert.throws(()=>dogfoodCheck(f.root,base,next,next));
+    git(f.root,'reset','--hard',base);
+    candidate();f.writeScope({...f.declaration,base:{algorithm:'sha1',hash:base}});next=f.commit();
+    assert.throws(()=>dogfoodCheck(f.root,base,next,next));
+    git(f.root,'reset','--hard',base);
+    next=candidate('.github/di-scopes/TASK-DI-126/incorrect.json');
+    assert.throws(()=>dogfoodCheck(f.root,base,next,next));
+    git(f.root,'reset','--hard',base);
+    next=candidate('.github/DI-SCOPES/TASK-DI-126/DEL-FIRST.json');
+    assert.throws(()=>dogfoodCheck(f.root,base,next,next));
+    git(f.root,'reset','--hard',base);
+    next=candidate(independentA+'\n');
+    assert.throws(()=>dogfoodCheck(f.root,base,next,next));
+    git(f.root,'reset','--hard',base);
+    candidate();writeFileSync(join(f.root,'apps/outside.ts'),'not granted');next=f.commit();
+    assert.throws(()=>dogfoodCheck(f.root,base,next,next));
+    git(f.root,'reset','--hard',base);
+    mkdirSync(join(f.root,independentA,'..'),{recursive:true});
+    symlinkSync('../../di-change-scope.json',join(f.root,independentA));next=f.commit();
+    assert.throws(()=>dogfoodCheck(f.root,base,next,next));
   }finally{f.clean();}
 });

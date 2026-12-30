@@ -14,15 +14,16 @@ import { newExecution, reduceExecution, type ExecutionStateV1 } from './delivery
 
 const git=(repo:string,...args:string[])=>execFileSync('/usr/bin/git',['-c','user.name=Fixture','-c','user.email=example@example.invalid',...args],{cwd:repo,encoding:'utf8',
   env:{PATH:'/usr/bin:/bin',GIT_CONFIG_NOSYSTEM:'1',GIT_CONFIG_GLOBAL:'/dev/null',LC_ALL:'C'},stdio:['ignore','pipe','pipe']}).trim();
-function fixture(){
+function fixture(scopePath='.github/di-change-scope.json'){
   const root=mkdtempSync(join(tmpdir(),'di-trace-'));git(root,'init','--object-format=sha1','-q');
   mkdirSync(join(root,'.github'));mkdirSync(join(root,'apps'));
   writeFileSync(join(root,'apps/example.ts'),'export const example=1;\n');git(root,'add','.');git(root,'commit','-qm','base fixture');
   const base=git(root,'rev-parse','HEAD');
-  const declaration={schemaVersion:1,taskId:'TASK-DI-128',base:{algorithm:'sha1',hash:base},allowedPrefixes:['.github/di-change-scope.json','apps/example.ts'],sensitivePrefixes:['.github'],
+  const declaration={schemaVersion:1,taskId:'TASK-DI-128',base:{algorithm:'sha1',hash:base},allowedPrefixes:[scopePath,'apps/example.ts'],sensitivePrefixes:['.github'],
     trace:{revision:1,objective:'Fixture exact task report',requirements:[{id:'REQ-FIXTURE',statement:'Observe a real local fixture change',
-      criteria:[{id:'AC-FIXTURE',expected:'Scope and test outcomes are correlated',checks:['scope','test'],paths:['.github/di-change-scope.json','apps/example.ts']}]}]}};
-  const writeScope=(value:unknown)=>writeFileSync(join(root,'.github/di-change-scope.json'),JSON.stringify(value));
+      criteria:[{id:'AC-FIXTURE',expected:'Scope and test outcomes are correlated',checks:['scope','test'],paths:[scopePath,'apps/example.ts']}]}]}};
+  mkdirSync(join(root,scopePath,'..'),{recursive:true});
+  const writeScope=(value:unknown)=>writeFileSync(join(root,scopePath),JSON.stringify(value));
   writeScope(declaration);writeFileSync(join(root,'apps/example.ts'),'export const example=2;\n');
   const commit=()=>{git(root,'add','.');git(root,'commit','-qm','candidate fixture');return git(root,'rev-parse','HEAD');};
   const candidate=commit(),manifest=dogfoodCheck(root,base,candidate,candidate);
@@ -119,5 +120,19 @@ test('local B1 review preview and exact confirmation require trusted separate ac
     assert.throws(()=>dogfoodReview(t.bundle,t.state,t.trusted,f.root,{...input,authority:{...input.authority,actorId:'ACTOR-3'}}));
     assert.throws(()=>dogfoodReview(t.bundle,t.state,t.trusted,f.root,{...input,selected:[{check:'secrets',runtime:dogfoodRuntimes[0]}]}));
     assert.throws(()=>dogfoodReview(t.bundle,newExecution(t.bundle),t.trusted,f.root,input));
+  }finally{f.clean();}
+});
+
+test('independent manifest trace binds path and digest without changing observation schema',()=>{
+  const path='.github/di-scopes/TASK-DI-128/DEL-TRACE.json';
+  const f=fixture(path);try{
+    const input={manifest:f.manifest,observations:dogfoodRuntimes.map(r=>observation(f.manifest,r))};
+    const report=dogfoodTraceReport(input);
+    assert.equal(report.observedOutcome,'pass');
+    assert.ok(report.changes.some(c=>c.path===path));
+    assert.equal(report.executionAuthorized,false);
+    assert.equal(report.usage.tokens,null);
+    assert.throws(()=>dogfoodTraceReport({...input,manifest:{...f.manifest,scope:{...f.manifest.scope,
+      allowedPrefixes:['.github/di-scopes/TASK-DI-128/DEL-OTHER.json','apps/example.ts']}}}));
   }finally{f.clean();}
 });

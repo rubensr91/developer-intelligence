@@ -1,11 +1,12 @@
 import { spawnSync } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
+import scopePaths from '../../apps/api/src/delivery/dogfood-scope-path.js';
+const { isScopeNamespace, isScopePath, validScopeChange } = scopePaths;
 
 // Keep release evidence backwards-compatible: the existing supervisor only
 // accepts full, exact push CI. Only ordinary pull requests can be lighter.
 const sha = /^[a-f0-9]{40}$/;
 const compatibilityRuntimes = new Set(['22.22.3', '24.24.0']);
-const scopePath = '.github/di-change-scope.json';
 const safePath = /^[A-Za-z0-9_.@/-]+$/;
 // UI controls and configuration which change authorization, private data or
 // remote delivery are not ordinary presentation changes.
@@ -43,7 +44,9 @@ export function classifyCiPaths(paths) {
   if (!Array.isArray(paths) || !paths.length || paths.length > 10000 ||
       paths.some(p => typeof p !== 'string' || p.length > 4096 || !safePath.test(p) ||
       p.split('/').some(part => !part || part === '.' || part === '..'))) return 'full';
-  const substantive = paths.filter(path => path !== scopePath);
+  const declarations=paths.filter(isScopeNamespace);
+  if(declarations.length>1||declarations.some(p=>!isScopePath(p)))return 'full';
+  const substantive = paths.filter(path => !isScopeNamespace(path));
   if (!substantive.length || !substantive.every(path => ordinary(path) || contextPaths.has(path))) return 'full';
   return substantive.some(path => contextPaths.has(path)) ? 'context' : 'compatibility';
 }
@@ -67,9 +70,18 @@ export function readChangedPaths(base, candidate) {
   git(['merge-base', '--is-ancestor', base, candidate]);
   // --no-renames includes both old and new names, so moving a sensitive file
   // into an ordinary directory never qualifies for the reduced profile.
-  const raw = git(['diff', '--no-ext-diff', '--no-renames', '--name-only', '-z', base, candidate, '--']);
+  const raw = git(['diff', '--no-ext-diff', '--no-renames', '--name-status', '-z', base, candidate, '--']);
   if (!Buffer.isBuffer(raw) || !raw.length || raw.at(-1) !== 0) throw new Error('Unverified diff');
-  return new TextDecoder('utf-8', { fatal: true }).decode(raw).slice(0, -1).split('\0');
+  const entries=new TextDecoder('utf-8',{fatal:true}).decode(raw).slice(0,-1).split('\0');
+  if(entries.length%2!==0)throw new Error('Unverified diff');
+  const paths=[];
+  for(let i=0;i<entries.length;i+=2){
+    const status=entries[i],path=entries[i+1];
+    if(!['A','M','D','T'].includes(status)||isScopeNamespace(path)&&!validScopeChange(path,status))
+      throw new Error('Unverified change scope');
+    paths.push(path);
+  }
+  return paths;
 }
 
 if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) {

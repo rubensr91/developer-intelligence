@@ -1,35 +1,44 @@
 {
   "schemaVersion": 1,
-  "taskId": "TASK-DI-281",
+  "taskId": "TASK-DI-315",
   "base": {
     "algorithm": "sha1",
-    "hash": "4516dce4c0352e9c5e060b1844507ea45894965b"
+    "hash": "cf99de269edb42af6f56024610af0991297568f2"
   },
   "allowedPrefixes": [
     ".github/di-change-scope.json",
-    "apps/api/src/delivery/private-store.ts",
-    "apps/api/src/delivery/issue-reservations.ts",
-    "apps/api/src/delivery-issue-reservations.test.ts",
-    "docs/issue-planner.md"
+    "apps/api/src/delivery/dogfood-scope-path.js",
+    "apps/api/src/delivery/git-manifest.ts",
+    "apps/api/src/delivery/dogfood.ts",
+    "apps/api/src/delivery-dogfood.test.ts",
+    "apps/api/src/delivery-dogfood-trace.test.ts",
+    ".github/scripts/di-ci-profile.mjs",
+    ".github/scripts/di-ci-profile.test.mjs",
+    "AGENTS.md",
+    "docs/dogfood.md"
   ],
   "sensitivePrefixes": [
     ".github",
     ".github/di-change-scope.json",
-    "apps/api/src/delivery/private-store.ts",
-    "apps/api/src/delivery/issue-reservations.ts",
-    "apps/api/src/delivery-issue-reservations.test.ts"
+    "apps/api/src/delivery/dogfood-scope-path.js",
+    "apps/api/src/delivery/git-manifest.ts",
+    "apps/api/src/delivery/dogfood.ts",
+    "apps/api/src/delivery-dogfood.test.ts",
+    "apps/api/src/delivery-dogfood-trace.test.ts",
+    ".github/scripts/di-ci-profile.mjs",
+    ".github/scripts/di-ci-profile.test.mjs"
   ],
   "trace": {
     "revision": 1,
-    "objective": "Issue #281 segundo corte: diario privado de reservas shadow, fencing y reconciliaci\u00f3n sin dispatch.",
+    "objective": "Issue #315: manifiestos \u00fanicos por entrega con verificaci\u00f3n Git exacta y compatibilidad legado.",
     "requirements": [
       {
-        "id": "REQ-SHADOW-RESERVATIONS",
-        "statement": "Recalcular propuesta dentro de exclusi\u00f3n local, reservar generaciones durables sin doble asignaci\u00f3n; retener expiradas y exigir reconciliaci\u00f3n expl\u00edcita.",
+        "id": "REQ-SCOPE-INDEPENDENT",
+        "statement": "Resolver una declaraci\u00f3n \u00fanica desde diff exacto, vincular identidad/path al plan y candidato sin autoridad; preservar hist\u00f3rico y perfil CI.",
         "criteria": [
           {
-            "id": "AC-SHADOW-RESERVATIONS",
-            "expected": "Persistencia y relectura estrictas, carrera entre procesos a lo sumo un ganador, replay idempotente, conflictos y falta de evidencia bloquean; no autoridad, gasto ni worktree real.",
+            "id": "AC-SCOPE-INDEPENDENT",
+            "expected": "Dos ramas disjuntas con manifiestos nuevos distintos se integran sin conflicto artificial; legacy funciona; rechazar m\u00faltiples, borrados, modificaciones hist\u00f3ricas, nombre/task incorrectos, base vieja, scope ajeno y PR head incorrecto. Perfil reducido s\u00f3lo para nueva declaraci\u00f3n a\u00f1adida inequ\u00edvoca y paths permitidos; push y cambios cr\u00edticos full.",
             "checks": [
               "scope",
               "test",
@@ -39,10 +48,15 @@
             ],
             "paths": [
               ".github/di-change-scope.json",
-              "apps/api/src/delivery/private-store.ts",
-              "apps/api/src/delivery/issue-reservations.ts",
-              "apps/api/src/delivery-issue-reservations.test.ts",
-              "docs/issue-planner.md"
+              "apps/api/src/delivery/dogfood-scope-path.js",
+              "apps/api/src/delivery/git-manifest.ts",
+              "apps/api/src/delivery/dogfood.ts",
+              "apps/api/src/delivery-dogfood.test.ts",
+              "apps/api/src/delivery-dogfood-trace.test.ts",
+              ".github/scripts/di-ci-profile.mjs",
+              ".github/scripts/di-ci-profile.test.mjs",
+              "AGENTS.md",
+              "docs/dogfood.md"
             ]
           }
         ]
