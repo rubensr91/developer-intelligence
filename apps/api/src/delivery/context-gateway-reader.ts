@@ -14,7 +14,8 @@ import {
   type ContextGatewayResponseV1, type ContextGatewaySnapshotFileV1,
   type NormalizedContextGatewayConfig,
 } from './context-gateway';
-import { extractTypeScriptSkeleton, isTypeScriptSkeletonPath } from './context-gateway-ast';
+import { isTypeScriptSkeletonPath } from './context-gateway-ast';
+import { createSkeletonComputeCache, type SkeletonCacheStats } from './context-gateway-cache';
 import { createContextGatewaySearchState, searchRequest } from './context-gateway-search';
 import { ContextPathV1Schema } from './context-pack';
 import { withinPrefix } from './policy-scope';
@@ -69,6 +70,8 @@ export interface ContextGatewayReader {
   readonly snapshotDigest: string;
   readonly snapshot: ContextGatewaySnapshot;
   execute(request: unknown): Readonly<ContextGatewayResponseV1>;
+  /** Local aggregate compute counters only; not part of model responses. */
+  skeletonCacheStats(): SkeletonCacheStats;
 }
 
 function closeFds(fds: readonly number[]): void {
@@ -870,7 +873,7 @@ const MAX_SKELETON_SYMBOLS_PER_PAGE = 256;
 function skeletonRequest(
   snapshot: ContextGatewaySnapshot, request: SkeletonRequest, startedAt: number,
   cursorStates: Map<string, SkeletonCursorState>, clock: ContextGatewayClock,
-  sealResponse: ContextGatewaySealResponse,
+  sealResponse: ContextGatewaySealResponse, cache: ReturnType<typeof createSkeletonComputeCache>,
 ): Readonly<ContextGatewayResponseV1> {
   const budget = Math.min(request.budget.maxResponseBytes, snapshot.caps.maxResponseBytes);
   const fail = (status: 'blocked' | 'unavailable', reason: ContextGatewayReason, sourceBytes = 0) =>
@@ -888,12 +891,12 @@ function skeletonRequest(
     startIndex = cursor.nextIndex;
   }
   const read = snapshot.read(request.path, startedAt);
-  if (read.status !== 'ok') return fail(read.status, read.reason);
+  if (read.status !== 'ok') {
+    cache.clear();
+    return fail(read.status, read.reason);
+  }
   if (timedOut()) return fail('blocked', 'limit-exceeded', read.size);
-  const extraction = extractTypeScriptSkeleton(
-    request.path, read.text, request.includeDocs ?? false,
-    () => clock.now() - startedAt > snapshot.caps.timeoutMs,
-  );
+  const { extraction, commit } = cache.compute(read, request.includeDocs ?? false, timedOut);
   if (!extraction.ok) return fail(extraction.status, extraction.reason, read.size);
   if (timedOut()) return fail('blocked', 'limit-exceeded', read.size);
   const symbols = extraction.symbols;
@@ -919,6 +922,8 @@ function skeletonRequest(
         executionAuthorized: false, networkAuthorized: false, nextCursor: null,
       } as Parameters<typeof sealContextGatewayResponse>[0], budget);
     if (timedOut()) return fail('blocked', 'limit-exceeded', read.size);
+    commit();
+    if (timedOut()) { cache.clear(); return fail('blocked', 'limit-exceeded', read.size); }
     return sealed;
   }
   const maxCount = Math.min(MAX_SKELETON_SYMBOLS_PER_PAGE, remaining);
@@ -980,6 +985,8 @@ function skeletonRequest(
   const continuation = needsCursor ? newCursorToken(cursorStates) : null;
   const finalResponse = draftFor(low, continuation);
   if (timedOut()) return fail('blocked', 'limit-exceeded', read.size);
+  commit();
+  if (timedOut()) { cache.clear(); return fail('blocked', 'limit-exceeded', read.size); }
   if (needsCursor && continuation !== null) {
     rememberSkeletonCursor(cursorStates, continuation, snapshot, request, entry, startIndex + low);
   }
@@ -993,6 +1000,7 @@ export function createContextGatewayReader(
   const snapshot = openContextGatewaySnapshot(rawConfig, clock);
   const cursorStates = new Map<string, CursorState>();
   const skeletonCursorStates = new Map<string, SkeletonCursorState>();
+  const skeletonCache = createSkeletonComputeCache();
   const searchState = createContextGatewaySearchState();
   const execute = (rawRequest: unknown): Readonly<ContextGatewayResponseV1> => {
     const requestStarted = clock.now();
@@ -1021,12 +1029,12 @@ export function createContextGatewayReader(
     if (request.operation === 'slice')
       return sliceRequest(snapshot, request, requestStarted, cursorStates, clock, sealResponse);
     if (request.operation === 'skeleton')
-      return skeletonRequest(snapshot, request, requestStarted, skeletonCursorStates, clock, sealResponse);
+      return skeletonRequest(snapshot, request, requestStarted, skeletonCursorStates, clock, sealResponse, skeletonCache);
     if (request.operation === 'search')
       return searchRequest(snapshot, request, requestStarted, searchState, clock, sealResponse);
     return failureDraft(snapshot, request.operation, 'unavailable', 'operation-unavailable', 0, request.budget.maxResponseBytes, sealResponse);
   };
-  return Object.freeze({ contextRef: snapshot.contextRef, revision: snapshot.revision, snapshotDigest: snapshot.digest, snapshot, execute });
+  return Object.freeze({ contextRef: snapshot.contextRef, revision: snapshot.revision, snapshotDigest: snapshot.digest, snapshot, execute, skeletonCacheStats: skeletonCache.stats });
 }
 
 /** Offline fixture CLI/domain convenience: operator config stays separate from model request. */

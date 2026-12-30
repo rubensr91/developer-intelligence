@@ -1,12 +1,55 @@
 {
   "schemaVersion": 1,
   "taskId": "TASK-DI-270",
-  "base": { "algorithm": "sha1", "hash": "dc8e26bc11f43a5bd2c9676127b109ee7887ca29" },
-  "allowedPrefixes": [".github/di-change-scope.json", "apps/api/src/mcp/context-gateway.ts", "apps/api/src/mcp/private-read.ts", "apps/api/src/mcp/server.ts", "apps/api/src/mcp-context-gateway.test.ts", "docs/mcp.md", "docs/context-gateway.md"],
-  "sensitivePrefixes": [".github", ".github/di-change-scope.json", "apps/api/src/mcp/context-gateway.ts", "apps/api/src/mcp/private-read.ts", "apps/api/src/mcp/server.ts", "apps/api/src/mcp-context-gateway.test.ts"],
+  "base": {
+    "algorithm": "sha1",
+    "hash": "b6b751ee86d58ae32ab5f16753d83704fbf50967"
+  },
+  "allowedPrefixes": [
+    ".github/di-change-scope.json",
+    "apps/api/src/delivery/context-gateway-reader.ts",
+    "apps/api/src/delivery/context-gateway-cache.ts",
+    "apps/api/src/delivery-context-gateway-cache.test.ts",
+    "apps/api/src/mcp-context-gateway.test.ts",
+    "docs/context-gateway.md"
+  ],
+  "sensitivePrefixes": [
+    ".github",
+    ".github/di-change-scope.json",
+    "apps/api/src/delivery/context-gateway-reader.ts",
+    "apps/api/src/delivery/context-gateway-cache.ts",
+    "apps/api/src/delivery-context-gateway-cache.test.ts",
+    "apps/api/src/mcp-context-gateway.test.ts"
+  ],
   "trace": {
     "revision": 1,
-    "objective": "Issue #270: integrar operaciones GW.1–4 vía MCP local stdio con concesión explícita y una sola respuesta compacta.",
-    "requirements": [{"id":"REQ-GATEWAY-MCP", "statement":"Exponer solo un tool MCP opt-in vinculado por digest/identidad de configuración privada; reutilizar lectores exactos y capturas autorizadas, sin ejecución/red.", "criteria":[{"id":"AC-GATEWAY-MCP", "expected":"Stdio real, concesión válida o rechazo, source/output independientes, configuración no seleccionable desde herramienta, revocación latched, bytes exactos y no duplicación; sin contenido en metadatos/errores, sin inferencia ni Repomix.", "checks":["scope","test","lint","build","secrets"], "paths":[".github/di-change-scope.json","apps/api/src/mcp/context-gateway.ts","apps/api/src/mcp/private-read.ts","apps/api/src/mcp/server.ts","apps/api/src/mcp-context-gateway.test.ts","docs/mcp.md","docs/context-gateway.md"]}]}]
+    "objective": "Issue #270: caché de cómputo AST privada por lector tras cada relectura y verificación, con métricas agregadas locales.",
+    "requirements": [
+      {
+        "id": "REQ-GATEWAY-CACHE",
+        "statement": "Reutilizar exclusivamente extracción sintáctica completa en memoria acotada al lector autorizado, revalidando bytes, hash, permisos y presupuesto antes de reutilizar; no cachear respuesta ni cursor.",
+        "criteria": [
+          {
+            "id": "AC-GATEWAY-CACHE",
+            "expected": "Repetición hit, variación docs, nuevos lectores miss; fallos, timeout y cambios no entregan datos cacheados; LRU y límite bytes; contadores agregados sin rutas ni tokens estimados, respuesta y cursor originales; MCP real stdio, sin inferencia ni Repomix.",
+            "checks": [
+              "scope",
+              "test",
+              "lint",
+              "build",
+              "secrets"
+            ],
+            "paths": [
+              ".github/di-change-scope.json",
+              "apps/api/src/delivery/context-gateway-reader.ts",
+              "apps/api/src/delivery/context-gateway-cache.ts",
+              "apps/api/src/delivery-context-gateway-cache.test.ts",
+              "apps/api/src/mcp-context-gateway.test.ts",
+              "docs/context-gateway.md"
+            ]
+          }
+        ]
+      }
+    ]
   }
 }

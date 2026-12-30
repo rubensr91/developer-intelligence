@@ -601,3 +601,30 @@ No modifica los lectores, no ejecuta herramientas ni modelos, no habilita
 configuración de IDE y tampoco afirma ahorro de tokens todavía. Caché de
 cómputo, métricas UI y piloto específico quedan por validar en entregas
 posteriores de #270/#271.
+
+### GW.5 segundo corte: caché de cómputo AST
+
+Cada lector privado mantiene hasta 8 proyecciones AST completas en memoria,
+con un límite agregado de 256 KiB de JSON serializado más claves. El lector
+está ligado a una única configuración normalizada (scope, revisión, digest,
+política, sesión y caps) y al parser del proceso. La clave interna combina
+ruta relativa, SHA-256 **verificado en la llamada actual** y opción
+`includeDocs`. Se sigue abriendo y leyendo el snapshot sellado, comprobando
+permisos, identidad, bytes, digest y política de texto en cada petición.
+Un fallo de relectura vacía la caché; el cierre o revocación del grant descarta
+el lector. No se reutiliza entre procesos ni se escribe a disco.
+
+Se admiten solamente extracciones completas sin errores o firmas recortadas,
+tras el sellado de una respuesta dentro del deadline. La política LRU limita
+entradas y bytes; una proyección demasiado grande no se almacena. Se prepara
+cada página, se verifica su presupuesto y se crea un cursor nuevo como antes.
+Nunca se utiliza un hit como permiso, recibo de memoria del modelo, respuesta
+`unchanged`, ni atajo a los controles de seguridad.
+
+`reader.skeletonCacheStats()` devuelve exclusivamente contadores agregados
+locales de hits, misses de extracción, expulsiones, invalidaciones, entradas
+y bytes serializados. No contiene rutas, identificadores, texto, ni estima
+tokens o dinero. No se añade otra herramienta MCP ni se modifica la respuesta
+enviada al modelo. Esto optimiza trabajo de cómputo local, **no demuestra
+reducción de tokens** por sí mismo; métricas UI, benchmark #271 y piloto real
+continúan pendientes.
