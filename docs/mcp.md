@@ -13,6 +13,45 @@ Desactivado por defecto. El operador de una instalación dedicada debe lanzar el
 
 No se toma ninguna de estas rutas automáticamente de otros componentes. El cliente no puede enviar rutas, URLs, comandos, credenciales u otros selectores de almacenamiento. Cada concesión registra solo su herramienta; omitirla no concede acceso por defecto. La autorización se realiza por el propietario del proceso y el usuario POSIX que puede leer los directorios, no por una API key ficticia o por anotaciones MCP; el servidor no implementa autenticación remota ni multiusuario. Exige rutas absolutas canónicas, existentes, fuera del repositorio, directorios de propietario actual sin permisos de grupo/otros (p. ej. 700), y ficheros regulares privados (600) con un único enlace, sin symlinks. Solo soporta un host POSIX confiable; no protege frente a un atacante del mismo usuario que pueda manipular concurrentemente el filesystem o ejecutar sus propios programas. Nunca conectar mediante un proxy remoto ni habilitar en un cliente no confiable. **El IDE/cliente puede enviar el resultado a un proveedor de IA o almacenarlo**: activar cada herramienta solo si se acepta ese tratamiento, en especial las recomendaciones de aprendizaje derivadas del perfil. Desactivar la configuración del cliente para revocar acceso futuro.
 
+## Atribución de modelo en commits (#296)
+
+Los clientes de programación que crean commits añaden únicamente un trailer Git
+por nombre efectivo conocido del modelo que contribuyó. Ejemplo con un nombre
+ficticio (no una atribución real):
+
+```text
+feat: añadir validación
+
+AI-Model: Example-Model
+```
+
+Puede repetirse `AI-Model:` para modelos distintos cuando su contribución consta.
+No se registra proveedor, sesión, prompts, uso, coste ni razonamiento. Si el
+modelo efectivo no se conoce o el autor es humano, se omite; la selección actual
+o el modelo por defecto no demuestran qué modelo trabajó en ese commit. No
+modificar commits anteriores, autores Git ni hooks globales. La declaración del
+cliente **no constituye atestación del modelo**.
+
+MCP anuncia esta convención en `initialize.instructions`; el cliente realiza su
+commit por el flujo habitual, sin una llamada MCP adicional por commit. Los
+agentes que no leen esas instrucciones pueden seguir AGENTS.md. Como ayuda
+opcional, el CLI offline de MCP formatea nombres explícitamente declarados con
+un esquema cerrado (máximo ocho nombres, deduplicación exacta, ASCII de nombre
+simple y longitud acotada; sin salto de línea, rutas ni URLs):
+
+```bash
+printf '%s' '{"models":["Example-Model"]}' | node apps/api/dist/mcp-cli.js --prepare-commit-model
+# AI-Model: Example-Model
+```
+
+Una lista vacía produce salida vacía y una entrada inválida falla sin eco. El
+formatter no obtiene información sobre la sesión que llama, no verifica que sea
+un modelo real, no ejecuta Git ni escribe archivos. Nunca usar valores que no
+sean nombres de modelo conocidos y autorizados para publicar. Para inspeccionar
+los trailers de un commit, Git ofrece `git show -s --format='%(trailers:key=AI-Model)'`. No se activa un nuevo tool MCP ni
+se recopilan datos privados. La automatización de atribución con evidencia del
+modelo efectivo de un adaptador real queda pendiente de verificación separada.
+
 ## Preparar el plan local (opcional)
 
 El plan es una proyección del resultado de Skill Gap Analyzer #6, no un acceso al perfil, a la base de datos o a las ofertas. Si el operador ya dispone del JSON obtenido de forma autorizada en `/api/skills`, puede generar el archivo mínimo offline:

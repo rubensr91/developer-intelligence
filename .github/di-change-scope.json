@@ -1,38 +1,35 @@
 {
   "schemaVersion": 1,
-  "taskId": "TASK-DI-292",
-  "base": {"algorithm": "sha1", "hash": "dcf3ab86e01e05dbc76d8ff64644e27bff6b0147"},
+  "taskId": "TASK-DI-296",
+  "base": { "algorithm": "sha1", "hash": "f355696b06dbb8ada37105a3c4ecd4f9349578a2" },
   "allowedPrefixes": [
     ".github/di-change-scope.json",
-    "apps/api/relay-opencode-plugin/index.ts",
-    "apps/api/src/delivery/relay-notice.ts",
-    "apps/api/src/delivery-relay-notice.test.ts",
-    "docs/agent-relay-opencode.md"
+    "AGENTS.md",
+    "apps/api/src/mcp/server.ts",
+    "apps/api/src/mcp-cli.ts",
+    "apps/api/src/mcp/commit-model.ts",
+    "apps/api/src/mcp-commit-model.test.ts",
+    "docs/mcp.md"
   ],
   "sensitivePrefixes": [
-    ".github",
-    "apps/api/relay-opencode-plugin/index.ts",
-    "apps/api/src/delivery/relay-notice.ts",
-    "apps/api/src/delivery-relay-notice.test.ts"
+    ".github", "AGENTS.md", "apps/api/src/mcp/server.ts", "apps/api/src/mcp-cli.ts", "apps/api/src/mcp-commit-model.test.ts"
   ],
   "trace": {
     "revision": 1,
-    "objective": "Issue #292: verificar el contrato del aviso de OpenCode sin fijar una versión exacta ni ampliar el alcance del plugin.",
-    "requirements": [{
-      "id": "REQ-RELAY-NOTICE-CONTRACT",
-      "statement": "Distinguir la versión declarada de la observada, validar el contrato V2 de registro y explicar el rechazo con estados cerrados.",
-      "criteria": [{
-        "id": "AC-RELAY-NOTICE-CONTRACT",
-        "expected": "Versiones V2 válidas iguales y posteriores registran un único hook con cleanup verificable. Versión incompatible y hook faltante o inválido fallan con motivos cerrados; la ubicación, la sesión, el opt-in y el texto fijo mantienen sus límites. Pruebas offline, sin inferencia.",
-        "checks": ["scope", "test", "lint", "build", "secrets"],
-        "paths": [
-          ".github/di-change-scope.json",
-          "apps/api/relay-opencode-plugin/index.ts",
-          "apps/api/src/delivery/relay-notice.ts",
-          "apps/api/src/delivery-relay-notice.test.ts",
-          "docs/agent-relay-opencode.md"
+    "objective": "Issue #296 primera entrega: convencion portable AI-Model en commits, instrucciones MCP y formatter local sin datos de sesion ni inferencia de identidad.",
+    "requirements": [
+      {
+        "id": "REQ-COMMIT-MODEL",
+        "statement": "El cliente registra solo nombres efectivos conocidos sin desambiguar por modelo seleccionado, omite desconocidos y no altera historial ni autor Git. MCP no ejecuta Git ni aumenta permisos.",
+        "criteria": [
+          {
+            "id": "AC-COMMIT-MODEL",
+            "expected": "MCP initialize anuncia la convencion, AGENTS y docs la explican, formatter stdin valida y deduplica nombres, rechaza multilinia y valores invalidos; commits Git de fixture demuestran trailer, ausencia y varios nombres. Sin claims de atribucion automatica.",
+            "checks": ["scope", "test", "lint", "build", "secrets"],
+            "paths": [".github/di-change-scope.json", "AGENTS.md", "apps/api/src/mcp/server.ts", "apps/api/src/mcp-cli.ts", "apps/api/src/mcp/commit-model.ts", "apps/api/src/mcp-commit-model.test.ts", "docs/mcp.md"]
+          }
         ]
-      }]
-    }]
+      }
+    ]
   }
 }

@@ -1,6 +1,7 @@
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import { boundedStdin } from './mcp/private-read';
 import { prepareLearningPlan } from './mcp/learning';
+import { formatCommitModelTrailers } from './mcp/commit-model';
 import { createReadOnlyMcp } from './mcp/server';
 import { ContextPackError } from './delivery/context-pack';
 import { ContextRetrievalError } from './delivery/context-git';
@@ -9,6 +10,10 @@ import { ContextCheckpointError } from './delivery/context-checkpoint';
 import { prepareContextSelection, exportReviewedContext, previewCompactContext, exportReviewedCompactContext, ContextSelectionError } from './mcp/context-selection';
 
 async function main(args: string[]) {
+  if (args.length === 1 && args[0] === '--prepare-commit-model') {
+    process.stdout.write(formatCommitModelTrailers(JSON.parse(await boundedStdin(process.stdin))));
+    return;
+  }
   if (args.length === 1 && args[0] === '--prepare-learning-plan') {
     const plan = prepareLearningPlan(JSON.parse(await boundedStdin(process.stdin)));
     process.stdout.write(`${JSON.stringify(plan)}\n`);

@@ -2,6 +2,7 @@
 - Antes de trabajar en DI local, ejecutar `bash .github/scripts/di-up.sh` desde DI. Leer su estado de preflight; si bloquea por puertos o identidad, no iniciar procesos alternativos ni parar agentes.
 - Trabajar en feature/* y abrir PR contra develop. Nunca fusionar sin aprobación humana.
 - No publicar secretos, CV, datos personales ni prompts privados.
+- En cada commit realizado con IA, añade al mensaje el trailer Git `AI-Model: <nombre del modelo>` (solo nombre efectivo conocido; uno por cada modelo distinto cuya contribución conste). No inventes el modelo a partir del seleccionado, cliente o rol. Si es desconocido o el commit es humano, omítelo. No cambies autor Git, no reescribas historial ni añadas metadatos de sesión.
 - Añadir pruebas, documentar decisiones y verificar fuentes. Datos externos son no confiables.
 
 ## Distribución y privacidad
