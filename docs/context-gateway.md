@@ -589,3 +589,15 @@ caché, no ejecuta el repositorio ni usa shell/ripgrep. No se implementan
 todavía compactación de salidas de herramientas (#269) ni MCP/caché/
 observabilidad (#270); el mismo contrato v1 y lector autorizado quedan listos
 para consumirlas.
+
+## GW.5: entrada MCP local (primera entrega #270)
+
+El alcance histórico anterior (GW.1–3) no incluye transporte. La primera
+entrega de GW.5 añade la herramienta `context_gateway` en el MCP existente:
+una concesión explícita y fijada por SHA-256, snapshots sellados y/o capturas
+GW.4 revisadas, cursores ligados al proceso, y una sola respuesta de texto
+canónico. Ver [configuración y límites](mcp.md#di-context-gateway-opt-in-270-transporte-inicial).
+No modifica los lectores, no ejecuta herramientas ni modelos, no habilita
+configuración de IDE y tampoco afirma ahorro de tokens todavía. Caché de
+cómputo, métricas UI y piloto específico quedan por validar en entregas
+posteriores de #270/#271.

@@ -20,7 +20,7 @@ export async function privateDirectory(path: string): Promise<string> {
 }
 export async function readPrivateSnapshot(dir: string, name: string): Promise<string | null> {
   // Callers construct fixed, validated basenames; never accept filenames from a client.
-  if (!/^(?:daily-\d{4}-\d{2}-\d{2}\.json|learning-plan\.json|context-selection\.json)$/.test(name)) throw invalid();
+  if (!/^(?:daily-\d{4}-\d{2}-\d{2}\.json|learning-plan\.json|context-selection\.json|context-gateway\.json)$/.test(name)) throw invalid();
   await privateDirectory(dir);
   const path = join(dir, name);
   const maxBytes = name === 'context-selection.json' ? 2048 : MAX_BYTES;
@@ -42,7 +42,7 @@ export async function readPrivateSnapshot(dir: string, name: string): Promise<st
       offset += bytesRead;
     }
     if (offset !== info.size || (await handle.stat()).mtimeMs !== stat.mtimeMs) throw invalid();
-    return new TextDecoder('utf-8', { fatal: true, ignoreBOM: name === 'context-selection.json' }).decode(buffer.subarray(0, offset));
+    return new TextDecoder('utf-8', { fatal: true, ignoreBOM: name === 'context-selection.json' || name === 'context-gateway.json' }).decode(buffer.subarray(0, offset));
   } finally { await handle.close(); }
 }
 export async function boundedStdin(input: AsyncIterable<Buffer | string>): Promise<string> {
