@@ -14,6 +14,39 @@ y cero. No hay roster autorizado, ejecución, aprobación ni actor inventado.
 La declaración está dentro del candidato y **no equivale a aprobación
 independiente**; revisar especialmente los cambios de CI y de alcance.
 
+## Checklist por entrega (#311)
+
+DI se utiliza primero en el desarrollo de DI cuando sea aplicable y seguro.
+Antes de editar, registrar para cada issue/PR:
+
+- Issue, SHA base exacto, versión o revisión de DI realmente utilizada,
+  alcance y criterios verificables. Identificar un baseline comparable y
+  su fuente; si no existe, indicar que no está disponible.
+- Capacidades DI aplicables, cuáles se usarán y cuáles no, con motivo y
+  controles. Empezar en solo lectura o shadow cuando falte autorización o
+  capacidad: inventariar datos reales y contrastar decisiones con el
+  operador, sin seleccionar ni ejecutar automáticamente.
+- Plan de pruebas, evidencia de calidad y alcance, revisión independiente y
+  aceptación real. Un fixture o test sintético no es un piloto real; CI verde
+  tampoco es aceptación funcional ni medición de productividad.
+- Campos observables, su fuente y vínculo explícito con tarea, intento y
+  revisión cuando exista. Registrar también campos no observados como
+  desconocidos o `null`, no como cero. No inferir identidad por rama o título.
+
+Al finalizar, añadir a la PR los resultados realmente observados y los
+pendientes, incluidos bloqueos y fallos. Separar tests, revisión de evidencia
+CI de la revisión exacta y aceptación humana; identificar quién revisó
+independientemente solo si consta. Comparar impacto únicamente contra un
+baseline comparable y con denominador y cobertura explícitos. Sin medición
+real no declarar ahorro ni causalidad.
+
+Reutilizar [importación de métricas](metrics-import.md) y trazabilidad
+existente: streams independientes no se suman, razonamiento ya incluido en
+output no se vuelve a contar y coste estimado, precio, cargo y allowance son
+distintos. No almacenar prompts, código, secretos ni datos personales en
+evidencia pública. Exportación, ejecución, transferencia, inferencia y gasto
+requieren sus permisos y controles propios; este checklist no los autoriza.
+
 ## Probar un cambio real antes de abrir PR
 
 Después de preparar el commit y con dependencias instaladas (usar una copia

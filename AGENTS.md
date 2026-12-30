@@ -9,6 +9,7 @@
 Producto genérico, autohospedable y configurable. Nunca incorporar credenciales reales, tokens, perfiles personales, rutas de usuario o datos de producción al repositorio, fixtures, logs o frontend. Secretos únicamente en variables de entorno del servidor o gestores de secretos; ejemplos con valores ficticios. El perfil, preferencias y fuentes se configuran por instalación/usuario. No asumir Angular como único perfil. No habilitar acceso público a la instancia sin autenticación y aislamiento de usuarios. Añadir comprobaciones de secretos en CI.
 
 ## Dogfooding de Developer Intelligence
+- Para cada issue/PR, aplicar desde el inicio el checklist de [dogfood por entrega](docs/dogfood.md#checklist-por-entrega-311): declarar baseline, versión, capacidades usadas y no usadas, alcance, evidencia y campos no observados. No confundir tests, productividad y aceptación.
 - Antes de editar cada entrega, declarar requisitos, criterios medibles, checks, issue, SHA base exacta y rutas permitidas en `.github/di-change-scope.json`; incluir concesiones explícitas de superficies sensibles. No generar el alcance automáticamente desde el diff.
 - Revisar `pnpm --silent delivery trace-plan < .github/di-change-scope.json` antes de implementar; debe seguir sin autoridad ni aprobación automática.
 - Tras preparar el commit, ejecutar `pnpm --silent delivery self-check` con los SHA y una copia Git limpia separada, como indica [docs/dogfood.md](docs/dogfood.md). CI repetirá el control sobre la revisión realmente probada y publicará las observaciones.
