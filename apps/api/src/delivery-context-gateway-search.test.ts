@@ -10,10 +10,10 @@ import {
   sealContextGatewayResponse, serializeContextGatewayResponse,
 } from './delivery/context-gateway';
 import {
-  CONTEXT_GATEWAY_SEARCH_LIMITS,
+  CONTEXT_GATEWAY_SEARCH_LIMITS, createContextGatewaySearchState, searchRequest,
 } from './delivery/context-gateway-search';
 import {
-  createContextGatewayReader, type ContextGatewaySealResponse,
+  createContextGatewayReader, openContextGatewaySnapshot, type ContextGatewaySealResponse,
 } from './delivery/context-gateway-reader';
 
 const sha256 = (value: string | Buffer) => createHash('sha256').update(value).digest('hex');
@@ -158,6 +158,15 @@ test('literal search defaults, preserves Unicode/CRLF offsets, groups determinis
   assert.equal(emojiMatch.offset, byteLength('const café = "'));
   assert.equal(emojiMatch.length, byteLength('🙂'));
 
+  // A leading BOM stays in offsets/text but is not counted as a column.
+  f.write('src/bom.ts', '\uFEFFconst demo = 1;\n');
+  const bom = createContextGatewayReader(f.config()).execute(f.search('demo'));
+  const bomMatch = searchItems(bom).find(item => item.path === 'src/bom.ts')!.matches[0]!;
+  assert.equal(bomMatch.line, 1);
+  assert.equal(bomMatch.column, 7);
+  assert.equal(bomMatch.offset, byteLength('\uFEFFconst '));
+  assert.equal(bomMatch.text, '\uFEFFconst demo = 1;');
+
   // Literal metacharacters are not interpreted as regex.
   f.write('src/literal.ts', 'value = "(a+)+$";\n');
   const literalRegex = createContextGatewayReader(f.config()).execute(f.search('(a+)+$'));
@@ -225,7 +234,41 @@ test('regex-safe mode supports bounded linear patterns and rejects unsupported o
   assert.equal(digits.status, 'ok');
   assert.equal(searchItems(digits)[0]!.matches.length, 2);
 
-  for (const pattern of ['(a+)+$', '(a)\\1', '(?=a)', 'a{99}', '[', 'a**', '\\x41', '*a', '']) {
+  f.write('src/greedy.txt', 'aaa\nab\n12345\n');
+  const greedyReader = createContextGatewayReader(f.config());
+  const greedy = (query: string) => greedyReader.execute(
+    f.search(query, { mode: 'regex-safe', pathFilter: 'src/greedy.txt' }),
+  );
+  const plus = greedy('a+');
+  assert.equal(plus.status, 'ok');
+  const plusMatches = searchItems(plus)[0]!.matches;
+  assert.equal(plusMatches.length, 2);
+  assert.equal(plusMatches[0]!.text, 'aaa');
+  assert.equal(plusMatches[0]!.length, 3);
+  assert.equal(plusMatches[1]!.text, 'ab');
+  assert.equal(plusMatches[1]!.length, 1);
+  const optional = greedy('ab?');
+  assert.equal(optional.status, 'ok');
+  const optionalMatches = searchItems(optional)[0]!.matches;
+  assert.equal(optionalMatches.length, 4);
+  assert.ok(optionalMatches.slice(0, 3).every(match => match.length === 1));
+  assert.equal(optionalMatches[3]!.length, 2);
+  assert.equal(optionalMatches[3]!.text, 'ab');
+  const alternation = greedy('ab|a');
+  assert.equal(alternation.status, 'ok');
+  const altMatches = searchItems(alternation)[0]!.matches;
+  assert.equal(altMatches.length, 4);
+  assert.ok(altMatches.slice(0, 3).every(match => match.length === 1));
+  assert.equal(altMatches[3]!.length, 2);
+  assert.equal(altMatches[3]!.text, 'ab');
+  const bounded = greedy('[0-9]{2,4}');
+  assert.equal(bounded.status, 'ok');
+  const boundedMatches = searchItems(bounded)[0]!.matches;
+  assert.equal(boundedMatches.length, 1);
+  assert.equal(boundedMatches[0]!.length, 4);
+  assert.equal(boundedMatches[0]!.text, '12345');
+
+  for (const pattern of ['(a+)+$', '(a)\\1', '(?=a)', 'a{99}', '[', 'a**', 'a+?', '\\x41', '*a', '']) {
     const request = f.search(pattern, { mode: 'regex-safe' });
     const rejected = reader.execute(request);
     assert.equal(rejected.status, 'blocked', pattern);
@@ -353,6 +396,26 @@ test('pagination is deterministic, bound to scope/revision/query and cursor expi
   assert.equal(crossRevision.status, 'blocked');
   assert.equal(crossRevision.completeness.reason, 'cursor-invalid');
 
+  const sharedState = createContextGatewaySearchState();
+  const clock = { now: () => 0 };
+  const baseSnapshot = openContextGatewaySnapshot(config, clock);
+  const cursorResponse = searchRequest(baseSnapshot, request, 0, sharedState, clock, sealContextGatewayResponse);
+  assert.equal(cursorResponse.status, 'partial');
+  assert.equal(typeof cursorResponse.nextCursor, 'string');
+  for (const variant of [
+    f.config({ scope: ['src', 'docs'] }),
+    f.config({ caps: { timeoutMs: 1000 } }),
+  ]) {
+    const variantSnapshot = openContextGatewaySnapshot(variant, clock);
+    const stale = searchRequest(
+      variantSnapshot,
+      { ...request, cursor: cursorResponse.nextCursor! },
+      0, sharedState, clock, sealContextGatewayResponse,
+    );
+    assert.equal(stale.status, 'blocked');
+    assert.equal(stale.completeness.reason, 'cursor-stale');
+  }
+
   now = 1000;
   const within = reader.execute(nextRequest);
   assert.equal(within.status, 'ok');
@@ -419,10 +482,21 @@ test('per-file result limits paginate without pathFilter, but required pathFilte
     pathFilter: 'src/long.txt', budget: { maxResponseBytes: 1024 },
   }));
   assert.equal(requiredBudget.status, 'blocked');
-  assert.equal(requiredBudget.completeness.reason, 'budget-too-small');
+  assert.equal(requiredBudget.completeness.reason, 'limit-exceeded');
   assert.deepEqual(searchItems(requiredBudget), []);
+  const requiredTruncated = createContextGatewayReader(f.config()).execute(f.search('needle', {
+    pathFilter: 'src/long.txt', budget: { maxResponseBytes: 4096 },
+  }));
+  assert.equal(requiredTruncated.status, 'blocked');
+  assert.equal(requiredTruncated.completeness.reason, 'limit-exceeded');
+  assert.deepEqual(searchItems(requiredTruncated), []);
+  assert.ok(!serializeContextGatewayResponse(requiredTruncated).includes('needle'));
 
-  const tightBudget = reader.execute(f.search('demo', { budget: { maxResponseBytes: 1024 } }));
+  f.write('src/budget.txt', Array.from({ length: 5 }, (_, index) =>
+    `budgettoken ${index} ${'q'.repeat(150)}\n`).join(''));
+  const tightBudget = createContextGatewayReader(f.config()).execute(
+    f.search('budgettoken', { budget: { maxResponseBytes: 1024 } }),
+  );
   assert.equal(tightBudget.status, 'partial');
   assert.equal(ContextGatewayResponseV1Schema.safeParse(tightBudget).success, true);
   assert.equal(tightBudget.completeness.reason, 'budget');
@@ -446,6 +520,7 @@ test('byte/time budgets, concurrency per scope and timeout checkpoint sealing ar
   const f = fixture(t);
   f.write('src/a.ts', `demo\n${'x'.repeat(50)}\n`);
   f.write('src/b.ts', `demo\n${'y'.repeat(50)}\n`);
+  f.write('src/c.ts', `demo\n${'z'.repeat(50)}\n`);
   const config = f.config({ caps: { maxFileBytes: 80, maxTotalReadBytes: 100 } });
   const reader = createContextGatewayReader(config);
   const request = f.search('demo', { budget: { maxResponseBytes: 4096 } });
@@ -456,8 +531,13 @@ test('byte/time budgets, concurrency per scope and timeout checkpoint sealing ar
   assert.deepEqual(searchItems(first).map(item => item.path), ['src/a.ts']);
   assert.equal(typeof first.nextCursor, 'string');
   const second = reader.execute({ ...request, cursor: first.nextCursor! });
-  assert.equal(second.status, 'ok');
+  assert.equal(second.status, 'partial');
+  assert.equal(second.completeness.reason, 'scan-limit');
   assert.deepEqual(searchItems(second).map(item => item.path), ['src/b.ts']);
+  assert.equal(typeof second.nextCursor, 'string');
+  const third = reader.execute({ ...request, cursor: second.nextCursor! });
+  assert.equal(third.status, 'ok');
+  assert.deepEqual(searchItems(third).map(item => item.path), ['src/c.ts']);
   const required = reader.execute(f.search('demo', { pathFilter: 'src' }));
   assert.equal(required.status, 'blocked');
   assert.equal(required.completeness.reason, 'limit-exceeded');

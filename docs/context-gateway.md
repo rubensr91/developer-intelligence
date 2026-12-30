@@ -111,9 +111,10 @@ cada checkpoint (respuesta completa y parcial antes de cursor) rompe la prueba. 
 duro garantizado: la lectura síncrona y el escaneo de texto no se pueden
 expropiar a mitad de operación en Node; al superar el límite en un punto de
 control se devuelve `blocked/limit-exceeded` y no se entrega ni reserva cursor.
-`maxOperationsPerBatch: 8` y `maxConcurrencyPerScope: 2` son límites
-**reservados** para fases posteriores; GW.1 no expone ni aplica lotes ni
-concurrencia.
+`maxOperationsPerBatch: 8` sigue **reservado** para fases posteriores (GW.1 no
+expone ni aplica lotes). `maxConcurrencyPerScope: 2` se aplica de forma
+acotada por la búsqueda GW.3 por instancia de lector y scope; no es un límite
+global entre lectores, procesos ni hosts.
 
 ## Contrato v1 discriminado
 
@@ -263,13 +264,18 @@ al sistema de ficheros.
 - **Regex segura opt-in**: `mode: "regex-safe"` admite un subconjunto acotado
   (literales, `.`, clases `[...]`/rangos, `\d\w\s` y sus negaciones, anclas
   `^`/`$`, grupos simples, alternancia y cuantificadores `* + ? {m,n}` con
-  `m,n <= 16`). Rechaza lookaround, backreferences, escapes no admitidos,
-  cuantificadores anidados (`(a+)+`), patrones de más de 128 caracteres, más
-  de 192 estados NFA, profundidad de grupo > 8 o alternativas > 16. Se evalúa
-  con una simulación NFA de pasos acotados (`2 000 000` pasos por petición)
-  y checkpoints de deadline; agotar pasos o tiempo devuelve
-  `blocked/limit-exceeded` y nunca evalúa una expresión regular nativa sin
-  cota.
+  `m,n <= 16`). Rechaza lookaround, backreferences, cuantificadores perezosos
+  (`a+?`), escapes no admitidos, cuantificadores anidados (`(a+)+`), patrones
+  de más de 128 caracteres, más de 192 estados NFA, profundidad de grupo > 8
+  o alternativas > 16. La semántica es **leftmost-longest** (equivalente
+  greedy estándar para estos operadores): en cada posición de inicio se
+  consume la coincidencia más larga posible (`a+` sobre `aaa` es un `aaa` de
+  3 bytes, `ab?` sobre `ab` es `ab`, `ab|a` sobre `ab` es `ab`,
+  `[0-9]{2,4}` sobre `12345` es `1234`) y las coincidencias son no
+  solapadas. Se evalúa con una simulación NFA de pasos acotados
+  (`2 000 000` pasos por petición) y checkpoints de deadline; agotar pasos o
+  tiempo devuelve `blocked/limit-exceeded` y nunca evalúa una expresión
+  regular nativa sin cota.
 - **Allowlist y `pathFilter`**: sólo se leen ficheros regulares rastreados del
   manifiesto dentro de `scope`. `pathFilter` es una ruta literal o prefijo
   (`src` cubre `src/...`), validado con la misma política de rutas: traversal/
@@ -280,15 +286,20 @@ al sistema de ficheros.
   los ficheros que selecciona son evidencia obligatoria: no se omiten por
   presupuesto/límites; si no caben o exceden 5 coincidencias por fichero o 20
   ficheros resultado, se devuelve `blocked/budget-too-small` o
-  `blocked/limit-exceeded` en vez de un parcial silencioso.
+  `blocked/limit-exceeded` en vez de un parcial silencioso. En modo obligatorio
+  el recorte de línea larga (`truncated: true` / `partial/range-limit`) también
+  falla cerrado con `blocked/limit-exceeded`: la evidencia obligatoria debe
+  recuperarse con `slice` en vez de aceptar un recorte parcial.
 - **Agregación y ranking**: resultados agrupados por fichero con `path`,
   `fileDigest`, `matches` y `trust: "untrusted-data"`. Máximo 5 coincidencias
   por fichero y 20 ficheros por página. Orden estable: ficheros obligatorios/
   con `pathFilter` primero, luego ficheros cuya ruta contiene la query y
   desempate lexicográfico por ruta; dentro de cada fichero, por línea y
   offset ascendentes. Cada match incluye `line` 1-based real, `column`
-  1-based en puntos de código Unicode, `offset` real en bytes UTF-8 desde el
-  inicio del fichero, `length` en bytes UTF-8 del match, `text` y `truncated`.
+  1-based en puntos de código Unicode (un BOM inicial U+FEFF se conserva en
+  `offset`/`text` y bytes, pero no suma en `column` de la línea 1), `offset`
+  real en bytes UTF-8 desde el inicio del fichero, `length` en bytes UTF-8 del
+  match, `text` y `truncated`.
   `offset`/`length` permiten recuperar el fragmento exacto con `slice` usando
   `sourceDigest = fileDigest` y `startOffset`/`endOffset`; la línea completa se
   recupera con `slice` por `startLine`/`endLine`.
@@ -303,18 +314,21 @@ al sistema de ficheros.
   límite por ficheros, coincidencias, bytes de escaneo o presupuesto de
   respuesta devuelve `partial` con `complete: false`, `omittedCount: null`
   (total de coincidencias no observable) y `reason` estable (`file-limit`,
-  `result-limit`, `scan-limit`, `budget` o `range-limit`). `sourceBytes` es la
-  suma de bytes leídos en la petición. No se declara ausencia ni éxito cuando
-  el escaneo fue parcial.
+  `result-limit`, `scan-limit`, `budget` o `range-limit`). Si coexisten causas,
+  se informa primero la causa estructural del escaneo (`file-limit`,
+  `result-limit`, `scan-limit`) y sólo después el recorte por presupuesto de
+  respuesta. `sourceBytes` es la suma de bytes leídos en la petición. No se
+  declara ausencia ni éxito cuando el escaneo fue parcial.
 - **Presupuestos y concurrencia**: presupuesto obligatorio
   `min(budget.maxResponseBytes, caps.maxResponseBytes)`; `maxFileBytes` por
   fichero; `maxTotalReadBytes` agregado por petición (si se agota antes de un
   fichero se devuelve `partial/scan-limit` con cursor); `timeoutMs` por
   petición con checkpoints antes/después de lecturas, líneas, matches y
   sellado (`blocked/limit-exceeded`, sin entregar ni registrar cursor); y
-  concurrencia en proceso limitada a `2` operaciones por scope
-  (`unavailable/busy`). El CLI mantiene presupuesto de entrada/salida y un
-  único JSON canónico por stdout.
+  concurrencia limitada a `2` operaciones simultáneas por scope **dentro de
+  una misma instancia de lector** (`unavailable/busy`); no es un límite global
+  entre lectores, procesos ni hosts. El CLI mantiene presupuesto de
+  entrada/salida y un único JSON canónico por stdout.
 - **Cursores**: estado opaco en memoria del mismo lector (token aleatorio,
   sin criptografía propia), ligado a proyecto, sesión, `contextRef`, digest del
   snapshot, revisión, scope, caps, query, modo y `pathFilter`. Caduca a los
