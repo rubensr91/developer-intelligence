@@ -61,6 +61,23 @@ test('inventory retains observed lifecycle events without attributing attempts o
   });
 });
 
+test('inventory CLI reads only explicitly selected private source and reports omitted records', async () => {
+  await temp(async dir => {
+    await event(dir, start);
+    await event(dir, { ...native, ...base(5, 'usage'), prompt: 'private-marker' });
+    const run = (...args: string[]) => spawnSync(process.execPath, ['--import', 'tsx', join(__dirname, 'metrics-cli.ts'), ...args], { encoding: 'utf8' });
+    const result = run('--opencode-inventory', dir);
+    assert.equal(result.status, 0);
+    const parsed = JSON.parse(result.stdout);
+    assert.equal(parsed.omittedEvents, 1);
+    assert.equal(parsed.tasks[0].acceptance, null);
+    assert.doesNotMatch(result.stdout, /private-marker|session-[a-f0-9]{32}/);
+    const invalid = run('--opencode-inventory', 'relative');
+    assert.notEqual(invalid.status, 0);
+    assert.doesNotMatch(invalid.stderr, /relative/);
+  });
+});
+
 test('schema v1 separates native and Go observations, avoids reasoning double count and retains real zero balance charge', async () => {
   await temp(async dir => {
     for (const value of [go, native, finish, start]) await event(dir, value);
