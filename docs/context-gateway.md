@@ -267,12 +267,13 @@ al sistema de ficheros.
   `m,n <= 16`). Rechaza lookaround, backreferences, cuantificadores perezosos
   (`a+?`), escapes no admitidos, cuantificadores anidados (`(a+)+`), patrones
   de más de 128 caracteres, más de 192 estados NFA, profundidad de grupo > 8
-  o alternativas > 16. La semántica es **leftmost-longest** (equivalente
-  greedy estándar para estos operadores): en cada posición de inicio se
-  consume la coincidencia más larga posible (`a+` sobre `aaa` es un `aaa` de
-  3 bytes, `ab?` sobre `ab` es `ab`, `ab|a` sobre `ab` es `ab`,
-  `[0-9]{2,4}` sobre `12345` es `1234`) y las coincidencias son no
-  solapadas. Se evalúa con una simulación NFA de pasos acotados
+  o alternativas > 16. La semántica es **leftmost-longest**: en cada posición
+  de inicio se consume la coincidencia más larga posible (`a+` sobre `aaa` es
+  un `aaa` de 3 bytes, `ab?` sobre `ab` es `ab`, `[0-9]{2,4}` sobre `12345`
+  es `1234`) y las coincidencias son no solapadas. En la alternancia se elige
+  la coincidencia más larga y **no se respeta el orden de las alternativas**;
+  esto difiere de `RegExp` de JavaScript, que es leftmost-first: `a|ab` sobre
+  `ab` devuelve `ab` (length 2) aquí, frente a `a` en `RegExp` JS. Se evalúa con una simulación NFA de pasos acotados
   (`2 000 000` pasos por petición) y checkpoints de deadline; agotar pasos o
   tiempo devuelve `blocked/limit-exceeded` y nunca evalúa una expresión
   regular nativa sin cota.

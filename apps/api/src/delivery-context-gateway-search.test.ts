@@ -261,6 +261,14 @@ test('regex-safe mode supports bounded linear patterns and rejects unsupported o
   assert.ok(altMatches.slice(0, 3).every(match => match.length === 1));
   assert.equal(altMatches[3]!.length, 2);
   assert.equal(altMatches[3]!.text, 'ab');
+  // Leftmost-longest differs from JavaScript leftmost-first alternation order.
+  const divergent = greedy('a|ab');
+  assert.equal(divergent.status, 'ok');
+  const divergentMatches = searchItems(divergent)[0]!.matches;
+  assert.equal(divergentMatches.length, 4);
+  assert.equal(divergentMatches[3]!.line, 2);
+  assert.equal(divergentMatches[3]!.length, 2);
+  assert.equal(divergentMatches[3]!.text, 'ab');
   const bounded = greedy('[0-9]{2,4}');
   assert.equal(bounded.status, 'ok');
   const boundedMatches = searchItems(bounded)[0]!.matches;
