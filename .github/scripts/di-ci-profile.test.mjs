@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { test } from 'node:test';
-import { classifyCiPaths, selectCiProfile } from './di-ci-profile.mjs';
+import { classifyCiPaths, contextCompatibilityTests, selectCiProfile } from './di-ci-profile.mjs';
 
 const scope = '.github/di-change-scope.json';
 const base = '1'.repeat(40), candidate = '2'.repeat(40);
@@ -30,6 +30,31 @@ test('conservative allowlist excludes runtime, dependency, execution, security a
   assert.equal(classifyCiPaths([]), 'full');
   assert.equal(selectCiProfile({ ...fixture, readPaths: () => { throw new Error('unavailable'); } }), 'full');
 });
+test('context-only changes select the complete focused family, not a bypass for shared MCP or delivery', () => {
+  const prior306 = [scope, 'apps/api/src/delivery-context-gateway-cache.test.ts',
+    'apps/api/src/delivery/context-gateway-cache.ts', 'apps/api/src/delivery/context-gateway-reader.ts',
+    'apps/api/src/mcp-context-gateway.test.ts', 'docs/context-gateway.md'];
+  assert.equal(classifyCiPaths(prior306), 'context');
+  for (const path of ['apps/api/src/delivery/context-gateway.ts', 'apps/api/src/mcp/context-gateway.ts',
+    'apps/api/src/context-gateway-output-cli.ts', ...contextCompatibilityTests.map(p => 'apps/api/' + p)]) {
+    assert.equal(classifyCiPaths([scope, path]), 'context');
+  }
+  assert.equal(classifyCiPaths([...prior306, 'README.md', 'apps/web/src/app.component.ts']), 'context');
+  for (const path of ['apps/api/src/mcp/server.ts', 'apps/api/src/mcp/private-read.ts',
+    'apps/api/src/delivery/context-pack.ts', 'apps/api/src/delivery/context-gateway-extra.ts',
+    'apps/api/src/delivery/relay.ts', 'apps/api/src/db/migrate.ts', 'apps/api/src/app.ts',
+    'apps/api/src/security.ts', 'pnpm-lock.yaml', '.github/workflows/ci.yml',
+    'apps/web/src/agent-console.component.ts', 'docs/../package.json']) {
+    assert.equal(classifyCiPaths([...prior306, path]), 'full', path);
+  }
+  const contextFixture = { ...fixture, readPaths: () => prior306 };
+  for (const runtime of ['22.22.3', '24.24.0']) {
+    assert.equal(selectCiProfile({ ...contextFixture, runtime }), 'context');
+  }
+  assert.equal(selectCiProfile({ ...contextFixture, runtime: '26.15.1' }), 'full');
+  assert.equal(selectCiProfile({ ...contextFixture, event: 'push' }), 'full');
+  assert.equal(selectCiProfile({ ...contextFixture, sameRepo: 'false' }), 'full');
+});
 test('renamed sensitive paths and unverified diff never reduce the profile', () => {
   assert.equal(classifyCiPaths(['.github/scripts/old.mjs', 'docs/new.md']), 'full');
   assert.equal(selectCiProfile({ ...fixture, readPaths: () => ['docs/foo.md', 'apps/api/src/security.ts'] }), 'full');
@@ -45,6 +70,13 @@ test('workflow keeps exact push gate names, installation, build and smoke, and r
     const step = workflow.split(`      - name: ${name}\n`)[1]?.split('      - name: ')[0];
     assert.ok(step?.includes("if: steps.profile.outputs.mode == 'full'"), name);
   }
+  const focused = workflow.split('      - name: Context compatibility tests\n')[1]?.split('      - name: ')[0];
+  assert.ok(focused?.includes("if: steps.profile.outputs.mode == 'context'"));
+  assert.ok(focused?.includes('pnpm --filter @di/api exec node --import tsx --test'));
+  assert.deepEqual(focused.match(/src\/[A-Za-z0-9.-]+\.test\.ts/g), contextCompatibilityTests);
+  // A focused pass must never substitute for the full Test gate used in the
+  // manifest or by installed release verifiers.
+  assert.match(workflow, /DI_CHECK_TEST: \$\{\{ steps.test.outcome \}\}/);
   assert.match(workflow, /DI_CI_EVENT: \$\{\{ github.event_name \}\}/);
   assert.match(workflow, /DI_CHECK_BROWSER: \$\{\{ steps.browser.outcome \}\}/);
 });
@@ -69,6 +101,10 @@ test('real materialized Git candidate, rename and HEAD mismatch', () => {
     };
     assert.equal(profile(ordinaryHead), 'compatibility');
     assert.equal(profile(from), 'full');
+    mkdirSync(join(dir, 'apps', 'api', 'src', 'delivery'), { recursive: true });
+    writeFileSync(join(dir, 'apps', 'api', 'src', 'delivery', 'context-gateway-reader.ts'), 'fixture');
+    git('add', '.'); git('commit', '-qm', 'context'); const contextHead = git('rev-parse', 'HEAD');
+    assert.equal(profile(contextHead), 'context');
     renameSync(join(dir, '.github', 'sensitive.md'), join(dir, 'docs', 'renamed.md'));
     git('add', '-A'); git('commit', '-qm', 'rename'); const movedHead = git('rev-parse', 'HEAD');
     assert.equal(profile(movedHead), 'full');

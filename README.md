@@ -8,7 +8,7 @@ Plataforma modular de inteligencia profesional para desarrolladores. MVP: radar 
 
 ## Requisitos
 
-Node.js **22.22.3+ de la rama 22, 24.15.0+ de la rama 24 o 26.x**, según [compatibilidad oficial de Angular 22](https://angular.dev/reference/versions) y `engines.node` del manifiesto raíz. Se usa la instalación de Node existente si cumple uno de estos rangos; no se exige cambiar a una versión exacta ni se instala Node automáticamente. En caso de versión no soportada, usa una versión mantenida de la lista con el gestor de versiones que prefieras. pnpm 10.28.0 se fija en `packageManager`; el CI valida Node 22.22.3, 24.24.0 y 26.15.1 con la instalación frozen y las pruebas completas. PostgreSQL 17 es opcional y se levanta con Compose.
+Node.js **22.22.3+ de la rama 22, 24.15.0+ de la rama 24 o 26.x**, según [compatibilidad oficial de Angular 22](https://angular.dev/reference/versions) y `engines.node` del manifiesto raíz. Se usa la instalación de Node existente si cumple uno de estos rangos; no se exige cambiar a una versión exacta ni se instala Node automáticamente. En caso de versión no soportada, usa una versión mantenida de la lista con el gestor de versiones que prefieras. pnpm 10.28.0 se fija en `packageManager`; el CI valida Node 22.22.3, 24.24.0 y 26.15.1 con instalación frozen, build y smoke. En PR ordinarias, Node 26 ejecuta la suite completa; 22/24 aplican perfiles de compatibilidad (incluida la suite específica de contexto cuando procede). Los cambios críticos, no reconocidos y los push a develop conservan la matriz completa. Consulta [perfiles CI y evidencia](docs/dogfood.md#perfiles-de-validación-ci-303). PostgreSQL 17 es opcional y se levanta con Compose.
 
 ## Arranque local de DI (Linux)
 
