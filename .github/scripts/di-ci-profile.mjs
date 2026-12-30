@@ -1,0 +1,55 @@
+import { spawnSync } from 'node:child_process';
+import { pathToFileURL } from 'node:url';
+
+// Keep release evidence backwards-compatible: the existing supervisor only
+// accepts full, exact push CI. Only ordinary pull requests can be lighter.
+const sha = /^[a-f0-9]{40}$/;
+const compatibilityRuntimes = new Set(['22.22.3', '24.24.0']);
+const scopePath = '.github/di-change-scope.json';
+const safePath = /^[A-Za-z0-9_.@/-]+$/;
+// UI controls and configuration which change authorization, private data or
+// remote delivery are not ordinary presentation changes.
+const protectedWeb = /^(?:agent-(?:control-panel|question-inbox|console)|cv-(?:pdf|session|profile)|deployment-preferences|relay-history|main\.|index\.)/;
+const ordinary = path => path === 'README.md' || /^docs\/[A-Za-z0-9_.@/-]+\.md$/.test(path) ||
+  (/^apps\/web\/src\/[A-Za-z0-9_.@/-]+\.(?:ts|html|css|scss|svg)$/.test(path) &&
+    !protectedWeb.test(path.slice('apps/web/src/'.length))) ||
+  /^apps\/web\/e2e\/(?:jobs|job-intelligence|skill-gap|learning-intelligence|dashboard)\.spec\.ts$/.test(path) ||
+  /^apps\/api\/src\/(?:domain|jobs(?:-filters|-service)?|job-sources|lever-sources|radar(?:-filters|-metadata|-rss|-service|-sources)?|skill-taxonomy|skills-(?:profile|service))(?:\.test)?\.ts$/.test(path);
+
+export function classifyCiPaths(paths) {
+  if (!Array.isArray(paths) || !paths.length || paths.length > 10000 ||
+      paths.some(p => typeof p !== 'string' || p.length > 4096 || !safePath.test(p) ||
+      p.split('/').some(part => !part || part === '.' || part === '..'))) return 'full';
+  const substantive = paths.filter(path => path !== scopePath);
+  return substantive.length && substantive.every(ordinary) ? 'compatibility' : 'full';
+}
+
+export function selectCiProfile({ event, runtime, sameRepo, base, candidate, readPaths = readChangedPaths }) {
+  if (event !== 'pull_request' || !compatibilityRuntimes.has(runtime) || sameRepo !== 'true' ||
+      typeof base !== 'string' || !sha.test(base) || typeof candidate !== 'string' || !sha.test(candidate)) return 'full';
+  try { return classifyCiPaths(readPaths(base, candidate)); }
+  catch { return 'full'; }
+}
+
+function git(args, options = {}) {
+  const result = spawnSync('git', args, { timeout: 10000, maxBuffer: 8 * 1024 * 1024, ...options });
+  if (result.error || result.status !== 0) throw new Error('Unverified Git candidate');
+  return result.stdout;
+}
+
+export function readChangedPaths(base, candidate) {
+  if (!sha.test(base) || !sha.test(candidate)) throw new Error('Invalid revision');
+  if (git(['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim() !== candidate) throw new Error('Unverified HEAD');
+  git(['merge-base', '--is-ancestor', base, candidate]);
+  // --no-renames includes both old and new names, so moving a sensitive file
+  // into an ordinary directory never qualifies for the reduced profile.
+  const raw = git(['diff', '--no-ext-diff', '--no-renames', '--name-only', '-z', base, candidate, '--']);
+  if (!Buffer.isBuffer(raw) || !raw.length || raw.at(-1) !== 0) throw new Error('Unverified diff');
+  return new TextDecoder('utf-8', { fatal: true }).decode(raw).slice(0, -1).split('\0');
+}
+
+if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) {
+  const env = process.env;
+  console.log(selectCiProfile({ event: env.DI_CI_EVENT, runtime: env.EXPECTED_NODE,
+    sameRepo: env.DI_CI_SAME_REPO, base: env.DI_CI_BASE, candidate: env.DI_CI_CANDIDATE }));
+}

@@ -1,46 +1,12 @@
 {
   "schemaVersion": 1,
-  "taskId": "TASK-DI-298",
-  "base": { "algorithm": "sha1", "hash": "dfcdd978f35bf145e8dd07b9d6a30f87ea61d838" },
-  "allowedPrefixes": [
-    ".github/di-change-scope.json",
-    ".github/scripts/di-release-stage.mjs",
-    ".github/scripts/di-release-stage.test.mjs",
-    ".github/scripts/di-up.mjs",
-    ".github/scripts/di-up.test.mjs",
-    "docs/reconcile.md"
-  ],
-  "sensitivePrefixes": [
-    ".github",
-    ".github/di-change-scope.json",
-    ".github/scripts/di-release-stage.mjs",
-    ".github/scripts/di-release-stage.test.mjs",
-    ".github/scripts/di-up.mjs",
-    ".github/scripts/di-up.test.mjs"
-  ],
+  "taskId": "TASK-DI-303",
+  "base": { "algorithm": "sha1", "hash": "491ed055ecd62856d9e5c03ffaabc1aacfc4084a" },
+  "allowedPrefixes": [".github/di-change-scope.json", ".github/workflows/ci.yml", ".github/scripts/di-ci-profile.mjs", ".github/scripts/di-ci-profile.test.mjs", "docs/reconcile.md"],
+  "sensitivePrefixes": [".github", ".github/di-change-scope.json", ".github/workflows/ci.yml", ".github/scripts/di-ci-profile.mjs", ".github/scripts/di-ci-profile.test.mjs"],
   "trace": {
     "revision": 1,
-    "objective": "Issue #298: desbloquear el despliegue supervisado usando pnpm fijado e independiente del HOME del operador, sin repetir un SHA fallido.",
-    "requirements": [
-      {
-        "id": "REQ-STAGE-PINNED-PNPM",
-        "statement": "Verificar pnpm en el entorno aislado antes de reservar un candidato y permitir al operador elegir explícitamente un ejecutable canónico y confiable desde los ajustes privados de di-up.",
-        "criteria": [
-          {
-            "id": "AC-STAGE-PINNED-PNPM",
-            "expected": "Un ejecutable que depende del HOME del operador falla sin reserva; pnpm 10.28.0 funciona con HOME aislado, sin heredar cachés ni habilitar red de Corepack. di-up aplica el ejecutable explícito sin relajar permisos, pin, locks ni historial de intentos.",
-            "checks": ["scope", "test", "lint", "build", "secrets"],
-            "paths": [
-              ".github/di-change-scope.json",
-              ".github/scripts/di-release-stage.mjs",
-              ".github/scripts/di-release-stage.test.mjs",
-              ".github/scripts/di-up.mjs",
-              ".github/scripts/di-up.test.mjs",
-              "docs/reconcile.md"
-            ]
-          }
-        ]
-      }
-    ]
+    "objective": "Issue #303: reducir CI redundante de PR normales sin alterar la atestación de release push.",
+    "requirements": [{"id":"REQ-CI-PROFILES", "statement":"Ejecutar suite completa en Node 26 y compatibilidad en 22/24 para PR ordinarias; conservar matriz completa para cambios sensibles y todo push a develop.", "criteria":[{"id":"AC-CI-PROFILES", "expected":"Selección determinista, fail-closed ante rutas o revisiones desconocidas; frozen install/build/smoke en todos, gates completos en primary y push, checks omitidos no se acreditan. Pruebas incluidas, attestation existente intacta.", "checks":["scope","test","lint","build","secrets"], "paths":[".github/di-change-scope.json",".github/workflows/ci.yml",".github/scripts/di-ci-profile.mjs",".github/scripts/di-ci-profile.test.mjs","docs/reconcile.md"]}]}]
   }
 }
