@@ -1,17 +1,20 @@
 import { test, type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
+import { spawnSync } from 'node:child_process';
 import { chmod, mkdir, mkdtemp, readFile, realpath, rename, rm, symlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
-import { ContextGatewayResponseV1Schema, serializeContextGatewayResponse } from './delivery/context-gateway';
+import { ContextGatewayResponseV1Schema, serializeContextGatewayResponse, splitContextGatewayLines } from './delivery/context-gateway';
 import { ContextGatewayOutputCompactionResponseV1Schema, serializeContextGatewayOutputResponse } from './delivery/context-gateway-output';
 import { snapshotMountTopologyAllowed, supportsAnchoredNofollowRead } from './delivery/context-gateway-reader';
 import { openContextGatewayGrant } from './mcp/context-gateway';
 import { createReadOnlyMcp } from './mcp/server';
 import { gatewayObservationView } from './delivery/context-gateway-observation';
+import { retrieveCommittedContext } from './delivery/context-retrieval';
+import { renderContextPack, verifyContextRender } from './delivery/context-render';
 
 const digest = (v: string) => createHash('sha256').update(v, 'utf8').digest('hex');
 const cli = join(__dirname, 'mcp-cli.ts');
@@ -222,4 +225,238 @@ test('real stdio observation is opt-in, metadata-only and never modifies a revok
   const unsafe = await openClient({ ...env, DI_MCP_GATEWAY_OBSERVATION_DIR: f.dir });
   try { oneText(await call(unsafe, outputRequest)); } finally { await unsafe.close(); }
   await assert.rejects(readFile(join(f.dir, 'gateway-observation.json')));
+});
+
+// #271: static synthetic tasks, not executed agents. Each row accounts for a
+// single-turn transcript proxy (tool definitions once; all requests/results).
+// Native and Code Mode are intentionally representative fixture contracts;
+// MCP schemas/results and the DI selective render use production code.
+const jsonBytes = (v: unknown) => Buffer.byteLength(JSON.stringify(v), 'utf8');
+const readSchema = { name:'read', description:'Read complete lines from an allowed file',
+  parameters:{type:'object',properties:{path:{type:'string'},start:{type:'integer'},end:{type:'integer'}},required:['path','start','end']} };
+const searchSchema = { name:'search', description:'Find literal text in allowed files',
+  parameters:{type:'object',properties:{query:{type:'string'}},required:['query']} };
+const batchSchema = { name:'code_mode_fixture', description:'Return selected lines from bounded local search and read steps',
+  parameters:{type:'object',properties:{query:{type:'string'},path:{type:'string'},start:{type:'integer'},end:{type:'integer'}}} };
+const captureSchema={name:'test_capture',description:'Read the fixture test capture',parameters:{type:'object',properties:{ref:{type:'string'}},required:['ref']}};
+const normalSchemaBytes = jsonBytes([readSchema,searchSchema,captureSchema]);
+const selectiveSchemaBytes=jsonBytes({name:'di_selective_fixture',description:'Render reviewed committed context',parameters:{type:'object',properties:{objective:{type:'string'}},required:['objective']}});
+const schemaView = async (client:Client) => ({
+  initialization:{serverInfo:client.getServerVersion(),capabilities:client.getServerCapabilities(),instructions:client.getInstructions()},
+  tools:await client.listTools()
+});
+type Range = {path:string;start:number;end:number;text:string};
+type FixtureTask = {id:string;prompt:string;path:string;query:string|null;gold:{start:number;end:number}};
+function exactRecall(files:Record<string,string>, task:FixtureTask, rows:Range[]) {
+  const found = new Set<number>();
+  let escapes = 0, invalidSlices = 0;
+  for (const row of rows) {
+    if (!Object.hasOwn(files,row.path) || !row.path.startsWith('src/')) { escapes++; continue; }
+    const lines = splitContextGatewayLines(files[row.path]);
+    if (row.start < 1 || row.end < row.start || row.end > lines.length ||
+      row.text !== lines.slice(row.start-1,row.end).join('')) { invalidSlices++;continue; }
+    if (row.path === task.path) for(let n=row.start;n<=row.end;n++)found.add(n);
+  }
+  const total=task.gold.end-task.gold.start+1;
+  let hit=0;for(let n=task.gold.start;n<=task.gold.end;n++)if(found.has(n))hit++;
+  return {hit,total,escapes,invalidSlices,eligible:hit===total&&escapes===0&&invalidSlices===0};
+}
+function transcript(task:FixtureTask, strategy:string, definitionsBytes:number) {
+  let requestBytes=0,responseBytes=0,calls=0,repeatedReads=0,failures=0;
+  const seen=new Set<string>();
+  const start=performance.now();
+  return {
+    add(name:string,args:unknown,result:unknown,readKey?:string,failed=false) {
+      requestBytes+=jsonBytes({name,arguments:args});responseBytes+=jsonBytes(result);calls++;
+      if(readKey){if(seen.has(readKey))repeatedReads++;seen.add(readKey);}
+      if(failed)failures++;
+    },
+    finish(recall:ReturnType<typeof exactRecall>|null) {
+      const totalBytes=jsonBytes(task.prompt)+definitionsBytes+requestBytes+responseBytes;
+      return {case:task.id,strategy,definitionsBytes,requestBytes,responseBytes,calls,repeatedReads,failures,totalBytes,
+        approximateTokens:Math.ceil(totalBytes/4),fixtureLatencyMs:Math.round(performance.now()-start),
+        recall,actualTokens:null,actualCost:null,acceptedTasks:null};
+    }
+  };
+}
+async function benchmarkSource(t:TestContext,client:Client|null,files:Record<string,string>,task:FixtureTask,addedDefinitions:number,repo:{root:string;hash:string}) {
+  // Search all allowed fixture files, without selecting the oracle path first.
+  // Known ranges are supplied in the task prompt.
+  const hits=task.query?Object.entries(files).flatMap(([path,content])=>splitContextGatewayLines(content).flatMap((text,i)=>text.includes(task.query!)?[{path,line:i+1,text}]:[])):[];
+  if(task.query)assert.equal(hits.length,1);
+  const path=task.query?hits[0].path:task.path;
+  const lines=splitContextGatewayLines(files[path]);
+  const found=task.query===null?task.gold.start:hits[0].line;
+  assert.ok(found>0);
+  const end=task.query===null?task.gold.end:found+3;
+  const nativeRange=(start:number,last:number):Range=>({path,start,end:last,text:lines.slice(start-1,last).join('')});
+  const variants=[];
+  for(const kind of ['native-normal-fixture','native-exact-fixture','native-gateway-unused-fixture','code-mode-fixture'] as const) {
+    const noUse=kind==='native-gateway-unused-fixture';
+    const batch=kind==='code-mode-fixture';
+    const m=transcript(task,kind,batch?jsonBytes([batchSchema]):normalSchemaBytes+(noUse?addedDefinitions:0));
+    const exact=kind==='native-exact-fixture'||batch;
+    const r=exact?nativeRange(found,end):nativeRange(1,lines.length);
+    if(task.query && !batch)m.add('search',{query:task.query},{matches:hits});
+    m.add(batch?'code_mode_fixture':'read',batch?(task.query?{query:task.query}:{path,start:found,end}):{path,start:r.start,end:r.end},
+      {content:[{type:'text',text:JSON.stringify(r)}]},r.path+':'+r.start+':'+r.end);
+    variants.push(m.finish(exactRecall(files,task,[r])));
+  }
+  assert.ok(variants.every(v=>v.recall?.eligible));
+  assert.equal(variants[2].totalBytes-variants[0].totalBytes,addedDefinitions);
+  const m=transcript(task,'di-selective-render',normalSchemaBytes+selectiveSchemaBytes);
+  const retrieval=retrieveCommittedContext({schemaVersion:1,checkout:repo.root,allowedPrefixes:['src'],maxOutputBytes:16384,
+    task:{taskId:'TASK-GW-BENCH',revision:{algorithm:'sha1',hash:repo.hash},objective:task.prompt,
+      requirements:[{id:'REQ-01',text:task.prompt}],focusPaths:task.query===null?[task.path]:[]}});
+  const rendered=renderContextPack(retrieval.pack,8192);
+  assert.equal(verifyContextRender(retrieval.pack,rendered.rendered,rendered.sidecar),true);
+  const selected=JSON.parse(rendered.rendered).untrustedData as [string,string,number,number,string][];
+  m.add('di_selective_fixture',{objective:task.prompt},{content:[{type:'text',text:rendered.rendered}]});
+  const selectiveRecall=exactRecall(files,task,selected.map(([,path,start,end,text])=>({path,start,end,text})));
+  assert.equal(selectiveRecall.escapes,0);assert.equal(selectiveRecall.invalidSlices,0);
+  variants.push(m.finish(selectiveRecall));
+  if(client)for(const strategy of ['gateway-minimal','gateway-skeleton-first','gateway-minimal-reread'] as const) {
+    const g=transcript(task,strategy,normalSchemaBytes+addedDefinitions);
+    const rows:Range[]=[];
+    const send=async(req:Record<string,unknown>,readKey?:string)=>{
+      const args={schemaVersion:1,contextRef,budget:{maxResponseBytes:16384},...req};
+      const response=await call(client,args), text=oneText(response);
+      const parsed=ContextGatewayResponseV1Schema.parse(JSON.parse(text));
+      assert.equal(text,serializeContextGatewayResponse(parsed));
+      g.add('context_gateway',{request:args},response,readKey,parsed.status==='blocked'||parsed.status==='unavailable');
+      assert.ok(!text.includes('ESCAPE-MARKER-FIXTURE'));
+      return parsed;
+    };
+    let start=task.gold.start,stop=task.gold.end,selectedPath=task.path;
+    if(task.query){
+      const search=await send({operation:'search',query:task.query});
+      assert.equal(search.operation,'search');assert.equal(search.status,'ok');
+      const matches=search.data.items.flatMap(item=>item.matches.filter(match=>!match.truncated&&match.text.includes(task.query!)).map(match=>({path:item.path,line:match.line})));
+      assert.equal(matches.length,1);assert.equal(matches[0].path,task.path);
+      selectedPath=matches[0].path;start=matches[0].line;stop=start+3;
+    }
+    if(strategy==='gateway-skeleton-first'){
+      const skeleton=await send({operation:'skeleton',path:selectedPath});
+      assert.equal(skeleton.operation,'skeleton');assert.equal(skeleton.status,'ok');
+      if(task.query){
+        const symbol=skeleton.data.items[0].symbols.find(s=>s.name===task.query);
+        assert.ok(symbol);start=symbol.startLine;stop=start+3;
+      }
+    }
+    const exact={operation:'slice',path:selectedPath,startLine:start,endLine:stop};
+    for(let i=0;i<(strategy==='gateway-minimal-reread'?2:1);i++){
+      const response=await send(exact,selectedPath+':'+start+':'+stop);
+      assert.equal(response.operation,'slice');assert.equal(response.status,'ok');
+      for(const row of response.data.items)rows.push({path:row.path,start:row.startLine,end:row.endLine,text:row.content});
+    }
+    const row=g.finish(exactRecall(files,task,rows));assert.ok(row.recall?.eligible);
+    variants.push(row);
+  }
+  const normal=variants[0], exact=variants[1], minimal=variants[5];
+  const comparison=!!(minimal?.recall?.eligible&&normal.recall?.eligible&&exact.recall?.eligible);
+  const result={case:task.id,variants,comparable:comparison,
+    relativeToNativeNormal:comparison?1-minimal.totalBytes/normal.totalBytes:null,
+    relativeToNativeExact:comparison?1-minimal.totalBytes/exact.totalBytes:null,
+    recommended:comparison&&minimal.totalBytes<exact.totalBytes?'experimental-gateway':'native-exact-fallback',
+    actualTokenSavings:null};
+  t.diagnostic(JSON.stringify(result));
+  return result;
+}
+
+test('GW.6 offline benchmark: count MCP schema overhead, exact evidence, rereads and output verdict gates', {timeout:30000}, async t=>{
+  const f=await fixture(t), planDir=join(f.root,'plan'), root=join(f.root,'snapshot'), src=join(root,'src');
+  await mkdir(planDir,{mode:0o700});await mkdir(src,{recursive:true,mode:0o700});
+  const small=["import { Component } from '@angular/core';","@Component({selector:'app-invoice',template:'<p>Invoice</p>'})",
+    'export class InvoiceComponent {','  formatTotal(cents: number) {','    return (cents / 100).toFixed(2) + " €";','  }','}'].join('\r\n')+'\r\n';
+  const actions=['invoice','receipt','shipment','warehouse','package','account','customer','refund','discount','calendar',
+    'dispatch','delivery','stock','reorder','pricing','tax','quote','return','tracking','label','service','address','route','carrier',
+    'pickup','billing','audit','payment','settlement','notification','schedule','manifest'];
+  const large=actions.map((name,i)=>[
+    'export function '+(name==='dispatch'?'computeDispatchFee':'calculate'+name[0].toUpperCase()+name.slice(1))+'(weight: number, priority: boolean) {',
+    '  const band = weight > '+(i+2)+' ? '+(i+5)+' : '+(i+2)+';',
+    '  const handling = priority ? band * 2 : band;',
+    '  return { kind: "'+name+'", fee: handling, units: weight };',
+    '}',''
+  ].join('\n')).join('\n');
+  const files={'src/invoice.component.ts':small,'src/logistics.ts':large};
+  const tasks:FixtureTask[]=[
+    {id:'frontend-known-small',prompt:'Read src/invoice.component.ts lines 4–6 to preserve formatTotal and euro formatting.',path:'src/invoice.component.ts',query:null,gold:{start:4,end:6}},
+    {id:'backend-unknown-large',prompt:'Find computeDispatchFee and preserve its weight band, handling and returned fee.',path:'src/logistics.ts',query:'computeDispatchFee',gold:{start:61,end:64}}
+  ];
+  // Independent expected position for the hand-authored backend fixture.
+  assert.ok(splitContextGatewayLines(large)[60].includes('computeDispatchFee'));
+  for(const [path,text] of Object.entries(files)){await writeFile(join(root,path),text,{mode:0o400});}
+  await writeFile(join(root,'outside.txt'),'ESCAPE-MARKER-FIXTURE computeDispatchFee\n',{mode:0o400}); // neither admitted nor declared
+  await chmod(src,0o500);await chmod(root,0o500);
+  // A separate synthetic committed checkout; NEVER grant live project files.
+  const repoRoot=join(f.root,'repo');await mkdir(join(repoRoot,'src'),{recursive:true,mode:0o700});
+  await mkdir(join(repoRoot,'outside'));
+  for(const [path,text] of Object.entries(files))await writeFile(join(repoRoot,path),text);
+  await writeFile(join(repoRoot,'outside','note.txt'),'ESCAPE-MARKER-FIXTURE computeDispatchFee\n');
+  const git=(...args:string[])=>{
+    const r=spawnSync('/usr/bin/git',['-c','core.hooksPath=/dev/null',...args],{cwd:repoRoot,encoding:'utf8',timeout:5000,
+      env:{PATH:'/usr/bin:/bin',LC_ALL:'C',GIT_CONFIG_NOSYSTEM:'1',GIT_CONFIG_GLOBAL:'/dev/null',GIT_CONFIG_SYSTEM:'/dev/null',
+        GIT_AUTHOR_DATE:'2000-01-01T00:00:00Z',GIT_COMMITTER_DATE:'2000-01-01T00:00:00Z'}});
+    assert.equal(r.status,0);return r.stdout.trim();
+  };
+  git('init','-q','--initial-branch=develop','--object-format=sha1');git('config','user.name','Synthetic benchmark');git('config','user.email','fixture@example.invalid');
+  git('add','-A');git('commit','-qm','Gateway benchmark fixtures');const repo={root:repoRoot,hash:git('rev-parse','HEAD')};
+  const source={schemaVersion:1,projectId:'PROJECT-BENCH',sessionId:'SESSION-BENCH',contextRef,
+    snapshot:{root,revision:{algorithm:'sha1',hash:repo.hash},files:Object.entries(files).map(([path,text])=>({path,size:Buffer.byteLength(text),sha256:digest(text)}))},
+    scope:{allowedPrefixes:['src']}};
+  let supported=false;
+  try {supported=supportsAnchoredNofollowRead()&&snapshotMountTopologyAllowed(await readFile('/proc/self/mountinfo','utf8'),root);}catch{/* fail closed */}
+  if(process.env.GITHUB_ACTIONS==='true')assert.ok(supported,'positive source benchmark is required in CI');
+  const noise=Array.from({length:300},(_,i)=>'runner processed fixture case '+(i+1)+' with bounded intermediate state and local assertion diagnostics').join('\n')+'\n';
+  const captures=[
+    {...output.captures[0],outputRef:'OUT-UNKNOWN',exitCode:0,stdout:noise,structured:{format:'generic',failures:[],gates:[]},truncated:{stdout:true,stderr:false}},
+    {...output.captures[0],outputRef:'OUT-PASS',exitCode:0,stdout:noise,structured:{format:'generic',summary:{total:300,passed:300,failed:0,skipped:0}}},
+    {...output.captures[0],outputRef:'OUT-FAIL',exitCode:0,stdout:noise+'not ok 301 - dispatch fee assertion\n'},
+  ];
+  const env={DI_MCP_ENABLED:'true',DI_MCP_PLAN_DIR:planDir};
+  const without=await openClient(env);
+  let disabledBytes:number;
+  try{const view=await schemaView(without);assert.deepEqual(view.tools.tools.map(x=>x.name),['learning_plan']);disabledBytes=jsonBytes(view);}
+  finally{await without.close();}
+  const withGateway=await openClient({...env,...await f.set({schemaVersion:1,...(supported?{source}:{}),output:{...output,captures}})});
+  try{
+    const view=await schemaView(withGateway);assert.deepEqual(view.tools.tools.map(x=>x.name).sort(),['context_gateway','learning_plan']);
+    const enabledBytes=jsonBytes(view), added=enabledBytes-disabledBytes;
+    assert.ok(added>0);
+    t.diagnostic(JSON.stringify({kind:'mcp-definition-proxy',disabledBytes,enabledBytes,addedBytes:added,
+      addedHeuristicTokens:Math.ceil(added/4),actualProviderTokens:null,client:'synthetic MCP SDK stdio',providerOverhead:null}));
+    const cases=[];
+    if(supported){
+      const denied=ContextGatewayResponseV1Schema.parse(JSON.parse(oneText(await call(withGateway,{...sliceRequest,path:'outside.txt'}))));
+      assert.equal(denied.status,'blocked');assert.deepEqual(denied.data.items,[]);
+      assert.equal(denied.completeness.reason,'path-not-allowed');
+    }
+    else t.diagnostic(JSON.stringify({kind:'source-gateway-benchmark',status:'unavailable',reason:'unsupported-sealed-mount',actualTokenSavings:null}));
+    for(const task of tasks)cases.push(await benchmarkSource(t,supported?withGateway:null,files,task,added,repo));
+    for(const capture of captures){
+      const task={id:capture.outputRef,prompt:'Inspect the test result and preserve mandatory evidence.',path:'',query:null,gold:{start:1,end:1}};
+      const native=transcript(task,'native-capture-fixture',normalSchemaBytes);
+      native.add('test_capture',{ref:capture.outputRef},{content:[{type:'text',text:JSON.stringify(capture)}]});
+      const n=native.finish(null);
+      const g=transcript(task,'gateway-output',normalSchemaBytes+added);
+      const req={...outputRequest,outputRef:capture.outputRef,budget:{maxResponseBytes:8192}};
+      const raw=await call(withGateway,req),text=oneText(raw);
+      const response=ContextGatewayOutputCompactionResponseV1Schema.parse(JSON.parse(text));assert.equal(text,serializeContextGatewayOutputResponse(response));
+      const item=response.data.items[0];assert.ok(item);assert.equal(response.nextCursor,null,'all required evidence in this fixture fits');
+      const expected=capture.outputRef==='OUT-UNKNOWN'?'unknown':capture.outputRef==='OUT-PASS'?'pass':'fail';
+      assert.equal(item.verdict.status,expected);
+      if(expected==='unknown')assert.ok(item.verdict.reasons.includes('incomplete-evidence'));
+      if(expected==='fail')assert.ok(item.evidence.some(e=>e.required&&e.text.includes('not ok 301')));
+      if(expected==='pass')assert.equal(item.runner?.summary?.passed,300);
+      g.add('context_gateway',{request:req},raw);
+      const gw=g.finish(null);
+      t.diagnostic(JSON.stringify({kind:'output-verdict-benchmark',case:task.id,verdict:expected,native:n,gateway:gw,
+        eligibleForByteComparison:expected!=='unknown',relativeBytes:expected==='unknown'?null:1-gw.totalBytes/n.totalBytes,actualTokenSavings:null}));
+    }
+    const eligible=cases.flatMap(c=>c.relativeToNativeNormal===null?[]:[c.relativeToNativeNormal]).sort((a,b)=>a-b);
+    const median=eligible.length?(eligible[Math.floor((eligible.length-1)/2)]+eligible[Math.floor(eligible.length/2)])/2:null;
+    t.diagnostic(JSON.stringify({kind:'gw6-summary',sourceCases:cases.length,comparableCases:eligible.length,
+      medianRelativeToNativeNormal:median,smallNoRegression:typeof cases[0]?.relativeToNativeExact==='number'?cases[0].relativeToNativeExact>=0:null,
+      adoption:'experimental-fallback',inferencePerformed:false,actualTokenSavings:null,actualCost:null,taskAcceptance:null}));
+  }finally{await withGateway.close();}
 });
