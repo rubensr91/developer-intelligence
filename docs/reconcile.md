@@ -181,9 +181,9 @@ o, si no hay ninguno elegible, un registro antiguo `ready`. No se archivan el
 release activo, su anterior de rollback, su vínculo anterior de stage ni los
 SHA de la lista de activaciones fallidas del supervisor. Se mantienen los
 locks, se relee el supervisor y se conserva el registro original en `archive`
-(máximo 32), mediante sustitución atómica del JSON. El SHA archivado no puede
+(máximo 1024, diario de stages hasta 512 KiB), mediante sustitución atómica del JSON. El SHA archivado no puede
 volver a reservarse ni activarse. `unknown` o `preparing` bloquean la rotación.
-Si se agota la capacidad elegible, se conserva la versión sana. Los releases
+Si se agota la capacidad elegible, se conserva la versión sana. El límite anterior de 32 históricos se amplía de forma compatible con journals v1/v2: los tombstones permanecen íntegros, los cuatro stages activos y el límite de 16 KiB del diario del supervisor no cambian. Tras archivar el registro 33 no se puede volver a un controlador anterior que solo admite 32; actualizar el controlador desde develop validado y detener/reiniciar sus procesos propios. No recortar el archivo para recuperar compatibilidad. Si se alcanza el nuevo límite, será necesaria una evolución versionada que conserve la evidencia, no borrar registros. Los releases
 no se eliminan y siguen vigentes los límites de espacio libre, tamaño, tiempo
 y número de archivos del stage.
 

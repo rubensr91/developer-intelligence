@@ -1,0 +1,51 @@
+{
+  "schemaVersion": 1,
+  "taskId": "TASK-DI-330",
+  "base": {
+    "algorithm": "sha1",
+    "hash": "3f4c0f483cca29ea2c2a078bf6d51a6400a7bed6"
+  },
+  "allowedPrefixes": [
+    ".github/di-scopes/TASK-DI-330/DEL-RELEASE-ARCHIVE-CAPACITY.json",
+    ".github/scripts/di-release-state.mjs",
+    ".github/scripts/di-release-stage.test.mjs",
+    "docs/reconcile.md",
+    "README.md"
+  ],
+  "sensitivePrefixes": [
+    ".github",
+    ".github/di-scopes/TASK-DI-330/DEL-RELEASE-ARCHIVE-CAPACITY.json",
+    ".github/scripts/di-release-state.mjs",
+    ".github/scripts/di-release-stage.test.mjs"
+  ],
+  "trace": {
+    "revision": 1,
+    "objective": "Recuperar capacidad de releases atestados preservando el historial antirreplay.",
+    "requirements": [
+      {
+        "id": "REQ-ARCHIVE-CAPACITY",
+        "statement": "Ampliar la capacidad acotada del archivo de stages sin cambiar la ventana activa ni la identidad del diario.",
+        "criteria": [
+          {
+            "id": "AC-ARCHIVE-CAPACITY",
+            "expected": "Un archivo v2 de 32 acepta la rotación número 33 y conserva todos los tombstones; 1024 registros históricos, límite de bytes, duplicados y protección de rollback verificados; supervisor sigue limitado a 16 KiB.",
+            "checks": [
+              "scope",
+              "test",
+              "lint",
+              "build",
+              "secrets"
+            ],
+            "paths": [
+              ".github/di-scopes/TASK-DI-330/DEL-RELEASE-ARCHIVE-CAPACITY.json",
+              ".github/scripts/di-release-state.mjs",
+              ".github/scripts/di-release-stage.test.mjs",
+              "docs/reconcile.md",
+              "README.md"
+            ]
+          }
+        ]
+      }
+    ]
+  }
+}
