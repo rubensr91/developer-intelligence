@@ -69,8 +69,6 @@ jobs:
         run: node --test .github/scripts/di-release-supervisor.test.mjs
       - name: DI local head release synthetic tests
         run: node --test .github/scripts/di-release-local.test.mjs
-      - name: DI local startup and failure tests
-        run: node --test .github/scripts/di-up.test.mjs
       - name: Shared OpenCode identity tests
         run: node --test .github/scripts/di-opencode-service.test.mjs
       - name: DI disposable release pilot synthetic tests
@@ -96,6 +94,8 @@ jobs:
           node .github/scripts/check-secrets.mjs --range "$BASE_SHA" "$HEAD_SHA" --gitleaks "$GITLEAKS_BIN"
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
+      - name: DI local startup and failure tests
+        run: node --test .github/scripts/di-up.test.mjs
       - name: DI diagnostic relay synthetic tests
         run: pnpm --filter @di/api exec node --import tsx --test ../../.github/scripts/di-diagnostic-relay.test.mjs ../../.github/scripts/di-remote-agent-pilot.test.mjs
       - name: DI diagnostic rotation operator synthetic tests

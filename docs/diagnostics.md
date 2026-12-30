@@ -161,17 +161,27 @@ incierto y se conserva intacto. Mientras el marcador siga presente o quede
 proceso/puerto incierto, `start`/`stop` siguen bloqueados. Un fallo verificado
 de limpieza del OpenCode provisional propio se reconcilia en un único `stop`
 posterior que confirme el cierre de ese handle. Los timeouts del cliente de
-control (61 s) superan el peor caso acumulado de parada/limpieza (36 s) y de
-actualización con provisional (33 s) con margen. Un cambio/retiro de grant con
+control (61 s) superan los plazos acumulados de parada del diagnóstico y
+limpieza de procesos propios. Un cambio/retiro de grant con
 supervisor vivo bloquea antes de efectos;
 el siguiente arranque o update tras parada confirmada revoca la concesión
 previa. BUSY nunca es éxito.
-El watcher diagnóstico sigue **sin auto-arranque** (no valida
-marcadores de `controlDir` y un piloto offline no lo activa), y un
-`diagnostics` bloqueado hace que `di-up.sh status` salga con código 1. Es
-offline y negativa: no autoriza rotación real, no lee claves, no usa red/pin y
-no sustituye el almacén antirrollback, proveedor o ruta positiva de etapas
-2/4; #169 permanece abierta.
+El watcher diagnóstico de una instalación independiente en estado `clear`
+puede arrancar supervisado desde #298. `di-up` comparte el lease anclado del
+supervisor; el worker valida FDs, identidad y marcadores de `controlDir` antes
+de cargar la configuración o usar el diario, credenciales o red. Ante un
+release antiguo, handoff, marcadores de rotación o estado incierto, el
+arranque sigue bloqueado. `di-up.sh status` sale con código 1 cuando
+`diagnostics` está bloqueado. La guardia offline de época no autoriza
+rotación real ni sustituye el almacén antirrollback; #169 permanece abierta.
+
+En `di-up status`, `diagnostics.running` y `supervisorLinked` indican que el
+controlador confirmó el bootstrap del hijo propio, asociado al lease y SHA
+del supervisor. `diagnostics.ready` requiere además una lectura reciente
+del buzón privado por ese mismo hijo. `di-up logs` muestra etapas saneadas,
+sin rutas, claves ni IDs del buzón. `update`, cambios de release y `stop`
+esperan el cierre confirmado del handle de diagnóstico antes de proseguir.
+Las reservas, el último envío y el cooldown se conservan al reiniciar.
 
 `di-up status` añade `diagnosticsEpoch` como proyección read-only y saneada del
 handoff verificado: `state` (`not-configured`, `blocked`,
@@ -183,8 +193,7 @@ handoff verificado: `state` (`not-configured`, `blocked`,
 falso. No incluye rutas, digests ni secretos y no modifica puntero, locks ni
 journal. No deduce `running` de marcadores/locks/sockets ni `stopped` o
 `alreadyStopped` de un lock libre o puntero inválido; informa no verificado. El
-watcher diagnóstico sigue fallando cerrado (`rotation-startup-guard`) sin
-autoarranque y `ensureWatcher('diagnostics')` no se desbloquea. En este corte
+watcher de una época rotada sigue fallando cerrado (`rotation-startup-guard`). En este corte
 la superficie pública de ejecución/owner y la escritura ejecutable del
 puntero están retiradas. El verificador offline separa la evidencia sellada
 inmutable del diario operativo vivo: admite una continuación legal tras la
@@ -357,13 +366,9 @@ clave en los settings de DI.
 
 Arranca con el comando habitual `bash .github/scripts/di-up.sh`. Si ya
 ejecutas un controlador que admite este ajuste, `bash .github/scripts/di-up.sh update`
-lo relee incluso si el SHA del release no cambia. En este corte la guardia de
-arranque mantiene el auto-arranque del watcher diagnóstico **fail-closed** sin
-protocolo verificado, por lo que `update` no promete reemplazar ni esperar la
-parada del worker; conserva intactos journal, lock, cooldown y capacidad
-existentes, y `diagnostics=blocked` hace que el estado agregado de
-`di-up.sh status` salga con código 1. No se fabrican nuevos permisos
-automáticamente.
+lo relee incluso si el SHA del release no cambia. El arranque supervisado de
+#298 solo admite diagnóstico V2: si hay una concesión configurada, no
+arranca ese worker ni activa V3 o V4. El modo manual conserva su contrato.
 Para revocar de forma durable, si hay supervisor vivo detén primero **solo DI**
 con `bash .github/scripts/di-up.sh stop` y confirma estado saludable; un
 `update` con el supervisor aún vivo y retirada/cambio de grant responde

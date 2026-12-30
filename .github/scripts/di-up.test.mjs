@@ -1,8 +1,9 @@
 import assert from 'node:assert/strict';
 import { execFile, spawn, spawnSync } from 'node:child_process';
+import { generateKeyPairSync } from 'node:crypto';
 import { copyFileSync, mkdirSync, readdirSync, realpathSync, writeFileSync } from 'node:fs';
-import { request } from 'node:http';
-import { chmod, mkdir, mkdtemp, readFile, readlink, rm, stat, unlink, writeFile } from 'node:fs/promises';
+import { createServer as createHttpServer, request } from 'node:http';
+import { chmod, mkdir, mkdtemp, readFile, readlink, rm, stat, symlink, unlink, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -779,6 +780,7 @@ import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { pathToFileURL } from 'node:url';
 export { linuxBootTime, portsFree } from './di-release-supervisor-real.mjs';
+import { requestDiagnosticsDrain } from './di-release-supervisor-real.mjs';
 import { bootstrapEntryFromEnv } from './di-rotation-startup-bootstrap.mjs';
 if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) {
   const boot = await bootstrapEntryFromEnv();
@@ -809,6 +811,16 @@ if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) 
     if (config.ignoreTerm) return;
     setTimeout(() => process.exit(config.exitCode ?? 0), config.stopDelay ?? 0);
   });
+  if (config.drainOnFile) {
+    const watch = setInterval(async () => {
+      if (!existsSync(join(control, config.drainOnFile))) return;
+      clearInterval(watch);
+      record('drain-requested');
+      const confirmed = await requestDiagnosticsDrain();
+      record(confirmed ? 'drain-confirmed' : 'drain-unconfirmed');
+      if (confirmed) emit('running');
+    }, 25);
+  }
   if (config.afterStartExit) setTimeout(() => process.exit(config.afterStartExit), config.exitDelay ?? 100);
   const emitStart = () => { if (config.startState !== false) emit(config.startState ?? 'running'); };
   if (config.waitForFile) {
@@ -990,6 +1002,153 @@ async function controllerFixture(t, { dedicated = false } = {}) {
   });
   return fixture;
 }
+
+test('di-up owns a lease-bound diagnostic worker through HTTP readiness, drain, update and restart', { timeout: 75000 }, async t => {
+  const f = await controllerFixture(t);
+  const sockets = [createServer(), createServer()];
+  await Promise.all(sockets.map(socket => new Promise(resolve => socket.listen(0, '127.0.0.1', resolve))));
+  const ports = { 3000: sockets[0].address().port, 4200: sockets[1].address().port };
+  await Promise.all(sockets.map(socket => new Promise(resolve => socket.close(resolve))));
+  const remapPorts = async file => writeFile(file, (await readFile(file, 'utf8')).replace(/\b(?:3000|4200)\b/g, port => ports[port]));
+  const sha = 'a'.repeat(40);
+  await f.configureSupervisor({ startState: 'running', onHup: ['up-to-date'], drainOnFile: 'drain-request', sha });
+  const workerRepo = join(f.paths.release, `release-${sha}`, 'repo');
+  const workerScripts = join(workerRepo, '.github/scripts');
+  const sourceScripts = dirname(diUpScript);
+  const sourceApi = join(sourceScripts, '../../apps/api');
+  await mkdir(join(workerRepo, 'apps/api'), { mode: 0o700, recursive: true });
+  await mkdir(workerScripts, { mode: 0o700, recursive: true });
+  await symlink(join(sourceApi, 'src'), join(workerRepo, 'apps/api/src'));
+  await symlink(join(sourceApi, 'node_modules'), join(workerRepo, 'apps/api/node_modules'));
+  for (const name of readdirSync(sourceScripts).filter(name => name.endsWith('.mjs') && !name.endsWith('.test.mjs'))) {
+    copyFileSync(join(sourceScripts, name), join(workerScripts, name));
+  }
+  await remapPorts(join(workerScripts, 'di-doctor.mjs'));
+  const binding = {
+    schemaVersion: 1, mailboxId: 'MAILBOX-TEST', sessionId: 'SESSION-TEST', taskId: 'TASK-TEST', runId: 'RUN-TEST',
+    attempt: 1, repositoryId: '101', pullRequestNumber: 2, dotPrincipalId: '11', agentPrincipalId: '22'
+  };
+  const github = {
+    schemaVersion: 1, repository: 'fixture/private-mailbox', appId: '55', appSlug: 'fixture-agent', installationId: '77', binding
+  };
+  const { privateKey } = generateKeyPairSync('rsa', { modulusLength: 2048 });
+  const privateKeyPath = join(f.paths.relay, 'fixture.pem');
+  await writeFile(privateKeyPath, privateKey.export({ type: 'pkcs8', format: 'pem' }), { mode: 0o600 });
+  await writeFile(f.paths.relayConfig, JSON.stringify({ github, privateKeyPath }), { mode: 0o600 });
+  const createdAt = new Date(Date.now() - 1000).toISOString();
+  const body = JSON.stringify({
+    schemaVersion: 2, mailboxId: binding.mailboxId, sessionId: binding.sessionId, taskId: binding.taskId, runId: binding.runId,
+    attempt: 1, kind: 'diagnostic-request', request: 'di-health', messageId: 'MSG-FIXTURE-DIAG',
+    sender: 'dot', receiver: 'agent', createdAt, expiresAt: new Date(Date.now() + 600000).toISOString()
+  });
+  const comments = [{ id: 1, user: { id: 11 }, created_at: createdAt, updated_at: createdAt, body }];
+  const repo = { id: 101, private: true, visibility: 'private', full_name: github.repository };
+  const prefix = '/repos/' + github.repository;
+  const commentsPath = prefix + '/issues/2/comments';
+  let tokenRequests = 0;
+  let firstApp = null;
+  let holdApp = true;
+  const json = (res, value) => res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(value));
+  const respondApp = res => json(res, { id: 55, slug: github.appSlug });
+  const server = createHttpServer(async (req, res) => {
+    const path = req.url.split('?')[0];
+    if (path === '/app') {
+      if (holdApp) firstApp = res;
+      else respondApp(res);
+    } else if (path === '/app/installations/77/access_tokens') {
+      tokenRequests++;
+      json(res, { token: ['synthetic', 'fixture'].join('-'), expires_at: new Date(Date.now() + 3600000).toISOString(), permissions: { pull_requests: 'write' } });
+    } else if (path === '/installation/repositories') json(res, { total_count: 1, repositories: [repo] });
+    else if (path === '/users/fixture-agent%5Bbot%5D') json(res, { id: 22, type: 'Bot', login: 'fixture-agent[bot]' });
+    else if (path === prefix) json(res, repo);
+    else if (path === prefix + '/pulls/2') json(res, { number: 2, state: 'open', merged: false, base: { repo }, head: { repo } });
+    else if (path === commentsPath && req.method === 'GET') json(res, comments);
+    else if (path === commentsPath && req.method === 'POST') {
+      const chunks = [];
+      for await (const chunk of req) chunks.push(chunk);
+      const at = new Date().toISOString();
+      const row = { id: comments.length + 1, user: { id: 22 }, created_at: at, updated_at: at, body: JSON.parse(Buffer.concat(chunks)).body };
+      comments.push(row);
+      json(res, row);
+    } else res.writeHead(404).end();
+  });
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => { server.closeAllConnections(); server.close(); });
+  await writeFile(join(workerScripts, 'fixture-http.mjs'), `const originalFetch=globalThis.fetch;
+globalThis.fetch=(url,init)=>{
+  if(url.origin!=='https://api.github.com')throw new Error('unexpected provider');
+  return originalFetch(new URL(url.pathname+url.search,'http://127.0.0.1:${server.address().port}'),init);
+};\n`);
+  const worker = join(workerScripts, 'di-diagnostic-relay.mjs');
+  await writeFile(worker, "import './fixture-http.mjs';\n" + await readFile(worker, 'utf8'));
+
+  const script = join(f.repo, '.github/scripts/di-up.mjs');
+  await remapPorts(script);
+  await remapPorts(join(dirname(script), 'di-doctor.mjs'));
+  const getDiagnostics = async () => (await controlPost(f.base, 'status')).diagnostics;
+  const waitReady = async expected => assert.equal(await waitFor(async () =>
+    tokenRequests === expected && (await getDiagnostics()).ready === true, 12000), true);
+  const journal = join(f.paths.diagnostics, 'di-relay-diagnostic-journal.json');
+  const events = async () => (await readFile(join(f.control, 'events.log'), 'utf8')).trim().split('\n').map(line => JSON.parse(line));
+  const controller = await spawnController(t, f.base, { script, env: f.env });
+  assert.equal((await controlPost(f.base, 'start')).reason, 'reconciling');
+  assert.equal(await waitFor(() => firstApp !== null, 12000), true);
+  assert.deepEqual(await getDiagnostics(), {
+    state: 'degraded', reason: 'diagnostic-mailbox-unverified', running: true, ready: false, supervisorLinked: true, sha
+  });
+  await assert.rejects(readFile(journal), { code: 'ENOENT' });
+  assert.equal(probeDiUpRotationGuard(f.paths, {}).reason, 'rotation-state-busy');
+  assert.equal((await controlPost(f.base, 'start')).reason, 'already-running');
+  holdApp = false;
+  respondApp(firstApp);
+  await waitReady(1);
+  assert.deepEqual(await getDiagnostics(), {
+    state: 'healthy', reason: 'diagnostic-mailbox-checked', remaining: 99,
+    running: true, ready: true, supervisorLinked: true, sha
+  });
+  const cli = await promisify(execFile)(process.execPath, [script, 'status'], {
+    env: { ...process.env, ...f.env, XDG_STATE_HOME: f.base }
+  }).catch(error => {
+    assert([1, 2].includes(error.code));
+    return error;
+  });
+  assert.equal(JSON.parse(cli.stdout).diagnostics.ready, true);
+  assert.equal(await waitFor(async () => (await events()).some(row => row.component === 'diagnostics' && row.event === 'posted')), true);
+  assert.equal(comments.length, 2);
+  const delivered = JSON.parse(comments[1].body);
+  assert.equal(delivered.schemaVersion, 2);
+  assert.equal(delivered.kind, 'diagnostic-result');
+  assert.equal(delivered.replyTo, 'MSG-FIXTURE-DIAG');
+  const reserved = await readFile(journal, 'utf8');
+  assert.equal(JSON.parse(reserved).posts, 1);
+  assert.equal(JSON.parse(reserved).requests[0].id, delivered.replyTo);
+
+  await writeFile(join(f.control, 'drain-request'), '', { mode: 0o600 });
+  await waitReady(2);
+  assert.match(await readFile(join(f.control, 'fake-supervisor-events.log'), 'utf8'), /"type":"drain-confirmed"/);
+  assert.equal((await controlPost(f.base, 'update')).reason, 'reconciling');
+  await waitReady(3);
+  assert.equal((await controlPost(f.base, 'stop')).state, 'healthy');
+  assert.equal(await waitChildExit(controller), true);
+  assert.equal(probeDiUpRotationGuard(f.paths, {}).state, 'clear');
+  assert.equal(await readFile(journal, 'utf8'), reserved);
+
+  await unlink(join(f.control, 'drain-request'));
+  const restarted = await spawnController(t, f.base, { script, env: f.env });
+  assert.equal((await controlPost(f.base, 'start')).reason, 'reconciling');
+  await waitReady(4);
+  assert.equal(comments.length, 2);
+  assert.equal(await readFile(journal, 'utf8'), reserved);
+  const marker = join(f.control, 'di-relay-diagnostic-retired.json');
+  await writeFile(marker, '{}', { mode: 0o600 });
+  assert.equal((await controlPost(f.base, 'update')).reason, 'rotation-startup-guard');
+  assert.equal((await getDiagnostics()).ready, false);
+  assert.equal((await getDiagnostics()).reason, 'rotation-startup-guard');
+  assert.equal((await controlPost(f.base, 'stop')).state, 'healthy');
+  assert.equal(await waitChildExit(restarted), true);
+  assert.equal(probeDiUpRotationGuard(f.paths, {}).reason, 'rotation-retired');
+  assert.equal(await readFile(marker, 'utf8'), '{}');
+});
 
 test('real controller holds exclusion through supervisor handoff/rollback and reports stop uncertainty', async t => {
   if (!await portsFree([3000, 4200, 49166])) return t.skip('requires unused DI ports');

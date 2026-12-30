@@ -63,7 +63,7 @@ export const ROTATION_LAYOUT_WRITERS = Object.freeze([
   Object.freeze({ path: '.github/scripts/di-rotation-startup-bootstrap.mjs', anchorBound: true }),
   Object.freeze({ path: '.github/scripts/di-release-supervisor.mjs', anchorBound: true }),
   Object.freeze({ path: '.github/scripts/di-up.mjs', anchorBound: true }),
-  Object.freeze({ path: '.github/scripts/di-diagnostic-relay.mjs', anchorBound: false, status: 'legacy-unverified' }),
+  Object.freeze({ path: '.github/scripts/di-diagnostic-relay.mjs', anchorBound: false, status: 'legacy-unverified', supervisedAnchorBound: true }),
   Object.freeze({ path: 'apps/api/src/delivery/diagnostic-rotation-activation.ts', anchorBound: false, status: 'legacy-unverified' }),
   Object.freeze({ path: 'apps/api/src/delivery/relay-local-config.ts', anchorBound: false, status: 'legacy-unverified' }),
   Object.freeze({ path: 'apps/api/src/delivery/diagnostic-rotation-supervisor.ts', anchorBound: false, status: 'legacy-unverified' })
@@ -647,6 +647,19 @@ export function rotationStartupGuard(input) {
   } catch {
     return decision('blocked', 'rotation-state-unverified', true);
   }
+}
+
+export function diagnosticLeaseDecision(input, checked) {
+  if (checked?.state === 'blocked') return checked;
+  if (checked?.state !== 'clear' || input.epochPointer) return decision('blocked', 'rotation-state-unverified', true);
+  for (const name of ['diagnostic-epoch.json', 'stop-unconfirmed.json']) {
+    try { lstatSync(join(input.controlDir, name)); }
+    catch (error) {
+      if (error.code === 'ENOENT') continue;
+    }
+    return decision('blocked', 'rotation-state-unverified', true);
+  }
+  return checked;
 }
 
 export function beginRotationStartupGuard(input) {

@@ -139,7 +139,7 @@ function sendMessage(send, message) {
   });
 }
 
-const waitForChannelMessage = request => new Promise(resolve => {
+const waitForChannelMessage = (request, type) => new Promise(resolve => {
   let finished = false;
   const finish = value => {
     if (finished) return;
@@ -156,7 +156,7 @@ const waitForChannelMessage = request => new Promise(resolve => {
       return;
     }
     if (message.type === 'ABORT') finish({ ok: false, reason: 'bootstrap-aborted' });
-    else if (message.type === 'GO') finish({ ok: true });
+    else if (message.type === type) finish({ ok: true });
     else finish({ ok: false, reason: 'bootstrap-channel-invalid' });
   };
   const onDisconnect = () => finish({ ok: false, reason: 'bootstrap-disconnected' });
@@ -167,7 +167,11 @@ const waitForChannelMessage = request => new Promise(resolve => {
 
 export async function runRotationStartupBootstrapChild(request, io = {}) {
   const send = io.send ?? (typeof process.send === 'function' ? process.send.bind(process) : null);
-  const wait = io.waitForMessage ?? (() => waitForChannelMessage(request));
+  const wait = io.waitForMessage ?? (type => waitForChannelMessage(request, type));
+  const check = () => {
+    const checked = validateInheritedRotationLease(request.input, request.expected, request.fd, request.directoryFds);
+    return io.checkDecision ? io.checkDecision(checked) : checked;
+  };
   const monotonicMs = io.monotonicMs ?? linuxMonotonicMs;
   const expired = () => {
     try { return monotonicMs() > request.deadlineMs; } catch { return true; }
@@ -179,18 +183,26 @@ export async function runRotationStartupBootstrapChild(request, io = {}) {
     return { ok: false, decision };
   };
   if (expired()) return reject(blockedDecision('rotation-state-unverified'));
-  const initial = validateInheritedRotationLease(request.input, request.expected, request.fd, request.directoryFds);
+  const initial = check();
   if (!rotationLaunchAllowed(initial)) return reject(initial);
   if (expired()) return reject(blockedDecision('rotation-state-unverified'));
+  const go = io.waitForMessage ? null : wait('GO');
   try { await sendMessage(send, { version: 1, type: 'VALIDATED', nonce: request.nonce }); }
   catch { return { ok: false, decision: blockedDecision('rotation-state-unverified') }; }
-  const reply = await wait();
+  const reply = await (go ?? wait('GO'));
   if (!reply?.ok || expired()) return { ok: false, decision: blockedDecision('rotation-state-unverified') };
-  const recheck = validateInheritedRotationLease(request.input, request.expected, request.fd, request.directoryFds);
+  let recheck = check();
   if (!rotationLaunchAllowed(recheck)) return reject(recheck);
   if (expired()) return reject(blockedDecision('rotation-state-unverified'));
+  const commit = io.confirmAck ? wait('COMMIT') : null;
   try { await sendMessage(send, { version: 1, type: 'ACK', nonce: request.nonce }); }
   catch { return { ok: false, decision: blockedDecision('rotation-state-unverified') }; }
+  if (commit) {
+    if (!(await commit)?.ok || expired()) return { ok: false, decision: blockedDecision('rotation-state-unverified') };
+    recheck = check();
+    if (!rotationLaunchAllowed(recheck)) return reject(recheck);
+    if (expired()) return reject(blockedDecision('rotation-state-unverified'));
+  }
   return {
     ok: true, decision: recheck,
     lease: { fd: request.fd, directoryFds: [...request.directoryFds], input: request.input, expected: request.expected }
@@ -240,6 +252,7 @@ export async function spawnRotationBootstrapped({
   env = process.env,
   timeoutMs = DEFAULT_TIMEOUT_MS,
   onValidated = null,
+  confirmAck = false,
   gate: providedGate = null,
   monotonicMs = linuxMonotonicMs
 }) {
@@ -324,7 +337,7 @@ export async function spawnRotationBootstrapped({
         if (ownsGate) {
           try { gate.release(); } catch { /* invalidated before release */ }
         }
-        resolve({ ...result, gate: null, child: closed ? null : child, stopUnconfirmed: !closed });
+        resolve({ ...result, gate: null, child: closed ? null : child, stopUnconfirmed: !closed, isClosed });
         return;
       }
       resolve(result);
@@ -337,6 +350,7 @@ export async function spawnRotationBootstrapped({
     });
     let validated = false;
     let goSent = false;
+    let ackReceived = false;
     let acceptedDecision = null;
     const timer = setTimeout(() => { void fail(blockedDecision('rotation-state-unverified')); }, timeoutMs);
     const onError = () => { void fail(blockedDecision('rotation-state-unverified')); };
@@ -354,17 +368,26 @@ export async function spawnRotationBootstrapped({
         return;
       }
       if (message.type === 'ACK') {
-        if (!goSent || !acceptedDecision) {
+        if (!goSent || !acceptedDecision || ackReceived) {
           void fail(blockedDecision('rotation-state-unverified'));
           return;
         }
-        let nowMs;
-        try { nowMs = monotonicMs(); } catch { nowMs = deadlineMs + 1; }
-        if (nowMs > deadlineMs) {
+        ackReceived = true;
+        try {
+          if (confirmAck) {
+            gate.assertCurrent();
+            acceptedDecision = gate.recheck();
+            if (!rotationLaunchAllowed(acceptedDecision)) {
+              void fail(acceptedDecision);
+              return;
+            }
+          }
+          if (monotonicMs() > deadlineMs) throw new Error('bootstrap deadline elapsed');
+          if (confirmAck) await sendMessage(child.send.bind(child), { version: 1, type: 'COMMIT', nonce });
+          await finish({ started: true, decision: acceptedDecision, child, gate, nonce, isClosed });
+        } catch {
           void fail(blockedDecision('rotation-state-unverified'));
-          return;
         }
-        await finish({ started: true, decision: acceptedDecision, child, gate, nonce });
         return;
       }
       if (message.type !== 'VALIDATED' || validated || goSent) {

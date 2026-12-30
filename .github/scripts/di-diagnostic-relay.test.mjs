@@ -17,12 +17,90 @@ import { appendDiagnosticRotationRecord } from '../../apps/api/src/delivery/diag
 import { activateDiagnosticRotation, previewDiagnosticRotationActivation } from '../../apps/api/src/delivery/diagnostic-rotation-activation.ts';
 import { acquireDirectoryLocks } from '../../apps/api/src/delivery/directory-lock.js';
 import { rotationCompletedPath, rotationCompletedRaw, rotationPendingPath, rotationPendingRaw } from '../../apps/api/src/delivery/diagnostic-rotation-markers.ts';
+import { beginRotationStartupGuard } from './di-rotation-startup-guard.mjs';
+import { linuxMonotonicMs, provisionRotationAnchor, spawnRotationBootstrapped } from './di-rotation-startup-bootstrap.mjs';
 const b={schemaVersion:1,mailboxId:'MAILBOX-TEST',sessionId:'SESSION-TEST',taskId:'TASK-TEST',runId:'RUN-TEST',attempt:1,repositoryId:'101',pullRequestNumber:2,dotPrincipalId:'11',agentPrincipalId:'22'};
 let time=new Date('2026-01-01T10:00:00.000Z');const now=()=>time;
 function report(health='not-listening'){return {schemaVersion:1,mode:'di-local-diagnostics',observedAt:now().toISOString(),node:'24.24.0',nodeCompatible:true,checkout:{sha:null,trackedChanges:'unknown'},dependencies:{managerExpected:'10.28.0',managerInstalled:null,lock:'missing',files:{pdfjs:'missing',angular:'missing',angularCli:'missing',nest:'missing',tsx:'missing'}},configurationPresence:{privateConfigSelected:false,authModeConfigured:false,databaseConfigured:false},loopback:{api:health,web:health,proxy:health},logs:{api:{status:'not-recorded'},web:{status:'not-recorded'}},executionAuthorized:false,externalNetworkUsed:false,rawLogsIncluded:false};}
 function inbox(envelope,mailboxCount=envelope?1:0){return {mode:'synthetic-http-fixture',privateMailboxVerified:true,executionAuthorized:false,mailboxLimit:100,mailboxCount,messages:envelope?[{messageId:envelope.messageId,commentId:'1',digest:relayEnvelopeConfirmation(JSON.stringify(envelope)),envelope}]:[]};}
 function request(id='MSG-Q'){return {schemaVersion:2,mailboxId:b.mailboxId,sessionId:b.sessionId,taskId:b.taskId,runId:b.runId,attempt:1,createdAt:now().toISOString(),expiresAt:new Date(+now()+600000).toISOString(),sender:'dot',receiver:'agent',kind:'diagnostic-request',messageId:id,request:'di-health'};}
 const temp=()=>realpathSync(mkdtempSync(join(tmpdir(),'di-diagnostics-relay-')));
+
+test('supervised worker rejects late control markers before opening config, key or journal and never reacquires the lock', async t=>{
+ const worker=fileURLToPath(new URL('./di-diagnostic-relay.mjs',import.meta.url));
+ const cwd=fileURLToPath(new URL('../../apps/api/',import.meta.url));
+ for(const phase of ['validated','ack','ack-timeout']){
+  const base=temp();
+  t.after(()=>rmSync(base,{recursive:true,force:true}));
+  const stateDir=join(base,'state'),diagnosticDir=join(base,'diagnostics'),controlDir=join(base,'control'),
+   relayDir=join(base,'relay'),doctorDir=join(base,'doctor');
+  for(const path of [stateDir,diagnosticDir,controlDir,relayDir,doctorDir])mkdirSync(path,{mode:0o700});
+  const relayConfig=join(relayDir,'relay.json'),key=join(relayDir,'fixture.pem'),journal=join(diagnosticDir,'di-relay-diagnostic-journal.json');
+  const rotationAnchor=provisionRotationAnchor(join(base,'anchor'));
+  const input={stateDir,diagnosticDir,controlDir,relayConfig,rotationAnchor};
+  writeFileSync(relayConfig,JSON.stringify({github:{schemaVersion:1,repository:'fixture/private',appId:'51',appSlug:'fixture-app',installationId:'61',binding:b},privateKeyPath:key}),{mode:0o600});
+  writeFileSync(key,'fixture only',{mode:0o600});
+  const marker=join(controlDir,phase==='validated'?'di-relay-diagnostic-retired.json':'diagnostic-epoch.json');
+  const accesses=join(base,'accesses'),preload=join(base,'observe.mjs');
+  writeFileSync(preload,`import fs from 'node:fs';
+import { syncBuiltinESMExports } from 'node:module';
+const open=fs.openSync;
+fs.openSync=(path,...args)=>{
+ if(${JSON.stringify([relayConfig,key,journal])}.includes(path))fs.appendFileSync(${JSON.stringify(accesses)},'file\\n');
+ return open(path,...args);
+};
+syncBuiltinESMExports();
+globalThis.fetch=()=>{fs.appendFileSync(${JSON.stringify(accesses)},'network\\n');throw new Error('fixture network denied');};
+const send=process.send?.bind(process);
+if(send&&${JSON.stringify(phase)}==='ack')process.send=(message,...args)=>{
+ if(message.type==='ACK')fs.writeFileSync(${JSON.stringify(marker)},'{}',{mode:0o600});
+ return send(message,...args);
+};
+`);
+  const gate=beginRotationStartupGuard(input);
+  assert.equal(gate.decision.state,'clear');
+  try{
+   const state=openAgentObservationState(diagnosticDir);
+   assert.throws(()=>lockDiagnosticState(diagnosticDir,state),{code:'DI_EXCLUSION_BUSY'});
+   const args=['--import','tsx','--import',preload,worker,'--config',relayConfig,'--state-dir',diagnosticDir,
+    '--doctor-state-dir',doctorDir,'--execute','--supervised-diagnostics'];
+   const noChannel=spawnSync(process.execPath,args,{cwd,encoding:'utf8',timeout:10000});
+   assert.equal(noChannel.status,1);
+   assert.equal(existsSync(accesses),false);
+   let clockReads=0;
+   const time=linuxMonotonicMs();
+   function monotonicMs(){
+    clockReads++;
+    return phase==='ack-timeout'&&clockReads===3?time+20000:linuxMonotonicMs();
+   }
+   const launched=await spawnRotationBootstrapped({input,gate,cwd,args,confirmAck:true,
+    monotonicMs,onValidated(){
+    assert.equal(existsSync(accesses),false);
+    assert.equal(beginRotationStartupGuard(input).decision.reason,'rotation-state-busy');
+    if(phase==='validated')writeFileSync(marker,'{}',{mode:0o600});
+   }});
+   assert.equal(launched.stopUnconfirmed??false,false);
+   if(phase==='validated'){
+    assert.equal(launched.started,false);
+    assert.equal(launched.decision.reason,'rotation-retired');
+   }else if(phase==='ack'){
+    assert.equal(launched.started,true);
+    launched.child.stdout.resume();
+    launched.child.stderr.resume();
+    const code=launched.isClosed()?launched.child.exitCode:await new Promise(resolve=>launched.child.once('close',resolve));
+    assert.equal(code,1);
+   }else{
+    assert.equal(launched.started,false);
+    assert.equal(launched.decision.reason,'rotation-state-unverified');
+   }
+   assert.equal(existsSync(accesses),false);
+   assert.equal(existsSync(journal),false);
+   if(phase!=='ack-timeout')assert.equal(readFileSync(marker,'utf8'),'{}');
+   assert.throws(()=>lockDiagnosticState(diagnosticDir,state),{code:'DI_EXCLUSION_BUSY'});
+  }finally{gate.release();}
+ }
+});
+
 test('relay accepts optional doctor-state dir while preserving legacy default and journal state dir',()=>{
  const legacy=parseRelayArgs(['--config','/private/relay.json','--state-dir','/private/di-diagnostics','--expect','api,web','--execute']);
  assert.equal(legacy.dir,'/private/di-diagnostics');assert.equal(legacy.doctorDir,'/private/di-diagnostics');

@@ -13,6 +13,8 @@ import { canonicalDeliveryJson, decodeDeliveryJson } from '../../apps/api/src/de
 import { agentObservationGrantId, openAgentObservationState, lockDiagnosticState } from './di-agent-observation-grant.mjs';
 import { readArmedPilot, pilotTick } from './di-remote-agent-pilot.mjs';
 import { assertDiagnosticRuntimeHandoff, assertDiagnosticRuntimeNotRetired, hasDiagnosticRuntimeEpochMarker, hasDiagnosticRuntimeTransitionMarker, verifyDiagnosticRuntimeActivation } from '../../apps/api/src/delivery/diagnostic-rotation-activation.ts';
+import { bootstrapRequestFromEnv, runRotationStartupBootstrapChild, verifiedLeaseView } from './di-rotation-startup-bootstrap.mjs';
+import { diagnosticLeaseDecision } from './di-rotation-startup-guard.mjs';
 
 const ROOT=resolve(dirname(fileURLToPath(import.meta.url)),'../..'), minRequestMs=60_000,minStatusMs=300_000;
 const hex=/^[a-f0-9]{64}$/, msg=/^MSG-[A-Z0-9_-]{1,59}$/;
@@ -22,6 +24,10 @@ const iso=s=>typeof s==='string'&&Number.isFinite(Date.parse(s))&&new Date(Date.
 const inside=(root,p)=>{const r=relative(root,p);return r===''||(!r.startsWith('../')&&r!=='..'&&!isAbsolute(r));};
 function directory(dir,root){if(process.getuid===undefined||!isAbsolute(dir)||resolve(dir)!==dir||realpathSync(dir)!==dir||inside(root,dir)||inside(dir,root))throw invalid();const s=lstatSync(dir);if(!s.isDirectory()||s.uid!==process.getuid()||(s.mode&0o077)!==0)throw invalid();}
 function exists(path){try{const s=lstatSync(path);if(!s.isFile()||s.uid!==process.getuid()||(s.mode&0o077)!==0||s.nlink!==1||s.size>16384)throw invalid();return true;}catch(e){if(e.code==='ENOENT')return false;throw e;}}
+function configVersion(path){
+ const {dev,ino,mode,uid,nlink,size,mtimeNs,ctimeNs}=lstatSync(path,{bigint:true});
+ return [dev,ino,mode,uid,nlink,size,mtimeNs,ctimeNs].join(':');
+}
 const reservationList=a=>Array.isArray(a)&&a.length<=100&&new Set(a.map(r=>r.id)).size===a.length&&a.every(r=>r&&Object.keys(r).sort().join(',')==='digest,id'&&typeof r.id==='string'&&msg.test(r.id)&&typeof r.digest==='string'&&hex.test(r.digest));
 const legacyJournalKeys='bindingDigest,lastFingerprint,lastPostAt,posts,requests,schemaVersion';
 const activatedJournalKeys='ancestors,bindingDigest,lastFingerprint,lastPostAt,mode,posts,requests,schemaVersion';
@@ -163,7 +169,7 @@ export function parseRelayArgs(values){
  const m=new Map();
  for(let i=0;i<values.length;i++){
   const k=values[i];if(m.has(k))throw invalid();
-  if(['--execute','--preview-agent-observation'].includes(k)){m.set(k,true);continue;}
+  if(['--execute','--preview-agent-observation','--supervised-diagnostics'].includes(k)){m.set(k,true);continue;}
   if(!['--config','--state-dir','--doctor-state-dir','--expect',...flags,...pinFlags].includes(k)||!values[i+1]||values[i+1].startsWith('--'))throw invalid();
   m.set(k,values[++i]);
  }
@@ -177,15 +183,64 @@ export function parseRelayArgs(values){
   baseRef:m.get(flags[1]),headRef:m.get(flags[2])}),pin}:null;
  if(preview&&!agentGrant)throw invalid();
  const dir=m.get('--state-dir'),doctorDir=m.get('--doctor-state-dir');
- return {config:m.get('--config'),dir,doctorDir:doctorDir??dir,doctorDirExplicit:doctorDir!==undefined,expected:expectedServicesSchema.parse(m.has('--expect')?m.get('--expect').split(','):[]),agentGrant,preview};
+ const supervised=m.has('--supervised-diagnostics');
+ if(supervised&&(preview||agentGrant||!doctorDir))throw invalid();
+ return {config:m.get('--config'),dir,doctorDir:doctorDir??dir,doctorDirExplicit:doctorDir!==undefined,expected:expectedServicesSchema.parse(m.has('--expect')?m.get('--expect').split(','):[]),agentGrant,preview,supervised};
 }
 export function doctorCollector(root,opts,options={}){
  return ()=>collectDoctor(root,{...options,stateDir:opts.doctorDir??opts.dir});
 }
 async function main(){
- const opts=parseRelayArgs(process.argv.slice(2));
- if(!opts){console.log(JSON.stringify({mode:'preview',usage:'--config /absolute/private/relay.json --state-dir /absolute/private/di-diagnostics [--doctor-state-dir /absolute/private/di-doctor-state] [--expect api,web] [--agent-observation-dir /absolute/private/registry --agent-observation-base-ref BASE --agent-observation-head-ref HEAD] --execute | --preview-agent-observation',capabilities:{persistentAgentObservation:1},externalNetworkUsed:false,executionAuthorized:false}));return;}
+ const control=new AbortController(),stop=()=>control.abort();
+ const supervised=process.argv.includes('--supervised-diagnostics');
+ const progress={stage:'bootstrap'};
+ process.on('SIGINT',stop);process.on('SIGTERM',stop);
+ if(supervised)process.on('disconnect',stop);
+ try{
+  const opts=parseRelayArgs(process.argv.slice(2));
+  if(!supervised&&process.env.DI_ROTATION_BOOTSTRAP!==undefined)throw invalid();
+  if(!opts){console.log(JSON.stringify({mode:'preview',usage:'--config /absolute/private/relay.json --state-dir /absolute/private/di-diagnostics [--doctor-state-dir /absolute/private/di-doctor-state] [--expect api,web] [--agent-observation-dir /absolute/private/registry --agent-observation-base-ref BASE --agent-observation-head-ref HEAD] --execute | --preview-agent-observation',capabilities:{persistentAgentObservation:1},externalNetworkUsed:false,executionAuthorized:false}));return;}
+  let lease;
+  if(supervised){
+   const request=bootstrapRequestFromEnv(),{input}=request;
+   delete process.env.DI_ROTATION_BOOTSTRAP;
+   if(input.epochPointer||input.diagnosticDir!==opts.dir||input.relayConfig!==opts.config||
+     new Set([input.stateDir,input.diagnosticDir,input.controlDir,dirname(input.relayConfig)]).size!==4)throw invalid();
+   const boot=await runRotationStartupBootstrapChild(request,{
+    confirmAck:true,checkDecision:checked=>diagnosticLeaseDecision(input,checked)
+   });
+   if(!boot.ok)throw invalid();
+   lease=verifiedLeaseView(boot.lease);
+  }
+  await runRelay(opts,control.signal,progress,lease);
+ }catch(error){
+  if(supervised&&!control.signal.aborted)console.log(JSON.stringify({state:'diagnostic-blocked',stage:progress.stage,executionAuthorized:false}));
+  if(!control.signal.aborted)throw error;
+ }finally{
+  process.off('SIGINT',stop);process.off('SIGTERM',stop);
+  if(supervised){
+   process.off('disconnect',stop);
+   if(process.connected)process.disconnect();
+  }
+ }
+}
+async function runRelay(opts,signal,progress,lease){
+ let loadedConfig;
+ const assertSafe=lease?()=>{
+  if(signal.aborted||!process.connected||diagnosticLeaseDecision(lease.input,lease.recheck()).state!=='clear'){
+   progress.stage='lease';
+   throw invalid();
+  }
+  if(loadedConfig!==undefined){
+   try{if(configVersion(opts.config)!==loadedConfig)throw invalid();}
+   catch{progress.stage='configuration';throw invalid();}
+  }
+ }:undefined;
+ progress.stage='configuration';
+ assertSafe?.();
+ if(lease)loadedConfig=configVersion(opts.config);
  const root=realpathSync(ROOT);directory(opts.dir,root);const cfg=localRelayConfig(opts.config);
+ assertSafe?.();
  if(opts.doctorDirExplicit||opts.doctorDir!==opts.dir){
   directory(opts.doctorDir,root);
   const reserved=[opts.dir,dirname(opts.config),dirname(cfg.privateKeyPath),...(opts.agentGrant?[opts.agentGrant.directory]:[])];
@@ -196,26 +251,39 @@ async function main(){
  // Standalone manual start still requires three explicit flags. Managed
  // starts must present the preview pin and never generate one themselves.
  let collectAgents,managed,armedPilot;
+ progress.stage='journal';
+ assertSafe?.();
  const observationState=openAgentObservationState(opts.dir);
  // A new physical journal directory cannot inherit old capacity or grant.
  if(opts.agentGrant?.pin&&opts.agentGrant.pin.stateDigest!==observationState.stateDigest){
   console.log(JSON.stringify({state:'agent-observation-revoked',executionAuthorized:false}));throw invalid();
  }
- const releaseLock=lockDiagnosticState(opts.dir,observationState);
- const control=new AbortController(),stop=()=>control.abort();process.on('SIGINT',stop);process.on('SIGTERM',stop);let key;
+ const releaseLock=lease?null:lockDiagnosticState(opts.dir,observationState);
+ const directoryLock=lease?{
+  assertHeld(path){
+   assertSafe();
+   if(!lease.expected.layoutIdentities.some(item=>item.path===path))throw invalid();
+   return true;
+  }
+ }:releaseLock.directoryLock;
+ let key;
  const event=state=>console.log(JSON.stringify({state,executionAuthorized:false}));
  try{
   assertDiagnosticRuntimeHandoff(opts.dir,opts.config);
-  const journal=openDiagnosticJournal(opts.dir,root,cfg.github.binding,observationState);
+  const journalState=lease?{assertCurrent(){assertSafe();observationState.assertCurrent();}}:observationState;
+  const journal=openDiagnosticJournal(opts.dir,root,cfg.github.binding,journalState);
   if(opts.agentGrant?.pin){
    managed=openPinnedAgentObservation(opts,root,cfg,observationState);
    if(!managed)event('agent-observation-revoked');
    else collectAgents=managed.read;
   }else if(opts.agentGrant)collectAgents=pinnedGrant(opts,root,cfg,null).read;
   // No key or transport exists before checking the pinned scope.
+  progress.stage='credential';
+  assertSafe?.();
   key=privateRelayFile(cfg.privateKeyPath);
-  const connect=()=>createGitHubRelayTransport(cfg.github,key,{diagnosticsEnabled:true,...(collectAgents?{agentObservationRefs:opts.agentGrant.refs}:{}),...(armedPilot?{agentPilotRefs:armedPilot.refs}:{})});
+  const connect=()=>createGitHubRelayTransport(cfg.github,key,{diagnosticsEnabled:true,assertCurrent:assertSafe,...(collectAgents?{agentObservationRefs:opts.agentGrant.refs}:{}),...(armedPilot?{agentPilotRefs:armedPilot.refs}:{})});
   let transport=connect(),retries=0,warned=false;
+  if(lease)event('diagnostic-initialized');
   function verifyMailbox(){
    if(opts.agentGrant?.pin){
     try{observationState.assertCurrent();}catch{event('agent-observation-revoked');throw invalid();}
@@ -247,16 +315,20 @@ async function main(){
   }
   let activeGate=null;
   const withDiagnosticSendGate=async run=>{
-   const gate=tryAcquireLocalRelaySendGate(opts.config,releaseLock.directoryLock);
+   const gate=tryAcquireLocalRelaySendGate(opts.config,directoryLock);
    if(!gate)return {state:'send-gate-busy',sent:false};
    activeGate=gate;
    try{return await run();}finally{activeGate=null;gate.release();}
   };
-  while(!control.signal.aborted){
-   verifyMailbox();refreshGrant();refreshPilot();
+  while(!signal.aborted){
+   progress.stage='provider';
+   assertSafe?.();
+   verifyMailbox();refreshGrant();
+   if(!lease)refreshPilot();
    const {inbox:observedInbox,delay,retries:nextRetries}=await pollDiagnosticInbox(transport,retries);
    let inbox=observedInbox;retries=nextRetries;
-   if(control.signal.aborted)break;
+   if(signal.aborted)break;
+   assertSafe?.();
    if(inbox){
     // If the grant shrank or was revoked during the poll, do not deliver
     // pending V3 rows to the V2 collector; fetch next cycle under V2.
@@ -269,13 +341,13 @@ async function main(){
     if(armedPilot&&!capacity.nearCapacity){
      try{
       const currentTransport=transport;
-      pilotHandled=await pilotTick({armed:armedPilot,binding:cfg.github.binding,journal,inbox,capacity,signal:control.signal,
+      pilotHandled=await pilotTick({armed:armedPilot,binding:cfg.github.binding,journal,inbox,capacity,signal,
        verifyMailbox:async row=>{
         verifyMailbox();observationState.assertCurrent();const latest=await currentTransport.inbox();
         if(latest.mailboxCount>=80||!latest.messages.some(r=>r.commentId===row.commentId&&r.messageId===row.messageId&&r.digest===row.digest))throw invalid();
        },send:(body,confirm)=>withLocalRelaySendLock(opts.config,()=>{
-        if(control.signal.aborted)throw invalid();verifyMailbox();observationState.assertCurrent();return currentTransport.inbox().then(latest=>{if(latest.mailboxCount>=80)throw invalid();return currentTransport.send(body,confirm);});
-       },releaseLock.directoryLock)});
+        if(signal.aborted)throw invalid();verifyMailbox();observationState.assertCurrent();return currentTransport.inbox().then(latest=>{if(latest.mailboxCount>=80)throw invalid();return currentTransport.send(body,confirm);});
+       },directoryLock)});
       if(pilotHandled)event('agent-pilot-request-consumed');
      }catch(error){
       // Do not execute again after an uncertain mutation; the reservation and
@@ -285,13 +357,14 @@ async function main(){
      }
     }
     inbox={...inbox,messages:inbox.messages.filter(row=>row.envelope.schemaVersion!==4)};
-    const r=pilotHandled?{state:'pilot-handled',sent:false}:await diagnosticTick({binding:cfg.github.binding,expectedServices:opts.expected,journal,inbox,signal:control.signal,
+    progress.stage='delivery';
+    const r=pilotHandled?{state:'pilot-handled',sent:false}:await diagnosticTick({binding:cfg.github.binding,expectedServices:opts.expected,journal,inbox,signal,
      collect:doctorCollector(root,opts),collectAgentObservations:collectAgents,
      withSendGate:withDiagnosticSendGate,
      send:(body,confirm)=>{
       if(!activeGate)throw invalid();
       activeGate.assertCurrent();
-      if(control.signal.aborted)throw invalid();
+      if(signal.aborted)throw invalid();
       verifyMailbox();
       if(managed&&parseRelayEnvelope(body).schemaVersion===3){
        refreshGrant();if(!collectAgents)throw invalid(); // reserved, never replay after ambiguous stop
@@ -301,11 +374,11 @@ async function main(){
     if(r.state==='limit-reached'){console.error('DI diagnostic relay mailbox capacity reached; rotate mailbox explicitly.');break;}
     if(r.sent)console.log(JSON.stringify({state:r.state,request:r.request,executionAuthorized:false}));
    }
-   try{await sleep(delay,undefined,{signal:control.signal});}catch(e){if(!control.signal.aborted)throw e;}
+   try{await sleep(delay,undefined,{signal});}catch(e){if(!signal.aborted)throw e;}
   }
  }catch(error){
   revokeManagedMailboxMismatch(error,managed,event);
   throw error;
- }finally{key?.fill(0);process.off('SIGINT',stop);process.off('SIGTERM',stop);releaseLock();}
+ }finally{key?.fill(0);releaseLock?.();}
 }
 if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href)main().catch(()=>{console.error('DI diagnostic relay stopped or unknown. Do not retry an uncertain post automatically.');process.exitCode=1;});

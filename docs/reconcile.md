@@ -100,8 +100,14 @@ La revocación durable de una concesión previa incluye retirar o cambiar su
 configuración con DI detenido; reiniciar o restaurar el objeto antiguo no la
 reactiva. `flock` no protege renombres de un mismo UID no cooperante; todos
 los escritores DI deben usar el ancla común y los legacy/no verificables
-bloquean. El watcher diagnóstico no se autoarranca en este corte y un
-`diagnostics` bloqueado hace que `di-up.sh status` salga con código 1.
+bloquean. En estado `clear`, el watcher V2 hereda los FDs del supervisor a
+través de `di-up`. El controlador se queda con el handle del hijo y publica
+readiness solo tras una lectura reciente y verificada del buzón. Antes de
+`update` o `stop`, espera el cierre de ese handle. Para cambios automáticos
+de release y rollback por salud, el supervisor pide el cierre por el canal
+IPC y espera confirmación antes de detener API/web. Una parada incierta
+bloquea el cambio; diarios y marcadores se conservan. Un `diagnostics`
+bloqueado hace que `di-up.sh status` salga con código 1.
 
 `D` (`--diagnostic-dir`, `di-doctor-state` en `di-up`) es el directorio dedicado 0700, canónico, fuera del checkout y separado de `R` para los snapshots y locks del doctor; puede ser el directorio del worker #144 si **no** hay otros wrappers que escriban los registros. `--journal-dir` (`di-diagnostics` en `di-up`) apunta el diario/marcadores/grant y la guardia de rotación; si se omite por compatibilidad se usa `--diagnostic-dir`. Si `di-diagnostics` queda en `0500` durante una rotación, los snapshots del doctor siguen en `D`, pero revocaciones/grant en el diario no se pueden escribir y quedan no verificadas/degradadas. Tras un handoff B.4 verificado mediante el puntero privado `$STATE/di-up/diagnostic-epoch.json` (o `--epoch-pointer` en el supervisor) contra el root confiable del proceso y el `planDigest` recalculado, `start/update` aceptan el estado `handoff` para los servicios propios, `history`/`inbox` leen la config destino del puntero sin reabrir origen, el controlador latchea el modo y bloquea fail-closed si el puntero desaparece (incluidos reintentos de watcher), y el grant/agentObservation no se reprueba sobre origen retirado (queda `degraded`/`agent-observation-handoff-unverified`). El watcher diagnóstico sigue sin autoarranque y el puntero no verifica proveedor, activación real ni un almacén externo antirrollback/S3. Los snapshots viejos en `di-diagnostics` no se migran; el siguiente arranque supervisado crea los nuevos en `di-doctor-state`. `di-doctor-state` no forma parte todavía de `rotationLease`/`guardInput`, por lo que no se promete protección de rotación sobre él. Los dos puertos deben estar libres; si ya está ejecutándose la instancia del usuario no la adopta ni detiene. El supervisor no se autoarranca por haber actualizado Git. Antes de una primera activación o nueva versión verifica evidencia real de CI, stage/árbol/dependencias y attestation fresca del SHA; si cambia ref o no hay CI verde, conserva la instancia sana. Consulta cada 15 min (la API pública no autenticada tiene límite; no usa tokens ni reintentos agresivos). Hasta cuatro stages en la ventana activa por directorio delegado; desde #167 es posible archivar evidencia de releases históricos con opt-in explícito (abajo). Sin limpieza automática de releases.
 
@@ -254,5 +260,5 @@ positiva de handle, y este corte no habilita worker real, owner ni permisos.
 `di-up status` expone `diagnosticsEpoch` read-only elegido para no deducir
 `running`/`stopped`: `ownerState` y `workerState` son `unverified`,
 `stopConfirmed:false` y `stopUnconfirmed` se calcula sin presentar estados
-ambiguos como seguros. El watcher diagnóstico no se autoarranca y reiniciar
-`di-up` no crea pares start/stop.
+ambiguos como seguros. El watcher de una época rotada no se autoarranca y
+reiniciar `di-up` no crea pares start/stop de una época.

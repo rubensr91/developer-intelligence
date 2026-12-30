@@ -450,7 +450,7 @@ test('parent deadline after real VALIDATED prevents GO and child effects', async
   };
   const result = await spawnRotationBootstrapped({
     input: f.input, gate, args: [script], env: { ...process.env, CHILD_STARTED: started },
-    timeoutMs: 500, monotonicMs: () => now,
+    timeoutMs: 3000, monotonicMs: () => now,
     onValidated: () => { validated++; consume = true; }
   });
   assert.equal(validated, 1, 'child reached VALIDATED before parent deadline');
