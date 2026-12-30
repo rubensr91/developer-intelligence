@@ -4,7 +4,8 @@ import { isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { parseReleaseConfig } from './di-release-attestation.mjs';
 import { LOCAL_HEAD_MODE, parseLocalReleaseConfig } from './di-release-local.mjs';
 
-const MAX=16384, MAX_ATTEMPTS=4, MAX_ARCHIVED=32;
+// The stage journal keeps replay tombstones; bound it separately from supervisor state.
+const MAX=16384, MAX_STAGE=512*1024, MAX_ATTEMPTS=4, MAX_ARCHIVED=1024;
 const supervisorLeases=new WeakMap();
 const rebootLeases=new WeakSet();
 export const releaseSha=v=>typeof v==='string'&&/^[a-f0-9]{40}$/.test(v)&&v!=='0'.repeat(40);
@@ -29,9 +30,9 @@ export function archivePreviousBootLock(path, bootTime){
     return true;
   }catch(error){if(error.code==='ENOENT')return false;throw error;}
 }
-function exists(path){try{const s=lstatSync(path);need(s.isFile()&&s.uid===process.getuid()&&(s.mode&0o077)===0&&s.nlink===1&&s.size<=MAX);return true;}catch(e){if(e.code==='ENOENT')return false;throw e;}}
-function read(path){const fd=openSync(path,constants.O_RDONLY|constants.O_NOFOLLOW|constants.O_NONBLOCK);try{const s=fstatSync(fd);need(s.isFile()&&s.uid===process.getuid()&&(s.mode&0o077)===0&&s.nlink===1&&s.size>0&&s.size<=MAX);const b=Buffer.alloc(s.size);need(readSync(fd,b,0,b.length,null)===b.length&&fstatSync(fd).size===b.length);return JSON.parse(b.toString('utf8'));}finally{closeSync(fd);}}
-function write(dir,dest,value){need(Buffer.byteLength(JSON.stringify(value))<=MAX);exists(dest);const tmp=join(dir,`.di-stage-${randomUUID()}.tmp`);let fd;try{fd=openSync(tmp,constants.O_WRONLY|constants.O_CREAT|constants.O_EXCL|constants.O_NOFOLLOW,0o600);writeFileSync(fd,JSON.stringify(value));fsyncSync(fd);closeSync(fd);fd=undefined;exists(dest);renameSync(tmp,dest);const parent=openSync(dir,constants.O_RDONLY|constants.O_DIRECTORY);try{fsyncSync(parent);}finally{closeSync(parent);}}finally{if(fd!==undefined)closeSync(fd);rmSync(tmp,{force:true});}}
+function exists(path,max=MAX){try{const s=lstatSync(path);need(s.isFile()&&s.uid===process.getuid()&&(s.mode&0o077)===0&&s.nlink===1&&s.size<=max);return true;}catch(e){if(e.code==='ENOENT')return false;throw e;}}
+function read(path,max=MAX){const fd=openSync(path,constants.O_RDONLY|constants.O_NOFOLLOW|constants.O_NONBLOCK);try{const s=fstatSync(fd);need(s.isFile()&&s.uid===process.getuid()&&(s.mode&0o077)===0&&s.nlink===1&&s.size>0&&s.size<=max);const b=Buffer.alloc(s.size);need(readSync(fd,b,0,b.length,null)===b.length&&fstatSync(fd).size===b.length);return JSON.parse(b.toString('utf8'));}finally{closeSync(fd);}}
+function write(dir,dest,value,max=MAX){need(Buffer.byteLength(JSON.stringify(value))<=max);exists(dest,max);const tmp=join(dir,`.di-stage-${randomUUID()}.tmp`);let fd;try{fd=openSync(tmp,constants.O_WRONLY|constants.O_CREAT|constants.O_EXCL|constants.O_NOFOLLOW,0o600);writeFileSync(fd,JSON.stringify(value));fsyncSync(fd);closeSync(fd);fd=undefined;exists(dest,max);renameSync(tmp,dest);const parent=openSync(dir,constants.O_RDONLY|constants.O_DIRECTORY);try{fsyncSync(parent);}finally{closeSync(parent);}}finally{if(fd!==undefined)closeSync(fd);rmSync(tmp,{force:true});}}
 const localConfig=c=>c?.mode===LOCAL_HEAD_MODE;
 function parseBindingConfig(c){return localConfig(c)?parseLocalReleaseConfig(c):parseReleaseConfig(c);}
 const bind=c=>localConfig(c)
@@ -68,8 +69,8 @@ export function rotationCandidate(stage,supervisor,head){
   return (eligible('failed')??eligible('ready'))?.sha??null;
 }
 export function openStageJournal(dir,root,config){
-  verifyReleaseDirectory(dir,root);const local=localConfig(config),b=bind(parseBindingConfig(config)),path=join(dir,'di-release-stage.json');let j=exists(path)?validate(read(path),b,local):{schemaVersion:1,bindingDigest:b,records:[]};
-  const save=next=>{verifyReleaseDirectory(dir,root);validate(next,b,local);write(dir,path,next);j=next;};
+  verifyReleaseDirectory(dir,root);const local=localConfig(config),b=bind(parseBindingConfig(config)),path=join(dir,'di-release-stage.json');let j=exists(path,MAX_STAGE)?validate(read(path,MAX_STAGE),b,local):{schemaVersion:1,bindingDigest:b,records:[]};
+  const save=next=>{verifyReleaseDirectory(dir,root);validate(next,b,local);write(dir,path,next,MAX_STAGE);j=next;};
   return {read:()=>structuredClone(j),
     reserve(record){need(validRecord(record,local)&&record.state==='preparing'&&record.reason==='reserved'&&j.records.length<MAX_ATTEMPTS&&!(j.archive??[]).some(r=>r.sha===record.sha)&&!j.records.some(r=>r.sha===record.sha||r.state==='preparing'||r.state==='unknown')&&(record.previous===null||j.records.some(r=>r.sha===record.previous&&r.state==='ready')));save({...j,records:[...j.records,record]});},
     finish(sha,record){const old=j.records.find(r=>r.sha===sha);need(old?.state==='preparing'&&validRecord(record,local)&&record.sha===old.sha&&record.previous===old.previous&&(local?record.source===old.source:record.runId===old.runId)&&record.updatedAt>=old.updatedAt&&record.state!=='preparing');save({...j,records:j.records.map(r=>r.sha===sha?record:r)});},

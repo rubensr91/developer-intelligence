@@ -150,7 +150,10 @@ ni una atribución de gasto.
   esa fecha. Véase [diagnóstico de la verificación](docs/reconcile.md#verificación-de-ci-y-cuota-de-github).
 - `journal-capacity` o `candidate-blocked`: revisa [capacidad del stage](docs/reconcile.md#recuperación-de-capacidad-de-staging-167).
   Se conservan el SHA activo, el candidato de rollback y los registros
-  históricos, incluidos candidatos fallidos que ya no pueden reservarse.
+  históricos, incluidos candidatos fallidos que ya no pueden reservarse. El archivo
+  de stages admite hasta 1024 históricos (512 KiB); los cuatro stages activos y
+  el diario del supervisor conservan sus límites. No volver a un controlador
+  anterior a #330 si el archivo supera 32 registros.
   Tras reinicio solo se archivan locks privados con evidencia anterior al
   arranque Linux; si un stage quedó reservado se marca cancelado y conserva
   su registro. Un lock del mismo boot o una activación ambigua se bloquean
