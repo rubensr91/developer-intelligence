@@ -14,12 +14,14 @@ import type { ExecutionLedgerV1, LedgerOperationV1, ObservedAmountsV1, ResourceA
 import { encodeDraftPlanExchange, PrivateDeliveryStore, validateDraftPlanExchange, type TrustedPlanContext } from './delivery/private-store';
 import { decodeDeliveryJson, policySnapshot, sealPlan } from './delivery/snapshots';
 import { benchmarkFixture, deliveryReport } from './delivery/report';
+import { summarizeCiTiming } from './delivery/ci-timing';
 import { pilotPreparation } from './delivery/isolation-spike';
 
 const help = {
   status: 'preview', mode: 'manual-only', execution: false,
   commands: {
     fixture: 'fixture --profile frontend|backend (synthetic JSON to stdout)',
+    'ci-timing': 'ci-timing < job-metadata.json (offline, caller-declared)',
     'validate-plan': 'validate-plan < draft.json',
     'import-plan': 'import-plan --execute < draft.json',
     init: 'init --task TASK-ID --plan DIGEST --execute',
@@ -58,6 +60,7 @@ const amounts = ['requests', 'tokens', 'cost-microusd', 'wall-ms'];
 const common = ['task', 'actor', 'confirm'];
 const commands: Record<string, { required: string[]; optional?: string[]; write?: true }> = {
   fixture: { required: ['profile'] },
+  'ci-timing': { required: [] },
   'validate-plan': { required: [] },
   'import-plan': { required: [], write: true },
   init: { required: ['task','plan'], write: true },
@@ -211,6 +214,7 @@ function doDecision(store: PrivateDeliveryStore, trusted: TrustedPlanContext, fl
 function main() {
   const { command, flags } = parseArgs(process.argv.slice(2));
   if (command === 'help') return preview(help);
+  if (command === 'ci-timing') return preview(summarizeCiTiming(decodeDeliveryJson(stdin())));
   if (command === 'fixture') return preview(fixture(get(flags,'profile')));
   if (command === 'benchmark-fixture') return preview(benchmarkFixture());
   if (command === 'pilot-preparation') return preview(pilotPreparation());

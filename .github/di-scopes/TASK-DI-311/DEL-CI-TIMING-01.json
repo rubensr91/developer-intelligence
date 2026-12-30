@@ -1,0 +1,39 @@
+{
+  "schemaVersion": 1,
+  "taskId": "TASK-DI-311",
+  "base": { "algorithm": "sha1", "hash": "27d375c2cf6988d9cd54cf9d5be0811d32d9d87b" },
+  "allowedPrefixes": [
+    ".github/di-scopes/TASK-DI-311/DEL-CI-TIMING-01.json",
+    "apps/api/src/delivery/ci-timing.ts",
+    "apps/api/src/delivery-ci-timing.test.ts",
+    "apps/api/src/delivery-cli.ts",
+    "docs/delivery-cli.md"
+  ],
+  "sensitivePrefixes": [
+    ".github",
+    ".github/di-scopes/TASK-DI-311/DEL-CI-TIMING-01.json",
+    "apps/api/src/delivery/ci-timing.ts",
+    "apps/api/src/delivery-ci-timing.test.ts",
+    "apps/api/src/delivery-cli.ts"
+  ],
+  "trace": {
+    "revision": 1,
+    "objective": "Issue #311: medición offline y reproducible de tiempos CI por job, sin inferir facturación.",
+    "requirements": [{
+      "id": "REQ-CI-TIMING",
+      "statement": "Proyectar metadatos explícitos de jobs CI con cobertura, tiempos y facturación observada separados.",
+      "criteria": [{
+        "id": "AC-CI-TIMING",
+        "expected": "Distinguir espera por job, suma y unión de duraciones, ventana total y facturación declarada; duplicados, reintentos, faltantes y cronología inválida no producen métricas engañosas.",
+        "checks": ["scope", "test", "lint", "build", "secrets"],
+        "paths": [
+          ".github/di-scopes/TASK-DI-311/DEL-CI-TIMING-01.json",
+          "apps/api/src/delivery/ci-timing.ts",
+          "apps/api/src/delivery-ci-timing.test.ts",
+          "apps/api/src/delivery-cli.ts",
+          "docs/delivery-cli.md"
+        ]
+      }]
+    }]
+  }
+}
