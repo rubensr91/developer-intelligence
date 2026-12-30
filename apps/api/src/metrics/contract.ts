@@ -57,6 +57,27 @@ export interface MetricsImportV1 {
   tasks: TaskMetricsV1[];
 }
 
+export interface TaskInventoryV1 {
+  schemaVersion: 1;
+  adapter: { id: string; version: number };
+  coverage: 'partial';
+  omittedEvents: number;
+  tasks: Array<{
+    metrics: TaskMetricsV1;
+    activity: {
+      retries: { observed: number; coverage: 'partial' };
+      blocked: { observed: number; coverage: 'partial' };
+      reviews: { approved: number; changesRequested: number; commented: number; unknown: number; coverage: 'partial' };
+      validations: { passed: number; failed: number; skipped: number; unknown: number; coverage: 'partial' };
+    };
+    attempts: null;
+    acceptance: null;
+    ciWaitMs: null;
+    activeMs: null;
+    reworkMs: null;
+  }>;
+}
+
 /** Implementations read only a caller-selected source. No network or IDE dependency in the contract. */
 export interface MetricsAdapterV1<Input> {
   import(input: Input): MetricsImportV1;

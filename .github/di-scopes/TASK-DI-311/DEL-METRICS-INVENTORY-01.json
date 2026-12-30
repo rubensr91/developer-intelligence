@@ -1,0 +1,49 @@
+{
+  "schemaVersion": 1,
+  "taskId": "TASK-DI-311",
+  "base": {
+    "algorithm": "sha1",
+    "hash": "2d3b5b2e860f8eab024799713e454b66157a1a6a"
+  },
+  "allowedPrefixes": [
+    ".github/di-scopes/TASK-DI-311/DEL-METRICS-INVENTORY-01.json",
+    "apps/api/src/metrics/opencode.ts",
+    "apps/api/src/metrics/contract.ts",
+    "apps/api/src/metrics-cli.ts",
+    "apps/api/src/metrics-import.test.ts",
+    "docs/metrics-import.md"
+  ],
+  "sensitivePrefixes": [
+    ".github",
+    ".github/di-scopes/TASK-DI-311/DEL-METRICS-INVENTORY-01.json",
+    "apps/api/src/metrics/opencode.ts",
+    "apps/api/src/metrics/contract.ts",
+    "apps/api/src/metrics-cli.ts",
+    "apps/api/src/metrics-import.test.ts"
+  ],
+  "trace": {
+    "revision": 1,
+    "objective": "Issue #311: inventario de eventos por tarea desde el adaptador local existente, sin atribución inferida.",
+    "requirements": [
+      {
+        "id": "REQ-TASK-INVENTORY",
+        "statement": "Proyectar eventos observados de ciclo de vida y métricas existentes en una lectura explícita y privada, sin inventar cobertura, intentos, aceptación ni tiempos.",
+        "criteria": [
+          {
+            "id": "AC-TASK-INVENTORY",
+            "expected": "Conservar tareas fallidas, streams independientes, contadores observados y estado desconocido; conservar CLI y contrato v1, rechazar archivos inseguros, sin escrituras ni atribución a intentos.",
+            "checks": ["scope", "test", "lint", "build", "secrets"],
+            "paths": [
+              ".github/di-scopes/TASK-DI-311/DEL-METRICS-INVENTORY-01.json",
+              "apps/api/src/metrics/opencode.ts",
+              "apps/api/src/metrics/contract.ts",
+              "apps/api/src/metrics-cli.ts",
+              "apps/api/src/metrics-import.test.ts",
+              "docs/metrics-import.md"
+            ]
+          }
+        ]
+      }
+    ]
+  }
+}
