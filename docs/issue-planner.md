@@ -108,3 +108,55 @@ Este ejemplo sólo sirve para simular, no para configurar un agente real.
 
 Al usar una fotografía antigua, el CLI debe responder inventory-stale, sin
 propuestas y sin representar una capacidad global disponible.
+
+## Corte 2: reserva durable en modo shadow
+
+El almacén `ShadowIssueReservationStore` reutiliza las lecturas privadas,
+escrituras inmutables y sincronización de disco de Delivery, junto al lock
+de directorio Linux existente. No está conectado al MCP, API, GitHub ni a
+los motores. Es un diario **shadow** de coordinación, no el ledger #74 de
+presupuesto ni una autorización de trabajo real. No realizar dispatch ni
+crear worktrees partiendo de esta reserva.
+
+- Una única raíz canónica 0700, dedicada, fuera del repo/instalación y de
+  los worktrees, propiedad del operador. Inicialización explícita sobre raíz
+  vacía, un ID lógico de repo. No reutilizar el diario de otro repositorio.
+- Bajo exclusión, releer todas las entradas privadas 0600, comprobar
+  secuencia, digests y generación esperada, recalcular el selector con los
+  claims activos dentro del lock y escribir una entrada inmutable. El
+  inventario sigue siendo declarado: excluir de sus claims externos los
+  leases del propio diario, que se incorporan dentro del lock.
+- Dos competidores por el mismo head no pueden ganar los dos: uno escribe,
+  el otro encuentra el lock ocupado o un head diferente. El requestId y
+  digest de petición permiten comprobar un reintento exacto; el resultado
+  replay devuelve el estado **actual**, nunca reactiva un lease histórico.
+- Vencimiento (máximo 15 min) no libera el slot, agente o scope. La
+  reconciliación exige agente, issue, generación y referencia explícita
+  al evento shadow de parada o aceptación. Una referencia declarada no
+  prueba parada real ni aceptación independiente. Una generación antigua
+  no puede reconciliar un lease posterior.
+- Límites de 128 mutaciones y 8 claims activos. Raíz cambiada, entradas
+  extra/residuos, corrupción, historia con huecos, reloj regresivo o
+  capacidad agotada bloquean. No se resetea, elimina ni repara el diario
+  automáticamente. El hash enlazado y CAS no detectan una restauración
+  completa del mismo disco sin pin externo; no son defensa frente a un
+  actor con el mismo UID o una reserva en otra raíz/otra máquina.
+- No se persiste el inventario completo: sólo la identidad lógica, scope,
+  base, timestamps, referencias y digests. Sin prompts, logs personales
+  ni tokens. Los resultados del diario no constituyen autoridad real,
+  ni se emiten a otros procesos no autorizados.
+
+La prueba de carrera usa dos procesos en un journal temporal aislado;
+el test comprueba a lo sumo un ganador, luego reabre el diario. El test
+puro comprueba el reductor sin requerir el binario de exclusión. Las
+pruebas de almacenamiento requieren Linux con `/usr/bin/flock` verificable;
+si no cumple las comprobaciones de identidad del sistema, el almacén
+bloquea (no sustituir por un lock inseguro).
+
+Para el dogfood #311, este corte usa trace-plan y self-check sobre el
+candidato real; las pruebas de reservas son sintéticas. Queda pendiente
+inventario real de DI en modo shadow (cobertura, decisiones excluidas y
+latencia), fuente de autoridad única por repositorio/varios PCs,
+reconciliación verificable, conexión al ledger de presupuesto y controles
+de worktree/dispatch. No inferir ahorro de tokens, colisiones evitadas,
+aceptación ni coste por tarea a partir de este test.

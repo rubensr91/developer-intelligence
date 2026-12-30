@@ -1,32 +1,49 @@
 {
   "schemaVersion": 1,
-  "taskId": "TASK-DI-311",
+  "taskId": "TASK-DI-281",
   "base": {
     "algorithm": "sha1",
-    "hash": "dbc4711bc070d3a96a7b8ce17c7aa9f62a1a13a3"
+    "hash": "4516dce4c0352e9c5e060b1844507ea45894965b"
   },
   "allowedPrefixes": [
     ".github/di-change-scope.json",
-    "AGENTS.md",
-    "docs/dogfood.md"
+    "apps/api/src/delivery/private-store.ts",
+    "apps/api/src/delivery/issue-reservations.ts",
+    "apps/api/src/delivery-issue-reservations.test.ts",
+    "docs/issue-planner.md"
   ],
   "sensitivePrefixes": [
     ".github",
-    ".github/di-change-scope.json"
+    ".github/di-change-scope.json",
+    "apps/api/src/delivery/private-store.ts",
+    "apps/api/src/delivery/issue-reservations.ts",
+    "apps/api/src/delivery-issue-reservations.test.ts"
   ],
   "trace": {
     "revision": 1,
-    "objective": "Issue #311 primer corte: checklist de dogfood por entrega y separación explícita de evidencia.",
+    "objective": "Issue #281 segundo corte: diario privado de reservas shadow, fencing y reconciliaci\u00f3n sin dispatch.",
     "requirements": [
       {
-        "id": "REQ-DOGFOOD-CHECKLIST",
-        "statement": "Declarar antes de editar capacidades reales, baseline y límites; registrar evidencia y campos desconocidos sin atribuciones inventadas ni autorización implícita.",
+        "id": "REQ-SHADOW-RESERVATIONS",
+        "statement": "Recalcular propuesta dentro de exclusi\u00f3n local, reservar generaciones durables sin doble asignaci\u00f3n; retener expiradas y exigir reconciliaci\u00f3n expl\u00edcita.",
         "criteria": [
           {
-            "id": "AC-DOGFOOD-CHECKLIST",
-            "expected": "AGENTS.md exige checklist por entrega; docs/dogfood.md define baseline, versión, capacidades usadas y no usadas, calidad, aceptación, métricas observadas y ausentes, y controles para piloto real.",
-            "checks": ["scope", "test", "lint", "build", "secrets"],
-            "paths": [".github/di-change-scope.json", "AGENTS.md", "docs/dogfood.md"]
+            "id": "AC-SHADOW-RESERVATIONS",
+            "expected": "Persistencia y relectura estrictas, carrera entre procesos a lo sumo un ganador, replay idempotente, conflictos y falta de evidencia bloquean; no autoridad, gasto ni worktree real.",
+            "checks": [
+              "scope",
+              "test",
+              "lint",
+              "build",
+              "secrets"
+            ],
+            "paths": [
+              ".github/di-change-scope.json",
+              "apps/api/src/delivery/private-store.ts",
+              "apps/api/src/delivery/issue-reservations.ts",
+              "apps/api/src/delivery-issue-reservations.test.ts",
+              "docs/issue-planner.md"
+            ]
           }
         ]
       }
