@@ -1,0 +1,52 @@
+{
+  "schemaVersion": 1,
+  "taskId": "TASK-DI-281",
+  "base": {
+    "algorithm": "sha1",
+    "hash": "28e0cceb4399b0e64537212c91b24b3f1cd892e3"
+  },
+  "allowedPrefixes": [
+    ".github/di-scopes/TASK-DI-281/DEL-WORKTREE-INVENTORY.json",
+    "apps/api/src/delivery/git-manifest.ts",
+    "apps/api/src/delivery-cli.ts",
+    "apps/api/src/delivery-worktree-inventory.test.ts",
+    "docs/issue-planner-inventory.md"
+  ],
+  "sensitivePrefixes": [
+    ".github",
+    ".github/di-scopes/TASK-DI-281/DEL-WORKTREE-INVENTORY.json",
+    "apps/api/src/delivery/git-manifest.ts",
+    "apps/api/src/delivery-cli.ts",
+    "apps/api/src/delivery-worktree-inventory.test.ts"
+  ],
+  "trace": {
+    "revision": 1,
+    "objective": "Inventario local acotado de registros de worktrees Git para #281.",
+    "requirements": [
+      {
+        "id": "REQ-WORKTREE-INVENTORY",
+        "statement": "Observar únicamente metadatos de registros Git locales de un checkout explícito sin acceder a las raíces referenciadas.",
+        "criteria": [
+          {
+            "id": "AC-WORKTREE-INVENTORY",
+            "expected": "Recuento real de registros, HEAD simbólico/detached, lock y duplicados, sin rutas ni ramas en salida; abstención ante datos inválidos, cambio, exceso o enlace simbólico, sin inferir propietario, liveness ni capacidad.",
+            "checks": [
+              "scope",
+              "test",
+              "lint",
+              "build",
+              "secrets"
+            ],
+            "paths": [
+              ".github/di-scopes/TASK-DI-281/DEL-WORKTREE-INVENTORY.json",
+              "apps/api/src/delivery/git-manifest.ts",
+              "apps/api/src/delivery-cli.ts",
+              "apps/api/src/delivery-worktree-inventory.test.ts",
+              "docs/issue-planner-inventory.md"
+            ]
+          }
+        ]
+      }
+    ]
+  }
+}

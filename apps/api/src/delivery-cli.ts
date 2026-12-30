@@ -15,6 +15,7 @@ import { encodeDraftPlanExchange, PrivateDeliveryStore, validateDraftPlanExchang
 import { decodeDeliveryJson, policySnapshot, sealPlan } from './delivery/snapshots';
 import { benchmarkFixture, deliveryReport } from './delivery/report';
 import { summarizeCiTiming } from './delivery/ci-timing';
+import { observeRegisteredWorktrees } from './delivery/git-manifest';
 import { pilotPreparation } from './delivery/isolation-spike';
 
 const help = {
@@ -22,6 +23,7 @@ const help = {
   commands: {
     fixture: 'fixture --profile frontend|backend (synthetic JSON to stdout)',
     'ci-timing': 'ci-timing < job-metadata.json (offline, caller-declared)',
+    'worktree-inventory': 'worktree-inventory --checkout ABS (read-only local Git registration counts)',
     'validate-plan': 'validate-plan < draft.json',
     'import-plan': 'import-plan --execute < draft.json',
     init: 'init --task TASK-ID --plan DIGEST --execute',
@@ -61,6 +63,7 @@ const common = ['task', 'actor', 'confirm'];
 const commands: Record<string, { required: string[]; optional?: string[]; write?: true }> = {
   fixture: { required: ['profile'] },
   'ci-timing': { required: [] },
+  'worktree-inventory': { required: ['checkout'] },
   'validate-plan': { required: [] },
   'import-plan': { required: [], write: true },
   init: { required: ['task','plan'], write: true },
@@ -215,6 +218,7 @@ function main() {
   const { command, flags } = parseArgs(process.argv.slice(2));
   if (command === 'help') return preview(help);
   if (command === 'ci-timing') return preview(summarizeCiTiming(decodeDeliveryJson(stdin())));
+  if (command === 'worktree-inventory') return preview(observeRegisteredWorktrees(get(flags,'checkout')));
   if (command === 'fixture') return preview(fixture(get(flags,'profile')));
   if (command === 'benchmark-fixture') return preview(benchmarkFixture());
   if (command === 'pilot-preparation') return preview(pilotPreparation());
