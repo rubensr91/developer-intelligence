@@ -47,6 +47,15 @@ distintos. No almacenar prompts, código, secretos ni datos personales en
 evidencia pública. Exportación, ejecución, transferencia, inferencia y gasto
 requieren sus permisos y controles propios; este checklist no los autoriza.
 
+### Visualización local de un informe (#311)
+
+La consola permite seleccionar manualmente un JSON de informe emparejado,
+hasta 256 KiB. El navegador lo valida y proyecta solo campos acotados, sin
+enviarlo al servidor ni persistirlo. El botón de borrado elimina la vista de
+memoria; cerrar o recargar también la descarta. La información es declarada y
+no verificada: no acredita aceptación independiente ni causalidad. La vista
+no ejecuta recomendaciones ni obtiene fuentes automáticamente.
+
 ## Manifiestos independientes (#315)
 
 Cada entrega nueva reserva su identificador de archivo, que es diferente
