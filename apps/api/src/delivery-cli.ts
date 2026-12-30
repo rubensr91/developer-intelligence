@@ -1,6 +1,5 @@
 import { dogfoodReview, prepareDogfoodTrustedDraft } from './delivery/dogfood-review';
 import { dogfoodTraceReport } from './delivery/dogfood-trace';
-import { summarizeCiTiming } from './delivery/ci-timing';
 import { buildDogfoodDraft, dogfoodCheck } from './delivery/dogfood';
 import { relayFixture } from './delivery/relay';
 import { randomUUID } from 'node:crypto';
@@ -14,12 +13,14 @@ import type { ExecutionLedgerV1, LedgerOperationV1, ObservedAmountsV1, ResourceA
 import { encodeDraftPlanExchange, PrivateDeliveryStore, validateDraftPlanExchange, type TrustedPlanContext } from './delivery/private-store';
 import { decodeDeliveryJson, policySnapshot, sealPlan } from './delivery/snapshots';
 import { benchmarkFixture, deliveryReport } from './delivery/report';
+import { summarizeCiTiming } from './delivery/ci-timing';
 import { pilotPreparation } from './delivery/isolation-spike';
 
 const help = {
   status: 'preview', mode: 'manual-only', execution: false,
   commands: {
     fixture: 'fixture --profile frontend|backend (synthetic JSON to stdout)',
+    'ci-timing': 'ci-timing < job-metadata.json (offline, caller-declared)',
     'validate-plan': 'validate-plan < draft.json',
     'import-plan': 'import-plan --execute < draft.json',
     init: 'init --task TASK-ID --plan DIGEST --execute',
@@ -44,7 +45,6 @@ const help = {
     'trace-plan': 'trace-plan < scope.json (read-only unapproved specification and plan)',
     'trace-prepare': 'trace-prepare < private-policy-input.json (protected catalogue; importable draft only)',
     'trace-report': 'trace-report < report-input.json (observed only)',
-    'ci-timing': 'ci-timing < job-metadata.json (offline, caller-declared)',
     'trace-review': 'trace-review --task TASK --checkout ABS [--confirm DIGEST] < review-input.json (protected local authority; preview without confirm)',
     'self-check': 'self-check --checkout ABS --base SHA --candidate SHA --head SHA (read-only real DI materialized Git)',
     'relay-fixture': 'relay-fixture (synthetic private-mailbox conversation, no connection or process)',
@@ -58,6 +58,7 @@ const amounts = ['requests', 'tokens', 'cost-microusd', 'wall-ms'];
 const common = ['task', 'actor', 'confirm'];
 const commands: Record<string, { required: string[]; optional?: string[]; write?: true }> = {
   fixture: { required: ['profile'] },
+  'ci-timing': { required: [] },
   'validate-plan': { required: [] },
   'import-plan': { required: [], write: true },
   init: { required: ['task','plan'], write: true },
@@ -83,7 +84,6 @@ const commands: Record<string, { required: string[]; optional?: string[]; write?
   'trace-plan': { required: [] },
   'trace-prepare': { required: [] },
   'trace-report': { required: [] },
-  'ci-timing': { required: [] },
   'trace-review': { required: ['task','checkout'], optional: ['confirm'] },
   'self-check': { required: ['checkout','base','candidate','head'] },
   'task-link-rebuild': { required: ['source','destination','confirm'], write: true },
@@ -211,11 +211,11 @@ function doDecision(store: PrivateDeliveryStore, trusted: TrustedPlanContext, fl
 function main() {
   const { command, flags } = parseArgs(process.argv.slice(2));
   if (command === 'help') return preview(help);
+  if (command === 'ci-timing') return preview(summarizeCiTiming(decodeDeliveryJson(stdin())));
   if (command === 'fixture') return preview(fixture(get(flags,'profile')));
   if (command === 'benchmark-fixture') return preview(benchmarkFixture());
   if (command === 'pilot-preparation') return preview(pilotPreparation());
   if (command === 'trace-plan') { const {scope,bundle}=buildDogfoodDraft(decodeDeliveryJson(stdin())); return preview({status:'read-only-draft',scope,bundle,approved:false,executionAuthorized:false}); }
-  if (command === 'ci-timing') return preview(summarizeCiTiming(decodeDeliveryJson(stdin())));
   if (command === 'trace-report') return preview(dogfoodTraceReport(decodeDeliveryJson(stdin())));
   if (command === 'self-check') return preview(dogfoodCheck(get(flags,'checkout'),get(flags,'base'),get(flags,'candidate'),get(flags,'head')));
   if (command === 'relay-fixture') return preview(relayFixture());
