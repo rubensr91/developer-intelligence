@@ -1,0 +1,60 @@
+{
+  "schemaVersion": 1,
+  "taskId": "TASK-DI-368",
+  "base": {
+    "algorithm": "sha1",
+    "hash": "3a6501da2787e68515703d7e83d7da2d5ce5b450"
+  },
+  "allowedPrefixes": [
+    ".github/di-scopes/TASK-DI-368/DEL-PRIVATE-RELEASE-TEMP.json",
+    ".github/scripts/di-release-stage.mjs",
+    ".github/scripts/di-release-stage.test.mjs",
+    ".github/scripts/di-release-supervisor.mjs",
+    ".github/scripts/di-release-supervisor.test.mjs",
+    ".github/scripts/di-up.mjs",
+    ".github/scripts/di-up.test.mjs",
+    "docs/reconcile.md"
+  ],
+  "sensitivePrefixes": [
+    ".github",
+    ".github/scripts/di-release-stage.mjs",
+    ".github/scripts/di-release-stage.test.mjs",
+    ".github/scripts/di-release-supervisor.mjs",
+    ".github/scripts/di-release-supervisor.test.mjs",
+    ".github/scripts/di-up.mjs",
+    ".github/scripts/di-up.test.mjs"
+  ],
+  "trace": {
+    "revision": 1,
+    "objective": "Evitar dependencia de temporales globales para staging gestionado y reportar agotamiento de inodos sin afectar procesos ajenos.",
+    "requirements": [
+      {
+        "id": "REQ-PRIVATE-TEMP",
+        "statement": "Preflight privado canónico con bytes/inodos antes de reservar; HOME/TMPDIR aislados en staging y servicios propios; bloqueo sin cambios de autoridad, sin limpieza ajena.",
+        "criteria": [
+          {
+            "id": "AC-PRIVATE-TEMP",
+            "expected": "Prueba de pnpm con TMPDIR global inexistente, rechazo de symlink y disco/inodos agotados, preservación de sentinel y detalle cerrado; plan de servicios y reporte verificados.",
+            "checks": [
+              "scope",
+              "test",
+              "lint",
+              "build",
+              "secrets"
+            ],
+            "paths": [
+              ".github/di-scopes/TASK-DI-368/DEL-PRIVATE-RELEASE-TEMP.json",
+              ".github/scripts/di-release-stage.mjs",
+              ".github/scripts/di-release-stage.test.mjs",
+              ".github/scripts/di-release-supervisor.mjs",
+              ".github/scripts/di-release-supervisor.test.mjs",
+              ".github/scripts/di-up.mjs",
+              ".github/scripts/di-up.test.mjs",
+              "docs/reconcile.md"
+            ]
+          }
+        ]
+      }
+    ]
+  }
+}

@@ -341,3 +341,26 @@ El advisory recalcula si sus filtros de paths deben activarse y exige
 explícitamente las tres gates de contrato/pack, mismo candidato, intento
 y PR; incluso si la CI principal es full. No es autorización de merge.
 Medir PR elegible real por separado, sin usar la suma de tiempos como cargo.
+
+
+### Preflight de almacenamiento temporal privado (#368)
+
+El staging gestionado verifica el directorio de estado privado, canónico, del
+mismo usuario y separado del checkout. Antes de reservar o instalar comprueba
+bytes disponibles e inodos libres cuando el sistema de archivos los declara.
+La prueba de pnpm usa un directorio temporal único bajo ese estado, como
+`HOME` y `TMPDIR`; Git, instalación, build y API/web del release usan su
+propio directorio home privado. El controlador verifica esta capacidad antes
+de detener diagnósticos durante una reconciliación solicitada. No modifica
+`/tmp` global ni los temporales de OpenCode compartido; no borra archivos,
+locks, journals o worktrees ajenos. El temporal de pnpm solo se elimina
+cuando su identidad y terminación son verificadas.
+
+Si se agotan bytes o inodos del estado gestionado, se detiene el staging
+sin reservar un candidato nuevo; el release que ya funciona no debe ser
+sustituido. Los diagnósticos muestran `disk-limit` y un detalle cerrado
+(`bytes-unavailable`, `inodes-exhausted`, `temp-creation-failed` o
+`temp-identity-unverified`), sin mostrar rutas privadas. Esta corrección no
+libera inodos del host ni garantiza que procesos ajenos u observadores que
+todavía usen el temporal global funcionen; el operador debe resolver esa
+capacidad por separado y verificar el reinicio real.
