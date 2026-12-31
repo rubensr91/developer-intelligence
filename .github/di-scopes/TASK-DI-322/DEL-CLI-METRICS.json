@@ -1,0 +1,66 @@
+{
+  "schemaVersion": 1,
+  "taskId": "TASK-DI-322",
+  "base": {
+    "algorithm": "sha1",
+    "hash": "9f46a881cdb2afefc967cd5989b5ad6a48f87917"
+  },
+  "allowedPrefixes": [
+    ".github/di-scopes/TASK-DI-322/DEL-CLI-METRICS.json",
+    "apps/api/src/metrics/task-usage-http.ts",
+    "apps/api/src/metrics-task-usage-http.test.ts",
+    "packages/di-cli/lib/status.mjs",
+    "packages/di-cli/lib/metrics.mjs",
+    "packages/di-cli/lib/cli.mjs",
+    "packages/di-cli/test/cli.test.mjs",
+    "packages/di-cli/test/status.test.mjs",
+    "packages/di-cli/test/pack.mjs",
+    "packages/di-cli/README.md"
+  ],
+  "sensitivePrefixes": [
+    ".github",
+    "apps/api/src/metrics/task-usage-http.ts",
+    "apps/api/src/metrics-task-usage-http.test.ts",
+    "packages/di-cli/lib/status.mjs",
+    "packages/di-cli/lib/metrics.mjs",
+    "packages/di-cli/lib/cli.mjs",
+    "packages/di-cli/test",
+    "packages/di-cli/test/cli.test.mjs",
+    "packages/di-cli/test/status.test.mjs"
+  ],
+  "trace": {
+    "revision": 1,
+    "objective": "Consultar tareas recientes y tokens/coste observados por stream desde consola, sin duplicar métricas o atribuirlas a tareas completas.",
+    "requirements": [
+      {
+        "id": "REQ-CLI-METRICS",
+        "statement": "Endpoint dedicado protegido reutiliza snapshot/cache, 8 tareas/streams soportados separados, pseudónimo y cobertura parcial, total excluye doble conteo, coste estimado/lista/cargo/allowance distintos, desconocidos null. Loopback fijo CLI, contrato cerrado, límites y timestamps, sin autorizar ejecución/gasto, no nombres/credenciales/modelos.",
+        "criteria": [
+          {
+            "id": "AC-CLI-METRICS",
+            "expected": "Prueba HTTP real con importador y usuario remoto, mezcla native/Go, nulos/observaciones/omisión, rechaza esquema/extra/futuro/redirect, empaquetado CLI multiplataforma. Dogfood API real fuente sintética, no medir consumo proveedor.",
+            "checks": [
+              "scope",
+              "test",
+              "lint",
+              "build",
+              "secrets"
+            ],
+            "paths": [
+              ".github/di-scopes/TASK-DI-322/DEL-CLI-METRICS.json",
+              "apps/api/src/metrics/task-usage-http.ts",
+              "apps/api/src/metrics-task-usage-http.test.ts",
+              "packages/di-cli/lib/status.mjs",
+              "packages/di-cli/lib/metrics.mjs",
+              "packages/di-cli/lib/cli.mjs",
+              "packages/di-cli/test/cli.test.mjs",
+              "packages/di-cli/test/status.test.mjs",
+              "packages/di-cli/test/pack.mjs",
+              "packages/di-cli/README.md"
+            ]
+          }
+        ]
+      }
+    ]
+  }
+}

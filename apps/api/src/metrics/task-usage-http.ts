@@ -93,6 +93,21 @@ export function createTaskUsageReader(env:NodeJS.ProcessEnv,root:string,clock=()
 }
 type Reader=ReturnType<typeof createTaskUsageReader>;
 
+const MAX_METRIC_TASKS = 8;
+/** Compact local summary of the same already-admitted reader snapshot.
+ * No extra import or full task/agent totals; native and Go may overlap. */
+export function taskUsageSummary(view:ReturnType<Reader['snapshot']>){
+  const base={schemaVersion:1,readOnly:true,executionAuthorized:false,attribution:'source-task-only',crossStreamTotal:null,sourceFreshness:'not-observed',coverage:'partial',checkedAt:view.checkedAt,readAt:view.readAt,cached:view.cached} as const;
+  if(view.status!=='ok'||view.snapshot===null)return {...base,status:view.status,snapshot:null};
+  const source=view.snapshot;
+  const tasks=source.tasks.slice(0,MAX_METRIC_TASKS).map(t=>{
+    const supported=t.streams.filter(s=>s.id==='native'||s.id==='go').slice(0,2);
+    return {taskId:t.taskId,startedAt:t.startedAt,finishedAt:t.finishedAt,durationMs:t.durationMs,outcome:t.outcome,usageCoverage:t.usageCoverage,
+      omittedStreams:t.streams.length-supported.length,streams:supported.map(s=>({id:s.id,observations:s.observations,tokens:s.tokens.totalExcludingDoubleCount,money:s.money}))};
+  });
+  return {...base,status:'ok' as const,snapshot:{totalTasks:source.totalTasks,omittedTasks:source.totalTasks-tasks.length,omittedEvents:source.omittedEvents,tasks}};
+}
+
 @Controller('api/agents')
 @UseGuards(TaskUsageGuard)
 class TaskUsageController {
@@ -102,6 +117,12 @@ class TaskUsageController {
   usage(@Req() req:IncomingMessage){
     if(req.url?.includes('?'))throw new BadRequestException('Query parameters not supported');
     return this.reader.snapshot();
+  }
+  @Get('task-usage-summary')
+  @Header('Cache-Control','no-store')
+  summary(@Req() req:IncomingMessage){
+    if(req.url?.includes('?'))throw new BadRequestException('Query parameters not supported');
+    return taskUsageSummary(this.reader.snapshot());
   }
 }
 

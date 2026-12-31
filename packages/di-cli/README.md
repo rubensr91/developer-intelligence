@@ -81,3 +81,15 @@ consumidos). No lee credenciales ni llama al proveedor; `not-configured`,
 `remote-disabled`, datos stale y desconexión son estados distintos.
 No arranca observadores, autoriza gasto, cambia modelos, despacha o cancela
 tareas. Un informe local no prueba identidad o capacidad.
+
+## Métricas por tarea
+
+`di metrics [--json]` consulta `/api/agents/task-usage-summary` de la API
+y proxy locales, el mismo importador y caché del panel de métricas. Se
+muestran hasta ocho tareas recientes y las fuentes nativa/Go admitidas
+por separado con su recuento conocido/missing. Nunca se suman streams,
+ni se equipara el precio estimado, precio de lista, cargo de saldo y
+consumo valorado de allowance. Los desconocidos siguen siendo `null`;
+la cobertura del task completo y la frescura de la fuente no se prueban
+por una lectura reciente de caché. Sin prompts, nombres de modelos, rutas,
+UUID crudo ni consultas al proveedor. Sin ejecución ni permisos de gasto.
