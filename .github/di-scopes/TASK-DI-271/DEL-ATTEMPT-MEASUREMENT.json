@@ -13,6 +13,7 @@
   "sensitivePrefixes": [
     ".github",
     "apps/api/src/delivery-cli.ts",
+    "apps/api/src/delivery-context-gateway-evaluation.test.ts",
     "apps/api/src/mcp-context-gateway.test.ts"
   ],
   "trace": {
