@@ -1,0 +1,49 @@
+{
+  "schemaVersion": 1,
+  "taskId": "TASK-DI-334",
+  "base": {
+    "algorithm": "sha1",
+    "hash": "564adaa1fd734c39dd2d24cfb415a8df379a2d26"
+  },
+  "allowedPrefixes": [
+    ".github/di-scopes/TASK-DI-334/DEL-SHARED-OBSERVER-WATCHDOG.json",
+    ".github/scripts/di-up.mjs",
+    ".github/scripts/di-up.test.mjs",
+    "README.md"
+  ],
+  "sensitivePrefixes": [
+    ".github",
+    ".github/di-scopes/TASK-DI-334/DEL-SHARED-OBSERVER-WATCHDOG.json",
+    ".github/scripts/di-up.mjs",
+    ".github/scripts/di-up.test.mjs"
+  ],
+  "trace": {
+    "revision": 1,
+    "objective": "Detectar y recuperar de forma acotada un watcher compartido congelado sin tocar OpenCode ni relay.",
+    "requirements": [
+      {
+        "id": "REQ-SHARED-OBSERVER-WATCHDOG",
+        "statement": "Distinguir observación congelada de vacía fresca; reiniciar una vez únicamente watcher propio tras evidencia persistente y cierre confirmado.",
+        "criteria": [
+          {
+            "id": "AC-SHARED-OBSERVER-WATCHDOG",
+            "expected": "Datos viejos válidos, dos muestras separadas, espera inicial, identidad compartida verificada, sin lock ni actualización; una tentativa por controlador, abstención ante datos inválidos y ningún servidor ni diario alterado.",
+            "checks": [
+              "scope",
+              "test",
+              "lint",
+              "build",
+              "secrets"
+            ],
+            "paths": [
+              ".github/di-scopes/TASK-DI-334/DEL-SHARED-OBSERVER-WATCHDOG.json",
+              ".github/scripts/di-up.mjs",
+              ".github/scripts/di-up.test.mjs",
+              "README.md"
+            ]
+          }
+        ]
+      }
+    ]
+  }
+}

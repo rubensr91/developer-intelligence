@@ -677,14 +677,34 @@ export function relayEvidence(inbox, history, capacity, now = Date.now()) {
     status('degraded', 'no-current-round-trip', { remaining });
 }
 
+// Observing an old timestamp is not authority over a session. Only the local,
+// already-owned watcher may be considered for recovery, never OpenCode itself.
+export function observerRecoveryDecision({ observation, instance, startedAt, now, prior, eligible, unlocked, attempts }) {
+  const at = Date.parse(observation?.observedAt);
+  const stale = observation?.schemaVersion === 1 && observation?.kind === 'snapshot' &&
+    Number.isSafeInteger(observation?.sequence) && observation.sequence > 0 &&
+    observation?.instanceId === instance && observation?.adapter === 'opencode' &&
+    isOpenCodeVersion(observation?.version) && Array.isArray(observation?.sessions) &&
+    Number.isFinite(at) && at <= now && now - at > 120000;
+  if (!eligible || !unlocked || !stale || !Number.isFinite(startedAt) || !Number.isSafeInteger(attempts) || attempts < 0 || now - startedAt <= 120000) {
+    return { state: 'not-eligible', sample: null };
+  }
+  if (attempts >= 1) return { state: 'budget-exhausted', sample: null };
+  const same = prior && prior.startedAt === startedAt && prior.observedAt === at && prior.sampleAt <= now;
+  const sample = same ? prior : { startedAt, observedAt: at, sampleAt: now };
+  return { state: same && now - sample.sampleAt >= 15000 ? 'restart-owned-watcher' : 'confirming-stale', sample };
+}
+
 export function registryEvidence(api, observation, instance, startedAt, now = Date.now()) {
   if (api?.status === 'not-configured') return status('not-configured', 'api-registry-not-configured');
   const at = Date.parse(observation?.observedAt);
   if (!['ok', 'partial', 'unavailable'].includes(api?.status) || observation?.instanceId !== instance || observation.adapter !== 'opencode' ||
-      !isOpenCodeVersion(observation.version) || !Number.isFinite(at) || at < startedAt ||
-      at > now || now - at > 120000 || !Array.isArray(observation.sessions)) {
+      !isOpenCodeVersion(observation.version) || !Number.isFinite(at) ||
+      at > now || !Array.isArray(observation.sessions)) {
     return status('degraded', 'registry-observation-unverified');
   }
+  if (now - at > 120000) return status('degraded', 'registry-observation-stale');
+  if (at < startedAt) return status('degraded', 'registry-observation-unverified');
   const unavailable = observation.coverage?.unavailable ?? 0;
   const observed = observation.sessions.length - (observation.coverage?.omittedSessionIds?.length ?? 0);
   if (!Number.isSafeInteger(observed) || observed < 0 || !Number.isSafeInteger(unavailable) || unavailable < 0) {
@@ -721,6 +741,9 @@ function startController(paths) {
   let credential = null;
   let instance = null;
   let observerTarget = null;
+  let observerRecoverySample = null;
+  let observerRecoveryAttempts = 0;
+  let observerRecoveryState = 'not-eligible';
   let sharedCheckedAt = 0;
   let sharedProbeTarget = null;
   let updatePending = false;
@@ -1531,6 +1554,58 @@ function startController(paths) {
     });
   }
 
+  function observerLockAbsent() {
+    try { lstatSync(join(paths.registry, `${instance}.lock`)); return false; }
+    catch (error) { return error.code === 'ENOENT'; }
+  }
+
+  async function recoverStaleSharedObserver(nextTarget) {
+    const owned = children.get('observer');
+    const eligible = enabled && alive('supervisor') && releaseState.state === 'healthy' && !updatePending &&
+      !stopUnconfirmedBlock && !handoffLatched && nextTarget?.source === 'shared' && !!nextTarget.identity &&
+      observerTarget === nextTarget && Date.now() - sharedCheckedAt < 30000 && owned && alive('observer') &&
+      !owned.closing && !outcomes.has('observer') && /^INSTANCE-[A-Z0-9][A-Z0-9_-]{0,62}$/.test(instance ?? '');
+    let observation = null, unlocked = false;
+    if (eligible) {
+      try {
+        privateDirectory(paths.registry);
+        const selected = JSON.parse(privateFile(paths.selection, 32768));
+        const manifest = JSON.parse(privateFile(paths.manifest, 32768));
+        if (selected.instanceId === instance && openCodeSourceVersionConfigured(manifest, instance)) {
+          observation = JSON.parse(privateFile(join(paths.registry, `${instance}.json`), snapshotLimit, true));
+          unlocked = observerLockAbsent();
+        }
+      } catch { /* Missing or unverifiable data never authorizes recovery. */ }
+    }
+    const decision = observerRecoveryDecision({ observation, instance, startedAt: owned?.startedAt,
+      now: Date.now(), prior: observerRecoverySample, eligible, unlocked, attempts: observerRecoveryAttempts });
+    observerRecoverySample = decision.sample;
+    observerRecoveryState = decision.state;
+    if (decision.state !== 'restart-owned-watcher') return false;
+    // Recheck the existing launch gate before stopping, and the same lock again.
+    if (!rotationLaunchAllowed(diUpRotationGuard(paths, config)) || !observerLockAbsent() || children.get('observer') !== owned) return false;
+    observerRecoveryAttempts++;
+    observerRecoverySample = null;
+    log('observer', 'retry', 'registry-observation-stale');
+    if (!await stopOwned('observer')) {
+      outcomes.set('observer', status('blocked', 'stop-unconfirmed'));
+      observerRecoveryState = 'stop-unconfirmed';
+      return true;
+    }
+    if (!observerLockAbsent()) {
+      outcomes.set('observer', status('blocked', 'observer-lock-present'));
+      observerRecoveryState = 'lock-present';
+      return true;
+    }
+    // Normal reconciliation performs the fresh configuration/gate checks before
+    // spawning. No extra exit retry for this recovery attempt.
+    retry.set('observer', { next: 0, count: 1 });
+    observerRecoveryState = 'restart-requested';
+    // Force a new authenticated target check on the next reconciliation tick.
+    sharedCheckedAt = 0;
+    return true;
+  }
+
   async function reconcile() {
     if (!enabled || busy || !alive('supervisor') || !active) return;
     busy = true;
@@ -1563,6 +1638,10 @@ function startController(paths) {
       }
       if (observerReady && !nextTarget && !outcomes.has('observer')) outcomes.set('observer',status('degraded','observer-source-unavailable'));
       if (observerReady && nextTarget && ['observer-source-unavailable','observer-stop-unconfirmed'].includes(outcomes.get('observer')?.reason)) outcomes.delete('observer');
+      if (observerReady && !targetChanged) {
+        if (await recoverStaleSharedObserver(nextTarget)) return;
+      } else { observerRecoverySample = null; observerRecoveryState = 'not-eligible'; }
+      if (!enabled || !alive('supervisor')) return;
       if (observerReady && !alive('observer') && !outcomes.has('observer') && nextTarget) {
         try {
           const selected = privateFile(paths.selection, 32768, true);
@@ -1653,7 +1732,7 @@ function startController(paths) {
     };
     const sourceReady = observerTarget?.source === (config.observerSource??'dedicated') && oc.state==='healthy';
     const selected = sourceReady && instance && alive('observer') ? children.get('observer') : null;
-    const observer = outcomes.get('observer')?.reason === 'observer-stop-unconfirmed' ? outcomes.get('observer') : stateFor('observer', selected ?
+    const observer = ['observer-stop-unconfirmed','stop-unconfirmed','observer-lock-present'].includes(outcomes.get('observer')?.reason) ? outcomes.get('observer') : stateFor('observer', selected ?
       registryEvidence(api?.registry, readJson(join(paths.registry, `${instance}.json`)), instance, selected.startedAt) : stopped,
     observerTarget ? stopped : status('degraded', 'observer-source-unavailable'));
     const historyRecord = readJson(join(paths.history, 'di-relay-conversation-history.json'));
@@ -1711,7 +1790,7 @@ function startController(paths) {
       observedOpenCode = oc;
     }
     return { enabled, updatePending, release: { ...releaseState, sha: active, ...provenance }, ui, opencode: observedOpenCode,
-      observer: {...observer,source:config.observerSource??'dedicated'}, history, inbox,
+      observer: {...observer,source:config.observerSource??'dedicated',watchdog:{ attempts:observerRecoveryAttempts,state:observerRecoveryState }}, history, inbox,
       diagnostics, diagnosticsEpoch: diagnosticsEpochStatus(paths), agentObservation:observation,
       relay: inbox.state === 'not-configured' ? inbox : relay, metrics,
       logs: outcomes.get('logs') ?? status('healthy', 'redacted-event-log') };
@@ -1887,7 +1966,8 @@ async function main(command) {
           if (new Date(at).toISOString() === at && processNames.includes(component) &&
               [...supervisorEvents, ...childEvents].includes(event)) {
             const allowedReason = stageErrors.includes(reason) ||
-              (component === 'diagnostics' && event === 'diagnostic-blocked' && diagnosticStages.includes(reason));
+              (component === 'diagnostics' && event === 'diagnostic-blocked' && diagnosticStages.includes(reason)) ||
+              (component === 'observer' && event === 'retry' && reason === 'registry-observation-stale');
             console.log(JSON.stringify({ at, component, event, ...(allowedReason ? { reason } : {}) }));
           }
         } catch { /* No raw output. */ }
@@ -1944,7 +2024,7 @@ async function main(command) {
     do {
       result = await controlRequest(paths, 'status');
       const pendingReasons = ['server-auth-or-version-unverified', 'server-listener-unverified',
-        'inbox-unverified', 'history-stale-or-unavailable', 'registry-observation-unverified',
+        'inbox-unverified', 'history-stale-or-unavailable', 'registry-observation-unverified', 'registry-observation-stale',
         'diagnostic-mailbox-unverified', 'diagnostic-bootstrap-pending', 'opencode-provisional-pending', 'opencode-provisional-ready', 'opencode-health-unverified',
         'stop-unconfirmed'];
       const componentsReady = result.ui.state === 'healthy' && !result.updatePending &&
