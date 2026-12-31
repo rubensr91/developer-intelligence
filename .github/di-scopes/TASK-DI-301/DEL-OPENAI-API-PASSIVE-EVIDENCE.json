@@ -3,7 +3,7 @@
   "taskId": "TASK-DI-301",
   "base": {
     "algorithm": "sha1",
-    "hash": "85bb9e66d4384c8db8ee01d1258bd97bec1b3277"
+    "hash": "2b052b012b0575e2e5bf77a56f1dea848c6fa1fe"
   },
   "allowedPrefixes": [
     ".github/di-scopes/TASK-DI-301/DEL-OPENAI-API-PASSIVE-EVIDENCE.json",

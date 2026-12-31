@@ -14,7 +14,7 @@ test('portable entrypoint reports its own package version; JSON is versioned and
   const r=cli('version','--json');assert.equal(r.status,0);assert.equal(r.stderr,'');
   assert.deepEqual(JSON.parse(r.stdout),{schemaVersion:1,command:'version',ok:true,result:{name:'Developer Intelligence CLI',version},executionAuthorized:false,modelCalls:0});
   assert.equal(cli('--help').status,0);assert.match(cli().stdout,/di \[help\|version\|paths\|status\|quota\|metrics\|agents list\|project info\|project map\]/);
-  assert.equal(JSON.parse(cli('help','--json').stdout).result.commands.length,9);
+  assert.equal(JSON.parse(cli('help','--json').stdout).result.commands.length,13);
 });
 test('strict bounded arguments do not echo user input, errors are controllable',async()=>{
   for(const args of [['--json','version'],['version','--json','--json'],['unknown'],['--version','extra'],['paths','--execute'],['project'],['project','info','--execute'],['project','search','--json'],['project','map','--execute'],['secret-looking-argument','--json']]){
@@ -34,4 +34,22 @@ test('native private state location proposals are lexical, reject relative paths
   const root=mkdtempSync(join(tmpdir(),'di-cli-path-'));try{
     const p=stateLocation('linux',{XDG_STATE_HOME:root},'/unknown');assert.equal(p.privateVerified,false);assert.equal(p.configured,false);assert.equal(existsSync(p.stateDirectory),false);
   }finally{rmSync(root,{recursive:true,force:true});}
+});
+
+
+test('portable context request emits only a bounded v1 request, never starts a model or reads a file',()=>{
+ const base=['--request','--context','CTX-TEST','--budget','4096'];
+ for(const [command,tail,expected] of [
+  [['project','search'],['--query','función café','--path-filter','src'],{operation:'search',query:'función café',mode:'literal',pathFilter:'src'}],
+  [['context','skeleton'],['--path','src/my file.ts'],{operation:'skeleton',path:'src/my file.ts',includeDocs:false}],
+  [['context','slice'],['--path','src/file.ts','--start','2','--end','8'],{operation:'slice',path:'src/file.ts',startLine:2,endLine:8}],
+  [['tests','summarize'],['--output','OUT-TEST'],{operation:'output',outputRef:'OUT-TEST',kind:'test'}],
+ ]){const r=cli(...command,...base,...tail);assert.equal(r.status,0,r.stderr);assert.equal(r.stderr,'');assert.deepEqual(JSON.parse(r.stdout),{schemaVersion:1,contextRef:'CTX-TEST',budget:{maxResponseBytes:4096},...expected});assert.equal(r.stdout.trim().split('\n').length,1);}
+ for(const args of [
+  ['project','search','--query','private-marker'],['project','search',...base,'--query','private-marker','--budget','2048'],['project','search',...base,'--query','private-marker','--context','CTX-OTHER'],
+  ['project','search',...base,'--query','private-marker','--execute'],['project','search',...base,'--query','private-marker','--cursor','CUR-FOREIGN'],['project','search',...base,'--query','private-marker','--path-filter','../private'],
+  ['context','slice',...base,'--path','/private','--start','2','--end','8'],['context','slice',...base,'--path','src/file.ts','--start','9','--end','8'],['context','slice',...base,'--path','src/file.ts','--start','1','--end','1001'],
+  ['context','skeleton',...base,'--path','.git/config'],['context','skeleton',...base,'--path','src/file.ts','--include-docs','maybe'],['tests','summarize',...base,'--output','invalid'],
+  ['tests','summarize','--request','--context','CTX-TEST','--budget','16385','--output','OUT-TEST'],['tests','summarize','--request','--context','CTX-TEST','--budget','1023','--output','OUT-TEST'],
+ ]){const r=cli(...args);assert.equal(r.status,2);assert.equal(r.stdout,'');assert.doesNotMatch(r.stderr,/private-marker|CUR-FOREIGN|\/private/);}
 });
