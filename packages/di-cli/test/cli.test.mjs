@@ -1,10 +1,12 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
+import { spawn,spawnSync } from 'node:child_process';
+import { once } from 'node:events';
 import { readFileSync,mkdtempSync,existsSync,rmSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
+import { setTimeout as delay } from 'node:timers/promises';
 import { runCli,parseArgs,stateLocation } from '../lib/cli.mjs';
 const bin=fileURLToPath(new URL('../bin/di.mjs',import.meta.url));
 const version=JSON.parse(readFileSync(new URL('../package.json',import.meta.url),'utf8')).version;
@@ -94,4 +96,49 @@ test('diagnose projects supervisor report without authorizing or leaking unknown
    const x=invoke(input);assert.equal(x.status,1);assert.equal(x.stdout,'');assert.doesNotMatch(x.stderr,/marker-private/);
  }
  assert.equal(invoke('', ['diagnose','--execute']).status,2);
+});
+
+test('diagnose waits for a delayed producer and accepts a report across pipe chunks',async()=>{
+ const launcher=`
+   const {runCli}=await import(${JSON.stringify(new URL('../lib/cli.mjs',import.meta.url).href)});
+   process.stderr.write('ready\\n');
+   const result=await runCli(['diagnose','--stdin','--json'],${JSON.stringify(version)});
+   process.stdout.write(result.stdout);
+   process.stderr.write(result.stderr);
+   process.exitCode=result.code;
+ `;
+ const child=spawn(process.execPath,['--input-type=module','-e',launcher],{timeout:5000});
+ const done=once(child,'close');
+ child.stdin.on('error',()=>{});
+ let stdout='',stderr='';
+ child.stdout.setEncoding('utf8').on('data',chunk=>{stdout+=chunk;});
+ child.stderr.setEncoding('utf8').on('data',chunk=>{stderr+=chunk;});
+ await once(child.stderr,'data');
+ await delay(80);
+ child.stdin.write('{"state":"degraded",');
+ await delay(30);
+ child.stdin.end('"reason":"di-not-running"}\n');
+ assert.deepEqual(await done,[1,null]);
+ assert.equal(stderr,'ready\n');
+ assert.equal(JSON.parse(stdout).result.status,'supervisor-not-observed');
+});
+
+test('diagnose recognizes live release reasons without inferring freshness',async()=>{
+ const components=['ui','opencode','observer','history','inbox','diagnostics','agentObservation','relay','metrics','logs'];
+ const report={enabled:true,updatePending:false,
+   ...Object.fromEntries(components.map(name=>[name,{state:'degraded',reason:'not-running'}]))};
+ const project=async release=>JSON.parse((await runCli(['diagnose','--stdin','--json'],version,
+   {diagnoseInput:()=>Buffer.from(JSON.stringify({...report,release}))})).stdout).result;
+
+ const running=await project({state:'healthy',reason:'running',sha:'a'.repeat(40)});
+ assert.ok(running.reportedHealthy.includes('release'));
+ assert.equal(running.freshness,'not-observed');
+ assert.equal(running.executionAuthorized,false);
+ const invalid=await project({state:'healthy',reason:'running'});
+ assert.equal(invalid.attention[0].reason,'unverified-release-revision');
+
+ for(const reason of ['ci-pending','ci-not-found','ci-not-successful','release-evidence-unverified']){
+   const attention=await project({state:'degraded',reason,sha:'a'.repeat(40)});
+   assert.deepEqual(attention.attention[0],{component:'release',state:'degraded',reason,nextCheck:'verify-release-attestation'});
+ }
 });
