@@ -1,0 +1,52 @@
+{
+  "schemaVersion": 1,
+  "taskId": "TASK-DI-321",
+  "base": {
+    "algorithm": "sha1",
+    "hash": "5308f2e5145e0b2017fb5220c13b24b85de2fce4"
+  },
+  "allowedPrefixes": [
+    ".github/di-scopes/TASK-DI-321/DEL-CLI-SUPERVISOR-DIAGNOSIS.json",
+    "packages/di-cli/lib/diagnose.mjs",
+    "packages/di-cli/lib/cli.mjs",
+    "packages/di-cli/test/cli.test.mjs",
+    "packages/di-cli/test/pack.mjs",
+    "packages/di-cli/README.md"
+  ],
+  "sensitivePrefixes": [
+    ".github",
+    "packages/di-cli/test",
+    "packages/di-cli/test/cli.test.mjs"
+  ],
+  "trace": {
+    "revision": 1,
+    "objective": "Vista portátil de estado declarado del supervisor para diagnóstico eficiente, sin acciones ni autoridad.",
+    "requirements": [
+      {
+        "id": "REQ-SUPERVISOR-DIAGNOSIS",
+        "statement": "Leer informe JSON explícito acotado y proyectar motivos conocidos sin ejecutar supervisor, red o inferencia.",
+        "criteria": [
+          {
+            "id": "AC-SUPERVISOR-DIAGNOSIS",
+            "expected": "Entradas normales, degradadas y bloqueadas clasificadas; desconocido no sano; no fuga de datos arbitrarios ni falsa afirmación de cuota/Gateway; CLI y pack portátil.",
+            "checks": [
+              "scope",
+              "test",
+              "lint",
+              "build",
+              "secrets"
+            ],
+            "paths": [
+              ".github/di-scopes/TASK-DI-321/DEL-CLI-SUPERVISOR-DIAGNOSIS.json",
+              "packages/di-cli/lib/diagnose.mjs",
+              "packages/di-cli/lib/cli.mjs",
+              "packages/di-cli/test/cli.test.mjs",
+              "packages/di-cli/test/pack.mjs",
+              "packages/di-cli/README.md"
+            ]
+          }
+        ]
+      }
+    ]
+  }
+}
