@@ -16,6 +16,7 @@ import { decodeDeliveryJson, policySnapshot, sealPlan } from './delivery/snapsho
 import { benchmarkFixture, deliveryReport } from './delivery/report';
 import { summarizeCiTiming } from './delivery/ci-timing';
 import { assessMergeReadiness } from './delivery/merge-readiness';
+import { createGoQuotaObserver } from './delivery/go-quota-reader';
 import { previewQuotaObservation } from './delivery/quota-observation';
 import { observeRegisteredWorktrees } from './delivery/git-manifest';
 import { pilotPreparation } from './delivery/isolation-spike';
@@ -26,6 +27,7 @@ const help = {
     fixture: 'fixture --profile frontend|backend (synthetic JSON to stdout)',
     'ci-timing': 'ci-timing < job-metadata.json (offline, caller-declared)',
     'merge-readiness': 'merge-readiness --checkout ABS < integration-observations.json (read-only, caller-declared)',
+    'quota-go-read': 'quota-go-read --account ACCOUNT-ID --pool POOL-ID --execute < explicit-key-stdin (one HTTPS GET, local operator only)',
     'quota-preview': 'quota-preview < quota-observations.json (offline Go/Codex, caller-declared)',
     'worktree-inventory': 'worktree-inventory --checkout ABS (read-only local Git registration counts)',
     'validate-plan': 'validate-plan < draft.json',
@@ -69,6 +71,7 @@ const commands: Record<string, { required: string[]; optional?: string[]; write?
   'ci-timing': { required: [] },
   'merge-readiness': { required: ['checkout'] },
   'quota-preview': { required: [] },
+  'quota-go-read': { required: ['account','pool'], write: true },
   'worktree-inventory': { required: ['checkout'] },
   'validate-plan': { required: [] },
   'import-plan': { required: [], write: true },
@@ -220,11 +223,23 @@ function doDecision(store: PrivateDeliveryStore, trusted: TrustedPlanContext, fl
   return store.commitExecution(makeEvent(ledger.execution, actorId, 'invalidate', 'local-operator',
     { reason: 'revoked', settlementRef: settled?.settlementRef ?? null }, time), noOp, trusted);
 }
-function main() {
+async function main() {
   const { command, flags } = parseArgs(process.argv.slice(2));
   if (command === 'help') return preview(help);
   if (command === 'ci-timing') return preview(summarizeCiTiming(decodeDeliveryJson(stdin())));
   if (command === 'merge-readiness') return preview(assessMergeReadiness(get(flags,'checkout'),decodeDeliveryJson(stdin())));
+  if (command === 'quota-go-read') {
+    const observer=createGoQuotaObserver({accountId:get(flags,'account'),poolId:get(flags,'pool')},()=>{
+      if(process.stdin.isTTY)throw new Error();
+      const bytes=Buffer.alloc(2052);let length=0;
+      try {
+        while(length<bytes.length){const n=readSync(0,bytes,length,bytes.length-length,null);if(!n)break;length+=n;}
+        if(length===0||length>=bytes.length)throw new Error();
+        return new TextDecoder('utf-8',{fatal:true}).decode(bytes.subarray(0,length)).replace(/\r?\n$/,'');
+      }finally{bytes.fill(0);}
+    });
+    return preview(await observer.observe());
+  }
   if (command === 'quota-preview') return preview(previewQuotaObservation(decodeDeliveryJson(stdin())));
   if (command === 'worktree-inventory') return preview(observeRegisteredWorktrees(get(flags,'checkout')));
   if (command === 'fixture') return preview(fixture(get(flags,'profile')));
@@ -342,9 +357,8 @@ const safeErrors = new Set([
   'Cannot approve an obsolete specification or policy', 'Invalid protected approval record', 'Approval chain mismatch',
   'Task usage link inventory unavailable', 'Task usage link inventory full',
 ]);
-try { main(); }
-catch (e) {
+main().catch((e:unknown) => {
   const message = e instanceof Error && safeErrors.has(e.message) ? e.message : 'Delivery command rejected';
   process.stderr.write(JSON.stringify({ status: 'error', message, noAutomaticExecution: true }) + '\n');
   process.exitCode = 1;
-}
+});
