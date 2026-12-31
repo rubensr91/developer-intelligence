@@ -29,7 +29,7 @@ digests (`deliveryDigest`), revisión Git validada, y la política de prefijos
 - `apps/api/src/delivery/context-gateway-search.ts`: búsqueda literal/regex
   segura acotada, agregación por archivo, recorte explícito, presupuestos,
   ranking determinista y cursores con caducidad sobre el lector autorizado.
-- `apps/api/src/context-gateway-cli.ts`: CLI offline de fixtures por stdin.
+- `apps/api/src/context-gateway-cli.ts`: CLI de fixtures offline y concesiones privadas explícitas por stdin.
 - `apps/api/src/delivery-context-gateway.test.ts`,
   `apps/api/src/delivery-context-gateway-ast.test.ts`,
   `apps/api/src/delivery-context-gateway-search.test.ts` y
@@ -544,13 +544,42 @@ Entrada (un único documento JSON, UTF-8 estricto y bytes acotados):
 }
 ```
 
-Sólo se aceptan `--stdin` (o `--help`); no hay argumento de fichero, comando,
+El modo fixture acepta `--stdin` (o `--help`); no hay argumento de fichero, comando,
 shell, URL ni red. Por éxito escribe por stdout un único JSON canónico con LF
 final y métricas exactas. Por error de entrada/configuración escribe por stderr
 un JSON seguro con `status: "blocked"`, `code`, `executionAuthorized: false`,
 `networkAuthorized: false`, sin rutas ni fragmentos de contenido, y sale con
 código 1. La configuración y la salida son datos locales privados del
 operador; no deben commitearse ni enviarse a un modelo sin revisión.
+
+### Consola del runtime: concesión real
+
+Desde un checkout/runtime DI verificado por el operador, la misma concesión
+privada y sellada que usa MCP puede consultarse sin abrir otra sesión MCP:
+
+```bash
+cd apps/api
+# Usar únicamente una concesión ya configurada y verificada por el operador.
+# DI_MCP_ENABLED=true, DI_MCP_GATEWAY_DIR y DI_MCP_GATEWAY_SHA256
+# se suministran por el entorno privado de arranque, nunca en el JSON.
+node --import tsx src/context-gateway-cli.ts --grant-stdin < private-request.json
+```
+
+La entrada contiene **sólo** una solicitud v1 (por ejemplo, la propiedad
+`request` del ejemplo anterior, no su configuración). Se admiten `skeleton`,
+`search`, `slice` u `output` únicamente si la concesión realmente cubre la
+operación. Se reutilizan validación de esquema, lector sellado, identidad,
+revalidación y serialización canónica del mismo Gateway MCP; observaciones
+locales únicamente si ya se configuraron expresamente. No se lee el cwd como
+fuente ni se crean concesiones automáticamente. No se invocan shell, API de
+modelos o red. Este modo es de una solicitud: no acepta cursores; una salida
+parcial puede incluir `nextCursor` pero éste no se puede consumir en otro
+proceso. Para paginar, usar MCP persistente o acotar la solicitud inicial.
+La fuente sellada mantiene sus restricciones originales de plataforma y
+montaje; si no es compatible, se bloquea, no usa un lector alternativo. El
+paquete `di` portable aún no ejecuta este runtime; este comando pertenece a
+la instalación local verificada de DI. Salida privada, no copiar a repositorios
+ni prompts automáticamente.
 
 ## Verificación
 

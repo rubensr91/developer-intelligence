@@ -3,7 +3,7 @@
   "taskId": "TASK-DI-321",
   "base": {
     "algorithm": "sha1",
-    "hash": "1f0a377e9459204ad34dcede0c8266144fcd61fa"
+    "hash": "bfddeeb05fae96cab4a23a50a5a623d5dd127153"
   },
   "allowedPrefixes": [
     ".github/di-scopes/TASK-DI-321/DEL-NODE-TAP-SUMMARY.json",
