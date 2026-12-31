@@ -314,9 +314,37 @@ proceso de manera permanente; restaurar los bytes no reanuda el acceso. Una
 nueva configuración requiere reiniciar expresamente el servidor. No se emite
 `unchanged` ni se presume que el modelo recuerda respuestas anteriores; los
 cursores no sobreviven a otro proceso. El cliente debe pedir el mínimo rango
-útil y ampliar únicamente cuando falte evidencia. La caché de cómputo y observación local se describen en GW.5. Las pruebas del
-cliente OpenCode real y la comparación de costes de schemas siguen pendientes;
-este transporte no activa el MCP en ningún IDE existente.
+útil y ampliar únicamente cuando falte evidencia. La caché de cómputo y
+observación local se describen en GW.5. Este transporte no activa el MCP en
+ningún IDE existente.
+
+### Comprobación local aislada
+
+1. Preparar la prueba con `umask 077`. Materializar únicamente archivos
+   revisados de una revisión exacta y registrar tamaño y SHA-256 de cada
+   archivo. Usar un árbol privado
+   dedicado, fuera del checkout y de directorios sensibles como `.local`,
+   `.config` u `.opencode`. Sellar los archivos a `0400` y los directorios
+   del snapshot a `0500`. No sustituir el sellado por permisos amplios si
+   el lector rechaza la raíz o la topología de montajes.
+2. Separar snapshot, concesión y observación. En la configuración privada
+   de un cliente o perfil desechable, adaptar el ejemplo OpenCode v2 con
+   la ruta del binario verificado y sólo las variables `DI_MCP_*` de esta
+   concesión. No modificar la configuración global ni reiniciar el
+   OpenCode compartido. Confirmar `tools/list` y una llamada por operación
+   concedida. Un cliente SDK por stdio verifica el protocolo, pero no
+   demuestra que una sesión OpenCode haya invocado la herramienta.
+3. Si se verifica el panel, configurar el directorio de observación
+   también **al lanzar la API**; exportarlo en el cliente MCP no modifica
+   el entorno de una API ya iniciada. Usar la API y UI de prueba en
+   loopback si la instalación habitual no admite ese ajuste (`di-up` no
+   acepta este directorio como opción de configuración). Comparar
+   inmediatamente operación, estado, selección, omisiones y bytes con la
+   respuesta real, y verificar que no se presentan como tokens observados.
+4. Probar un archivo sensible no concedido y una respuesta limitada.
+   Revocar retirando `context-gateway.json`, comprobar el rechazo en el
+   mismo proceso MCP y cerrar el cliente dedicado. No restaurar la
+   concesión para dejarla activa después de la prueba.
 
 ### Observación local opt-in de GW.5
 
