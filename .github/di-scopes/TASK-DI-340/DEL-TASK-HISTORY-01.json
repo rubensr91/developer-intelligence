@@ -1,0 +1,40 @@
+{
+  "schemaVersion": 1,
+  "taskId": "TASK-DI-340",
+  "base": { "algorithm": "sha1", "hash": "91c5dc9342ac4e581d2b17f8e63a61f2c9f5dde2" },
+  "allowedPrefixes": [
+    ".github/di-scopes/TASK-DI-340/DEL-TASK-HISTORY-01.json",
+    "apps/web/src/agent-task-usage.component.ts",
+    "apps/web/src/task-usage.ts",
+    "apps/web/e2e/agent-task-usage.spec.ts",
+    "apps/web/e2e/agent-task-budget-attention.spec.ts"
+  ],
+  "sensitivePrefixes": [
+    ".github",
+    ".github/di-scopes/TASK-DI-340/DEL-TASK-HISTORY-01.json",
+    "apps/web/src/agent-task-usage.component.ts",
+    "apps/web/src/task-usage.ts",
+    "apps/web/e2e/agent-task-usage.spec.ts",
+    "apps/web/e2e/agent-task-budget-attention.spec.ts"
+  ],
+  "trace": {
+    "revision": 1,
+    "objective": "Issue #340: historial de consumo legible y nombres privados de tarea.",
+    "requirements": [{
+      "id": "REQ-TASK-HISTORY",
+      "statement": "Mostrar consumo y estado por tarea sin configuración previa; permitir poner nombres locales y conservar controles avanzados.",
+      "criteria": [{
+        "id": "AC-TASK-HISTORY",
+        "expected": "Historial visible al abrir; nombres editables y persistentes en el navegador; fecha y resultado cuando existen; fuentes no sumadas y presupuesto accesible por separado.",
+        "checks": ["scope", "test", "lint", "build", "secrets", "browser"],
+        "paths": [
+          ".github/di-scopes/TASK-DI-340/DEL-TASK-HISTORY-01.json",
+          "apps/web/src/agent-task-usage.component.ts",
+          "apps/web/src/task-usage.ts",
+          "apps/web/e2e/agent-task-usage.spec.ts",
+          "apps/web/e2e/agent-task-budget-attention.spec.ts"
+        ]
+      }]
+    }]
+  }
+}
