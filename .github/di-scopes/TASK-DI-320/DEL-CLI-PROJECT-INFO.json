@@ -1,0 +1,60 @@
+{
+  "schemaVersion": 1,
+  "taskId": "TASK-DI-320",
+  "base": {
+    "algorithm": "sha1",
+    "hash": "0aa5725e45f93dca0b71c5c6d903099b3fe0efde"
+  },
+  "allowedPrefixes": [
+    ".github/di-scopes/TASK-DI-320/DEL-CLI-PROJECT-INFO.json",
+    "packages/di-cli/lib/project.mjs",
+    "packages/di-cli/lib/cli.mjs",
+    "packages/di-cli/package.json",
+    "packages/di-cli/test/cli.test.mjs",
+    "packages/di-cli/test/project.test.mjs",
+    "packages/di-cli/test/pack.mjs",
+    "packages/di-cli/README.md"
+  ],
+  "sensitivePrefixes": [
+    ".github",
+    "packages/di-cli/lib/project.mjs",
+    "packages/di-cli/lib/cli.mjs",
+    "packages/di-cli/package.json",
+    "packages/di-cli/test",
+    "packages/di-cli/test/cli.test.mjs",
+    "packages/di-cli/test/project.test.mjs"
+  ],
+  "trace": {
+    "revision": 1,
+    "objective": "Primer corte CLI.3: metadatos directos acotados del cwd explícito, sin leer código ni duplicar Gateway.",
+    "requirements": [
+      {
+        "id": "REQ-PROJECT-INFO",
+        "statement": "Un manifiesto directo regular, identidad/ruta antes y después, máximo64KiB, vocabulario compartido de metadatos, señales permitidas, sin paths absolutos/secretos ni inferencia.",
+        "criteria": [
+          {
+            "id": "AC-PROJECT-INFO",
+            "expected": "di project info y JSON en CLI; ausencia/invalid/unavailable honestos; carpeta Unicode/espacios, symlink/junction/hardlink, no ascender ni exponer datos arbitrarios; instalación temporal y dogfood DI, OS no verificados hasta CI.; Windows PowerShell help/version además del shim CMD.",
+            "checks": [
+              "scope",
+              "test",
+              "lint",
+              "build",
+              "secrets"
+            ],
+            "paths": [
+              ".github/di-scopes/TASK-DI-320/DEL-CLI-PROJECT-INFO.json",
+              "packages/di-cli/lib/project.mjs",
+              "packages/di-cli/lib/cli.mjs",
+              "packages/di-cli/package.json",
+              "packages/di-cli/test/cli.test.mjs",
+              "packages/di-cli/test/project.test.mjs",
+              "packages/di-cli/test/pack.mjs",
+              "packages/di-cli/README.md"
+            ]
+          }
+        ]
+      }
+    ]
+  }
+}

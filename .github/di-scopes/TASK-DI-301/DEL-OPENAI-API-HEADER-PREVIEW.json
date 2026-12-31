@@ -3,7 +3,7 @@
   "taskId": "TASK-DI-301",
   "base": {
     "algorithm": "sha1",
-    "hash": "7fa72edee052d3f879ab187ef8492c7439912198"
+    "hash": "ae5437e533d11d832fe43837a2dd54d33609bb97"
   },
   "allowedPrefixes": [
     ".github/di-scopes/TASK-DI-301/DEL-OPENAI-API-HEADER-PREVIEW.json",

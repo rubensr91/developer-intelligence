@@ -11,14 +11,14 @@ const rootMeta=JSON.parse(readFileSync(new URL('../../../package.json',import.me
 assert.equal(metadata.version,rootMeta.version);assert.equal(metadata.engines.node,rootMeta.engines.node);
 const npm=process.env.npm_execpath;if(!npm||!npm.endsWith('npm-cli.js'))throw Error('Use npm run test:pack; native npm CLI required.');
 const tmp=mkdtempSync(join(tmpdir(),'di-cli-pack-')),prefix=join(tmp,'prefix');
-const env={...process.env,npm_config_cache:join(tmp,'cache'),npm_config_ignore_scripts:'true',npm_config_offline:'true',npm_config_audit:'false',npm_config_fund:'false'};
+const env={...process.env,npm_config_cache:join(tmp,'cache'),npm_config_ignore_scripts:'true',npm_config_offline:'true',npm_config_audit:'false',npm_config_fund:'false',npm_config_update_notifier:'false'};
 const call=(command,args,options={})=>{const r=spawnSync(command,args,{encoding:'utf8',timeout:30000,env,...options});assert.equal(r.status,0,r.stderr||r.error?.message);return r.stdout;};
 const npmCall=(args)=>call(process.execPath,[npm,...args],{cwd:packRoot});
 try{
   mkdirSync(prefix);
   const packed=JSON.parse(npmCall(['pack','--json','--pack-destination',tmp]));
   assert.equal(packed.length,1);assert.ok(/^[A-Za-z0-9._-]+\.tgz$/.test(packed[0].filename));
-  const names=packed[0].files.map(f=>f.path).sort();assert.deepEqual(names,['LICENSE','README.md','bin/di.mjs','lib/cli.mjs','package.json']);
+  const names=packed[0].files.map(f=>f.path).sort();assert.deepEqual(names,['LICENSE','README.md','bin/di.mjs','lib/cli.mjs','lib/project.mjs','lib/status.mjs','package.json']);
   npmCall(['install','--prefix',prefix,'--offline','--ignore-scripts','--no-audit','--no-fund','--no-save','--package-lock=false',join(tmp,packed[0].filename)]);
   const installed=join(prefix,'node_modules','.bin','di'),checks=[];
   const samples=[];let bytes;
@@ -31,8 +31,11 @@ try{
     execute=(args)=>call(cmd,['/d','/s','/c',`""${shim}" ${args.join(' ')}"`],{windowsVerbatimArguments:true});
     checks.push('cmd');
     const ps=call('pwsh',['-NoProfile','-NonInteractive','-Command','& $env:DI_TEST_SHIM --version'],{env:{...env,DI_TEST_SHIM:shim}});
-    assert.equal(ps.trim(),metadata.version);checks.push('powershell-cmd-shim');
+    assert.equal(ps.trim(),metadata.version);
+    const psHelp=call('pwsh',['-NoProfile','-NonInteractive','-Command','& $env:DI_TEST_SHIM --help'],{env:{...env,DI_TEST_SHIM:shim}});
+    assert.match(psHelp,/Developer Intelligence/);checks.push('powershell-cmd-shim','powershell-help');
   }else{execute=(args)=>call(installed,args);checks.push('native-npm-shim');}
+  const own=JSON.parse(execute(['project','info','--json']));assert.equal(own.command,'project-info');assert.equal(own.executionAuthorized,false);assert.equal(own.result.name,metadata.name);assert.equal(own.result.version,metadata.version);checks.push('project-info');
   assert.equal(execute(['--version']).trim(),metadata.version);assert.match(execute(['--help']),/Developer Intelligence/);
   for(let i=0;i<3;i++){const start=performance.now(),out=execute(['version','--json']);samples.push(Math.round((performance.now()-start)*100)/100);const parsed=JSON.parse(out);assert.equal(parsed.result.version,metadata.version);assert.equal(parsed.executionAuthorized,false);bytes=Buffer.byteLength(out);}
   console.log(JSON.stringify({schemaVersion:1,platform:process.platform,node:process.version,checks,artifactFiles:names.length,samplesMs:samples,jsonBytes:bytes,modelCalls:0,networkUsed:false,globalInstall:false}));

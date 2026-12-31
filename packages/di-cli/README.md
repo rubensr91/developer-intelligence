@@ -21,3 +21,40 @@ temporal, sin dependencias, red ni scripts de instalación. Comprueba los
 shims POSIX/Windows y elimina sólo su propia carpeta al terminar. Las
 siguientes entregas conectarán actualización, diagnóstico y análisis a
 los servicios existentes, sin duplicarlos.
+
+## Estado local de DI
+
+`di status [--json]` consulta únicamente `127.0.0.1:3000/api/agents/health`
+(API directa) y `127.0.0.1:4200/api/agents/health` (proxy). No acepta URLs,
+puertos, cabeceras ni credenciales personalizados; no sigue redirects ni
+usa un proxy externo. Tiempo máximo de 2 s y respuesta acotada por destino.
+Reutiliza el contrato v1 del centro de control para mostrar recuentos separados
+de agentes externos/fixture y estado del histórico. No combina dos
+observaciones de la misma aplicación ni interpreta idle como disponibilidad.
+Una respuesta válida es reportada-local, no una identidad autenticada ni
+autorización de ejecución. Si los dos destinos no responden válidamente, el
+informe se imprime (también en JSON) y retorna código 1; con una respuesta
+local válida retorna 0 y distingue estado parcial. 401/403 requiere que el
+operador compruebe su configuración, no se pide ni envía una credencial.
+
+Este primer corte no inicia ni detiene DI, no cambia configuración, no
+actualiza MCP, ni consulta modelos o proveedores. El lifecycle real queda
+pendiente de los controles y pruebas de #169/#237/attestation.
+
+## Primer corte: información del proyecto
+
+`di project info [--json]` inspecciona únicamente el `package.json` directo
+del directorio de trabajo elegido por quien ejecuta la CLI. El nombre y
+versión siguen el vocabulario de observación de workspace de DI. Las señales
+de stack son nombres de dependencias conocidos, no detección del runtime
+instalado, no lectura de código ni inferencia. Si falta manifiesto, se indica
+la carpeta y versión desconocida; no se asciende a carpetas padre.
+Se rechazan archivos demasiado grandes, enlaces simbólicos, junctions,
+hardlinks, identidades incoherentes y contenido inválido. El archivo regular
+está acotado a 64 KiB; se verifican identidad y ruta antes/después, sin
+imprimir ruta absoluta, scripts, URLs, dependencias arbitrarias ni texto
+del manifiesto. El resultado es una observación local, nunca una concesión
+de acceso, ni prueba de identidad del servidor o del agente.
+
+Este corte no implementa mapa AST, búsqueda ni lectura de código. Esas
+operaciones usarán el Context Gateway existente y sus concesiones explícitas.
