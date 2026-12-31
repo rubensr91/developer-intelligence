@@ -13,7 +13,7 @@ import { compatibleNode, loopbackProbe } from './di-doctor.mjs';
 import { readReleaseConfig, releaseFailureCodes } from './di-release-attestation.mjs';
 import { verifyStagePnpm } from './di-release-stage.mjs';
 import { archivePreviousBootLock, releaseSha, verifyReleaseDirectory } from './di-release-state.mjs';
-import { linuxBootTime, portsFree } from './di-release-supervisor.mjs';
+import { linuxBootTime, portsFree, validateObservationDirs } from './di-release-supervisor.mjs';
 import { isOpenCodeVersion, openCodeInfoContract, readSharedOpenCodeService, sameSharedOpenCodeIdentity } from './di-opencode-service.mjs';
 import { agentObservationGrantId, openAgentObservationState, revokeStoppedAgentObservation } from './di-agent-observation-grant.mjs';
 import { verifyLocalHeadRepo } from './di-release-local.mjs';
@@ -507,18 +507,34 @@ export function settings(paths) {
   const value = JSON.parse(privateFile(join(paths.control, 'settings.json'), 8192, true) ?? '{}');
   const validRef = ref => typeof ref === 'string' && /^[A-Za-z0-9][A-Za-z0-9._/-]{0,127}$/.test(ref);
   if (!value || Array.isArray(value) || typeof value !== 'object' ||
-      Object.keys(value).some(key => !['historyBaseRef', 'historyHeadRef', 'taskMetricsDir', 'allowJournalRotation', 'observerSource', 'agentObservation', 'releaseMode', 'pnpmPath'].includes(key)) ||
+      Object.keys(value).some(key => !['historyBaseRef', 'historyHeadRef', 'taskMetricsDir', 'quotaCacheDir', 'allowJournalRotation', 'observerSource', 'agentObservation', 'releaseMode', 'pnpmPath'].includes(key)) ||
       ('releaseMode' in value && !['attested', 'local-head'].includes(value.releaseMode)) ||
       ('pnpmPath' in value && (typeof value.pnpmPath !== 'string' || !isAbsolute(value.pnpmPath) || resolve(value.pnpmPath) !== value.pnpmPath)) ||
       ('agentObservation' in value && !validAgentObservation(value.agentObservation)) ||
       ('allowJournalRotation' in value && typeof value.allowJournalRotation !== 'boolean') ||
       ('observerSource' in value && !['dedicated', 'shared'].includes(value.observerSource)) ||
       ('taskMetricsDir' in value && (typeof value.taskMetricsDir !== 'string' || !isAbsolute(value.taskMetricsDir))) ||
+      ('quotaCacheDir' in value && (typeof value.quotaCacheDir !== 'string' || !isAbsolute(value.quotaCacheDir) || resolve(value.quotaCacheDir)!==value.quotaCacheDir)) ||
       (('historyBaseRef' in value || 'historyHeadRef' in value) &&
         (!validRef(value.historyBaseRef) || !validRef(value.historyHeadRef) || value.historyBaseRef === value.historyHeadRef))) {
     blocked('settings-invalid');
   }
   return value;
+}
+
+/** Optional observation must never prevent DI's ordinary release from starting
+ * just because a quota cache has not been installed or is unsafe. Omit the
+ * grant; the local quota panel reports not configured instead of reading it. */
+export function optionalQuotaCacheDir(config, paths, releaseDir, projectRoot=root) {
+  if (!config.quotaCacheDir) return null;
+  try {
+    const quotaCacheDir=privateDirectory(config.quotaCacheDir);
+    validateObservationDirs({stateDir:releaseDir,diagnosticDir:paths.doctorState??paths.diagnostics,journalDir:paths.diagnostics,
+      configPath:config.releaseMode==='local-head'?undefined:paths.releaseConfig,localHeadRepo:config.releaseMode==='local-head'?projectRoot:undefined,
+      controlDir:paths.control,relayConfig:paths.relayConfig,rotationAnchor:paths.anchor,epochPointer:paths.epochPointer,
+      historyDir:paths.history,agentRegistryDir:paths.registry,taskMetricsDir:config.taskMetricsDir,quotaCacheDir},projectRoot);
+    return quotaCacheDir;
+  } catch { return null; }
 }
 
 function executable(name) {
@@ -1270,6 +1286,7 @@ function startController(paths) {
     const releaseDir = localMode ? paths.localRelease : paths.release;
     for (const dir of [releaseDir, ...(handoffMode ? [] : [paths.diagnostics]), paths.doctorState, paths.history, paths.registry, paths.relay]) privateDirectory(dir, true);
     if (config.taskMetricsDir) verifyReleaseDirectory(privateDirectory(config.taskMetricsDir), root);
+    const quotaCacheDir=optionalQuotaCacheDir(config,paths,releaseDir,root);
     const args = [...(localMode ? ['--local-head-repo', root, '--state-dir', releaseDir]
       : ['--config', paths.releaseConfig, '--state-dir', releaseDir]), '--diagnostic-dir', paths.doctorState ?? paths.diagnostics,
       '--journal-dir', paths.diagnostics,
@@ -1279,6 +1296,7 @@ function startController(paths) {
       '--agent-registry-dir', paths.registry, '--history-dir', paths.history,
       '--pnpm', pnpm, '--allow-network-install', '--allow-start', '--recover-after-boot', '--coordinate-diagnostics', '--execute'];
     if (config.taskMetricsDir) args.push('--task-metrics-dir', config.taskMetricsDir);
+    if (quotaCacheDir) args.push('--quota-cache-dir', quotaCacheDir);
     if (config.allowJournalRotation !== false) args.push('--allow-journal-rotation');
     if (!rotationLaunchAllowed(diUpRotationGuard(paths,config))) {
       return status('blocked', 'rotation-startup-guard');

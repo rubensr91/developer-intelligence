@@ -1,0 +1,80 @@
+{
+  "schemaVersion": 1,
+  "taskId": "TASK-DI-301",
+  "base": {
+    "algorithm": "sha1",
+    "hash": "0c374c5256d3c2c218d80b86b180fcd716be4f2b"
+  },
+  "allowedPrefixes": [
+    ".github/di-scopes/TASK-DI-301/DEL-QUOTA-DASHBOARD.json",
+    "apps/api/src/delivery/quota-dashboard.ts",
+    "apps/api/src/delivery-quota-dashboard.test.ts",
+    "apps/api/src/app.ts",
+    "apps/web/src/agent-quota-overview.component.ts",
+    "apps/web/src/agent-console.component.ts",
+    "apps/web/src/agent-console.component.html",
+    "apps/web/e2e/agent-quota-overview.spec.ts",
+    ".github/scripts/di-up.mjs",
+    ".github/scripts/di-up.test.mjs",
+    ".github/scripts/di-release-supervisor.mjs",
+    ".github/scripts/di-release-supervisor.test.mjs",
+    "docs/delivery-cli.md",
+    "apps/web/e2e/quota-overview.pure.spec.ts"
+  ],
+  "sensitivePrefixes": [
+    ".github",
+    ".github/di-scopes/TASK-DI-301/DEL-QUOTA-DASHBOARD.json",
+    "apps/api/src/delivery/quota-dashboard.ts",
+    "apps/api/src/delivery-quota-dashboard.test.ts",
+    "apps/api/src/app.ts",
+    "apps/web/src/agent-quota-overview.component.ts",
+    "apps/web/src/agent-console.component.ts",
+    "apps/web/src/agent-console.component.html",
+    "apps/web/e2e/agent-quota-overview.spec.ts",
+    ".github/scripts/di-up.mjs",
+    ".github/scripts/di-up.test.mjs",
+    ".github/scripts/di-release-supervisor.mjs",
+    ".github/scripts/di-release-supervisor.test.mjs",
+    "apps/web/e2e/quota-overview.pure.spec.ts"
+  ],
+  "trace": {
+    "revision": 1,
+    "objective": "Visor de cuotas local en centro de control sin llamadas adicionales ni datos privados.",
+    "requirements": [
+      {
+        "id": "REQ-QUOTA-DASHBOARD",
+        "statement": "Proyectar la caché local al feed existente y mostrar ventanas/avisos/estado sin exponer aliases, sin habilitar remote ni inferencia.",
+        "criteria": [
+          {
+            "id": "AC-QUOTA-DASHBOARD",
+            "expected": "API local sólo cache y remote desactivado; interfaz accessible y responsive con datos frescos vs stale/malformed; ruta opcional validada por supervisor y solo API; pruebas unitarias/browser.",
+            "checks": [
+              "scope",
+              "test",
+              "lint",
+              "build",
+              "secrets",
+              "browser"
+            ],
+            "paths": [
+              ".github/di-scopes/TASK-DI-301/DEL-QUOTA-DASHBOARD.json",
+              "apps/api/src/delivery/quota-dashboard.ts",
+              "apps/api/src/delivery-quota-dashboard.test.ts",
+              "apps/api/src/app.ts",
+              "apps/web/src/agent-quota-overview.component.ts",
+              "apps/web/src/agent-console.component.ts",
+              "apps/web/src/agent-console.component.html",
+              "apps/web/e2e/agent-quota-overview.spec.ts",
+              ".github/scripts/di-up.mjs",
+              ".github/scripts/di-up.test.mjs",
+              ".github/scripts/di-release-supervisor.mjs",
+              ".github/scripts/di-release-supervisor.test.mjs",
+              "docs/delivery-cli.md",
+              "apps/web/e2e/quota-overview.pure.spec.ts"
+            ]
+          }
+        ]
+      }
+    ]
+  }
+}
