@@ -1,6 +1,6 @@
 import { strict as assert } from 'node:assert';
 import { test } from 'node:test';
-import { chmodSync,existsSync,mkdtempSync,readFileSync,realpathSync,rmSync } from 'node:fs';
+import { chmodSync,existsSync,lstatSync,mkdtempSync,readFileSync,realpathSync,rmSync,symlinkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { spawn,spawnSync } from 'node:child_process';
@@ -48,10 +48,39 @@ test('authentication block needs explicit resume after waiting; no credential lo
   assert.equal((await good.once(true)).state,'observed');assert.equal(calls,2);assert.equal(reads,2);assert.equal(readQuotaCache(root,now).pools[0].reportedLevel,'checkpoint');
  }finally{rmSync(root,{recursive:true,force:true});}
 });
+function launchColdClaim(root:string){
+ const module=join(__dirname,'delivery/quota-cache.ts');
+ return new Promise<string>((resolve,reject)=>{const code='const {reserveGoQuotaPoll}=require(process.argv[1]); const x=JSON.parse(require("node:fs").readFileSync(0,"utf8"));process.stdout.write(JSON.stringify(reserveGoQuotaPoll(x.dir,x.binding,x.time).state));';const p=spawn(process.execPath,['--import','tsx','-e',code,module],{stdio:['pipe','pipe','ignore']});let out='';p.stdout.on('data',d=>out+=String(d));p.on('error',reject);p.on('close',code=>code===0?resolve(JSON.parse(out)):reject(new Error('child failed')));p.stdin.end(JSON.stringify({dir:root,binding,time}));});
+}
 test('two real local processes attempting same pool reserve exactly one GET; different pool is independent',{skip},async()=>{
- const root=dir();try{const module=join(__dirname,'delivery/quota-cache.ts');
-  const launch=()=>new Promise<string>((resolve,reject)=>{const code='const {reserveGoQuotaPoll}=require(process.argv[1]); const x=JSON.parse(require("node:fs").readFileSync(0,"utf8"));process.stdout.write(JSON.stringify(reserveGoQuotaPoll(x.dir,x.binding,x.time).state));';const p=spawn(process.execPath,['--import','tsx','-e',code,module],{stdio:['pipe','pipe','ignore']});let out='';p.stdout.on('data',d=>out+=String(d));p.on('error',reject);p.on('close',code=>code===0?resolve(JSON.parse(out)):reject(new Error('child failed')));p.stdin.end(JSON.stringify({dir:root,binding,time}));});
-  const results=await Promise.all([launch(),launch()]);assert.deepEqual(results.sort(),['busy','claimed']);assert.equal(reserveGoQuotaPoll(root,{...binding,poolId:'POOL-SECOND'},time).state,'claimed');
+ const root=dir();try{
+  const results=await Promise.all([launchColdClaim(root),launchColdClaim(root)]);
+  assert.deepEqual(results.sort(),['busy','claimed']);assert.equal(reserveGoQuotaPoll(root,{...binding,poolId:'POOL-SECOND'},time).state,'claimed');
+ }finally{rmSync(root,{recursive:true,force:true});}
+});
+test('cold initialization repeated under contention preserves one claim and cooldown',{skip},async()=>{
+ for(let round=0;round<4;round++){
+  const root=dir();try{
+   const results=await Promise.all([launchColdClaim(root),launchColdClaim(root)]);
+   assert.deepEqual(results.sort(),['busy','claimed']);
+   assert.equal(reserveGoQuotaPoll(root,binding,time+1).state,'busy');
+   assert.equal(reserveGoQuotaPoll(root,binding,time+16_000).state,'deferred');
+  }finally{rmSync(root,{recursive:true,force:true});}
+ }
+});
+test('optional disappearing journal handling never admits dangling or other-target symlinks',{skip},async()=>{
+ const root=dir();try{
+  const initial=await createGoQuotaObserver(binding,()=>key,async()=>success,()=>time).observe();
+  assert.equal(recordQuotaCache(root,binding,initial,time).state,'recorded');
+  const journal=join(root,'quota-cache.sqlite3-journal');
+  for(const target of [join(root,'missing'),join(root,'quota-cache.sqlite3')]){
+   symlinkSync(target,journal);
+   assert.equal(reserveGoQuotaPoll(root,binding,time+60_000).state,'unavailable');
+   assert.equal(readQuotaCache(root,time).state,'unavailable');
+   assert.equal(lstatSync(journal).isSymbolicLink(),true);
+   rmSync(journal);
+  }
+  assert.equal(reserveGoQuotaPoll(root,binding,time+60_000).state,'claimed');
  }finally{rmSync(root,{recursive:true,force:true});}
 });
 test('v1 cache read does not migrate; first explicit claim migrates transactionally and retains existing rows',{skip},async()=>{

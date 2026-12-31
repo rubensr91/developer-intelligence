@@ -65,6 +65,21 @@ function checkedPath(path:string,isDirectory:boolean,maxBytes=MAX_DB){
     (isDirectory?!st.isDirectory():!st.isFile()||st.nlink!==1||st.size>maxBytes))throw err();return st;
 }
 function present(path:string){try{lstatSync(path);return true;}catch(e){if((e as NodeJS.ErrnoException).code==='ENOENT')return false;throw err();}}
+function verifyOptionalJournal(path:string){
+  for(let attempt=0;attempt<3;attempt++){
+    try{checkedPath(path,false,MAX_DB*2);return;}
+    catch(e){
+      if((e as NodeJS.ErrnoException).code!=='ENOENT')throw err();
+      // SQLite is allowed to create/unlink its optional DELETE journal.
+      // An absent pathname is safe, but a dangling symlink or unsafe file
+      // is not absence. Recheck a newly created regular file at most twice.
+      let st:ReturnType<typeof lstatSync>;
+      try{st=lstatSync(path);}catch(f){if((f as NodeJS.ErrnoException).code==='ENOENT')return;throw err();}
+      if(!st.isFile()||st.isSymbolicLink()||st.uid!==process.getuid?.()||(st.mode&0o7777)!==0o600||st.nlink!==1||st.size>MAX_DB*2)throw err();
+    }
+  }
+  throw err();
+}
 function setup(dir:string,write:boolean){
   if(!process.getuid||!isAbsolute(dir)||resolve(dir)!==dir||dir===resolve(dir,'..'))throw err();
   if(!write&&!present(dir))return null;
@@ -75,9 +90,9 @@ function setup(dir:string,write:boolean){
   // unexpected WAL/SHM files or delete another writer's journal.
   const verify=()=>{const r=checkedPath(dir,true);if(r.dev!==root.dev||r.ino!==root.ino)throw err();
     if(present(path+'-wal')||present(path+'-shm'))throw err();
-    if(present(path+'-journal'))checkedPath(path+'-journal',false,MAX_DB*2);
+    verifyOptionalJournal(path+'-journal');
     const st=checkedPath(path,false);if(before&&(st.dev!==before.dev||st.ino!==before.ino))throw err();return st;};
-  if(present(path+'-wal')||present(path+'-shm'))throw err();if(present(path+'-journal'))checkedPath(path+'-journal',false,MAX_DB*2);
+  if(present(path+'-wal')||present(path+'-shm'))throw err();verifyOptionalJournal(path+'-journal');
   let db:DatabaseSync|undefined;
   try{
     const old=process.umask(0o077);try{db=new DatabaseSync(path,{readOnly:!write});}finally{process.umask(old);}
@@ -85,17 +100,34 @@ function setup(dir:string,write:boolean){
     const schema=()=>{const v=Number(db!.prepare('PRAGMA user_version').get()?.user_version),objects=db!.prepare("SELECT name,type FROM sqlite_schema WHERE name NOT GLOB 'sqlite_*'").all();return {v,objects};};
     const acceptable=({v,objects}:ReturnType<typeof schema>)=>v===0&&objects.length===0||
       (v===1||v===2)&&objects.length===v&&objects.every(o=>o.type==='table')&&objects.some(o=>o.name==='quota_pool')&&(v===1||objects.some(o=>o.name==='quota_poll'));
-    if(Number(db.prepare('PRAGMA page_size').get()?.page_size)!==4096||!acceptable(schema()))throw err();
-    if(write){db.exec('PRAGMA journal_mode=DELETE; PRAGMA synchronous=FULL; PRAGMA max_page_count=512; BEGIN IMMEDIATE;');
-      try{const {v,objects}=schema();
-        if(!acceptable({v,objects}))throw err();
+    const check=()=>{const st=verify();if(st.dev!==opened.dev||st.ino!==opened.ino)throw err();};
+    // Schema version and objects must be read in one SQLite snapshot. A
+    // concurrent first writer can commit migration between independent
+    // PRAGMA/schema reads, so validate under the transaction that uses it.
+    // The store is DELETE-mode only; never change another connection's
+    // journal mode while it is creating or migrating a cache.
+    let version:number;
+    if(write){
+      db.exec('PRAGMA synchronous=FULL; BEGIN IMMEDIATE;');
+      try{
+        check();const {v,objects}=schema();
+        if(Number(db.prepare('PRAGMA page_size').get()?.page_size)!==4096||
+          db.prepare('PRAGMA journal_mode').get()?.journal_mode!=='delete'||!acceptable({v,objects}))throw err();
+        db.exec('PRAGMA max_page_count=512;');
         if(v===0)db.exec('CREATE TABLE quota_pool (pool_key TEXT PRIMARY KEY NOT NULL, observed_at TEXT NOT NULL, digest TEXT NOT NULL, value TEXT NOT NULL CHECK(length(value)<=16384)) STRICT;');
         if(v<2)db.exec("CREATE TABLE quota_poll (pool_key TEXT PRIMARY KEY NOT NULL, owner TEXT, lease_until INTEGER, next_allowed INTEGER NOT NULL, updated INTEGER NOT NULL, operator_block TEXT CHECK(operator_block IN ('auth','operator')), CHECK((owner IS NULL)=(lease_until IS NULL))) STRICT; PRAGMA user_version=2;");
-        db.exec('COMMIT');
-      }catch(e){db.exec('ROLLBACK');throw e;}
-    }else{db.exec('PRAGMA query_only=ON');const {v,objects}=schema();if(v===0||!acceptable({v,objects}))throw err();}
-    if(Number(db.prepare('PRAGMA page_size').get()?.page_size)!==4096)throw err();
-    const check=()=>{const st=verify();if(st.dev!==opened.dev||st.ino!==opened.ino)throw err();};check();return {db,check,version:schema().v};
+        check();db.exec('COMMIT');version=2;
+      }catch(e){try{db.exec('ROLLBACK');}catch{/* uncertain write */}throw e;}
+    }else{
+      db.exec('PRAGMA query_only=ON; BEGIN;');
+      try{
+        const {v,objects}=schema();
+        if(Number(db.prepare('PRAGMA page_size').get()?.page_size)!==4096||
+          db.prepare('PRAGMA journal_mode').get()?.journal_mode!=='delete'||v===0||!acceptable({v,objects}))throw err();
+        version=v;check();db.exec('COMMIT');
+      }catch(e){try{db.exec('ROLLBACK');}catch{/* read unavailable */}throw e;}
+    }
+    check();return {db,check,version};
   }catch{try{db?.close();}catch{/* no raw error */}throw err();}
 }
 const maxDate=(a:string|null,b:string|null)=>a===null?b:b===null?a:a>b?a:b;
@@ -232,7 +264,9 @@ export function readQuotaCache(dir:string,now=Date.now()){
   try{if(!Number.isSafeInteger(now))throw err();store=setup(dir,false);if(!store)return {...base,state:'not-configured',pools:[]};const {db,check}=store;check();db.exec('BEGIN');
     try{const entries=db.prepare('SELECT pool_key, observed_at, digest, value FROM quota_pool ORDER BY pool_key LIMIT 33').all();if(entries.length>MAX_ENTRIES)throw err();
       const polls=new Map<string,PollRow>();
-      if(store.version===2){const rows=db.prepare('SELECT pool_key,owner,lease_until,next_allowed,updated,operator_block FROM quota_poll LIMIT 33').all();if(rows.length>MAX_ENTRIES)throw err();for(const {pool_key,...value} of rows){if(typeof pool_key!=='string'||!/^[a-f0-9]{64}$/.test(pool_key)||polls.has(pool_key))throw err();polls.set(pool_key,pollRow.parse(value));}}
+      const version=Number(db.prepare('PRAGMA user_version').get()?.user_version);
+      if(version!==store.version&&!(store.version===1&&version===2))throw err();
+      if(version===2){const rows=db.prepare('SELECT pool_key,owner,lease_until,next_allowed,updated,operator_block FROM quota_poll LIMIT 33').all();if(rows.length>MAX_ENTRIES)throw err();for(const {pool_key,...value} of rows){if(typeof pool_key!=='string'||!/^[a-f0-9]{64}$/.test(pool_key)||polls.has(pool_key))throw err();polls.set(pool_key,pollRow.parse(value));}}
       const pools=entries.map(e=>{const r=readRow(e.value,e.digest,e.pool_key);if(e.observed_at!==r.observedAt)throw err();const poll=polls.get(e.pool_key as string);const shown=poll?{...r,nextPollAt:maxDate(r.nextPollAt,new Date(poll.next_allowed).toISOString()),operatorRequired:r.operatorRequired||poll.operator_block!==null}:r;return {...view(shown,now),poll:poll?{state:poll.updated>now?'unknown':poll.operator_block!==null?'operator-required':poll.lease_until!==null&&poll.lease_until>now?'in-flight':poll.next_allowed>now?'cooldown':'ready',nextPollAt:new Date(poll.next_allowed).toISOString()}:null};});
       check();db.exec('COMMIT');check();return {...base,state:'ok',pools,pollsWithoutObservation:[...polls.keys()].filter(k=>!entries.some(e=>e.pool_key===k)).length};
     }catch(e){try{db.exec('ROLLBACK');}catch{/* no raw error */}throw e;}}

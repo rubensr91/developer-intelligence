@@ -614,3 +614,12 @@ test('real supervisor entrypoint accepts handoff bootstrap and rejects only miss
  assert.equal(JSON.parse(error.trim().split('\n').at(-1)).reason,'state-or-configuration-unverified');
  try{spawned.gate.release();}catch{/* gate already released */}
 });
+
+test('quota cache directory is explicit, private, disjoint and passed only to owned API',t=>{
+ const {root,dir}=fixture(t),base=join(dir,'..'),diagnosticDir=join(base,'quota-diagnostics'),historyDir=join(base,'quota-history'),quotaCacheDir=join(base,'quota-cache');
+ for(const path of [diagnosticDir,historyDir,quotaCacheDir])mkdirSync(path,{mode:0o700});
+ const configPath=join(base,'release.json');const flags=['--config',configPath,'--state-dir',dir,'--diagnostic-dir',diagnosticDir,'--pnpm','/bin/pnpm','--relay-config',join(base,'relay.json'),'--control-dir',join(base,'control'),'--rotation-anchor',join(base,'anchor'),'--history-dir',historyDir,'--quota-cache-dir',quotaCacheDir,'--allow-network-install','--allow-start','--execute'];
+ const opts=parseSupervisorArgs(flags);assert.equal(opts.quotaCacheDir,quotaCacheDir);assert.doesNotThrow(()=>validateObservationDirs(opts,root));
+ assert.throws(()=>validateObservationDirs({...opts,quotaCacheDir:historyDir},root));const alias=join(base,'quota-alias');symlinkSync(quotaCacheDir,alias);assert.throws(()=>validateObservationDirs({...opts,quotaCacheDir:alias},root));
+ const release={repo:'/release/repo',sha:a,stageVerified:true};assert.equal(ownedCommand(release,'api',diagnosticDir,opts).env.DI_QUOTA_CACHE_DIR,quotaCacheDir);assert.equal(ownedCommand(release,'web',diagnosticDir,opts).env.DI_QUOTA_CACHE_DIR,undefined);assert.equal(ownedCommand(release,'api',diagnosticDir).env.DI_QUOTA_CACHE_DIR,undefined);
+});

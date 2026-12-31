@@ -4,6 +4,7 @@ import { timeout, type Subscription } from 'rxjs';
 import { AgentControlPanel } from './agent-control-panel.component';
 import { AgentAttention } from './agent-attention.component';
 import { AgentQuestionInbox } from './agent-question-inbox.component';
+import { AgentQuotaOverview } from './agent-quota-overview.component';
 import { AgentContextObservation } from './agent-context-observation.component';
 import { AgentCacheEfficiency } from './agent-cache-efficiency.component';
 import { validSessionCache,type SessionCacheBreakdown } from './session-cache';
@@ -30,7 +31,7 @@ export type AgentRow={instanceId:string;sessionId:string;agentId:string;adapter:
   startedAt:string;heartbeatAt:string;lastActivityAt:string;executionStartedAt?:string;executionRef?:string;
   effectiveState:State;revision?:number;usage:Stream[]|null;events:Event[];readOnly:true};
 type Source={instanceId:string;adapter:string;version:string;mode:'external'|'fixture';status:'observed'|'unknown'|'stale';observedAt:string|null;coverage?:{selected:number;unavailable:number};parentCoverage?:{candidates:number;observed:number;unavailable:number;omitted:number}};
-export type AgentFeed={schemaVersion:1;checkedAt:string;status:'ok'|'partial'|'unavailable'|'not-configured';sources:Source[];sessions:AgentRow[];readOnly:true;interruptible?:string[];attention?:unknown;contextGatewayObservation?:unknown};
+export type AgentFeed={schemaVersion:1;checkedAt:string;status:'ok'|'partial'|'unavailable'|'not-configured';sources:Source[];sessions:AgentRow[];readOnly:true;interruptible?:string[];attention?:unknown;contextGatewayObservation?:unknown;quotaObservation?:unknown};
 const obj=(v:unknown):v is Record<string,unknown>=>!!v&&typeof v==='object'&&!Array.isArray(v);
 const text=(v:unknown):v is string=>typeof v==='string'&&/^[A-Za-z0-9][A-Za-z0-9._:/-]{0,129}$/.test(v);
 const roleName=(v:unknown):v is string=>typeof v==='string'&&/^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$/.test(v);
@@ -93,7 +94,7 @@ type InterruptTarget={key:string;agentId:string;taskId:string|null;ref:string;re
 type InterruptReceipt=InterruptTarget&{state:'pending'|'confirmed'|'unconfirmed'|'rejected';message:string};
 
 @Component({
-  selector:'app-agent-console',providers:[SessionBudgetPreferences,TaskBudgetState],imports:[AgentQuestionInbox,AgentControlPanel,RelayHistory,AgentTaskUsage,AgentDogfoodReport,AgentSessionBudget,AgentAttention,AgentCacheEfficiency,AgentContextObservation],changeDetection:ChangeDetectionStrategy.OnPush,
+  selector:'app-agent-console',providers:[SessionBudgetPreferences,TaskBudgetState],imports:[AgentQuestionInbox,AgentControlPanel,RelayHistory,AgentTaskUsage,AgentDogfoodReport,AgentSessionBudget,AgentAttention,AgentCacheEfficiency,AgentContextObservation,AgentQuotaOverview],changeDetection:ChangeDetectionStrategy.OnPush,
   templateUrl:'./agent-console.component.html',
   styleUrl:'./agent-console.component.css',
   styles:[panelStyles]
