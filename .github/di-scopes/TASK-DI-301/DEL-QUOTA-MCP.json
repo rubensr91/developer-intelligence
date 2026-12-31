@@ -3,7 +3,7 @@
   "taskId": "TASK-DI-301",
   "base": {
     "algorithm": "sha1",
-    "hash": "c80bd37473b29cce8200d037c406d0849303ff1b"
+    "hash": "4e9ebbed3199db3f1b4143cf3fbefbb5a0d47354"
   },
   "allowedPrefixes": [
     ".github/di-scopes/TASK-DI-301/DEL-QUOTA-MCP.json",
