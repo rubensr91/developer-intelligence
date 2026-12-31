@@ -3,7 +3,7 @@
   "taskId": "TASK-DI-301",
   "base": {
     "algorithm": "sha1",
-    "hash": "10982ff192f6cc94e6b5743547e344aaf81fe99e"
+    "hash": "255404b2004c4452317e40b13f6a6bbc54d978c1"
   },
   "allowedPrefixes": [
     ".github/di-scopes/TASK-DI-301/DEL-QUOTA-CACHE.json",
