@@ -1,0 +1,47 @@
+{
+  "schemaVersion": 1,
+  "taskId": "TASK-DI-383",
+  "base": {
+    "algorithm": "sha1",
+    "hash": "3033277638f0479b8b659c9181be643ddeaa8141"
+  },
+  "allowedPrefixes": [
+    ".github/di-scopes/TASK-DI-383/DEL-TAP-FAILURE-CAUSE.json",
+    "apps/api/src/delivery/context-gateway-output.ts",
+    "apps/api/src/delivery-context-gateway-output.test.ts",
+    "docs/context-gateway-output.md"
+  ],
+  "sensitivePrefixes": [
+    ".github",
+    "apps/api/src/delivery-context-gateway-output.test.ts"
+  ],
+  "trace": {
+    "revision": 1,
+    "objective": "Preservar causas de fallos TAP acotados sin alterar autoridad ni omisiones.",
+    "requirements": [
+      {
+        "id": "REQ-TAP-CAUSE",
+        "statement": "Seleccionar evidencia diagnóstica requerida, no parsear YAML, mantener límites y fallback nativo.",
+        "criteria": [
+          {
+            "id": "AC-TAP-CAUSE",
+            "expected": "TAP real recupera causa, expected y actual; casos malformados y truncados conservadores; presupuesto y seguridad intactos. Dogfood bytes sin inferencia y ruta nativa si no gana.",
+            "checks": [
+              "scope",
+              "test",
+              "lint",
+              "build",
+              "secrets"
+            ],
+            "paths": [
+              ".github/di-scopes/TASK-DI-383/DEL-TAP-FAILURE-CAUSE.json",
+              "apps/api/src/delivery/context-gateway-output.ts",
+              "apps/api/src/delivery-context-gateway-output.test.ts",
+              "docs/context-gateway-output.md"
+            ]
+          }
+        ]
+      }
+    ]
+  }
+}

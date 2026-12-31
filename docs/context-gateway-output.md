@@ -300,3 +300,40 @@ se leen servicios locales, no se persisten secretos y no se implementa
 agrupación semántica ni resumen generativo. La integración con el runner
 existente y el almacén de originales retenidos queda para el corte autorizado
 que corresponda.
+
+### Diagnóstico de fallo TAP (#383)
+
+Para un stdout TAP13 plano de Node con `exitCode: 1`, sin stderr, truncación,
+cancelación ni resultado desconocido, la vista prioriza las líneas de causa
+admitidas (`error`, `expected`, `actual`, `code`, `name`, `operator`,
+`failureType`) y sus continuaciones indentadas en un bloque cerrado `---` / `...`
+adyacente a `not ok` y a su `# Subtest` exacto. No se interpreta YAML ni se
+selecciona la pila completa. Se limita cada bloque a 64 líneas, con hasta
+24 líneas diagnósticas seleccionadas y 128 en total. Los bloques no reconocidos
+siguen la selección genérica. Se mantiene el digest original, el escaneo de
+seguridad y el límite de respuesta; la evidencia requerida precede a los
+fragmentos opcionales y puede paginar. Es una selección parcial de datos no
+confiables, no un recuento nuevo ni prueba de aceptación.
+
+Dogfood offline sobre `3033277`: dos suites reales de DI (output y cuota) con
+una aserción de fallo **deliberada** por suite produjeron TAP de 5.743 y 3.528 B.
+Comprobamos nombres, causas y veredictos en el mismo corpus antes y después.
+El SDK stdio output-only anterior recuperaba ambos nombres y veredictos,
+pero ninguna causa; con esta corrección recupera 2/2 causas. Comparación de
+bytes proxy (prompt, esquema, inicialización, llamada y resultado; tráfico
+SDK como JSON decodificado + newline, transporte nativo simulado):
+
+| Estrategia | Bytes |
+| --- | ---: |
+| Nativo completo | 10.217 |
+| Extractor nativo acotado (diagnóstico y resumen) | 3.052 |
+| Nativo con catálogo Gateway sin usar | 4.266 |
+| Gateway anterior | 7.890 (evidencia incompleta) |
+| Gateway corregido | 12.381 (2/2 causas) |
+
+El catálogo marginal output-only fue 1.214 B y la inicialización marginal
+0 B. `gateway-evaluation` conserva intentos, evidencia y valores de proveedor
+nulos; `gateway-route` recomienda **nativo** por ventaja insuficiente, aun
+contra el log completo. Este caso respalda el fallback antes de exponer la
+herramienta, no el uso general de Gateway. No hubo modelo ni Repomix, no se
+midieron tokens o coste de facturación y no se verificó QA independiente.

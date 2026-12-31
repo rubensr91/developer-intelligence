@@ -647,6 +647,46 @@ function prepareStream(
   return { stream, bytes: byteLength(raw), lines: rawLines, groups, sourceTruncated };
 }
 
+/** Prioritize the diagnostic cause next to an observed flat Node TAP failure.
+ * This is a bounded evidence selection, not YAML parsing or a verified runner
+ * summary. Unclosed/nested stanzas and oversized field blocks fall back to
+ * existing partial log selection. All lines already passed the source scanner.
+ */
+function prioritizeFlatTapFailureDiagnostics(stream: PreparedStream): void {
+  const lines = stream.lines;
+  if (stream.stream !== 'stdout' || lines[0] !== 'TAP version 13') return;
+  const required = new Set<number>();
+  const maxStanzaLines = 64, maxFields = 24, maxRequiredLines = 128;
+  for (let i = 2; i < lines.length && required.size < maxRequiredLines; i++) {
+    const match = /^not ok [1-9]\d{0,6} - (.+)$/.exec(lines[i]);
+    if (!match || lines[i - 1] !== `# Subtest: ${match[1]}` || lines[i + 1] !== '  ---') continue;
+    const limit = Math.min(lines.length, i + 2 + maxStanzaLines);
+    let end = i + 2;
+    while (end < limit && lines[end] !== '  ...' && /^ {2}/.test(lines[end])) end++;
+    if (end === limit || lines[end] !== '  ...' || !lines.slice(i + 2, end).includes("  type: 'test'")) continue;
+    const chosen: number[] = [];
+    let active = false;
+    for (let j = i + 2; j < end; j++) {
+      const field = /^ {2}(error|expected|actual|code|name|operator|failureType):(?: |$)/.exec(lines[j]);
+      if (field) { active = true; chosen.push(j + 1); }
+      else if (active && /^ {4}/.test(lines[j])) chosen.push(j + 1);
+      else active = false;
+      if (chosen.length > maxFields) break;
+    }
+    if (chosen.length > maxFields || required.size + chosen.length > maxRequiredLines) continue;
+    for (const line of chosen) required.add(line);
+    i = end;
+  }
+  // Groups contain identical adjacent source lines, retaining their original
+  // line ranges; mark only groups that include a selected diagnostic line.
+  for (const group of stream.groups) {
+    if (group.role !== null) continue;
+    for (const line of required) {
+      if (group.startLine <= line && line <= group.endLine) { group.role = 'failure-line'; break; }
+    }
+  }
+}
+
 type OutputUnit =
   | { section: 'failures'; value: ContextGatewayOutputFailure }
   | { section: 'warnings'; value: ContextGatewayOutputWarning }
@@ -850,6 +890,10 @@ function prepareCapture(
         if (group) group.role = 'failure-line';
       }
     }
+  }
+  if (capture.kind === 'test' && capture.exitCode === 1 && capture.signal === null && !capture.timedOut &&
+      !capture.cancelled && !capture.resultUnknown && !capture.truncated.stdout && capture.stderr === '') {
+    prioritizeFlatTapFailureDiagnostics(stdout);
   }
   for (const stream of [stdout, stderr]) {
     for (const group of stream.groups) {
