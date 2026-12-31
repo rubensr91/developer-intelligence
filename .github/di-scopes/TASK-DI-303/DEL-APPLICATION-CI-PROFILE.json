@@ -3,7 +3,7 @@
   "taskId": "TASK-DI-303",
   "base": {
     "algorithm": "sha1",
-    "hash": "210aa35342b8da6c2d92cfabce2539bb62e8eac2"
+    "hash": "3a6501da2787e68515703d7e83d7da2d5ce5b450"
   },
   "allowedPrefixes": [
     ".github/di-scopes/TASK-DI-303/DEL-APPLICATION-CI-PROFILE.json",
