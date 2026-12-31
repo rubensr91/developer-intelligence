@@ -10,7 +10,8 @@
   ],
   "sensitivePrefixes": [
     ".github",
-    ".github/di-scopes/TASK-DI-338/DEL-PRODUCT-VERSION-20261231.json"
+    ".github/di-scopes/TASK-DI-338/DEL-PRODUCT-VERSION-20261231.json",
+    "package.json"
   ],
   "trace": {
     "revision": 1,
