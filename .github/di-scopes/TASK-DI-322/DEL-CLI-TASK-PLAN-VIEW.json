@@ -16,7 +16,9 @@
   ],
   "sensitivePrefixes": [
     ".github",
-    "apps/api/src/delivery-issue-readiness.test.ts"
+    "apps/api/src/delivery-issue-readiness.test.ts",
+    "packages/di-cli/test",
+    "packages/di-cli/test/cli.test.mjs"
   ],
   "trace": {
     "revision": 1,
