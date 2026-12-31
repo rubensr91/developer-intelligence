@@ -549,3 +549,27 @@ con `--confirm resume-authentication` tras respetar la espera almacenada
 (el bloqueo del proveedor no se reinicia desde DI). La caché permanece
 advisory: un cambio o desconexión deja el estado desconocido, nunca permite
 asignar un trabajo por sí mismo.
+
+### Evidencia pasiva de límites OpenAI API (A.9)
+
+El normalizador puro `previewOpenAiApiRateLimits` admite una observación
+cerrada suministrada por un adaptador local desde una respuesta ya realizada.
+Separa requests, tokens y project-tokens, con límite/restante, reset derivado
+de la duración informada y frescura por dimensión. No suma esos contadores,
+no equivale a uso real por tarea, saldo, coste ni allowance ChatGPT/Codex.
+La fuente se marca como declarada por el llamante, sin autenticar proveedor.
+
+Sólo se admiten las cabeceras rate-limit documentadas y las tres cabeceras de
+reintento normalizadas a minúsculas, no el mapa HTTP bruto, identificadores
+de organización/request, credenciales ni cuerpos de error. Un 429 puede
+representar facturación/cuota; exige clasificación explícita del adaptador.
+`x-should-retry: false` impide considerar un retraso; para temporal explícito
+se observa primero `retry-after-ms`, luego `retry-after` en segundos o HTTP-date.
+El reset de un límite **no** se usa como fecha de reintento. El contrato no
+autoriza ni realiza reintentos, ni lanza peticiones de prueba al modelo.
+Tras reset/TTL no se presume capacidad restaurada. La integración con caché,
+MCP, UI y adaptadores reales queda para otro corte; no se activa en el CLI
+actual.
+
+Referencia: [OpenAI rate limits](https://developers.openai.com/api/docs/guides/rate-limits)
+y [API overview](https://developers.openai.com/api/reference/overview).

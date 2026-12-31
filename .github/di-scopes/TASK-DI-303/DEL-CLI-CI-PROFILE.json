@@ -3,7 +3,7 @@
   "taskId": "TASK-DI-303",
   "base": {
     "algorithm": "sha1",
-    "hash": "ae5437e533d11d832fe43837a2dd54d33609bb97"
+    "hash": "9f2c287f9c4a64c0b5372eab4cc22531936745ae"
   },
   "allowedPrefixes": [
     ".github/di-scopes/TASK-DI-303/DEL-CLI-CI-PROFILE.json",
