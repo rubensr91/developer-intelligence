@@ -1,7 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { readFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { ContextGatewayError } from './delivery/context-gateway';
 import {
@@ -726,6 +727,59 @@ test('runner genérico sin structured no produce éxito comprobado si vista o ca
   assertSchema(conclusive);
   assert.equal(conclusive.status, 'partial');
   assert.equal(itemOf(conclusive).verdict.status, 'pass');
+});
+
+test('native flat Node TAP stdout yields a reported complete test count without changing capture digest', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'di-node-tap-'));
+  try {
+    const path = join(dir, 'fixture.test.mjs');
+    writeFileSync(path, "import {test} from 'node:test';\nimport assert from 'node:assert/strict';\nfor(let n=1;n<=12;n++)test('fixture '+n,()=>assert.equal(n,n));\n");
+    const env = { ...process.env };
+    delete env.NODE_TEST_CONTEXT; // Independent fixture reporter, not a nested run.
+    const ran = spawnSync(process.execPath, ['--test', '--test-reporter=tap', path], { env, encoding: 'utf8', timeout: 10000 });
+    assert.equal(ran.status, 0, ran.stderr);
+    assert.equal(ran.stderr, '');
+    const value = capture({ stdout: ran.stdout });
+    const response = readerFor([value]).execute(request({ budget: { maxResponseBytes: 8192 } }));
+    assert.equal(response.status, 'partial');
+    assert.equal(response.completeness.reason, 'view-truncated');
+    const item = itemOf(response);
+    assert.deepEqual(item.runner, { format: 'tap', summary: { total: 12, passed: 12, failed: 0, skipped: 0, warnings: null, durationMs: null } });
+    assert.equal(item.verdict.status, 'pass');
+    assert.match(item.summary, /summarySource=validated-node-tap/);
+    assert.equal(item.trust, 'untrusted-data');
+    assert.equal(response.source?.captureDigest, contextGatewayOutputCaptureDigest(value));
+    assert.equal(response.metrics.structuredBytes, 0);
+    assert.equal(response.executionAuthorized, false);
+    assert.equal(response.networkAuthorized, false);
+    assert.ok(item.truncation.viewOmittedLines > 0);
+    for (const bad of [
+      capture({ stdout: ran.stdout.replace('ok 2 - fixture 2', 'ok 1 - fixture 2') }),
+      capture({ stdout: ran.stdout.replace('# pass 12', '# pass 11') }),
+      capture({ stdout: ran.stdout.replace('1..12', '1..13') }),
+      capture({ stdout: ran.stdout.replace('# suites 0', '# suites 1') }),
+      capture({ stdout: ran.stdout.replace('# skipped 0', '# skipped 1') }),
+      capture({ stdout: ran.stdout.replace("  type: 'test'", "  type: 'suite'") }),
+      capture({ stdout: ran.stdout.replace('# Subtest: fixture 2', '    # Subtest: fixture 2') }),
+      capture({ stdout: ran.stdout.replace(/# duration_ms [^\n]+\n$/, '') }),
+      capture({ stdout: ran.stdout + '# extra\n' }),
+      capture({ stdout: ran.stdout, stderr: 'unknown notice\n' }),
+      capture({ stdout: ran.stdout, truncated: { stdout: true, stderr: false } }),
+      capture({ stdout: ran.stdout, cancelled: true }),
+      capture({ stdout: ran.stdout, resultUnknown: true }),
+      capture({ stdout: ran.stdout, exitCode: 1 }),
+      capture({ stdout: ran.stdout.replace('ok 2 - fixture 2', 'not ok 2 - fixture 2') }),
+    ]) {
+      const denied = readerFor([bad]).execute(request({ budget: { maxResponseBytes: 8192 } }));
+      const candidate = itemOf(denied);
+      assert.equal(candidate.runner, null);
+      assert.doesNotMatch(candidate.summary, /summarySource=validated-node-tap/);
+      assert.notEqual(candidate.verdict.status, 'pass');
+    }
+    const explicit = readerFor([capture({ stdout: ran.stdout, structured: { format: 'tap' } })]).execute(request({ budget: { maxResponseBytes: 8192 } }));
+    assert.equal(itemOf(explicit).runner?.summary, null);
+    assert.equal(itemOf(explicit).verdict.status, 'unknown');
+  } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
 test('dedupe no fusiona líneas distintas con prefijo común truncado pero sí idénticas completas', () => {

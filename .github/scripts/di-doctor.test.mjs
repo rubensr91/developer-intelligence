@@ -56,3 +56,27 @@ test('without explicit execute CLI previews; unknown flags and unsafe run scope 
  const script=new URL('./di-doctor.mjs',import.meta.url);const run=args=>spawnSync(process.execPath,[script.pathname,...args],{encoding:'utf8',timeout:3000});
  const h=run([]);assert.equal(h.status,0);assert.equal(JSON.parse(h.stdout).mode,'preview');assert.notEqual(run(['check']).status,0);assert.notEqual(run(['run','--service','arbitrary','--state-dir','/tmp','--execute']).status,0);assert.notEqual(run(['run','--service','api','--state-dir','/tmp','--execute']).status,0);
 });
+
+test('probe-time snapshot refresh is observed against one final clock; genuine old and future remain historical',async()=>{
+ const root=setup(),dir=setup();try{
+  const l=logProjector();l.push('stdout',Buffer.from('Application bundle generation complete\n'));l.finish();
+  const api={...record(l.snapshot(),'api'),stage:'running',exitCode:null};
+  const web={...record(l.snapshot(),'web'),stage:'running',exitCode:null};
+  writeDiagnosticRecord(dir,root,api);writeDiagnosticRecord(dir,root,web);
+  let tick=+now,clockReads=0;
+  const opts={stateDir:dir,node:'24.24.0',git:()=>({sha:null,trackedChanges:'unknown'}),clock:()=>{clockReads++;return new Date(tick);}};
+  const report=await collectDoctor(root,{...opts,probe:async key=>{
+   if(key==='api'){tick+=5;writeDiagnosticRecord(dir,root,{...api,observedAt:new Date(tick).toISOString()});}
+   if(key==='web'){tick+=6;writeDiagnosticRecord(dir,root,{...web,observedAt:new Date(tick).toISOString()});}
+   if(key==='proxy')tick+=1;
+   return 'healthy';
+  }});
+  assert.equal(clockReads,1);assert.equal(report.observedAt,new Date(+now+12).toISOString());assert.equal(report.logs.api.status,'observed');assert.equal(report.logs.web.status,'observed');
+  // Fixed fixture time remains fixed; neither a genuine future sample nor
+  // a stale sample is upgraded to observed. The exact boundary is inclusive.
+  const fixed=await collectDoctor(root,{...opts,now,probe:async()=> 'healthy'});assert.equal(clockReads,1);assert.equal(fixed.logs.api.status,'historical');assert.equal(fixed.logs.web.status,'historical');
+  const freshBoundary=await collectDoctor(root,{...opts,now:new Date(+now+120005),probe:async()=> 'healthy'});assert.equal(freshBoundary.logs.api.status,'observed');
+  const old=await collectDoctor(root,{...opts,now:new Date(+now+120012),probe:async()=> 'healthy'});assert.equal(old.logs.api.status,'historical');assert.equal(old.logs.web.status,'historical');
+  await assert.rejects(collectDoctor(root,{...opts,clock:()=>new Date(NaN),probe:async()=> 'healthy'}));
+ }finally{rmSync(root,{recursive:true,force:true});rmSync(dir,{recursive:true,force:true});}
+});
