@@ -318,3 +318,41 @@ implica esperar confirmación de reset; no se reanuda automáticamente por la
 fecha estimada. El resultado nunca prueba cupo, permisos de ejecución ni
 identidad de cuenta (`caller-declared-unverified`); sin red, sin auto-switch,
 sin inferencia, sin consumir créditos ni activar pagos.
+
+### Go: lectura de cuota real local, explícita (#301 A.2)
+
+`quota-go-read --account ACCOUNT-ID --pool POOL-ID --execute` recibe **solo**
+una clave Go que el operador proporciona por stdin (sin eco, nunca argumento,
+configuración de IDE, logs, historial del shell ni relay). Por ejemplo, desde
+Bash, con una clave ya autorizada para consultar su propia cuota:
+
+```bash
+read -rs -p 'Clave Go: ' DI_GO_READ_KEY; printf '\n'
+printf '%s' "$DI_GO_READ_KEY" | pnpm --silent delivery quota-go-read --account ACCOUNT-LOCAL --pool POOL-GO --execute
+unset DI_GO_READ_KEY
+```
+
+La llamada es un único GET a [la ruta de uso documentada por Go](https://opencode.ai/docs/console/go/#usage),
+con TLS verificado, sin redirecciones, 5 s totales y respuesta JSON de hasta 16 KiB.
+No se ejecuta inferencia ni se cambia el plan, los modelos o la facturación.
+Los errores se proyectan sin copiar el cuerpo ni la clave. 401/403 exigen
+intervención; 429 respeta Retry-After válido; un plazo mayor de 24 horas exige
+intervención en lugar de adelantarlo. Una lectura malformada no certifica cuota.
+La respuesta normalizada sigue sin verificar el vínculo entre el alias local y
+la cuenta real. No es autorización de ejecución.
+
+La función `createGoQuotaObserver` conserva en memoria el último resultado y
+protege contra llamadas simultáneas y demasiado frecuentes: 60 s mínimos por
+pool, espera exponencial acotada para fallos y bloqueo ante autenticación.
+Los consumidores deben compartir una única instancia por pool; no usar el CLI
+repetidamente como daemon ni hacer uno por modelo. El CLI es una prueba puntual
+manual. No hay persistencia ni planificador de sondeo todavía: se añadirán con
+supresión de llamadas y almacenamiento local privado antes de habilitar un
+observador continuo. Las pruebas automáticas de esta entrega no usan red ni
+credenciales reales.
+
+`networkAttempted` describe si esta consulta inició el transporte (no prueba
+recepción); `lastResponseCredentialAccepted` es la evidencia de la última
+respuesta válida, no una autenticación nueva al devolver caché. El subobjeto
+`quota` procede del normalizador offline y su `networkUsed:false` se refiere
+exclusivamente a esa proyección, no a la consulta exterior.

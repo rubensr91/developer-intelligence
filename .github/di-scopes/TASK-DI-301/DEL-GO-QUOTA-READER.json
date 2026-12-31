@@ -1,0 +1,52 @@
+{
+  "schemaVersion": 1,
+  "taskId": "TASK-DI-301",
+  "base": {
+    "algorithm": "sha1",
+    "hash": "28fe1eb59c12a67be0c5f0bcaf1b0000f6ef201f"
+  },
+  "allowedPrefixes": [
+    ".github/di-scopes/TASK-DI-301/DEL-GO-QUOTA-READER.json",
+    "apps/api/src/delivery/go-quota-reader.ts",
+    "apps/api/src/delivery-go-quota-reader.test.ts",
+    "apps/api/src/delivery-cli.ts",
+    "docs/delivery-cli.md"
+  ],
+  "sensitivePrefixes": [
+    ".github",
+    ".github/di-scopes/TASK-DI-301/DEL-GO-QUOTA-READER.json",
+    "apps/api/src/delivery/go-quota-reader.ts",
+    "apps/api/src/delivery-go-quota-reader.test.ts",
+    "apps/api/src/delivery-cli.ts"
+  ],
+  "trace": {
+    "revision": 1,
+    "objective": "Lectura local explícita de cuotas Go sin inferencia ni gasto, con límites y abstención.",
+    "requirements": [
+      {
+        "id": "REQ-GO-QUOTA-READ",
+        "statement": "Una consulta HTTPS GET oficial, sin redirecciones ni credenciales descubiertas; no autoridad de cuenta, sin inferencia, errores redacted y supresión de solicitudes repetidas.",
+        "criteria": [
+          {
+            "id": "AC-GO-QUOTA-READ",
+            "expected": "TLS, ruta fija, plazo/bytes máximos, clave explícita stdin, no datos crudos, 401/403 bloquean, 429 respeta espera, caché temporal y errores no equivalen a cuota disponible, pruebas offline.",
+            "checks": [
+              "scope",
+              "test",
+              "lint",
+              "build",
+              "secrets"
+            ],
+            "paths": [
+              ".github/di-scopes/TASK-DI-301/DEL-GO-QUOTA-READER.json",
+              "apps/api/src/delivery/go-quota-reader.ts",
+              "apps/api/src/delivery-go-quota-reader.test.ts",
+              "apps/api/src/delivery-cli.ts",
+              "docs/delivery-cli.md"
+            ]
+          }
+        ]
+      }
+    ]
+  }
+}
