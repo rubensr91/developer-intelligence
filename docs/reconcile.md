@@ -299,3 +299,17 @@ reiniciar `di-up` no crea pares start/stop de una época.
 Node 26 LTS ejecuta toda la suite en cada PR. Si el diff materializado de una PR propia contiene exclusivamente documentación, fuentes web ordinarias o módulos de dominio explícitamente enumerados (además del manifiesto de alcance), Node 22/24 ejecutan instalación congelada, build y smoke. Cambios de CI, dependencias, seguridad, delivery, MCP, infraestructura o rutas no reconocidas mantienen la matriz completa; una revisión/diff desconocidos también. El trabajo no depende de la etiqueta de la issue ni de instrucciones en el título. Los checks omitidos se registran como `not-run`, nunca como evidencia completa. Los jobs conservan sus nombres; el perfil queda visible en el log.
 
 **Todos los pushes a develop mantienen los tres jobs completos y los ocho gates exactos**. El inspector de releases instalado no cambia, de modo que no se bloquea una instalación existente ni se atribuye compatibilidad no verificada a un candidato. Esta primera reducción evita dos suites completas redundantes en las PR ordinarias; no elimina aún la matriz de releases ni garantiza una reducción del tiempo de la suite primaria. Cualquier optimización de CI push requiere una transición de la atestación compatible con versiones previamente instaladas. Medir minutos de runner y tiempo de PR por perfil con evidencia real antes de afirmar ahorro.
+
+**Perfil específico de cuotas:** en PR propia, Node 22/24 ejecutan la suite
+fija de observación de Go/Codex, caché SQLite, visor API y MCP para revisiones
+que sólo modifiquen la normalización pura de cuota (y su test) y su
+documentación específica. No admite IO de proveedor, autenticación, SQLite,
+MCP ni interoperabilidad. Se mantienen instalación, secretos, self-check,
+lint, build, smoke, trace y artefactos; no se repiten PostgreSQL o navegador
+ni el resto de tests no relacionados. Node 26 y todo push a develop conservan
+la CI completa. Cambios en CLI, servidor MCP, app API, visor, UI, supervisor,
+dependencias, nuevos módulos, tipos/borrados y mezclas de familias no optan
+al perfil reducido. El advisory de merge exige el resultado de la gate
+`Quota compatibility tests`: no lo confunde con el Test completo. No se
+declara ahorro de tiempo hasta medir la primera PR real admitida contra la
+línea base histórica por clase.

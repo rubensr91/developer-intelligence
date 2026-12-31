@@ -242,14 +242,16 @@ aunque la CI histórica fuera verde; no reejecuta tests ni modifica Git.
 `candidate`, `manifestDigest` del self-check de CI (null si ausente), `status`
 (`pending`/`completed`), `conclusion` (`success`/`failure`/`cancelled`/
 `timed-out`/`unknown`/null), `inventoryComplete` y hasta tres `jobs` distintos.
-Cada job incluye `runtime`, `profile` (`full`/`context`/`compatibility`),
+Cada job incluye `runtime`, `profile` (`full`/`context`/`compatibility`/`quota`),
 `runAttempt`, `conclusion`, `artifact` (nombre exacto `di-dogfood-RUNTIME-CANDIDATE`
 y boolean `expired`, o null), y `steps` con resultados `pass`, `fail`,
 `not-run` o `unknown` para **secrets, scope, lint, test, build, postgres,
-smoke, browser, profile, profileContract, context, trace, artifact**. Los
+smoke, browser, profile, profileContract, context, quota, trace, artifact**. Los
 perfiles se recalculan a partir del manifiesto Git materializado mediante el
 selector de CI instalado: los runtimes secundarios solo necesitan las gates
-que realmente exige ese perfil, incluyendo la suite específica de contexto.
+que realmente exige ese perfil, incluyendo las suites específicas de contexto
+y cuotas. `quota` exige también secretos, scope, lint y trace; una evidencia
+v1 sin el campo `quota` se interpreta como not-run, no como aprobado.
 No se vuelve a crear un perfil diferente ni a exigir suites innecesarias.
 
 Solo `consistent-reported-only` expresa que lo declarado coincide con el
