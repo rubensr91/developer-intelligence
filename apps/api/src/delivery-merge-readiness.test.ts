@@ -120,3 +120,34 @@ test('application compatibility cannot replace the primary full suite and requir
   }finally{cli.clean();}
   const critical=fixture('apps/api/src/security.ts');try{assert.equal(assessMergeReadiness(critical.root,evidence(critical,'application'),now+1000).status,'profile-mismatch');}finally{critical.clean();}
 });
+
+
+test('selective CLI retry requires exact checkout evidence for each OS, not a repeated full matrix',()=>{
+  const f=fixture('packages/di-cli/lib/cli.mjs');try{
+    const e=cliEvidence(f);
+    const mixed={...e,cliRun:{...e.cliRun,attempt:2,jobs:e.cliRun.jobs.map((j,i)=>{
+      const runAttempt=i===2?2:1;
+      return {...j,runAttempt,checkout:{source:'github-actions-checkout-log',jobId:1000+i,repositoryId:e.cliRun.repositoryId,
+        runId:e.cliRun.id,runAttempt,base:f.base,head:f.head,candidate:f.candidate}};
+    })}};
+    const passed=assessMergeReadiness(f.root,mixed,now+1000);
+    assert.equal(passed.status,'consistent-reported-only');assert.equal(passed.scopeChecked,true);
+    assert.equal(passed.providerAuthenticated,false);assert.equal(passed.mergeAuthorized,false);
+    const check=(change:(x:typeof mixed)=>void,reason='ci-incomplete')=>{const x=structuredClone(mixed);change(x);assert.equal(assessMergeReadiness(f.root,x,now+1000).status,reason);};
+    check(x=>{x.cliRun.jobs[0].checkout=undefined as unknown as typeof mixed.cliRun.jobs[0]['checkout'];});
+    check(x=>{x.cliRun.jobs[0].checkout.candidate='0'.repeat(40);});
+    check(x=>{x.cliRun.jobs[0].checkout.base='0'.repeat(40);});
+    check(x=>{x.cliRun.jobs[0].checkout.head='0'.repeat(40);});
+    check(x=>{x.cliRun.jobs[0].checkout.runId=999;});
+    check(x=>{x.cliRun.jobs[0].checkout.repositoryId=999;});
+    check(x=>{x.cliRun.jobs[0].checkout.runAttempt=2;});
+    check(x=>{x.cliRun.jobs[0].checkout.jobId=x.cliRun.jobs[1].checkout.jobId;});
+    check(x=>{x.cliRun.jobs[2].runAttempt=3;x.cliRun.jobs[2].checkout.runAttempt=3;});
+    check(x=>{x.cliRun.jobs[2].runAttempt=1;x.cliRun.jobs[2].checkout.runAttempt=1;});
+    check(x=>{x.cliRun.inventoryComplete=false;});
+    check(x=>{x.cliRun.jobs[1].pack='fail';},'ci-failed');
+    check(x=>{x.cliRun.jobs[1].contract='not-run';});
+    check(x=>{x.run.jobs[0].runAttempt=2;}); // main CI unchanged
+    check(x=>{x.cliRun.jobs[1].conclusion='failure';},'ci-failed');
+  }finally{f.clean();}
+});

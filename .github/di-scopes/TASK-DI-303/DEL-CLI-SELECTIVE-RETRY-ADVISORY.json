@@ -1,0 +1,47 @@
+{
+  "schemaVersion": 1,
+  "taskId": "TASK-DI-303",
+  "base": {
+    "algorithm": "sha1",
+    "hash": "8dc3c2d5eca2c6b8ad09d1af9f3da1892bc38bf3"
+  },
+  "allowedPrefixes": [
+    ".github/di-scopes/TASK-DI-303/DEL-CLI-SELECTIVE-RETRY-ADVISORY.json",
+    "apps/api/src/delivery/merge-readiness.ts",
+    "apps/api/src/delivery-merge-readiness.test.ts",
+    "docs/delivery-cli.md"
+  ],
+  "sensitivePrefixes": [
+    ".github",
+    "apps/api/src/delivery-merge-readiness.test.ts"
+  ],
+  "trace": {
+    "revision": 1,
+    "objective": "Representar de forma fiel la evidencia CLI de relanzamientos selectivos sin repetir suites verdes ni relajar atestación.",
+    "requirements": [
+      {
+        "id": "REQ-CLI-RETRY",
+        "statement": "Admitir intentos mezclados exclusivamente en el workflow CLI cuando cada job tenga evidencia declarada exacta de checkout y todos los gates verdes.",
+        "criteria": [
+          {
+            "id": "AC-CLI-RETRY",
+            "expected": "Tres sistemas distintos, último inventario completo, al menos un job del intento actual; provenance por job para todos los intentos mezclados; sin autorizar merge ni cambiar CI principal.",
+            "checks": [
+              "scope",
+              "test",
+              "lint",
+              "build",
+              "secrets"
+            ],
+            "paths": [
+              ".github/di-scopes/TASK-DI-303/DEL-CLI-SELECTIVE-RETRY-ADVISORY.json",
+              "apps/api/src/delivery/merge-readiness.ts",
+              "apps/api/src/delivery-merge-readiness.test.ts",
+              "docs/delivery-cli.md"
+            ]
+          }
+        ]
+      }
+    ]
+  }
+}
