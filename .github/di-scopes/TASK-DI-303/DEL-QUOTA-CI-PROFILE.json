@@ -3,7 +3,7 @@
   "taskId": "TASK-DI-303",
   "base": {
     "algorithm": "sha1",
-    "hash": "95c9912c9d6b500e2558c7e098c1bc56bb2db2e6"
+    "hash": "3dfedc8828e2a380567d4e8ae7b0c61abf8e2973"
   },
   "allowedPrefixes": [
     ".github/di-scopes/TASK-DI-303/DEL-QUOTA-CI-PROFILE.json",

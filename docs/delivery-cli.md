@@ -476,6 +476,28 @@ caché muestra una espera/reserva propia sin revelar el identificador de su due�
 No se arranca el watcher por defecto al instalar DI; pruebas de concurrencia,
 reinicio y espera con datos sintéticos, sin claves ni acceso a proveedores.
 
+### Visor de cuotas en el centro de control (#301 A.7)
+
+La misma consulta local de `/api/agents` proyecta hasta ocho pools y seis
+ventanas frescas por pool; sin endpoint ni sondeo de proveedor adicional por
+la interfaz. Muestra uso porcentual por ventana, bloqueo/aviso/checkpoint,
+renovación indicada, espera y estado del sondeo. Una conexión fallida, dato
+obsoleto o malformado no muestra porcentajes como actuales. Los aliases de
+cuenta/pool no salen de la caché y el acceso HTTPS remoto omite esta información.
+
+Para una API de desarrollo, seleccionar `DI_QUOTA_CACHE_DIR` con la ruta
+canónica privada de la caché. Con `di-up` supervisado, el operador puede añadir
+la clave **no secreta** `quotaCacheDir` a su `settings.json` privado ya existente,
+con la misma ruta canónica absoluta de la caché (fuera de Git, disjunta de
+los demás directorios). Mantener las otras claves. Sólo se transmite al hijo API
+propio, no a web, y no activa observadores, autenticación ni llamadas a modelos.
+Actualizar el controlador y reiniciar DI por su script habitual tras un checkpoint
+seguro; no reiniciar OpenCode ni Codex compartidos. El watcher Go se inicia de
+forma local explícita según A.6. Sin configuración el panel muestra el estado
+sin simular consumo. Si la ruta opcional no está disponible, no es privada o
+se solapa con directorios de control, `di-up` omite esa concesión sin bloquear
+el arranque normal de DI; el supervisor rechaza una ruta explícita insegura.
+
 #### Observación continua de cuota de Codex (local, explícita)
 
 Además de la lectura puntual, `quota-codex-watch` mantiene **un App Server
