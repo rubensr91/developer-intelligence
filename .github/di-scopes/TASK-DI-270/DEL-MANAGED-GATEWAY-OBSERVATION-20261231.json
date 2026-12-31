@@ -13,7 +13,14 @@
     ".github/scripts/di-release-supervisor.test.mjs",
     "docs/mcp.md"
   ],
-  "sensitivePrefixes": [".github"],
+  "sensitivePrefixes": [
+    ".github",
+    ".github/di-scopes/TASK-DI-270/DEL-MANAGED-GATEWAY-OBSERVATION-20261231.json",
+    ".github/scripts/di-up.mjs",
+    ".github/scripts/di-up.test.mjs",
+    ".github/scripts/di-release-supervisor.mjs",
+    ".github/scripts/di-release-supervisor.test.mjs"
+  ],
   "trace": {
     "revision": 1,
     "objective": "Habilitar la observación local de Context Gateway en la API de DI gestionada, sólo mediante selección privada explícita.",
