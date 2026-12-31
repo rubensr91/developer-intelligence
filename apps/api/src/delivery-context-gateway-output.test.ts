@@ -868,3 +868,49 @@ test('módulo y CLI permanecen offline: sin proceso, red, MCP, Repomix ni shell'
   assert.doesNotMatch(source, /node:fs|readFileSync|writeFileSync|child_process|spawn/i);
   assert.equal(ContextGatewayOutputCaptureV1Schema.safeParse(capture()).success, true);
 });
+
+test('native failed TAP preserves the exact bounded cause before optional fragments', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'di-failed-tap-'));
+  try {
+    const path = join(dir, 'fixture.test.mjs');
+    writeFileSync(path, "import {test} from 'node:test';\nimport assert from 'node:assert/strict';\n" +
+      "for(let n=1;n<=12;n++)test('prefix '+n,()=>assert.equal(n,n));\n" +
+      "test('fixture regression',()=>assert.equal('observed','expected','fixture cause is in the middle'));\n" +
+      "for(let n=1;n<=12;n++)test('suffix '+n,()=>assert.equal(n,n));\n");
+    const env = { ...process.env }; delete env.NODE_TEST_CONTEXT;
+    const ran = spawnSync(process.execPath, ['--test', '--test-reporter=tap', path], { env, encoding: 'utf8', timeout: 10000 });
+    assert.equal(ran.status, 1, ran.stderr); assert.equal(ran.stderr, '');
+    assert.match(ran.stdout, /# fail 1/);
+    const original = capture({ stdout: ran.stdout, exitCode: 1 });
+    const response = readerFor([original]).execute(request({ budget: { maxResponseBytes: 8192 } }));
+    const item = itemOf(response); assertSchema(response);
+    assert.equal(item.verdict.status, 'fail'); assert.equal(item.runner, null); // no new inferred counts
+    assert.equal(item.trust, 'untrusted-data'); assert.equal(response.executionAuthorized, false);
+    assert.equal(response.source?.captureDigest, contextGatewayOutputCaptureDigest(original));
+    const required = item.evidence.filter(e => e.required);
+    for (const fragment of ['not ok 13 - fixture regression', 'fixture cause is in the middle', "expected: 'expected'", "actual: 'observed'"]) {
+      const hit = required.find(e => e.text.includes(fragment)); assert.ok(hit, fragment);
+      assert.equal(hit.truncated, false);
+      assert.equal(hit.text, ran.stdout.split('\n')[hit.startLine - 1]);
+    }
+    assert.ok(!required.some(e => e.text.includes('stack:')));
+    assert.equal(response.status, 'partial'); assert.ok(item.truncation.viewOmittedLines > 0);
+    // Missing stanza terminator, nested or truncated captures must not promote
+    // arbitrary adjacent lines. The ordinary TAP failure verdict still holds.
+    for (const malformed of [
+      capture({ stdout: ran.stdout.replace(/(not ok 13[^]*?)( {2}\.\.\.)/, '$1  ...invalid'), exitCode: 1 }),
+      capture({ stdout: ran.stdout.replace('# Subtest: fixture regression', '# other diagnostic'), exitCode: 1 }),
+      capture({ stdout: ran.stdout, exitCode: 1, truncated: { stdout: true, stderr: false } }),
+      capture({ stdout: ran.stdout, exitCode: 1, stderr: 'unknown reporter\n' }),
+      capture({ stdout: ran.stdout, exitCode: 0 }),
+    ]) {
+      const bad = itemOf(readerFor([malformed]).execute(request({ budget: { maxResponseBytes: 8192 } })));
+      assert.equal(bad.verdict.status, 'fail');
+      assert.ok(!bad.evidence.some(e => e.required && e.text.includes('fixture cause is in the middle')));
+    }
+    const low = readerFor([original]).execute(request({ budget: { maxResponseBytes: 2048 } }));
+    assert.ok(byteLength(serializeContextGatewayOutputResponse(low)) <= 2048);
+    assert.notEqual(low.status, 'ok');
+    if (low.status === 'partial') assert.equal(low.completeness.reason, 'budget');
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
