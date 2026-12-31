@@ -4,6 +4,7 @@ import { createServer,get } from 'node:http';
 import { probeLocalStatus,projectLocalHealth,collectLocalStatus } from '../lib/status.mjs';
 import { probeLocalQuota,projectLocalQuota,collectLocalQuota } from '../lib/quota.mjs';
 import { probeLocalMetrics,projectLocalMetrics,collectLocalMetrics } from '../lib/metrics.mjs';
+import { probeLocalAgents,projectLocalAgents,collectLocalAgents } from '../lib/agents.mjs';
 import { runCli } from '../lib/cli.mjs';
 const date=new Date().toISOString();
 const states=['active','idle','waiting-for-human','paused','stop-requested','stopped','failed','unknown','stale'];
@@ -89,4 +90,18 @@ test('metrics fail closed on unknown fields, invented values, stale/future cache
  for(const change of [m=>m.crossStreamTotal=13,m=>m.extra='PRIVATE-MARKER',m=>m.snapshot.tasks[0].model='PRIVATE-MARKER',m=>m.snapshot.tasks[0].streams[1].tokens.observedValue=0,m=>m.snapshot.tasks[0].streams[1].tokens.knownSubtotal=0,m=>m.snapshot.tasks[0].streams[1].id='native',m=>m.readAt=new Date(Date.parse(date)-60000).toISOString(),m=>m.readAt=new Date(Date.parse(date)+1).toISOString(),m=>m.snapshot.omittedTasks=1]){const m=metricsFixture();change(m);const r=projectLocalMetrics(m);assert.equal(r.status,'unexpected-response');assert.doesNotMatch(JSON.stringify(r),/PRIVATE-MARKER/);}
  for(const body of ['x'.repeat(32769),'{"schemaVersion":1,"schemaVersion":1}'])await serverFixture((_req,res)=>send(res,body),async transport=>assert.equal((await probeLocalMetrics('proxy',transport)).status,'unexpected-response'),'/api/agents/task-usage-summary');
  for(const status of [401,403,302])await serverFixture((_req,res)=>{res.setHeader('location','http://127.0.0.1:1/');send(res,{},status)},async t=>assert.equal((await probeLocalMetrics('proxy',t)).status,[401,403].includes(status)?'authentication-required':'unexpected-response'),'/api/agents/task-usage-summary');
+});
+
+const agentsFixture=()=>({schemaVersion:1,readOnly:true,executionAuthorized:false,identityVerified:false,capacityVerified:false,status:'local',checkedAt:date,registry:{status:'partial',external:{total:1,omitted:0},fixture:{total:1,omitted:0},items:[{ref:'a'.repeat(20),mode:'external',adapter:'opencode',state:'active',heartbeatAt:date,role:'coder',model:'gpt/sample',title:'Siguiente issue 😀',workspace:{folder:'proyecto',name:'proyecto',version:'0.1.0'}},{ref:'b'.repeat(20),mode:'fixture',adapter:'fixture',state:'stale',heartbeatAt:new Date(Date.parse(date)-240000).toISOString(),role:null,model:null,title:null,workspace:null}]}});
+test('agent list reports actual projection metadata without capacity or identity, separates fixture stale',async()=>{
+ await serverFixture((_req,res)=>send(res,agentsFixture()),async transport=>{const r=await probeLocalAgents('proxy',transport);assert.equal(r.status,'reported-local');assert.equal(r.agents.registry.items[0].title,'Siguiente issue 😀');assert.equal(r.agents.registry.items[0].workspace.version,'0.1.0');assert.equal(r.agents.registry.items[1].state,'stale');assert.equal(r.agents.capacityVerified,false);},'/api/agents/overview');
+ const result=await collectLocalAgents(async target=>target==='api'?projectLocalAgents(agentsFixture()):{status:'unreachable',agents:null,identityVerified:false});
+ const r=await runCli(['agents','list','--json'],'0.1.0',{agentsProbe:async()=>result});assert.equal(r.code,0);assert.equal(JSON.parse(r.stdout).result.status,'partial');assert.equal(JSON.parse(r.stdout).result.capacityVerified,false);assert.equal((await runCli(['agents','list','--execute'],'0.1.0')).code,2);
+ const missing=await collectLocalAgents(async()=>({status:'unreachable',agents:null,identityVerified:false}));assert.equal((await runCli(['agents','list','--json'],'0.1.0',{agentsProbe:async()=>missing})).code,1);
+ const remote={...agentsFixture(),status:'remote-disabled',checkedAt:null,registry:null};assert.equal(projectLocalAgents(remote).agents.status,'remote-disabled');
+});
+test('agents reject stale asserted-active, control characters, raw identifiers, invalid workspace and totals',async()=>{
+ for(const change of [m=>m.capacityVerified=true,m=>m.extra='PRIVATE-MARKER',m=>m.registry.items[0].sessionId='PRIVATE-MARKER',m=>m.registry.items[0].title='bad\u001b[0m',m=>m.registry.items[0].workspace.folder='../../private',m=>m.registry.items[0].workspace.version='/private/file',m=>m.registry.items[1].state='active',m=>m.registry.items[0].heartbeatAt=new Date(Date.parse(date)+1).toISOString(),m=>m.registry.items[1].ref='a'.repeat(20),m=>m.registry.external.omitted=1]){const m=agentsFixture();change(m);const r=projectLocalAgents(m);assert.equal(r.status,'unexpected-response');assert.doesNotMatch(JSON.stringify(r),/PRIVATE-MARKER/);}
+ for(const body of ['x'.repeat(32769),'{"schemaVersion":1,"schemaVersion":1}'])await serverFixture((_req,res)=>send(res,body),async transport=>assert.equal((await probeLocalAgents('proxy',transport)).status,'unexpected-response'),'/api/agents/overview');
+ for(const status of [401,403,302])await serverFixture((_req,res)=>{res.setHeader('location','http://127.0.0.1:1/');send(res,{},status)},async t=>assert.equal((await probeLocalAgents('proxy',t)).status,[401,403].includes(status)?'authentication-required':'unexpected-response'),'/api/agents/overview');
 });

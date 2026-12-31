@@ -1,7 +1,7 @@
 import { get } from 'node:http';
 
 const targets=Object.freeze({api:3000,proxy:4200});
-const endpoints=Object.freeze({health:{path:'/api/agents/health',maxBytes:8192},quota:{path:'/api/agents/quota',maxBytes:32768},metrics:{path:'/api/agents/task-usage-summary',maxBytes:32768}});
+const endpoints=Object.freeze({health:{path:'/api/agents/health',maxBytes:8192},quota:{path:'/api/agents/quota',maxBytes:32768},metrics:{path:'/api/agents/task-usage-summary',maxBytes:32768},agents:{path:'/api/agents/overview',maxBytes:32768}});
 const DEADLINE=2000;
 const states=['active','idle','waiting-for-human','paused','stop-requested','stopped','failed','unknown','stale'];
 const registryStates=['ok','partial','unavailable','not-configured'];

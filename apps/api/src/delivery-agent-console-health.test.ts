@@ -71,7 +71,7 @@ test('guarded summary counts actual reader states, not stale activity, and never
   try {
     writeFileSync(join(registryDir,'registry.json'),JSON.stringify({schemaVersion:1,sources:[external,fixture]}),{mode:0o600});
     const fresh=nowISO(),old=oldISO();
-    storeSource(registryDir,external,fresh,[session('PRIVATE-A','active',fresh),session('PRIVATE-B','idle',fresh)]);
+    storeSource(registryDir,external,fresh,[{...session('PRIVATE-A','active',fresh),observedRole:'coder',observedTitle:'Siguiente issue',observedWorkspace:{folder:'developer-intelligence',name:'developer-intelligence',version:'0.1.0'}},{...session('PRIVATE-B','idle',fresh),observedTitle:['api','_key = "','synthetic-example-secret','"'].join('')}]);
     storeSource(registryDir,fixture,old,[session('PRIVATE-FIXTURE','active',old)]);
     storeHistory(historyDir,fresh);
     app=await NestFactory.create(AppModule.register({pool:null,env:{...baseEnv,...authEnv,
@@ -85,6 +85,7 @@ test('guarded summary counts actual reader states, not stale activity, and never
     assert.equal(body.registry.external.total,2);assert.equal(body.registry.external.byState.active,1);assert.equal(body.registry.external.byState.idle,1);
     assert.equal(body.registry.fixture.total,1);assert.equal(body.registry.fixture.byState.active,0);assert.equal(body.registry.fixture.byState.stale,1);
     assert.equal(body.history.status,'fresh');assert.equal(body.history.source,'synthetic-http-fixture');assert.equal(body.history.messageCount,1);
+    const overviewUrl=await app.getUrl()+'/api/agents/overview';assert.equal((await fetch(overviewUrl)).status,401);const response=await fetch(overviewUrl,{headers:{Authorization:auth}});assert.equal(response.status,200);assert.equal(response.headers.get('cache-control'),'no-store');const overview=await response.json();assert.equal(overview.registry.status,'partial');assert.deepEqual(overview.registry.external,{total:2,omitted:0});assert.deepEqual(overview.registry.fixture,{total:1,omitted:0});assert.equal(overview.registry.items[0].state,'active');assert.match(overview.registry.items[0].ref,/^[0-9a-f]{20}$/);assert.equal(overview.registry.items[0].title,'Siguiente issue');assert.equal(overview.registry.items[0].role,'coder');assert.equal(overview.registry.items[0].workspace.version,'0.1.0');assert.equal(overview.registry.items[1].title,null);assert.equal(overview.registry.items[2].mode,'fixture');assert.equal(overview.registry.items[2].state,'stale');assert.equal(overview.capacityVerified,false);for(const privateText of [registryDir,historyDir,'PRIVATE-A','PRIVATE-B','PRIVATE-FIXTURE','synthetic-example-secret','fixture private text','MSG-PRIVATE-FIXTURE'])assert(!JSON.stringify(overview).includes(privateText));assert.equal((await fetch(overviewUrl,{headers:{Authorization:auth,Origin:'https://outside.invalid'}})).status,403);
     const serialized=JSON.stringify(body);
     for(const secret of [registryDir,historyDir,'PRIVATE-A','PRIVATE-B','PRIVATE-FIXTURE','fixture private text','MSG-PRIVATE-FIXTURE','fixture-model','private-file'])
       assert(!serialized.includes(secret));
@@ -115,6 +116,17 @@ test('remote deployment returns disabled without invoking readers, even when aut
     await app.listen(0,'127.0.0.1');const url=await app.getUrl()+'/api/agents/health';
     assert.equal((await fetch(url)).status,401);
     const ok=await fetch(url,{headers:{Authorization:auth}});assert.equal(ok.status,200);
-    assert.deepEqual(await ok.json(),{schemaVersion:1,readOnly:true,executionAuthorized:false,status:'remote-disabled',registry:null,history:null});
+    assert.deepEqual(await ok.json(),{schemaVersion:1,readOnly:true,executionAuthorized:false,status:'remote-disabled',registry:null,history:null});const overview=await fetch(await app.getUrl()+'/api/agents/overview',{headers:{Authorization:auth}});assert.deepEqual(await overview.json(),{schemaVersion:1,readOnly:true,executionAuthorized:false,identityVerified:false,capacityVerified:false,status:'remote-disabled',checkedAt:null,registry:null});
   }finally{await app.close();}
+});
+
+
+test('agent overview caps the actual registry, leaves fixture counts separate and prioritizes waiting/active',async()=>{
+ const dir=mkdtempSync(join(tmpdir(),'di-agent-cli-cap-'));let app:Awaited<ReturnType<typeof NestFactory.create>>|undefined;
+ try{const at=nowISO();writeFileSync(join(dir,'registry.json'),JSON.stringify({schemaVersion:1,sources:[external,fixture]}),{mode:0o600});
+ storeSource(dir,external,at,Array.from({length:18},(_,i)=>session('CAP-'+i,i===17?'active':'idle',at)));
+ storeSource(dir,fixture,at,[session('FIX-CAP','active',at)]);
+ app=await NestFactory.create(AppModule.register({pool:null,env:{...baseEnv,DI_AGENT_REGISTRY_DIR:dir}}),{logger:false,bodyParser:false});await app.listen(0,'127.0.0.1');
+ const b=await fetch(await app.getUrl()+'/api/agents/overview').then(r=>r.json());assert.equal(b.registry.status,'ok');assert.equal(b.registry.items.length,16);assert.equal(b.registry.items[0].state,'active');assert.deepEqual(b.registry.external,{total:18,omitted:2});assert.deepEqual(b.registry.fixture,{total:1,omitted:1});assert.equal(b.registry.items.every((i:{mode:string})=>i.mode==='external'),true);
+ }finally{if(app)await app.close();rmSync(dir,{recursive:true,force:true});}
 });
