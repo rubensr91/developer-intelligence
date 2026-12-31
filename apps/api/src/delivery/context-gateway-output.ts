@@ -652,30 +652,34 @@ function prepareStream(
  * summary. Unclosed/nested stanzas and oversized field blocks fall back to
  * existing partial log selection. All lines already passed the source scanner.
  */
+function flatTapFailureStanza(lines: readonly string[], i: number): { end: number; chosen: number[] } | null {
+  const match = /^not ok [1-9]\d{0,6} - (.+)$/.exec(lines[i]);
+  if (!match || lines[i - 1] !== `# Subtest: ${match[1]}` || lines[i + 1] !== '  ---') return null;
+  const limit = Math.min(lines.length, i + 2 + 64);
+  let end = i + 2;
+  while (end < limit && lines[end] !== '  ...' && /^ {2}/.test(lines[end])) end++;
+  if (end === limit || lines[end] !== '  ...' || !lines.slice(i + 2, end).includes("  type: 'test'")) return null;
+  const chosen: number[] = [];
+  let active = false;
+  for (let j = i + 2; j < end; j++) {
+    const field = /^ {2}(error|expected|actual|code|name|operator|failureType):(?: |$)/.exec(lines[j]);
+    if (field) { active = true; chosen.push(j + 1); }
+    else if (active && /^ {4}/.test(lines[j])) chosen.push(j + 1);
+    else active = false;
+    if (chosen.length > 24) return null;
+  }
+  return { end, chosen };
+}
 function prioritizeFlatTapFailureDiagnostics(stream: PreparedStream): void {
   const lines = stream.lines;
   if (stream.stream !== 'stdout' || lines[0] !== 'TAP version 13') return;
   const required = new Set<number>();
-  const maxStanzaLines = 64, maxFields = 24, maxRequiredLines = 128;
+  const maxRequiredLines = 128;
   for (let i = 2; i < lines.length && required.size < maxRequiredLines; i++) {
-    const match = /^not ok [1-9]\d{0,6} - (.+)$/.exec(lines[i]);
-    if (!match || lines[i - 1] !== `# Subtest: ${match[1]}` || lines[i + 1] !== '  ---') continue;
-    const limit = Math.min(lines.length, i + 2 + maxStanzaLines);
-    let end = i + 2;
-    while (end < limit && lines[end] !== '  ...' && /^ {2}/.test(lines[end])) end++;
-    if (end === limit || lines[end] !== '  ...' || !lines.slice(i + 2, end).includes("  type: 'test'")) continue;
-    const chosen: number[] = [];
-    let active = false;
-    for (let j = i + 2; j < end; j++) {
-      const field = /^ {2}(error|expected|actual|code|name|operator|failureType):(?: |$)/.exec(lines[j]);
-      if (field) { active = true; chosen.push(j + 1); }
-      else if (active && /^ {4}/.test(lines[j])) chosen.push(j + 1);
-      else active = false;
-      if (chosen.length > maxFields) break;
-    }
-    if (chosen.length > maxFields || required.size + chosen.length > maxRequiredLines) continue;
-    for (const line of chosen) required.add(line);
-    i = end;
+    const stanza = flatTapFailureStanza(lines, i);
+    if (!stanza || required.size + stanza.chosen.length > maxRequiredLines) continue;
+    for (const line of stanza.chosen) required.add(line);
+    i = stanza.end;
   }
   // Groups contain identical adjacent source lines, retaining their original
   // line ranges; mark only groups that include a selected diagnostic line.
@@ -685,6 +689,79 @@ function prioritizeFlatTapFailureDiagnostics(stream: PreparedStream): void {
       if (group.startLine <= line && line <= group.endLine) { group.role = 'failure-line'; break; }
     }
   }
+}
+
+const validTapDuration = (line: string, prefix: string) => {
+  if (!line.startsWith(prefix)) return false;
+  const number = line.slice(prefix.length);
+  return /^(?:0|[1-9]\d{0,8})(?:\.\d{1,9})?$/.test(number) && Number.isFinite(Number(number));
+};
+
+/** Native, deterministic projection of one explicitly supplied flat Node TAP
+ * stream. Unlike a running test capture, this cannot observe a process exit
+ * code, stderr or truncation upstream. A matching plan reports counts, never
+ * acceptance. Unknown shape/unsafe/oversize abstains without echoing input. */
+export function nativeTapSummary(input: Uint8Array) {
+  const common = { schemaVersion: 1 as const, mode: 'native-tap-summary' as const,
+    trust: 'caller-supplied-unverified' as const, processExitCode: null,
+    executionAuthorized: false, networkAuthorized: false, modelCalls: 0,
+    actualTokens: null, actualCost: null, taskAcceptance: null };
+  const unavailable = (reason: 'unsupported-tap' | 'unsafe-content' | 'limit-exceeded') =>
+    ({ ...common, status: 'unavailable' as const, reason, summary: null, failures: [] });
+  if (input.byteLength > CONTEXT_GATEWAY_OUTPUT_LIMITS.maxCaptureStreamBytes) return unavailable('limit-exceeded');
+  let raw: string;
+  try { raw = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(input); }
+  catch { return unavailable('unsafe-content'); }
+  if (!isContextGatewayFragmentAllowed(raw, CONTEXT_GATEWAY_OUTPUT_LIMITS.maxCaptureStreamBytes)) return unavailable('unsafe-content');
+  if (!raw.endsWith('\n') || /\r(?!\n)/.test(raw)) return unavailable('unsupported-tap');
+  const lines = splitLogLines(normalizeLineBreaks(raw));
+  if (lines[0] !== 'TAP version 13' || lines.length < 16 || lines.length > CONTEXT_GATEWAY_OUTPUT_LIMITS.maxStreamLines) return unavailable('unsupported-tap');
+  const footer = lines.slice(-9);
+  const countText = /^1\.\.([1-9]\d{0,3})$/.exec(footer[0]);
+  if (!countText) return unavailable('unsupported-tap');
+  const count = Number(countText[1]);
+  if (count > 4096) return unavailable('limit-exceeded');
+  const failures: { line: number; name: string; diagnostic: [number, string][] }[] = [];
+  let at = 1, selected = 0;
+  for (let n = 1; n <= count; n++) {
+    if (at + 5 >= lines.length - 9 || !lines[at].startsWith('# Subtest: ')) return unavailable('unsupported-tap');
+    const name = lines[at].slice(11);
+    if (!name || codePointLength(name) > 256 || /#\s*(?:skip|todo)\b/i.test(name) ||
+      lines[at + 2] !== '  ---' || !validTapDuration(lines[at + 3], '  duration_ms: ') || lines[at + 4] !== "  type: 'test'") return unavailable('unsupported-tap');
+    if (lines[at + 1] === `ok ${n} - ${name}` && lines[at + 5] === '  ...') { at += 6; continue; }
+    if (lines[at + 1] !== `not ok ${n} - ${name}`) return unavailable('unsupported-tap');
+    const stanza = flatTapFailureStanza(lines, at + 1);
+    if (!stanza || stanza.end >= lines.length - 9) return unavailable('unsupported-tap');
+    const keys = new Set<string>();
+    for (let j = at + 3; j < stanza.end; j++) {
+      const field = /^ {2}(duration_ms|type|location|failureType|error|code|name|expected|actual|operator|stack):(?: |$)/.exec(lines[j]);
+      if (field) { if (keys.has(field[1])) return unavailable('unsupported-tap'); keys.add(field[1]); }
+      else if (!keys.size || !/^ {4}/.test(lines[j])) return unavailable('unsupported-tap');
+    }
+    if (!keys.has('error') || !keys.has('failureType')) return unavailable('unsupported-tap');
+    const diagnostic: [number, string][] = stanza.chosen.map(line => [line, lines[line - 1]]);
+    const errorIndex = diagnostic.findIndex(([, text]) => /^ {2}error: .+/.test(text));
+    if (errorIndex < 0) return unavailable('unsupported-tap');
+    const [errorLine, errorText] = diagnostic[errorIndex];
+    if (/^ {2}error: [|>][-+]?$/u.test(errorText) &&
+        (!diagnostic[errorIndex + 1] || diagnostic[errorIndex + 1][0] !== errorLine + 1 ||
+          !/^ {4}\S/.test(diagnostic[errorIndex + 1][1]))) return unavailable('unsupported-tap');
+    if (diagnostic.some(([, text]) => codePointLength(text) > 256)) return unavailable('limit-exceeded');
+    selected += diagnostic.length;
+    if (selected > 128 || failures.length >= 32) return unavailable('limit-exceeded');
+    failures.push({ line: at + 2, name, diagnostic });
+    at = stanza.end + 1;
+  }
+  if (at !== lines.length - 9 || footer[1] !== `# tests ${count}` || footer[2] !== '# suites 0' ||
+      footer[3] !== `# pass ${count - failures.length}` || footer[4] !== `# fail ${failures.length}` ||
+      footer[5] !== '# cancelled 0' || footer[6] !== '# skipped 0' || footer[7] !== '# todo 0' ||
+      !validTapDuration(footer[8], '# duration_ms ')) return unavailable('unsupported-tap');
+  const result = { ...common, status: failures.length ? 'reported-fail' as const : 'reported-pass' as const,
+    summary: { total: count, passed: count - failures.length, failed: failures.length }, failures,
+    sourceBytes: input.byteLength, sourceDigest: createHash('sha256').update(input).digest('hex'),
+    outputIsSelection: true };
+  if (Buffer.byteLength(JSON.stringify(result), 'utf8') > CONTEXT_GATEWAY_OUTPUT_LIMITS.maxResponseBytes) return unavailable('limit-exceeded');
+  return result;
 }
 
 type OutputUnit =
@@ -726,23 +803,18 @@ function reportedFlatNodeTap(capture: ContextGatewayOutputCaptureV1): ContextGat
   if (lines[0] !== 'TAP version 13' || payloadLines < 6 || payloadLines % 6 !== 0) return undefined;
   const count = payloadLines / 6;
   if (count > 4096) return undefined;
-  const validDuration = (line: string, prefix: string) => {
-    if (!line.startsWith(prefix)) return false;
-    const number = line.slice(prefix.length);
-    return /^(?:0|[1-9]\d{0,8})(?:\.\d{1,9})?$/.test(number) && Number.isFinite(Number(number));
-  };
   for (let n = 1; n <= count; n++) {
     const i = 1 + (n - 1) * 6;
     if (!lines[i].startsWith('# Subtest: ')) return undefined;
     const name = lines[i].slice('# Subtest: '.length);
     if (name.length === 0 || name.length > 2048 || /#\s*(?:skip|todo)\b/i.test(name) ||
         lines[i + 1] !== `ok ${n} - ${name}` || lines[i + 2] !== '  ---' ||
-        !validDuration(lines[i + 3], '  duration_ms: ') || lines[i + 4] !== "  type: 'test'" || lines[i + 5] !== '  ...') return undefined;
+        !validTapDuration(lines[i + 3], '  duration_ms: ') || lines[i + 4] !== "  type: 'test'" || lines[i + 5] !== '  ...') return undefined;
   }
   const footer = lines.slice(1 + count * 6);
   if (footer.length !== 9 || footer[0] !== `1..${count}` || footer[1] !== `# tests ${count}` ||
       footer[2] !== '# suites 0' || footer[3] !== `# pass ${count}` || footer[4] !== '# fail 0' ||
-      footer[5] !== '# cancelled 0' || footer[6] !== '# skipped 0' || footer[7] !== '# todo 0' || !validDuration(footer[8], '# duration_ms ')) return undefined;
+      footer[5] !== '# cancelled 0' || footer[6] !== '# skipped 0' || footer[7] !== '# todo 0' || !validTapDuration(footer[8], '# duration_ms ')) return undefined;
   return { format: 'tap', summary: { total: count, passed: count, failed: 0, skipped: 0 } };
 }
 

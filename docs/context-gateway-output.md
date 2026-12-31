@@ -337,3 +337,32 @@ nulos; `gateway-route` recomienda **nativo** por ventaja insuficiente, aun
 contra el log completo. Este caso respalda el fallback antes de exponer la
 herramienta, no el uso general de Gateway. No hubo modelo ni Repomix, no se
 midieron tokens o coste de facturación y no se verificó QA independiente.
+
+### Ruta nativa sin catálogo MCP (#385)
+
+Desde el runtime DI verificado (`apps/api`), para un log TAP plano explícito:
+
+```bash
+node --import tsx src/context-gateway-output-cli.ts --tap-stdin < test-result.tap
+```
+
+La salida JSON compacta comprueba todos los registros numerados, el plan y
+footer completo. Conserva los nombres de fallo y líneas diagnósticas exactas
+con número de línea (sin pila), SHA-256 del stdout original, tamaño original y
+recuento **reportado**. No ejecuta pruebas ni observa stderr o el exit code del
+proceso que generó el archivo; `processExitCode` y `taskAcceptance` son `null`.
+El código de salida 0 significa que se pudo interpretar el informe, no que las
+pruebas hayan pasado. `reported-fail` sigue siendo fallo reportado. Nested,
+truncado, datos inseguros, formatos ambiguos y exceso de presupuesto devuelven
+`unavailable` y código 1 sin eco de contenido. No parsea YAML; comparte la
+selección de diagnóstico y el escáner del Gateway. No es autorización ni una
+lectura automática de archivos, no utiliza MCP, red o tokens de modelos.
+
+Dogfood en base `448925b`: dos suites DI con un fallo deliberado (20/21 y 9/10)
+generaron TAP real de 6.212 + 3.524 B. La **CLI nativa real** devolvió 974 +
+986 B respectivamente, conservando ambas causas y los recuentos exactos.
+Reducción de tamaño de salida ~79,9% (9.736 → 1.960 B); latencia mediana de
+proceso frío n=3: 287,41 y 283,35 ms. SHA-256 comprobado contra ambos originales.
+Este corpus difiere del anterior #383 por el nuevo test y las duraciones;
+no es una comparación de tokens facturados, ni ahorro de coste verificado.
+El informe preserva lo requerido y no sustituye QA ni revisión del log original.

@@ -1,7 +1,7 @@
 import { readSync } from 'node:fs';
 import {
   CONTEXT_GATEWAY_OUTPUT_LIMITS, executeContextGatewayOutputFixture,
-  serializeContextGatewayOutputResponse,
+  serializeContextGatewayOutputResponse, nativeTapSummary,
 } from './delivery/context-gateway-output';
 import { CONTEXT_GATEWAY_INPUT_MAX_BYTES, ContextGatewayError } from './delivery/context-gateway';
 import { decodeDeliveryJson } from './delivery/snapshots';
@@ -25,6 +25,7 @@ try {
     process.stdout.write(JSON.stringify({
       mode: 'fixture-preview',
       usage: 'context-gateway-output-cli --stdin (single-request preview: captured fixture output; no continuation; private local output)',
+      nativeTapUsage: 'context-gateway-output-cli --tap-stdin (raw flat Node TAP report; no model, no shell; reported counts only)',
       continuationSupported: false,
       shellAuthorized: false,
       executionAuthorized: false,
@@ -37,6 +38,10 @@ try {
     catch { throw new ContextGatewayError('invalid-input'); }
     const response = executeContextGatewayOutputFixture(decoded);
     process.stdout.write(serializeContextGatewayOutputResponse(response));
+  } else if (args.length === 1 && args[0] === '--tap-stdin') {
+    const result = nativeTapSummary(stdin());
+    process.stdout.write(JSON.stringify(result) + '\n');
+    if (result.status === 'unavailable') process.exitCode = 1;
   } else {
     throw new ContextGatewayError('invalid-input');
   }
