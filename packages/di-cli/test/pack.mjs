@@ -18,7 +18,7 @@ try{
   mkdirSync(prefix);
   const packed=JSON.parse(npmCall(['pack','--json','--pack-destination',tmp]));
   assert.equal(packed.length,1);assert.ok(/^[A-Za-z0-9._-]+\.tgz$/.test(packed[0].filename));
-  const names=packed[0].files.map(f=>f.path).sort();assert.deepEqual(names,['LICENSE','README.md','bin/di.mjs','lib/cli.mjs','lib/status.mjs','package.json']);
+  const names=packed[0].files.map(f=>f.path).sort();assert.deepEqual(names,['LICENSE','README.md','bin/di.mjs','lib/cli.mjs','lib/project.mjs','lib/status.mjs','package.json']);
   npmCall(['install','--prefix',prefix,'--offline','--ignore-scripts','--no-audit','--no-fund','--no-save','--package-lock=false',join(tmp,packed[0].filename)]);
   const installed=join(prefix,'node_modules','.bin','di'),checks=[];
   const samples=[];let bytes;
@@ -33,6 +33,7 @@ try{
     const ps=call('pwsh',['-NoProfile','-NonInteractive','-Command','& $env:DI_TEST_SHIM --version'],{env:{...env,DI_TEST_SHIM:shim}});
     assert.equal(ps.trim(),metadata.version);checks.push('powershell-cmd-shim');
   }else{execute=(args)=>call(installed,args);checks.push('native-npm-shim');}
+  const own=JSON.parse(execute(['project','info','--json']));assert.equal(own.command,'project-info');assert.equal(own.executionAuthorized,false);assert.equal(own.result.name,metadata.name);assert.equal(own.result.version,metadata.version);checks.push('project-info');
   assert.equal(execute(['--version']).trim(),metadata.version);assert.match(execute(['--help']),/Developer Intelligence/);
   for(let i=0;i<3;i++){const start=performance.now(),out=execute(['version','--json']);samples.push(Math.round((performance.now()-start)*100)/100);const parsed=JSON.parse(out);assert.equal(parsed.result.version,metadata.version);assert.equal(parsed.executionAuthorized,false);bytes=Buffer.byteLength(out);}
   console.log(JSON.stringify({schemaVersion:1,platform:process.platform,node:process.version,checks,artifactFiles:names.length,samplesMs:samples,jsonBytes:bytes,modelCalls:0,networkUsed:false,globalInstall:false}));

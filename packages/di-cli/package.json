@@ -9,7 +9,7 @@
   "files": ["bin", "lib", "README.md", "LICENSE"],
   "engines": {"node": "^22.22.3 || ^24.15.0 || ^26.0.0"},
   "scripts": {
-    "test": "node --test test/cli.test.mjs test/status.test.mjs",
+    "test": "node --test test/cli.test.mjs test/status.test.mjs test/project.test.mjs",
     "test:pack": "node test/pack.mjs"
   }
 }
