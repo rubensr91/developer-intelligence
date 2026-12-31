@@ -5,10 +5,9 @@ import { dogfoodCheck, dogfoodChecks, dogfoodRuntimes } from './dogfood';
 
 // This verifies consistency, not provider authenticity or permission to merge.
 // Use the SAME installed CI path classifier, never a caller-selected policy.
-type ProfileSelector=(input:{event:'pull_request';runtime:string;sameRepo:'true'|'false';base:string;candidate:string;readPaths:()=>string[]})=>'full'|'context'|'compatibility';
-function installedProfile():ProfileSelector {
-  const {selectCiProfile}=createRequire(__filename)(resolve(__dirname,'../../../../.github/scripts/di-ci-profile.mjs')) as {selectCiProfile:ProfileSelector};
-  return selectCiProfile;
+type ProfileSelector=(input:{event:'pull_request';runtime:string;sameRepo:'true'|'false';base:string;candidate:string;readPaths:()=>string[]})=>'full'|'context'|'compatibility'|'quota';
+function installedProfile(){
+  return createRequire(__filename)(resolve(__dirname,'../../../../.github/scripts/di-ci-profile.mjs')) as {selectCiProfile:ProfileSelector;validQuotaPathChange:(path:string,status:string)=>boolean};
 }
 const sha=z.string().regex(/^[a-f0-9]{40}$/);
 const digest=z.string().regex(/^[a-f0-9]{64}$/);
@@ -16,10 +15,10 @@ const positive=z.number().int().min(1).max(Number.MAX_SAFE_INTEGER);
 const instant=z.string().refine(v=>Number.isFinite(Date.parse(v))&&new Date(v).toISOString()===v);
 const status=z.enum(['pass','fail','not-run','unknown']);
 const conclusion=z.enum(['success','failure','cancelled','timed-out','unknown']).nullable();
-const profile=z.enum(['full','context','compatibility']);
-const stepNames=[...dogfoodChecks,'profile','profileContract','context','trace','artifact'] as const;
+const profile=z.enum(['full','context','compatibility','quota']);
+const stepNames=[...dogfoodChecks,'profile','profileContract','context','quota','trace','artifact'] as const;
 const steps=z.strictObject({secrets:status,scope:status,lint:status,test:status,build:status,postgres:status,smoke:status,browser:status,
-  profile:status,profileContract:status,context:status,trace:status,artifact:status});
+  profile:status,profileContract:status,context:status,quota:status.default('not-run'),trace:status,artifact:status});
 const refs=z.strictObject({repositoryId:positive,headRepositoryId:positive,pr:positive,baseRef:z.literal('develop'),
   develop:sha,prBase:sha,head:sha,candidate:sha,at:instant,state:z.enum(['open','closed']),draft:z.boolean(),mergeable:z.boolean().nullable(),
   reviews:z.enum(['clear','blocked','unknown'])});
@@ -57,16 +56,17 @@ export function assessMergeReadiness(checkout:string, raw:unknown, now=Date.now(
   try { local=dogfoodCheck(checkout,last.develop,last.candidate,last.head); }
   catch { return result('scope-unverified',pr,false,jobs.size); }
   if(local.manifest.manifestDigest!==run.manifestDigest)return result('scope-unverified',pr,false,jobs.size);
-  let selectCiProfile:ProfileSelector;
-  try { selectCiProfile=installedProfile(); } catch { return result('profile-mismatch',pr,true,jobs.size); }
-  const readPaths=()=>local.manifest.changes.map(c=>c.path);
+  let policy:ReturnType<typeof installedProfile>;
+  try { policy=installedProfile(); } catch { return result('profile-mismatch',pr,true,jobs.size); }
+  const readPaths=()=>{if(local.manifest.changes.some(c=>!policy.validQuotaPathChange(c.path,c.status)))throw new Error('Unverified quota path change');return local.manifest.changes.map(c=>c.path);};
   for(const runtime of dogfoodRuntimes){
     const row=jobs.get(runtime)!;
-    const expected=selectCiProfile({event:'pull_request',runtime,sameRepo:last.repositoryId===last.headRepositoryId?'true':'false',base:last.develop,candidate:last.candidate,readPaths});
+    const expected=policy.selectCiProfile({event:'pull_request',runtime,sameRepo:last.repositoryId===last.headRepositoryId?'true':'false',base:last.develop,candidate:last.candidate,readPaths});
     if(row.profile!==expected)return result('profile-mismatch',pr,true,jobs.size);
     if(row.conclusion!=='success'||stepNames.some(k=>row.steps[k]==='fail'))return result(row.conclusion===null||row.conclusion==='unknown'?'ci-incomplete':'ci-failed',pr,true,jobs.size);
     const required=expected==='full'?[...dogfoodChecks,'profile','profileContract','trace','artifact']as const:
-      expected==='context'?['build','smoke','profile','profileContract','context','artifact']as const:['build','smoke','profile','profileContract','artifact']as const;
+      expected==='context'?['build','smoke','profile','profileContract','context','artifact']as const:
+      expected==='quota'?['secrets','scope','lint','build','smoke','profile','profileContract','quota','trace','artifact']as const:['build','smoke','profile','profileContract','artifact']as const;
     if(required.some(k=>row.steps[k]!=='pass')||!row.artifact||row.artifact.expired||row.artifact.name!==`di-dogfood-${runtime}-${last.candidate}`)return result('ci-incomplete',pr,true,jobs.size);
   }
   return result('consistent-reported-only',pr,true,jobs.size);

@@ -3,7 +3,7 @@
   "taskId": "TASK-DI-281",
   "base": {
     "algorithm": "sha1",
-    "hash": "adc6e868452447976114d4eb8ea498b4f5945735"
+    "hash": "b562c710c8eda0e9ef649c55bee1eca47f5f91d2"
   },
   "allowedPrefixes": [
     ".github/di-scopes/TASK-DI-281/DEL-READINESS-INSPECTION.json",
