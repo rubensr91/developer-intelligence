@@ -1,0 +1,61 @@
+{
+  "schemaVersion": 1,
+  "taskId": "TASK-DI-301",
+  "base": {
+    "algorithm": "sha1",
+    "hash": "33b2a549c5c96bc86f79cd12ed48919cdbb1c09f"
+  },
+  "allowedPrefixes": [
+    ".github/di-scopes/TASK-DI-301/DEL-CODEX-QUOTA-WATCH.json",
+    "apps/api/src/delivery/codex-quota-reader.ts",
+    "apps/api/src/delivery/codex-quota-session.ts",
+    "apps/api/src/delivery/codex-quota-watch.ts",
+    "apps/api/src/delivery/quota-cache.ts",
+    "apps/api/src/delivery-cli.ts",
+    "apps/api/src/delivery-codex-quota-watch.test.ts",
+    "docs/delivery-cli.md"
+  ],
+  "sensitivePrefixes": [
+    ".github",
+    ".github/di-scopes/TASK-DI-301/DEL-CODEX-QUOTA-WATCH.json",
+    "apps/api/src/delivery/codex-quota-reader.ts",
+    "apps/api/src/delivery/codex-quota-session.ts",
+    "apps/api/src/delivery/codex-quota-watch.ts",
+    "apps/api/src/delivery/quota-cache.ts",
+    "apps/api/src/delivery-cli.ts",
+    "apps/api/src/delivery-codex-quota-watch.test.ts"
+  ],
+  "trace": {
+    "revision": 1,
+    "objective": "Observación continua de la cuota Codex en un App Server propio; sin inferencia.",
+    "requirements": [
+      {
+        "id": "REQ-CODEX-WATCH",
+        "statement": "Una conexión de sólo lectura inicializada una vez, reserva local durable por pool y pérdida de evidencia ante notificaciones o desconexión.",
+        "criteria": [
+          {
+            "id": "AC-CODEX-WATCH",
+            "expected": "Lecturas correlacionadas con cadencia y lease, notificaciones no se convierten en cuota, cierre confirmado y sin reconexión automática, no cuentas/threads/prompts/créditos, regresiones Go/MCP y tests de transporte sintético.",
+            "checks": [
+              "scope",
+              "test",
+              "lint",
+              "build",
+              "secrets"
+            ],
+            "paths": [
+              ".github/di-scopes/TASK-DI-301/DEL-CODEX-QUOTA-WATCH.json",
+              "apps/api/src/delivery/codex-quota-reader.ts",
+              "apps/api/src/delivery/codex-quota-session.ts",
+              "apps/api/src/delivery/codex-quota-watch.ts",
+              "apps/api/src/delivery/quota-cache.ts",
+              "apps/api/src/delivery-cli.ts",
+              "apps/api/src/delivery-codex-quota-watch.test.ts",
+              "docs/delivery-cli.md"
+            ]
+          }
+        ]
+      }
+    ]
+  }
+}

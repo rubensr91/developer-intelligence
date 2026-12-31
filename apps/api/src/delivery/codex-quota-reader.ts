@@ -12,19 +12,23 @@ const MAX_TOTAL=131_072;
 const MAX_FRAMES=32;
 const DEADLINE=10_000;
 const MAX_BINARY_BYTES=512*1024*1024;
-type Binding={accountId:string;poolId:string};
-type Reason='observed'|'source-unavailable'|'protocol-error'|'server-request'|'server-error'|'timeout'|'disconnected'|'refresh-required'|'clock-regression'|'binary-unverified'|'start-failed'|'stop-unconfirmed';
+export type CodexQuotaBinding={accountId:string;poolId:string};
+export type CodexQuotaReason='observed'|'source-unavailable'|'protocol-error'|'server-request'|'server-error'|'timeout'|'disconnected'|'refresh-required'|'clock-regression'|'binary-unverified'|'start-failed'|'stop-unconfirmed';
+type Binding=CodexQuotaBinding;
+type Reason=CodexQuotaReason;
 const object=(o:unknown):o is Record<string,unknown>=>typeof o==='object'&&o!==null&&!Array.isArray(o);
 const validBinding=(b:Binding)=>/^ACCOUNT-[A-Z0-9][A-Z0-9_-]{0,62}$/.test(b.accountId)&&/^POOL-[A-Z0-9][A-Z0-9_-]{0,62}$/.test(b.poolId);
 function quota(binding:Binding,time:number,payload:unknown=null){
   const status=payload===null?'unavailable':'ok';
   return previewQuotaObservation({schemaVersion:1,observations:[{provider:'openai-codex',accountId:binding.accountId,poolId:binding.poolId,observedAt:new Date(time).toISOString(),status,retryAfterSeconds:null,payload}]},time);
 }
-function result(binding:Binding,reason:Reason,time:number,readRequestSent:boolean,replyObserved:boolean,payload:unknown=null){
+export function codexQuotaResult(binding:Binding,reason:Reason,time:number,readRequestSent:boolean,replyObserved:boolean,payload:unknown=null){
   return {schemaVersion:1,mode:'local-codex-quota-read',reason,readRequestSent,replyObserved,quota:quota(binding,time,payload),
     poolIdentityVerified:false,readOnly:true,executionAuthorized:false,automaticSwitch:false,modelCalls:0,persistent:false} as const;
 }
-type Result=ReturnType<typeof result>;
+const result=codexQuotaResult;
+export type CodexQuotaResult=ReturnType<typeof result>;
+type Result=CodexQuotaResult;
 
 /** One stable App Server handshake and one account-wide limits read; no
  * account/login, thread, turn, reset consumption, billing or fallback method.

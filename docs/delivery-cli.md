@@ -473,3 +473,38 @@ caché muestra una espera/reserva propia sin revelar el identificador de su due�
 
 No se arranca el watcher por defecto al instalar DI; pruebas de concurrencia,
 reinicio y espera con datos sintéticos, sin claves ni acceso a proveedores.
+
+#### Observación continua de cuota de Codex (local, explícita)
+
+Además de la lectura puntual, `quota-codex-watch` mantiene **un App Server
+propio** mediante stdio, inicializado una sola vez. No utiliza un servidor de
+trabajo existente. Requiere la ruta canónica al binario nativo y su SHA-256
+verificado por el operador, más una caché privada autorizada. Por ejemplo,
+con los mismos `CODEX_BIN`, `CODEX_SHA` y la caché local ya preparada:
+
+```bash
+pnpm --silent delivery quota-codex-watch --account ACCOUNT-LOCAL --pool POOL-CODEX \
+  --codex-bin "$CODEX_BIN" --sha256 "$CODEX_SHA" --cache "$QUOTA_CACHE" --execute
+```
+
+El observador emite JSONL resumido al cambiar el estado; Ctrl+C detiene la
+espera y cierra sólo su App Server. No crea conversaciones, no envía prompts,
+no consulta créditos de reinicio ni cambia el modelo, plan o facturación.
+El App Server puede consultar al proveedor usando su configuración local;
+la ejecución de este comando requiere autorización del operador.
+
+La lectura correlacionada `account/rateLimits/read` comparte una reserva SQLite
+por pool con la lectura puntual que especifique `--cache`: un mínimo de 60 s
+entre observaciones y una concesión temporal verificada justo antes de enviar.
+No es una garantía de coordinación entre PCs distintos ni una prueba de
+identidad de cuenta. Una notificación de cuotas invalida la observación
+anterior, sin considerarla una lectura nueva ni adelantar el cooldown.
+Un cambio de cuenta, fallo de protocolo, pérdida de conexión o cierre
+no confirmado detiene el observador; no crea otro proceso automáticamente.
+El cacheado puntual sin observador continuo sigue siendo una observación
+local temporal; las lecturas explícitas sin caché no comparten sus reservas.
+Un bloqueo por autenticación requiere revisión local y sólo puede levantarse
+con `--confirm resume-authentication` tras respetar la espera almacenada
+(el bloqueo del proveedor no se reinicia desde DI). La caché permanece
+advisory: un cambio o desconexión deja el estado desconocido, nunca permite
+asignar un trabajo por sí mismo.
