@@ -58,7 +58,7 @@ test('only policy-admitted reduced profiles accepted; context needs its own focu
   const f=fixture();try{assert.equal(assessMergeReadiness(f.root,evidence(f,'compatibility'),now+1000).status,'profile-mismatch');}finally{f.clean();}
 });
 test('quota reduced profile needs focused quota, secrets, scope, lint and trace; older full schema remains readable',()=>{
-  const f=fixture('apps/api/src/delivery/quota-cache.ts');try{
+  const f=fixture('apps/api/src/delivery/quota-observation.ts');try{
     const input=evidence(f,'quota');assert.equal(assessMergeReadiness(f.root,input,now+1000).status,'consistent-reported-only');
     for(const gate of ['quota','secrets','scope','lint','trace']){
       const missing=structuredClone(input);missing.run.jobs[0].steps[gate]='not-run';assert.equal(assessMergeReadiness(f.root,missing,now+1000).status,'ci-incomplete',gate);

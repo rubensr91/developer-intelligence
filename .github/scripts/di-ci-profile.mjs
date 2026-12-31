@@ -40,10 +40,10 @@ const contextPaths = new Set([
   'apps/api/src/mcp/context-gateway.ts',
 ]);
 
-// A second closed family for quota readers/cache. Keep security/scope/lint
-// gates even on secondary Node runtimes because these modules handle local
-// credential boundaries and SQLite. Shared CLI/MCP/API/UI and new paths are
-// deliberately excluded; quota + unrelated code is full as well.
+// A second closed family for PURE quota normalization. Per #303, actual
+// provider IO, authentication, cache storage, and interoperability changes
+// retain full CI. The secondary focused suite nevertheless includes all
+// consumers of the pure projection, plus security/scope/lint/trace.
 export const quotaCompatibilityTests=Object.freeze([
   'src/delivery-quota-observation.test.ts',
   'src/delivery-go-quota-reader.test.ts',
@@ -55,10 +55,8 @@ export const quotaCompatibilityTests=Object.freeze([
   'src/mcp-quota-cache.test.ts',
 ]);
 const quotaPaths=new Set([
-  ...quotaCompatibilityTests.filter(p=>p!=='src/delivery-quota-dashboard.test.ts').map(p=>'apps/api/'+p),
-  ...['quota-observation.ts','go-quota-reader.ts','go-quota-watch.ts','codex-quota-reader.ts',
-    'codex-quota-session.ts','codex-quota-watch.ts','quota-cache.ts'].map(p=>'apps/api/src/delivery/'+p),
-  'apps/api/src/mcp/quota-cache.ts',
+  'apps/api/src/delivery/quota-observation.ts',
+  'apps/api/src/delivery-quota-observation.test.ts',
 ]);
 const quotaDocs=new Set(['docs/delivery-cli.md','docs/mcp.md']);
 export const validQuotaPathChange=(path,status)=>!quotaPaths.has(path)||status==='M';

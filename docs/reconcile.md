@@ -302,8 +302,9 @@ Node 26 LTS ejecuta toda la suite en cada PR. Si el diff materializado de una PR
 
 **Perfil específico de cuotas:** en PR propia, Node 22/24 ejecutan la suite
 fija de observación de Go/Codex, caché SQLite, visor API y MCP para revisiones
-que sólo modifiquen archivos existentes de esa familia enumerada y su
-documentación específica. Se mantienen instalación, secretos, self-check,
+que sólo modifiquen la normalización pura de cuota (y su test) y su
+documentación específica. No admite IO de proveedor, autenticación, SQLite,
+MCP ni interoperabilidad. Se mantienen instalación, secretos, self-check,
 lint, build, smoke, trace y artefactos; no se repiten PostgreSQL o navegador
 ni el resto de tests no relacionados. Node 26 y todo push a develop conservan
 la CI completa. Cambios en CLI, servidor MCP, app API, visor, UI, supervisor,
