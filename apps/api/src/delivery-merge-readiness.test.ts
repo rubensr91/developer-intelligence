@@ -13,17 +13,17 @@ function fixture(file='apps/api/src/delivery/example.ts') {
   const root=mkdtempSync(join(tmpdir(),'di-merge-ready-'));
   git(root,'init','--object-format=sha1','-q','-b','develop');mkdirSync(join(root,dirname(file)),{recursive:true});writeFileSync(join(root,file),'base\n');git(root,'add','.');git(root,'commit','-qm','base');const base=git(root,'rev-parse','HEAD');
   git(root,'switch','-qc','feature');mkdirSync(join(root,dirname(path)),{recursive:true});
-  writeFileSync(join(root,path),JSON.stringify({schemaVersion:1,taskId:'TASK-DI-337',base:{algorithm:'sha1',hash:base},allowedPrefixes:[path,file],sensitivePrefixes:['.github'],trace:{revision:1,objective:'Scope fixture',requirements:[{id:'REQ-FIXTURE',statement:'Observe local candidate',criteria:[{id:'AC-FIXTURE',expected:'Match manifest and CI',checks:['scope','test'],paths:[path,file]}]}]}}));
+  writeFileSync(join(root,path),JSON.stringify({schemaVersion:1,taskId:'TASK-DI-337',base:{algorithm:'sha1',hash:base},allowedPrefixes:[path,file],sensitivePrefixes:['.github',...(file.endsWith('package.json')?[file]:[])],trace:{revision:1,objective:'Scope fixture',requirements:[{id:'REQ-FIXTURE',statement:'Observe local candidate',criteria:[{id:'AC-FIXTURE',expected:'Match manifest and CI',checks:['scope','test'],paths:[path,file]}]}]}}));
   writeFileSync(join(root,file),'candidate\n');git(root,'add','.');git(root,'commit','-qm','head');const head=git(root,'rev-parse','HEAD');git(root,'switch','-q','develop');git(root,'merge','--no-ff','-qm','candidate','feature');const candidate=git(root,'rev-parse','HEAD');
   const manifest=dogfoodCheck(root,base,candidate,head);
   return {root,base,head,candidate,manifest,clean:()=>rmSync(root,{recursive:true,force:true})};
 }
-function evidence(f:ReturnType<typeof fixture>,reduced:'full'|'compatibility'|'context'|'quota'='full'){
+function evidence(f:ReturnType<typeof fixture>,reduced:'full'|'compatibility'|'context'|'quota'|'cli'='full'){
   const refs={repositoryId:17,headRepositoryId:17,pr:12,baseRef:'develop',develop:f.base,prBase:f.base,head:f.head,candidate:f.candidate,at:instant,state:'open',draft:false,mergeable:true,reviews:'clear'};
-  const steps=[...dogfoodChecks,'profile','profileContract','context','quota','trace','artifact'];
+  const steps=[...dogfoodChecks,'profile','profileContract','context','quota','cli','trace','artifact'];
   const jobs=dogfoodRuntimes.map(runtime=>{
     const profile=runtime==='26.15.1'?'full':reduced;
-    const required=profile==='full'?[...dogfoodChecks,'profile','profileContract','trace','artifact']:profile==='context'?['build','smoke','profile','profileContract','context','artifact']:profile==='quota'?['secrets','scope','lint','build','smoke','profile','profileContract','quota','trace','artifact']:['build','smoke','profile','profileContract','artifact'];
+    const required=profile==='full'?[...dogfoodChecks,'profile','profileContract','trace','artifact']:profile==='context'?['build','smoke','profile','profileContract','context','artifact']:profile==='quota'?['secrets','scope','lint','build','smoke','profile','profileContract','quota','trace','artifact']:profile==='cli'?['secrets','scope','lint','build','smoke','profile','profileContract','cli','trace','artifact']:['build','smoke','profile','profileContract','artifact'];
     return {runtime,profile,runAttempt:1,conclusion:'success',steps:Object.fromEntries(steps.map(k=>[k,required.some(r=>r===k)?'pass':'not-run'])),artifact:{name:`di-dogfood-${runtime}-${f.candidate}`,expired:false}};
   });
   return {schemaVersion:1,first:refs,last:{...refs,at:later},run:{repositoryId:17,pr:12,id:99,attempt:1,base:f.base,head:f.head,candidate:f.candidate,manifestDigest:f.manifest.manifest.manifestDigest,status:'completed',conclusion:'success',inventoryComplete:true,jobs}};
@@ -73,4 +73,35 @@ test('review, malformed scope, mismatched artifacts, wrong digest, skipped gates
     const cli=join(__dirname,'delivery-cli.ts'),r=spawnSync(process.execPath,['--import','tsx',cli,'merge-readiness','--checkout',f.root],{input:JSON.stringify(base),encoding:'utf8'});assert.equal(r.status,0,r.stderr);assert.equal(JSON.parse(r.stdout).mergeAuthorized,false);const denied=spawnSync(process.execPath,['--import','tsx',cli,'merge-readiness','--checkout',f.root,'--execute'],{input:JSON.stringify(base),encoding:'utf8'});assert.notEqual(denied.status,0);
   }finally{f.clean();}
   const f2=fixture('README.md');try{const e=evidence(f2,'compatibility');e.first.headRepositoryId=18;e.last.headRepositoryId=18;assert.equal(assessMergeReadiness(f2.root,e,now+1000).status,'profile-mismatch');}finally{f2.clean();}
+});
+
+function cliEvidence(f:ReturnType<typeof fixture>,reduced:'full'|'cli'='cli'){
+  return {...evidence(f,reduced),cliRun:{repositoryId:17,pr:12,id:100,attempt:1,workflow:'CLI compatibility',base:f.base,head:f.head,candidate:f.candidate,
+    status:'completed',conclusion:'success',inventoryComplete:true,jobs:['ubuntu-latest','windows-latest','macos-latest'].map(os=>({os,runAttempt:1,conclusion:'success',contract:'pass',pack:'pass'}))}};
+}
+test('CLI focused profile requires all usual guards plus exact independent OS workflow',()=>{
+  const f=fixture('packages/di-cli/lib/cli.mjs');try{
+    const input=cliEvidence(f);assert.equal(assessMergeReadiness(f.root,input,now+1000).status,'consistent-reported-only');
+    assert.equal(assessMergeReadiness(f.root,evidence(f,'cli'),now+1000).status,'ci-incomplete');
+    for(const gate of ['cli','scope','secrets','lint','trace','build','smoke','artifact']){
+      const missing=structuredClone(input);missing.run.jobs[0].steps[gate]='not-run';assert.equal(assessMergeReadiness(f.root,missing,now+1000).status,'ci-incomplete',gate);
+    }
+    const legacy=structuredClone(input);delete legacy.run.jobs[0].steps.cli;assert.equal(assessMergeReadiness(f.root,legacy,now+1000).status,'ci-incomplete');
+    const change=(modify:(x:ReturnType<typeof cliEvidence>)=>void,reason:string)=>{const x=structuredClone(input);modify(x);assert.equal(assessMergeReadiness(f.root,x,now+1000).status,reason);};
+    change(x=>{x.cliRun.base='0'.repeat(40);},'ci-incomplete');change(x=>{x.cliRun.head='0'.repeat(40);},'ci-incomplete');change(x=>{x.cliRun.candidate='0'.repeat(40);},'ci-incomplete');
+    change(x=>{x.cliRun.id=x.run.id;},'ci-incomplete');change(x=>{x.cliRun.status='pending';},'ci-pending');
+    change(x=>{x.cliRun.jobs[0]=x.cliRun.jobs[1];},'ci-incomplete');change(x=>{x.cliRun.jobs[0].runAttempt=2;},'ci-incomplete');
+    change(x=>{x.cliRun.jobs[0].pack='fail';},'ci-failed');change(x=>{x.cliRun.jobs[0].contract='not-run';},'ci-incomplete');
+    change(x=>{x.cliRun.inventoryComplete=false;},'ci-incomplete');change(x=>{x.cliRun.conclusion='failure';},'ci-failed');
+    change(x=>{x.run.jobs[0].profile='full';},'profile-mismatch');
+  }finally{f.clean();}
+});
+test('full main CI still needs separate OS evidence if the CLI workflow is triggered',()=>{
+  for(const file of ['packages/di-cli/package.json','package.json','.github/workflows/cli-compatibility.yml']){
+    const f=fixture(file);try{
+      assert.equal(assessMergeReadiness(f.root,evidence(f),now+1000).status,'ci-incomplete');
+      assert.equal(assessMergeReadiness(f.root,cliEvidence(f,'full'),now+1000).status,'consistent-reported-only');
+    }finally{f.clean();}
+  }
+  const f=fixture();try{const input=evidence(f);for(const j of input.run.jobs)delete j.steps.cli;assert.equal(assessMergeReadiness(f.root,input,now+1000).status,'consistent-reported-only');}finally{f.clean();}
 });

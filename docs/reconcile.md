@@ -309,7 +309,27 @@ lint, build, smoke, trace y artefactos; no se repiten PostgreSQL o navegador
 ni el resto de tests no relacionados. Node 26 y todo push a develop conservan
 la CI completa. Cambios en CLI, servidor MCP, app API, visor, UI, supervisor,
 dependencias, nuevos módulos, tipos/borrados y mezclas de familias no optan
-al perfil reducido. El advisory de merge exige el resultado de la gate
+al perfil quota. El advisory de merge exige el resultado de la gate
 `Quota compatibility tests`: no lo confunde con el Test completo. No se
 declara ahorro de tiempo hasta medir la primera PR real admitida contra la
 línea base histórica por clase.
+
+
+### Perfil CI portable CLI, sólo cambios locales admitidos
+
+El paquete CLI no forma parte del código de ejecución de los servicios
+pnpm. Se admite un conjunto cerrado de módulos, tests y README existentes
+del paquete, exclusivamente cambios M en PR propia en Node 22/24. Un
+archivo nuevo, borrado, cambio de tipo, manifest/dependencia, workflow,
+integración con otro paquete o mezcla mantiene full. Los secundarios
+ejecutan toda la suite CLI y pack/instalación temporal offline
+(`CLI compatibility tests`), más secretos, scope, lint, build, smoke,
+traza y artefacto. El primary Node26 y todas las validaciones de push
+siguen full con los tres contextos de atestación actuales. El perfil
+enfocado nunca se registra como Test completo.
+
+El workflow CLI independiente conserva prueba de Ubuntu, Windows y macOS.
+El advisory recalcula si sus filtros de paths deben activarse y exige
+explícitamente las tres gates de contrato/pack, mismo candidato, intento
+y PR; incluso si la CI principal es full. No es autorización de merge.
+Medir PR elegible real por separado, sin usar la suma de tiempos como cargo.

@@ -61,6 +61,22 @@ const quotaPaths=new Set([
 const quotaDocs=new Set(['docs/delivery-cli.md','docs/mcp.md']);
 export const validQuotaPathChange=(path,status)=>!quotaPaths.has(path)||status==='M';
 
+// Portable CLI is isolated from pnpm app code. Only existing, enumerated
+// package modules/tests/docs may use the focused profile. Manifest, workflow,
+// unknown/new/deleted/type-changed paths and mixed changes remain full.
+const cliPaths=new Set([
+  'packages/di-cli/bin/di.mjs',
+  'packages/di-cli/lib/cli.mjs','packages/di-cli/lib/status.mjs','packages/di-cli/lib/project.mjs',
+  'packages/di-cli/test/cli.test.mjs','packages/di-cli/test/status.test.mjs','packages/di-cli/test/project.test.mjs','packages/di-cli/test/pack.mjs',
+  'packages/di-cli/README.md',
+]);
+export const validCliPathChange=(path,status)=>!cliPaths.has(path)||status==='M';
+// Mirrors the separate CLI compatibility workflow path filters. The
+// advisory requires its explicit evidence even for a full main CI profile.
+export const requiresCliCompatibility=paths=>paths.some(path=>path.startsWith('packages/di-cli/')||
+  path==='.github/workflows/cli-compatibility.yml'||path==='package.json');
+
+
 export function classifyCiPaths(paths) {
   if (!Array.isArray(paths) || !paths.length || paths.length > 10000 ||
       paths.some(p => typeof p !== 'string' || p.length > 4096 || !safePath.test(p) ||
@@ -68,6 +84,7 @@ export function classifyCiPaths(paths) {
   const declarations=paths.filter(isScopeNamespace);
   if(declarations.length>1||declarations.some(p=>!isScopePath(p)))return 'full';
   const substantive = paths.filter(path => !isScopeNamespace(path));
+  if(substantive.some(path=>cliPaths.has(path)))return substantive.every(path=>cliPaths.has(path))?'cli':'full';
   if(substantive.some(path=>quotaPaths.has(path)))return substantive.every(path=>quotaPaths.has(path)||quotaDocs.has(path))?'quota':'full';
   if (!substantive.length || !substantive.every(path => ordinary(path) || contextPaths.has(path))) return 'full';
   return substantive.some(path => contextPaths.has(path)) ? 'context' : 'compatibility';
@@ -99,7 +116,7 @@ export function readChangedPaths(base, candidate) {
   const paths=[];
   for(let i=0;i<entries.length;i+=2){
     const status=entries[i],path=entries[i+1];
-    if(!['A','M','D','T'].includes(status)||isScopeNamespace(path)&&!validScopeChange(path,status)||!validQuotaPathChange(path,status))
+    if(!['A','M','D','T'].includes(status)||isScopeNamespace(path)&&!validScopeChange(path,status)||!validQuotaPathChange(path,status)||!validCliPathChange(path,status))
       throw new Error('Unverified change scope');
     paths.push(path);
   }

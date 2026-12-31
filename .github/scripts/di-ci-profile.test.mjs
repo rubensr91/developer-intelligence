@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { test } from 'node:test';
-import { classifyCiPaths, contextCompatibilityTests, quotaCompatibilityTests, validQuotaPathChange, selectCiProfile } from './di-ci-profile.mjs';
+import { classifyCiPaths, contextCompatibilityTests, quotaCompatibilityTests, validQuotaPathChange, validCliPathChange, requiresCliCompatibility, selectCiProfile } from './di-ci-profile.mjs';
 
 const scope = '.github/di-change-scope.json';
 const base = '1'.repeat(40), candidate = '2'.repeat(40);
@@ -72,6 +72,20 @@ test('quota-only profile requires its closed modified family; no mixed scope or 
   for(const runtime of ['22.22.3','24.24.0'])assert.equal(selectCiProfile({...x,runtime}),'quota');
   for(const options of [{runtime:'26.15.1'},{event:'push'},{sameRepo:'false'}])assert.equal(selectCiProfile({...x,...options}),'full');
 });
+test('portable CLI family requires only known existing modified paths and independent OS evidence',()=>{
+  const paths=[scope,'packages/di-cli/lib/cli.mjs','packages/di-cli/lib/project.mjs','packages/di-cli/test/pack.mjs','packages/di-cli/README.md'];
+  assert.equal(classifyCiPaths(paths),'cli');
+  for(const file of ['packages/di-cli/package.json','packages/di-cli/lib/new.mjs','packages/di-cli/LICENSE','.github/workflows/cli-compatibility.yml','.github/workflows/ci.yml',
+    'package.json','pnpm-lock.yaml','docs/delivery-cli.md','apps/api/src/delivery/quota-observation.ts','apps/api/src/app.ts']){
+    assert.equal(classifyCiPaths([...paths,file]),'full',file);
+  }
+  for(const status of ['A','D','T'])assert.equal(validCliPathChange('packages/di-cli/lib/cli.mjs',status),false);
+  assert.equal(validCliPathChange('packages/di-cli/lib/cli.mjs','M'),true);
+  for(const runtime of ['22.22.3','24.24.0'])assert.equal(selectCiProfile({...fixture,runtime,readPaths:()=>paths}),'cli');
+  for(const extra of [{runtime:'26.15.1'},{event:'push'},{sameRepo:'false'}])assert.equal(selectCiProfile({...fixture,...extra,readPaths:()=>paths}),'full');
+  for(const path of ['packages/di-cli/lib/cli.mjs','packages/di-cli/package.json','.github/workflows/cli-compatibility.yml','package.json'])assert.equal(requiresCliCompatibility([scope,path]),true);
+  assert.equal(requiresCliCompatibility([scope,'docs/delivery-cli.md','apps/api/package.json']),false);
+});
 test('renamed sensitive paths and unverified diff never reduce the profile', () => {
   assert.equal(classifyCiPaths(['.github/scripts/old.mjs', 'docs/new.md']), 'full');
   assert.equal(selectCiProfile({ ...fixture, readPaths: () => ['docs/foo.md', 'apps/api/src/security.ts'] }), 'full');
@@ -99,6 +113,18 @@ test('workflow keeps exact push gate names, installation, build and smoke, and r
     const step=workflow.split(`      - name: ${name}\n`)[1]?.split('      - name: ')[0];
     assert.ok(step?.includes("if: steps.profile.outputs.mode == 'full' || steps.profile.outputs.mode == 'quota'"),name);
   }
+  const cli=workflow.split('      - name: CLI compatibility tests\n')[1]?.split('      - name: ')[0];
+  assert.ok(cli?.includes("if: steps.profile.outputs.mode == 'cli'"));
+  assert.ok(cli?.includes('npm --prefix packages/di-cli test'));
+  assert.ok(cli?.includes('npm --prefix packages/di-cli run test:pack'));
+  for(const name of ['Install pinned secret detector','Secret scanner synthetic tests','Secret scan tree and commit range','DI dogfood evidence tests','DI self-check on exact materialized revision','Lint']){
+    const step=workflow.split(`      - name: ${name}\n`)[1]?.split('      - name: ')[0];
+    assert.ok(step?.includes("|| steps.profile.outputs.mode == 'cli'"),name);
+  }
+  const platform=readFileSync(new URL('../workflows/cli-compatibility.yml',import.meta.url),'utf8');
+  assert.match(platform, /os: \[ubuntu-latest, windows-latest, macos-latest\]/);
+  assert.match(platform, /npm --prefix packages\/di-cli test/);assert.match(platform, /npm --prefix packages\/di-cli run test:pack/);
+  assert.equal([...platform.matchAll(/- '(packages\/di-cli\/\*\*|\.github\/workflows\/cli-compatibility.yml|package.json)'/g)].length,6);
   // A focused pass must never substitute for the full Test gate used in the
   // manifest or by installed release verifiers.
   assert.match(workflow, /DI_CHECK_TEST: \$\{\{ steps.test.outcome \}\}/);
@@ -181,5 +207,20 @@ test('materialized quota modification is eligible; new family path and deletion 
     writeFileSync(join(dir,file),'modified');git('add','.');git('commit','-qm','modify');const modified=git('rev-parse','HEAD');assert.equal(run(base,modified),'quota');
     writeFileSync(join(dir,other),'new');git('add','.');git('commit','-qm','new path');const added=git('rev-parse','HEAD');assert.equal(run(modified,added),'full');
     git('rm',file);git('commit','-qm','remove');assert.equal(run(added,git('rev-parse','HEAD')),'full');
+  }finally{rmSync(dir,{recursive:true,force:true});}
+});
+
+test('materialized CLI M is eligible; added, deleted, manifest or mixed path stays full',()=>{
+  const dir=mkdtempSync(join(tmpdir(),'di-cli-ci-profile-'));
+  try{
+    const git=(...args)=>{const r=spawnSync('git',args,{cwd:dir,encoding:'utf8'});assert.equal(r.status,0);return r.stdout.trim();};
+    git('init','-q');git('config','user.name','Fixture');git('config','user.email','fixture@example.invalid');
+    const file='packages/di-cli/lib/cli.mjs',other='packages/di-cli/lib/status.mjs';
+    mkdirSync(join(dir,'packages/di-cli/lib'),{recursive:true});writeFileSync(join(dir,file),'base');
+    git('add','.');git('commit','-qm','base');const base=git('rev-parse','HEAD');
+    const run=(b,h)=>spawnSync(process.execPath,[fileURLToPath(new URL('./di-ci-profile.mjs',import.meta.url))],{cwd:dir,encoding:'utf8',env:{...process.env,DI_CI_EVENT:'pull_request',EXPECTED_NODE:'24.24.0',DI_CI_SAME_REPO:'true',DI_CI_BASE:b,DI_CI_CANDIDATE:h}}).stdout.trim();
+    writeFileSync(join(dir,file),'modified');git('add','.');git('commit','-qm','modified');let head=git('rev-parse','HEAD');assert.equal(run(base,head),'cli');
+    writeFileSync(join(dir,other),'new');git('add','.');git('commit','-qm','added');assert.equal(run(head,git('rev-parse','HEAD')),'full');
+    head=git('rev-parse','HEAD');git('rm',file);git('commit','-qm','deleted');assert.equal(run(head,git('rev-parse','HEAD')),'full');
   }finally{rmSync(dir,{recursive:true,force:true});}
 });
