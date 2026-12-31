@@ -132,3 +132,27 @@ Las rutas y el texto enviados son datos privados del operador; no poner
 credenciales en argumentos. El compilador no autoriza rutas: todas las
 exclusiones adicionales se aplican en el Gateway. No hay cursor, reintento,
 lectura del cwd ni ejecución automática.
+
+## Plan de tareas (inspección, sin ejecución)
+
+`di tasks plan --stdin [--json]` interpreta **únicamente** el informe compacto
+JSON v1 producido por `issue-planner-cli --inspect` del runtime DI verificado.
+No arranca runtimes ni acepta rutas/comandos. Ejemplo desde `apps/api` de una
+release DI instalada y verificada (el operador selecciona el inventario
+normalizado y checkout; no se consultan proveedores por este comando):
+
+```bash
+node --import tsx src/issue-planner-cli.ts --inspect --checkout /ruta/absoluta/di < inventory.json | di tasks plan --stdin
+```
+
+La CLI portátil acepta el mismo informe por stdin en Windows, macOS o Linux;
+la inspección de directorios privados del runtime requiere soporte de la
+plataforma y conserva sus restricciones. Input máximo 64 KiB, JSON compacto
+único, rechazo de resultados ajenos, desconocidos o que afirmen autoridad.
+Se muestran estados, exclusiones por issue y evidencia pendiente. El modo
+real de inventario actual siempre es parcial/no disponible, incluso si
+GitHub declara páginas completas: no demuestra capacidad, ownership ni
+scope. Nunca convierte `idle` en disponible. Informes de más de 120 segundos
+se marcan stale (código 1); no se renueva ni se vuelve a consultar. No crea
+reservas, worktrees, tareas ni hace inferencia. #281/#250 siguen pendientes
+para una operación de planificación/dispatch verificada de extremo a extremo.
