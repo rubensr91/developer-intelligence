@@ -69,3 +69,15 @@ estado bounded-partial y omite el subconjunto no determinista; si cambia o
 no es verificable, unavailable. El resultado nunca prueba cobertura del
 repo, AST, dependencias ni permisos. Es sólo una primera vista barata;
 para acceder al código se mantienen las concesiones del Context Gateway.
+
+## Cuotas reportadas
+
+`di quota [--json]` consulta sólo `/api/agents/quota` de API local (puerto
+3000) y proxy (4200). Es exactamente la proyección acotada que utiliza el
+visor de agentes: hasta ocho pools seudonimizados y seis ventanas por pool,
+fecha y estado, porcentaje utilizado reportado y próximo reset. Mantiene
+las dos observaciones separadas (no suma ni confunde cuota con tokens
+consumidos). No lee credenciales ni llama al proveedor; `not-configured`,
+`remote-disabled`, datos stale y desconexión son estados distintos.
+No arranca observadores, autoriza gasto, cambia modelos, despacha o cancela
+tareas. Un informe local no prueba identidad o capacidad.
