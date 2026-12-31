@@ -29,8 +29,10 @@ const help = {
     'ci-timing': 'ci-timing < job-metadata.json (offline, caller-declared)',
     'merge-readiness': 'merge-readiness --checkout ABS < integration-observations.json (read-only, caller-declared)',
     'quota-status': 'quota-status --cache ABS (read-only local reported quota cache, no network)',
-    'quota-codex-read': 'quota-codex-read --account ACCOUNT-ID --pool POOL-ID --codex-bin ABS --sha256 DIGEST [--cache ABS] --execute (one local App Server read, operator only)',
-    'quota-go-read': 'quota-go-read --account ACCOUNT-ID --pool POOL-ID [--cache ABS] --execute < explicit-key-stdin (one HTTPS GET, local operator only)',
+    'quota-codex-read': 'quota-codex-read --account ACCOUNT-ID --pool POOL-ID --codex-bin ABS --sha256 DIGEST [--cache ABS] [--confirm resume-authentication] --execute (one local App Server read, operator only)',
+    'quota-codex-watch': 'quota-codex-watch --account ACCOUNT-ID --pool POOL-ID --codex-bin ABS --sha256 DIGEST --cache ABS [--confirm resume-authentication] --execute (one owned long-lived stdio connection, stop with Ctrl+C)',
+    'quota-go-read': 'quota-go-read --account ACCOUNT-ID --pool POOL-ID [--cache ABS] [--confirm resume-authentication] --execute < explicit-key-stdin (one HTTPS GET, local operator only)',
+    'quota-go-watch': 'quota-go-watch --account ACCOUNT-ID --pool POOL-ID --cache ABS [--confirm resume-authentication] --execute < explicit-key-stdin (foreground supervised GET, stop with Ctrl+C)',
     'quota-preview': 'quota-preview < quota-observations.json (offline Go/Codex, caller-declared)',
     'worktree-inventory': 'worktree-inventory --checkout ABS (read-only local Git registration counts)',
     'validate-plan': 'validate-plan < draft.json',
@@ -63,7 +65,7 @@ const help = {
     'relay-fixture': 'relay-fixture (synthetic private-mailbox conversation, no connection or process)',
     'task-link-rebuild': 'task-link-rebuild --source ABS --destination ABS --confirm rebuild-task-usage-link-offline --execute (offline copy; source untouched, stop writers first)',
   },
-  note: 'No command requests model inference, approves QA/audit, publishes or merges. Only explicit quota-codex-read starts an owned local App Server for one read; quota-go-read uses the documented usage endpoint. Reserve and settle only local observations.',
+  note: 'No command requests model inference, approves QA/audit, publishes or merges. Only explicit quota-codex-read/watch start an owned local App Server for quota reads; quota-go-read/watch use the documented usage endpoint. Reserve and settle only local observations.',
 };
 const fail = (): never => { throw new Error('Invalid delivery command arguments'); };
 type Flags = Map<string, string>;
@@ -75,8 +77,10 @@ const commands: Record<string, { required: string[]; optional?: string[]; write?
   'merge-readiness': { required: ['checkout'] },
   'quota-preview': { required: [] },
   'quota-status': { required: ['cache'] },
-  'quota-codex-read': { required: ['account','pool','codex-bin','sha256'], optional: ['cache'], write: true },
-  'quota-go-read': { required: ['account','pool'], optional: ['cache'], write: true },
+  'quota-codex-read': { required: ['account','pool','codex-bin','sha256'], optional: ['cache','confirm'], write: true },
+  'quota-codex-watch': { required: ['account','pool','codex-bin','sha256','cache'], optional: ['confirm'], write: true },
+  'quota-go-read': { required: ['account','pool'], optional: ['cache','confirm'], write: true },
+  'quota-go-watch': { required: ['account','pool','cache'], optional: ['confirm'], write: true },
   'worktree-inventory': { required: ['checkout'] },
   'validate-plan': { required: [] },
   'import-plan': { required: [], write: true },
@@ -234,24 +238,34 @@ async function main() {
   if (command === 'ci-timing') return preview(summarizeCiTiming(decodeDeliveryJson(stdin())));
   if (command === 'merge-readiness') return preview(assessMergeReadiness(get(flags,'checkout'),decodeDeliveryJson(stdin())));
   if (command === 'quota-status') return preview((await import('./delivery/quota-cache')).readQuotaCache(get(flags,'cache')));
-  if (command === 'quota-codex-read') {
+  if (command === 'quota-codex-read'||command==='quota-codex-watch') {
     const binding={accountId:get(flags,'account'),poolId:get(flags,'pool')};
-    const result=await readCodexQuotaLocal(binding,get(flags,'codex-bin'),get(flags,'sha256'));
-    return preview(flags.has('cache')?{...result,cache:(await import('./delivery/quota-cache')).recordQuotaCache(get(flags,'cache'),{provider:'openai-codex',...binding},result)}:result);
+    const resume=flags.has('confirm');if(resume&&(!flags.has('cache')||get(flags,'confirm')!=='resume-authentication'))return fail();
+    if(!flags.has('cache'))return preview(await readCodexQuotaLocal(binding,get(flags,'codex-bin'),get(flags,'sha256')));
+    const {watchCodexQuota}=await import('./delivery/codex-quota-watch'),controller=new AbortController();const stop=()=>controller.abort();process.once('SIGINT',stop);process.once('SIGTERM',stop);
+    try{return preview(await watchCodexQuota(get(flags,'cache'),binding,get(flags,'codex-bin'),get(flags,'sha256'),controller.signal,resume,{once:command==='quota-codex-read',onEvent:command==='quota-codex-watch'?preview:undefined}));}
+    finally{process.off('SIGINT',stop);process.off('SIGTERM',stop);}
   }
-  if (command === 'quota-go-read') {
+  if (command === 'quota-go-read'||command==='quota-go-watch') {
     const binding={accountId:get(flags,'account'),poolId:get(flags,'pool')};
-    const observer=createGoQuotaObserver(binding,()=>{
-      if(process.stdin.isTTY)throw new Error();
-      const bytes=Buffer.alloc(2052);let length=0;
-      try {
-        while(length<bytes.length){const n=readSync(0,bytes,length,bytes.length-length,null);if(!n)break;length+=n;}
-        if(length===0||length>=bytes.length)throw new Error();
-        return new TextDecoder('utf-8',{fatal:true}).decode(bytes.subarray(0,length)).replace(/\r?\n$/,'');
-      }finally{bytes.fill(0);}
-    });
-    const result=await observer.observe();
-    return preview(flags.has('cache')?{...result,cache:(await import('./delivery/quota-cache')).recordQuotaCache(get(flags,'cache'),{provider:'opencode-go',...binding},result)}:result);
+    const resume=flags.has('confirm');if(resume&&(!flags.has('cache')||get(flags,'confirm')!=='resume-authentication'))return fail();
+    // Read the explicit local key before a claim so waiting for stdin cannot
+    // consume/expire a GET lease. No config discovery, arguments or persistence.
+    let credential='';
+    if(!process.stdin.isTTY){const bytes=Buffer.alloc(2052);let length=0;
+      try{while(length<bytes.length){const n=readSync(0,bytes,length,bytes.length-length,null);if(!n)break;length+=n;}
+        if(length>0&&length<bytes.length)credential=new TextDecoder('utf-8',{fatal:true}).decode(bytes.subarray(0,length)).replace(/\r?\n$/,'');
+      }catch{/* invalid input => credential unavailable */}finally{bytes.fill(0);}
+    }
+    try{
+      if(command==='quota-go-watch'){
+        const {watchGoQuota}=await import('./delivery/go-quota-watch'),controller=new AbortController();const stop=()=>controller.abort();process.once('SIGINT',stop);process.once('SIGTERM',stop);
+        try{return preview(await watchGoQuota(get(flags,'cache'),binding,()=>credential,controller.signal,resume,{onEvent:preview}));}
+        finally{process.off('SIGINT',stop);process.off('SIGTERM',stop);}
+      }
+      if(flags.has('cache')){const {createCoordinatedGoReader}=await import('./delivery/go-quota-watch');return preview(await createCoordinatedGoReader(get(flags,'cache'),binding,()=>credential).once(resume));}
+      return preview(await createGoQuotaObserver(binding,()=>credential).observe());
+    }finally{credential='';}
   }
   if (command === 'quota-preview') return preview(previewQuotaObservation(decodeDeliveryJson(stdin())));
   if (command === 'worktree-inventory') return preview(observeRegisteredWorktrees(get(flags,'checkout')));

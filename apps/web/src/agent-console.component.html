@@ -19,6 +19,8 @@
 <app-agent-attention [feed]="feed()" [value]="feed()?.attention" [checkedAt]="feed()?.checkedAt ?? ''"
   [registryStatus]="feed()?.status ?? 'unavailable'" [connectionFailed]="failed() || !feed()" />
 
+<app-agent-quota-overview [value]="feed()?.quotaObservation" [connectionFailed]="failed() || !feed()" />
+
 @if (feed(); as data) {
   @if (data.status==='not-configured') {
     <p class="empty">Conecta un adaptador local autorizado mediante <code>DI_AGENT_REGISTRY_DIR</code> y actualiza el registro.</p>

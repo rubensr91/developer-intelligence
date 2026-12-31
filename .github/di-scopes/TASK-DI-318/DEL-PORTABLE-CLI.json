@@ -3,7 +3,7 @@
   "taskId": "TASK-DI-318",
   "base": {
     "algorithm": "sha1",
-    "hash": "512e2156464643f9d12eea246400a940ab918d5b"
+    "hash": "9df617d598204128cdfea4a476cce14795328090"
   },
   "allowedPrefixes": [
     ".github/di-scopes/TASK-DI-318/DEL-PORTABLE-CLI.json",

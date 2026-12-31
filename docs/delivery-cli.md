@@ -242,14 +242,16 @@ aunque la CI histórica fuera verde; no reejecuta tests ni modifica Git.
 `candidate`, `manifestDigest` del self-check de CI (null si ausente), `status`
 (`pending`/`completed`), `conclusion` (`success`/`failure`/`cancelled`/
 `timed-out`/`unknown`/null), `inventoryComplete` y hasta tres `jobs` distintos.
-Cada job incluye `runtime`, `profile` (`full`/`context`/`compatibility`),
+Cada job incluye `runtime`, `profile` (`full`/`context`/`compatibility`/`quota`),
 `runAttempt`, `conclusion`, `artifact` (nombre exacto `di-dogfood-RUNTIME-CANDIDATE`
 y boolean `expired`, o null), y `steps` con resultados `pass`, `fail`,
 `not-run` o `unknown` para **secrets, scope, lint, test, build, postgres,
-smoke, browser, profile, profileContract, context, trace, artifact**. Los
+smoke, browser, profile, profileContract, context, quota, trace, artifact**. Los
 perfiles se recalculan a partir del manifiesto Git materializado mediante el
 selector de CI instalado: los runtimes secundarios solo necesitan las gates
-que realmente exige ese perfil, incluyendo la suite específica de contexto.
+que realmente exige ese perfil, incluyendo las suites específicas de contexto
+y cuotas. `quota` exige también secretos, scope, lint y trace; una evidencia
+v1 sin el campo `quota` se interpreta como not-run, no como aprobado.
 No se vuelve a crear un perfil diferente ni a exigir suites innecesarias.
 
 Solo `consistent-reported-only` expresa que lo declarado coincide con el
@@ -430,3 +432,103 @@ La caché es evidencia **reportada, no autenticada**: no verifica identidad de
 cuenta, capacidad real ni autoriza ejecución/consumo. El siguiente paso es el
 observador continuo supervisado, con una única instancia por pool, y lectura
 MCP/UI sin credenciales ni nuevas llamadas al proveedor.
+
+### Go: observador supervisado por pool (#301 A.6)
+
+`quota-go-watch` es un proceso **local explícito en primer plano**. Requiere
+una caché privada autorizada y la clave Go del operador por stdin; sólo realiza
+GET de cuota. Dejarlo en una consola propia, y terminarlo con Ctrl+C. La clave
+se conserva en memoria únicamente durante el proceso (sin garantía de borrado
+físico de memoria de JavaScript); nunca se guarda en la caché, argumentos, MCP
+ni relay. La interfaz y MCP leen la caché, no ejecutan el watcher.
+
+```bash
+read -rs -p 'Clave Go: ' DI_GO_READ_KEY; printf '\n'
+printf '%s' "$DI_GO_READ_KEY" | pnpm --silent delivery quota-go-watch --account ACCOUNT-LOCAL --pool POOL-GO --cache "$(realpath "$HOME/.local/state/di-quota-cache")" --execute
+unset DI_GO_READ_KEY
+```
+
+La caché migra transaccionalmente su esquema v1 a v2 al escribir; los lectores
+v2 leen v1 y v2 sin migración. Cada GET coordinado reserva el pool en SQLite
+(15 s máximo, frente a los 5 s totales de transporte), vuelve a comprobar la
+reserva antes de enviar y asienta resultado y próxima espera en una transacción.
+La cadencia mínima de 60 s se conserva incluso tras una caída o reinicio; un
+resultado tardío/ajeno no reemplaza el registro. Si otra instancia tiene la
+reserva activa, el watcher termina sin competir; si hay cooldown espera.
+El límite de pools sigue acotado y no se acumula un diario de solicitudes.
+`quota-go-read --cache` usa la misma coordinación. Una lectura manual sin caché
+es una prueba puntual fuera de esta coordinación: no programarla en bucle.
+
+401/403 o credencial no disponible requieren operador. Tras corregir la clave,
+`--confirm resume-authentication` autoriza sólo reanudar ese bloqueo local de
+autenticación, preservando la espera restante; no permite saltar una espera de
+proveedor ni un Retry-After excedido. No se repite automáticamente una lectura
+con almacenamiento, reserva o cierre de transacción inciertos; Ctrl+C cancela
+la espera y deja resolver el GET acotado si ya estaba en curso. Los límites de
+lectura y los aliases son locales: no se afirma exclusión global entre PCs o
+aliases distintos ni protección ante saltos del reloj/suspensión del proceso.
+El GET es idempotente y nunca ejecuta inferencia ni aumenta saldo o consume reset.
+
+La consola emite JSONL compacto al iniciar una espera o al cambiar el estado
+observado (no en cada polling); el estado final confirma parada o bloqueo. La
+caché muestra una espera/reserva propia sin revelar el identificador de su dueño.
+
+No se arranca el watcher por defecto al instalar DI; pruebas de concurrencia,
+reinicio y espera con datos sintéticos, sin claves ni acceso a proveedores.
+
+### Visor de cuotas en el centro de control (#301 A.7)
+
+La misma consulta local de `/api/agents` proyecta hasta ocho pools y seis
+ventanas frescas por pool; sin endpoint ni sondeo de proveedor adicional por
+la interfaz. Muestra uso porcentual por ventana, bloqueo/aviso/checkpoint,
+renovación indicada, espera y estado del sondeo. Una conexión fallida, dato
+obsoleto o malformado no muestra porcentajes como actuales. Los aliases de
+cuenta/pool no salen de la caché y el acceso HTTPS remoto omite esta información.
+
+Para una API de desarrollo, seleccionar `DI_QUOTA_CACHE_DIR` con la ruta
+canónica privada de la caché. Con `di-up` supervisado, el operador puede añadir
+la clave **no secreta** `quotaCacheDir` a su `settings.json` privado ya existente,
+con la misma ruta canónica absoluta de la caché (fuera de Git, disjunta de
+los demás directorios). Mantener las otras claves. Sólo se transmite al hijo API
+propio, no a web, y no activa observadores, autenticación ni llamadas a modelos.
+Actualizar el controlador y reiniciar DI por su script habitual tras un checkpoint
+seguro; no reiniciar OpenCode ni Codex compartidos. El watcher Go se inicia de
+forma local explícita según A.6. Sin configuración el panel muestra el estado
+sin simular consumo. Si la ruta opcional no está disponible, no es privada o
+se solapa con directorios de control, `di-up` omite esa concesión sin bloquear
+el arranque normal de DI; el supervisor rechaza una ruta explícita insegura.
+
+#### Observación continua de cuota de Codex (local, explícita)
+
+Además de la lectura puntual, `quota-codex-watch` mantiene **un App Server
+propio** mediante stdio, inicializado una sola vez. No utiliza un servidor de
+trabajo existente. Requiere la ruta canónica al binario nativo y su SHA-256
+verificado por el operador, más una caché privada autorizada. Por ejemplo,
+con los mismos `CODEX_BIN`, `CODEX_SHA` y la caché local ya preparada:
+
+```bash
+pnpm --silent delivery quota-codex-watch --account ACCOUNT-LOCAL --pool POOL-CODEX \
+  --codex-bin "$CODEX_BIN" --sha256 "$CODEX_SHA" --cache "$QUOTA_CACHE" --execute
+```
+
+El observador emite JSONL resumido al cambiar el estado; Ctrl+C detiene la
+espera y cierra sólo su App Server. No crea conversaciones, no envía prompts,
+no consulta créditos de reinicio ni cambia el modelo, plan o facturación.
+El App Server puede consultar al proveedor usando su configuración local;
+la ejecución de este comando requiere autorización del operador.
+
+La lectura correlacionada `account/rateLimits/read` comparte una reserva SQLite
+por pool con la lectura puntual que especifique `--cache`: un mínimo de 60 s
+entre observaciones y una concesión temporal verificada justo antes de enviar.
+No es una garantía de coordinación entre PCs distintos ni una prueba de
+identidad de cuenta. Una notificación de cuotas invalida la observación
+anterior, sin considerarla una lectura nueva ni adelantar el cooldown.
+Un cambio de cuenta, fallo de protocolo, pérdida de conexión o cierre
+no confirmado detiene el observador; no crea otro proceso automáticamente.
+El cacheado puntual sin observador continuo sigue siendo una observación
+local temporal; las lecturas explícitas sin caché no comparten sus reservas.
+Un bloqueo por autenticación requiere revisión local y sólo puede levantarse
+con `--confirm resume-authentication` tras respetar la espera almacenada
+(el bloqueo del proveedor no se reinicia desde DI). La caché permanece
+advisory: un cambio o desconexión deja el estado desconocido, nunca permite
+asignar un trabajo por sí mismo.
