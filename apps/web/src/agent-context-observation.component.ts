@@ -58,6 +58,47 @@ export function gatewayObservationDisplay(value: unknown, failure: boolean): { l
   if (typeof value.status !== 'string' || !Object.hasOwn(emptyStates,value.status) || value.observation !== null) return unknown;
   return { label: emptyStates[value.status as keyof typeof emptyStates], sample: null };
 }
+const nativeStatuses = { 'reported-pass': 'Pruebas reportadas verdes', 'reported-fail': 'Pruebas reportadas fallidas', unavailable: 'Extracción no disponible' } as const;
+const nativeReasons = { 'unsupported-tap': 'Formato TAP no admitido', 'unsafe-content': 'Contenido no admitido', 'limit-exceeded': 'Límite excedido' } as const;
+type NativeSample = { observedAt: string; status: keyof typeof nativeStatuses; reason: keyof typeof nativeReasons | null;
+  sourceBytes: number | null; responseBytes: number; summary: { total:number; passed:number; failed:number } | null };
+function nativeSample(v: unknown): NativeSample | null {
+  if (!obj(v) || !keys(v,['schemaVersion','observedAt','source','trust','status','reason','sourceBytes','responseBytes','summary',
+    'observedTokens','actualCost','taskAcceptance','processExitCode','executionAuthorized']) ||
+    v.schemaVersion !== 1 || v.source !== 'native-tap-summary' || v.trust !== 'caller-supplied-unverified' ||
+    v.observedTokens !== null || v.actualCost !== null || v.taskAcceptance !== null || v.processExitCode !== null ||
+    v.executionAuthorized !== false || !date(v.observedAt) || typeof v.status !== 'string' || !Object.hasOwn(nativeStatuses,v.status) ||
+    !count(v.responseBytes) || v.responseBytes < 1 || v.responseBytes > 16385) return null;
+  let summary: NativeSample['summary'] = null;
+  if (v.status === 'unavailable') {
+    if (v.sourceBytes !== null || v.summary !== null || typeof v.reason !== 'string' || !Object.hasOwn(nativeReasons,v.reason)) return null;
+  } else {
+    const q=v.summary;
+    if (v.reason !== null || !count(v.sourceBytes) || v.sourceBytes < 1 || v.sourceBytes > 262144 ||
+      !obj(q) || !keys(q,['total','passed','failed']) || !count(q.total) || !count(q.passed) || !count(q.failed) ||
+      q.total < 1 || q.total > 4096 || q.failed > 32 || q.passed + q.failed !== q.total ||
+      (v.status === 'reported-pass' ? q.failed !== 0 : q.failed === 0)) return null;
+    summary={total:q.total,passed:q.passed,failed:q.failed};
+  }
+  return {observedAt:v.observedAt,status:v.status as NativeSample['status'],reason:v.reason as NativeSample['reason'],
+    sourceBytes:v.sourceBytes as number | null,responseBytes:v.responseBytes,summary};
+}
+function nativeObservationDisplay(value: unknown, failure: boolean): {label:string;sample:NativeSample|null} {
+  const unknown={label:'Evidencia TAP no disponible',sample:null};
+  if(failure)return {label:'Conexión no verificada',sample:null};
+  if(value === undefined)return {label:'Sin observación nativa',sample:null};
+  if(!obj(value) || !keys(value,['schemaVersion','readOnly','executionAuthorized','coverage','status','observation']) ||
+    value.schemaVersion !== 1 || value.readOnly !== true || value.executionAuthorized !== false || value.coverage !== 'last-record-only')return unknown;
+  if(value.status === 'observed') {
+    const s=nativeSample(value.observation);
+    return s?{label:'Última salida TAP observada',sample:s}:unknown;
+  }
+  if(value.observation !== null)return unknown;
+  const labels={ 'not-configured':'Observación nativa sin configurar', 'remote-disabled':'Evidencia local no disponible en remoto',
+    missing:'Sin salidas TAP observadas', stale:'Observación TAP caducada', unavailable:'Evidencia TAP no disponible' } as const;
+  if(typeof value.status!=='string'||!Object.hasOwn(labels,value.status))return unknown;
+  return {label:labels[value.status as keyof typeof labels],sample:null};
+}
 @Component({
   selector: 'app-agent-context-observation', changeDetection: ChangeDetectionStrategy.OnPush,
   styles: [panelStyles, `
@@ -73,6 +114,8 @@ export function gatewayObservationDisplay(value: unknown, failure: boolean): { l
     .bar { height:7px; border-radius:5px; background:var(--line); overflow:hidden; margin:4px 0; }
     .bar span { display:block; height:100%; background:var(--accent); border-radius:5px; }
     .bar.raw span { background:var(--muted); }
+    .native { border-top:1px solid var(--line); padding-top:12px; margin-top:12px; }
+    .native h3 { margin:0 0 6px; }
     .details { border-top:1px solid var(--line); padding-top:10px; }
     summary { cursor:pointer; font-weight:650; font-size:.87rem; }
     summary:focus-visible { outline:2px solid var(--focus); outline-offset:3px; }
@@ -129,13 +172,42 @@ export function gatewayObservationDisplay(value: unknown, failure: boolean): { l
       } @else {
         <p class="meta">Sin una observación vigente no se muestran cifras ni se infiere que el compactador esté activo. El consumo real y la estrategia no están verificados.</p>
       }
+      <section class="native" aria-label="Evidencia del extractor nativo">
+        <div class="heading"><h3>Extractor nativo TAP</h3><p class="status" role="status">{{ nativeView().label }}</p></div>
+        @if (nativeView().sample; as n) {
+          <p class="route">Ruta observada: CLI nativa · {{ nativeStatusLabels[n.status] }} · <time [attr.datetime]="n.observedAt">{{ time(n.observedAt) }}</time></p>
+          @if (n.summary; as q) {
+            <div class="cards">
+              <article class="card" aria-label="Bytes de la extracción nativa">
+                <h3>Entrada y salida</h3>
+                <p class="large">{{ number(n.sourceBytes) }} B → {{ number(n.responseBytes) }} B</p>
+                <p class="meta">{{ deltaLabel(n.sourceBytes! - n.responseBytes) }} · representación de una sola salida, no consumo del modelo.</p>
+              </article>
+              <article class="card" aria-label="Veredicto TAP declarado">
+                <h3>Conteo reportado</h3>
+                <p class="large">{{ number(q.passed) }}/{{ number(q.total) }}</p>
+                <p class="meta">{{ number(q.failed) }} fallidas. Sin código de salida observado ni aceptación de tarea.</p>
+              </article>
+            </div>
+          } @else {
+            <p class="meta">{{ n.reason ? nativeReasonLabels[n.reason] : 'Extracción no disponible' }}. Sin cifras comparables.</p>
+          }
+          <p class="meta">Fuente: entrada TAP suministrada localmente, sin atribución a una tarea. No comparable con la última respuesta Gateway sin evidencia vinculada. Tokens y coste reales no observados.</p>
+        } @else {
+          <p class="meta">No se muestra ahorro ni se elige ruta a partir de una observación ausente.</p>
+        }
+      </section>
     </section>
   `
 })
 export class AgentContextObservation {
   readonly value = input<unknown>();
+  readonly nativeValue = input<unknown>();
   readonly connectionFailed = input(false);
   readonly view = computed(() => gatewayObservationDisplay(this.value(), this.connectionFailed()));
+  readonly nativeView = computed(() => nativeObservationDisplay(this.nativeValue(),this.connectionFailed()));
+  readonly nativeStatusLabels = nativeStatuses;
+  readonly nativeReasonLabels = nativeReasons;
   readonly operations = operations;
   readonly statuses = statuses;
   readonly cacheLabels = computeCacheLabels;

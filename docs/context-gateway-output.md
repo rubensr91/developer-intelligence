@@ -366,3 +366,28 @@ proceso frío n=3: 287,41 y 283,35 ms. SHA-256 comprobado contra ambos originale
 Este corpus difiere del anterior #383 por el nuevo test y las duraciones;
 no es una comparación de tokens facturados, ni ahorro de coste verificado.
 El informe preserva lo requerido y no sustituye QA ni revisión del log original.
+
+### Última observación del extractor nativo
+
+El CLI puede publicar **sólo metadatos** con autorización local explícita:
+
+```bash
+DI_NATIVE_TAP_OBSERVATION_DIR=/example/private/native-tap-observation \
+  node --import tsx src/context-gateway-output-cli.ts --tap-stdin --observe < test-result.tap
+```
+
+El directorio debe existir, ser canónico, del UID, Linux, modo 0700,
+fuera de cualquier checkout y separado de Gateway y demás estados. No
+contiene TAP, nombres de pruebas, causas, digest ni rutas; sólo veredicto
+reportado, conteos, bytes de entrada admitida y de la salida JSON con
+salto de línea, fecha y campos de consumo/aceptación desconocidos. No se
+crea el directorio ni se activa la observación por defecto. El registro
+atómico es 0600, de última muestra y caduca a los dos minutos.
+
+La salida estándar del extractor no cambia; con `--observe` el estado
+fijo `nativeObservation` en stderr indica recorded, not-configured o
+unavailable. Un fallo de telemetría no altera la extracción ni su código de
+salida; una entrada rechazada antes del análisis no escribe observación.
+El TAP recibido está declarado por el llamante, no autentica ejecución ni
+aceptación. No comparar esta muestra con Gateway sin una evaluación
+vinculada; bytes de representación no son tokens reales ni facturación.

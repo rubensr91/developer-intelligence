@@ -8,8 +8,8 @@ const legacy={schemaVersion:1,observedAt:CHECKED_AT,operation:'output',status:'p
   omittedCount:null,sourceBytes:815,responseBytes:934,estimatedTokens:{before:204,after:150,method:'heuristic-utf8-bytes-div-4-v1'},
   observedTokens:null,executionAuthorized:false};
 const observation={...legacy,schemaVersion:2,outputPayload:{structuredBytes:0,compactedBytes:600},computeCache:'not-applicable'};
-function feed(value:unknown):AgentFeed {
-  return {schemaVersion:1,checkedAt:CHECKED_AT,status:'not-configured',sources:[],sessions:[],readOnly:true,contextGatewayObservation:value};
+function feed(value:unknown,native?:unknown):AgentFeed {
+  return {schemaVersion:1,checkedAt:CHECKED_AT,status:'not-configured',sources:[],sessions:[],readOnly:true,contextGatewayObservation:value,nativeTapObservation:native};
 }
 test('compactador shows actual response growth even with a smaller estimated payload; stale hides it',async({page})=>{
   const mock=await installApiMocks(page,{agents:(_url,n)=>feed(n===1?{...common,status:'observed',observation}:{...common,status:'stale',observation:null})});
@@ -59,4 +59,41 @@ test('fresh cache evidence is visible in the agent centre on a narrow screen',as
   const audit=await new AxeBuilder({page}).include('app-agent-context-observation').withTags(['wcag2a','wcag2aa','wcag21a','wcag21aa']).analyze();
   expect(audit.violations).toHaveLength(0);
   expect(mock.unexpectedApiRequests).toEqual([]);expect(mock.externalRequests).toEqual([]);
+});
+
+const native={schemaVersion:1,observedAt:CHECKED_AT,source:'native-tap-summary',trust:'caller-supplied-unverified',
+  status:'reported-fail',reason:null,sourceBytes:2149,responseBytes:1780,summary:{total:2,passed:0,failed:2},
+  observedTokens:null,actualCost:null,taskAcceptance:null,processExitCode:null,executionAuthorized:false};
+test('real-source shapes distinguish native TAP from unrelated Gateway and hide stale evidence',async({page})=>{
+  const mock=await installApiMocks(page,{agents:(_url,n)=>feed({...common,status:'observed',observation},
+    n===1?{...common,status:'observed',observation:native}:{...common,status:'stale',observation:null})});
+  await page.setViewportSize({width:320,height:680}); await page.goto('/#agentes');
+  const panel=page.getByRole('region',{name:'Observación del compactador'});
+  const section=panel.getByRole('region',{name:'Evidencia del extractor nativo'});
+  await expect(section.getByText('Última salida TAP observada')).toBeVisible();
+  await expect(section.getByText('Pruebas reportadas fallidas',{exact:false})).toBeVisible();
+  await expect(section.getByText('2149 B → 1780 B',{exact:true})).toBeVisible();
+  await expect(section.getByText('0/2',{exact:true})).toBeVisible();
+  await expect(section.getByText('Sin código de salida observado ni aceptación de tarea.',{exact:false})).toBeVisible();
+  await expect(section.getByText('No comparable con la última respuesta Gateway',{exact:false})).toBeVisible();
+  expect(await section.evaluate(el=>el.scrollWidth<=el.clientWidth+1)).toBe(true);
+  const audit=await new AxeBuilder({page}).include('app-agent-context-observation').withTags(['wcag2a','wcag2aa','wcag21a','wcag21aa']).analyze();
+  expect(audit.violations).toHaveLength(0);
+  await page.getByRole('button',{name:'Actualizar ahora',exact:true}).click();
+  await expect(section.getByText('Observación TAP caducada')).toBeVisible();
+  await expect(section.getByText('2149 B → 1780 B',{exact:true})).toHaveCount(0);
+  await expect(panel.getByText('934 B',{exact:true})).toBeVisible();
+  expect(mock.unexpectedApiRequests).toEqual([]);expect(mock.externalRequests).toEqual([]);
+});
+test('native TAP refusal never reports bytes or acceptance; extra data is rejected',async({page})=>{
+  const unavailable={...native,status:'unavailable',reason:'unsupported-tap',summary:null,sourceBytes:null};
+  await installApiMocks(page,{agents:(_url,n)=>feed({...common,status:'missing',observation:null},
+    n===1?{...common,status:'observed',observation:unavailable}:{...common,status:'observed',observation:{...native,taskAcceptance:true,privateText:'UNTRUSTED-NATIVE'}})});
+  await page.goto('/#agentes');
+  const section=page.getByRole('region',{name:'Evidencia del extractor nativo'});
+  await expect(section.getByText('Formato TAP no admitido. Sin cifras comparables.')).toBeVisible();
+  await expect(section.getByRole('article')).toHaveCount(0);
+  await page.getByRole('button',{name:'Actualizar ahora',exact:true}).click();
+  await expect(section.getByText('Evidencia TAP no disponible')).toBeVisible();
+  await expect(section.getByText('UNTRUSTED-NATIVE')).toHaveCount(0);
 });

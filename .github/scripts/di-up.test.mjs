@@ -20,7 +20,7 @@ import {
   diUpWatcherRotationGuard, grantMutationRequiresConfirmedStop, openCodeSourceVersionConfigured,
   openCodeVersionFromToolOutput, ownsLoopbackListener,
   probeDiUpRotationGuard, observerRecoveryDecision, registryEvidence, relayEvidence, releaseStatusFromEvent, verifiedOpenCodeHealth,
-  settleProvisionalOpenCode, settings, optionalGatewayObservationDir, optionalQuotaCacheDir, supervisorReadinessConfirmed, waitForAuthenticatedOpenCode,
+  settleProvisionalOpenCode, settings, optionalGatewayObservationDir, optionalNativeTapObservationDir, optionalQuotaCacheDir, supervisorReadinessConfirmed, waitForAuthenticatedOpenCode,
   withDiUpRotationGate
 } from './di-up.mjs';
 import { openAgentObservationState, revokeStoppedAgentObservation } from './di-agent-observation-grant.mjs';
@@ -2076,6 +2076,22 @@ test('gateway observation is an explicit canonical setting and omits unsafe dire
     dirname(paths.releaseConfig), join(base, 'opencode'), project, file, join(base, 'absent')]) {
     assert.equal(select({...config, gatewayObservationDir: dir}), null);
   }
+  const native = join(base,'native'); await mkdir(native,{mode:0o700});
+  const selectNative = config => optionalNativeTapObservationDir(config,paths,paths.release,project);
+  assert.equal(selectNative(config),null);
+  assert.equal(selectNative({...config,nativeTapObservationDir:native}),native);
+  assert.equal(selectNative({...config,nativeTapObservationDir:target}),null);
+  assert.equal(select({...config,nativeTapObservationDir:target}),target);
+  for(const path of [base,alias,nested,quota,metrics,paths.control,paths.release,paths.registry,paths.history,project,join(base,'missing')]) {
+    assert.equal(selectNative({...config,nativeTapObservationDir:path}),null);
+  }
+  for(const value of ['relative',native+'/',7,null]) {
+    await writeFile(file,JSON.stringify({...config,nativeTapObservationDir:value}),{mode:0o600});
+    assert.throws(()=>settings(paths),/settings-invalid/);
+  }
+  await writeFile(file,JSON.stringify({...config,nativeTapObservationDir:native}),{mode:0o600});
+  assert.equal(selectNative(settings(paths)),native);
+  await chmod(native,0o755); assert.equal(selectNative(settings(paths)),null);
   await chmod(target, 0o500);
   assert.equal(select(config), null);
 });

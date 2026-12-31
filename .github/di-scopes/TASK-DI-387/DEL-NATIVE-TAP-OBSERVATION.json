@@ -1,0 +1,113 @@
+{
+  "schemaVersion": 1,
+  "taskId": "TASK-DI-387",
+  "base": {
+    "algorithm": "sha1",
+    "hash": "d1a507047eaf2b5f2e6b54877e8a7dc3c5ae7b1d"
+  },
+  "allowedPrefixes": [
+    ".github/di-scopes/TASK-DI-387/DEL-NATIVE-TAP-OBSERVATION.json",
+    "apps/api/src/delivery/context-gateway-observation.ts",
+    "apps/api/src/context-gateway-output-cli.ts",
+    "apps/api/src/delivery-context-gateway-observation.test.ts",
+    "apps/api/src/app.ts",
+    "apps/web/src/agent-context-observation.component.ts",
+    "apps/web/src/agent-console.component.ts",
+    "apps/web/src/agent-console.component.html",
+    "apps/web/e2e/agent-context-observation.spec.ts",
+    ".github/scripts/di-up.mjs",
+    ".github/scripts/di-up.test.mjs",
+    ".github/scripts/di-release-supervisor.mjs",
+    ".github/scripts/di-release-supervisor.test.mjs",
+    "docs/mcp.md",
+    "docs/context-gateway-output.md"
+  ],
+  "sensitivePrefixes": [
+    ".github",
+    "apps/api/src/delivery-context-gateway-observation.test.ts",
+    "apps/api/src/app.ts",
+    "apps/web/e2e/agent-context-observation.spec.ts",
+    "apps/web/e2e",
+    ".github/scripts/di-release-supervisor.test.mjs",
+    ".github/scripts/di-up.test.mjs"
+  ],
+  "trace": {
+    "revision": 1,
+    "objective": "Visor de evidencia nativa TAP real y separada de Gateway, con observación local privada opcional y sin inferencia",
+    "requirements": [
+      {
+        "id": "REQ-NATIVE",
+        "statement": "Emitir metadatos de última salida TAP nativa por opción local explícita, sin datos de origen y sin cambiar resultado de extracción.",
+        "criteria": [
+          {
+            "id": "AC-NATIVE",
+            "expected": "Emitir metadatos de última salida TAP nativa por opción local explícita, sin datos de origen y sin cambiar resultado de extracción. Pruebas positivas y negativas verificables.",
+            "checks": [
+              "scope",
+              "test",
+              "lint",
+              "build",
+              "secrets"
+            ],
+            "paths": [
+              ".github/di-scopes/TASK-DI-387/DEL-NATIVE-TAP-OBSERVATION.json",
+              "apps/api/src/delivery/context-gateway-observation.ts",
+              "apps/api/src/context-gateway-output-cli.ts",
+              "apps/api/src/delivery-context-gateway-observation.test.ts"
+            ]
+          }
+        ]
+      },
+      {
+        "id": "REQ-API-UI",
+        "statement": "Exponer y mostrar ambas fuentes separadas, vigencia, conteos reportados y bytes, sin inferir aceptación ni consumo.",
+        "criteria": [
+          {
+            "id": "AC-API-UI",
+            "expected": "Exponer y mostrar ambas fuentes separadas, vigencia, conteos reportados y bytes, sin inferir aceptación ni consumo. Pruebas positivas y negativas verificables.",
+            "checks": [
+              "scope",
+              "test",
+              "lint",
+              "build",
+              "secrets",
+              "browser"
+            ],
+            "paths": [
+              "apps/api/src/app.ts",
+              "apps/web/src/agent-context-observation.component.ts",
+              "apps/web/src/agent-console.component.ts",
+              "apps/web/src/agent-console.component.html",
+              "apps/web/e2e/agent-context-observation.spec.ts"
+            ]
+          }
+        ]
+      },
+      {
+        "id": "REQ-MANAGED",
+        "statement": "Permitir configuración explícita de directorio dedicado canónico separado por supervisor, rechazar solapamientos y preservar arranque sin configuración.",
+        "criteria": [
+          {
+            "id": "AC-MANAGED",
+            "expected": "Permitir configuración explícita de directorio dedicado canónico separado por supervisor, rechazar solapamientos y preservar arranque sin configuración. Pruebas positivas y negativas verificables.",
+            "checks": [
+              "scope",
+              "test",
+              "lint",
+              "build",
+              "secrets"
+            ],
+            "paths": [
+              ".github/scripts/di-up.mjs",
+              ".github/scripts/di-up.test.mjs",
+              ".github/scripts/di-release-supervisor.mjs",
+              ".github/scripts/di-release-supervisor.test.mjs",
+              "docs/mcp.md",
+              "docs/context-gateway-output.md"
+            ]
+          }
+        ]
+      }
+    ]
+  }
+}
