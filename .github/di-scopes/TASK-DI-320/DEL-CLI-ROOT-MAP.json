@@ -1,0 +1,57 @@
+{
+  "schemaVersion": 1,
+  "taskId": "TASK-DI-320",
+  "base": {
+    "algorithm": "sha1",
+    "hash": "9f2c287f9c4a64c0b5372eab4cc22531936745ae"
+  },
+  "allowedPrefixes": [
+    ".github/di-scopes/TASK-DI-320/DEL-CLI-ROOT-MAP.json",
+    "packages/di-cli/lib/project.mjs",
+    "packages/di-cli/lib/cli.mjs",
+    "packages/di-cli/test/cli.test.mjs",
+    "packages/di-cli/test/project.test.mjs",
+    "packages/di-cli/test/pack.mjs",
+    "packages/di-cli/README.md"
+  ],
+  "sensitivePrefixes": [
+    ".github",
+    "packages/di-cli/lib/project.mjs",
+    "packages/di-cli/lib/cli.mjs",
+    "packages/di-cli/test",
+    "packages/di-cli/test/cli.test.mjs",
+    "packages/di-cli/test/project.test.mjs"
+  ],
+  "trace": {
+    "revision": 1,
+    "objective": "Vista de estructura inmediata del cwd mediante metadatos, no un lector de fuente ni crawler.",
+    "requirements": [
+      {
+        "id": "REQ-ROOT-MAP",
+        "statement": "Reutilizar cwd/identidad, sólo directorio directo, nombres de directorios seguros y conteos de clases sin nombres de archivo. Topes 512/64, no seguir enlaces/recursión ni secretos o generación; no inferencia.",
+        "criteria": [
+          {
+            "id": "AC-ROOT-MAP",
+            "expected": "di project map JSON/humano y salida parcial sin subconjunto arbitrario, prueba Unicode/junction/hardlink/secret/exclusión/límites, pack temporal real y dogfood DI, no cobertura repo/AST/autoridad. Perfil CLI sólo M existentes, no cambios de manifiesto/deps/workflow.",
+            "checks": [
+              "scope",
+              "test",
+              "lint",
+              "build",
+              "secrets"
+            ],
+            "paths": [
+              ".github/di-scopes/TASK-DI-320/DEL-CLI-ROOT-MAP.json",
+              "packages/di-cli/lib/project.mjs",
+              "packages/di-cli/lib/cli.mjs",
+              "packages/di-cli/test/cli.test.mjs",
+              "packages/di-cli/test/project.test.mjs",
+              "packages/di-cli/test/pack.mjs",
+              "packages/di-cli/README.md"
+            ]
+          }
+        ]
+      }
+    ]
+  }
+}

@@ -1,7 +1,7 @@
 import { homedir } from 'node:os';
 import { posix, win32 } from 'node:path';
 import { collectLocalStatus } from './status.mjs';
-import { projectInfo } from './project.mjs';
+import { projectInfo, projectMap } from './project.mjs';
 
 export const VERSION_SCHEMA=1;
 const commands=Object.freeze([
@@ -10,8 +10,9 @@ const commands=Object.freeze([
   {name:'paths',description:'Muestra la ubicación propuesta de estado local, sin crearla.'},
   {name:'status',description:'Consulta salud local de API/proxy, sin ejecutar tareas.'},
   {name:'project info',description:'Muestra metadatos directos del proyecto actual.'},
+  {name:'project map',description:'Muestra estructura inmediata sin leer contenido.'},
 ]);
-/** @typedef {{command:'help'|'version'|'paths'|'status'|'project-info',json:boolean}} Command */
+/** @typedef {{command:'help'|'version'|'paths'|'status'|'project-info'|'project-map',json:boolean}} Command */
 const usageError=()=>new Error('Argumentos no admitidos.');
 /** @param {string} v */
 const hasControl=v=>Array.from(v).some(c=>{const code=c.charCodeAt(0);return code<32||code===127;});
@@ -23,6 +24,7 @@ export function parseArgs(args){
   if(!Array.isArray(args)||args.length>3||args.some(a=>typeof a!=='string'||a.length>80||hasControl(a)))throw usageError();
   const copy=[...args],json=copy.at(-1)==='--json';if(json)copy.pop();
   if(copy.length===2&&copy[0]==='project'&&copy[1]==='info')return {command:'project-info',json};
+  if(copy.length===2&&copy[0]==='project'&&copy[1]==='map')return {command:'project-map',json};
   if(copy.length>1)throw usageError();
   const verb=copy[0];
   const command=verb===undefined||verb==='--help'||verb==='help'?'help':verb==='--version'||verb==='version'?'version':verb==='paths'?'paths':verb==='status'?'status':null;
@@ -59,7 +61,7 @@ export function stateLocation(platform=process.platform,env=process.env,home=hom
   return {...unavailable,stateDirectory:directory,source};
 }
 const envelope=(command,result)=>({schemaVersion:VERSION_SCHEMA,command,ok:true,result,executionAuthorized:false,modelCalls:0});
-const helpText=()=>['Developer Intelligence CLI','Uso: di [help|version|paths|status|project info] [--json]','',...commands.map(c=>`  ${c.name.padEnd(10)} ${c.description}`),'','--help y --version funcionan también. Ningún comando usa un modelo.'].join('\n');
+const helpText=()=>['Developer Intelligence CLI','Uso: di [help|version|paths|status|project info|project map] [--json]','',...commands.map(c=>`  ${c.name.padEnd(10)} ${c.description}`),'','--help y --version funcionan también. Ningún comando usa un modelo.'].join('\n');
 /** @param {string[]} args @param {unknown} version
  * @param {{platform?:string,env?:NodeJS.ProcessEnv,home?:string,statusProbe?:typeof collectLocalStatus}} system
  * @returns {Promise<{code:number,stdout:string,stderr:string}>} */
@@ -72,7 +74,7 @@ export async function runCli(args,version,system={}){
     try{parsed=parseArgs(args);}catch{return error(2,'Argumentos no admitidos. Ejecuta di help.');}
     let result,text,code=0;
     switch(parsed.command){
-      case 'help':result={commands,usage:'di [help|version|paths|status|project info] [--json]'};text=helpText();break;
+      case 'help':result={commands,usage:'di [help|version|paths|status|project info|project map] [--json]'};text=helpText();break;
       case 'version':result={name:'Developer Intelligence CLI',version};text=version;break;
       case 'status':
         result=await (system.statusProbe??collectLocalStatus)();
@@ -86,6 +88,13 @@ export async function runCli(args,version,system={}){
         result=projectInfo();
         code=['unavailable','invalid'].includes(result.manifest)?1:0;
         text=[`Proyecto: ${result.name??result.folder??'no observado'}`,`Versión: ${result.version??'sin versión declarada'}`,`Manifiesto: ${result.manifest}`,`Señales: ${result.stackSignals.join(', ')||'no observadas'}`].join('\n');
+        break;
+      case 'project-map':
+        result=projectMap();code=result.status==='observed'?0:1;
+        text=[`Mapa inmediato: ${result.folder??'no observado'} (${result.status})`,
+          `Directorios: ${result.directories?.join(', ')??'no disponible'}`,
+          `Archivos por clase: ${result.filesByKind?Object.entries(result.filesByKind).map(([k,v])=>k+': '+v).join(', '):'no disponible'}`,
+          'Sólo metadatos directos; no lectura de código.'].join('\n');
         break;
       case 'paths':
         result=stateLocation(system.platform,system.env,system.home);
