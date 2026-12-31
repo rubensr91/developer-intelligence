@@ -1,0 +1,49 @@
+{
+  "schemaVersion": 1,
+  "taskId": "TASK-DI-311",
+  "base": {
+    "algorithm": "sha1",
+    "hash": "bd9036d71a78430e9f5525fee75a17f89c894b3b"
+  },
+  "allowedPrefixes": [
+    ".github/di-scopes/TASK-DI-311/DEL-WEEKLY-OBSERVED-USAGE.json",
+    "apps/api/src/metrics/weekly-observed.ts",
+    "apps/api/src/metrics-cli.ts",
+    "apps/api/src/metrics-import.test.ts",
+    "docs/metrics-import.md"
+  ],
+  "sensitivePrefixes": [
+    ".github",
+    "apps/api/src/metrics-import.test.ts"
+  ],
+  "trace": {
+    "revision": 1,
+    "objective": "Informe semanal local de cohortes de tareas observadas, sin confundir cobertura con aceptación.",
+    "requirements": [
+      {
+        "id": "REQ-WEEKLY-OBS",
+        "statement": "Una sola importación privada, fechas UTC explícitas, resultados completos y fallidos por separado, mediana, denominadores, subtotales por stream sin sumar, campos faltantes null, sin datos identificativos ni escritura/red.",
+        "criteria": [
+          {
+            "id": "AC-WEEKLY-OBS",
+            "expected": "Prueba CLI/lector real con fixtures cruza periodo, fallidas y sin fechas, subtotales parciales/cero/desbordamiento, datos no observados null, sin identificadores. Fecha inválida falla y no imprime datos privados.",
+            "checks": [
+              "scope",
+              "test",
+              "lint",
+              "build",
+              "secrets"
+            ],
+            "paths": [
+              ".github/di-scopes/TASK-DI-311/DEL-WEEKLY-OBSERVED-USAGE.json",
+              "apps/api/src/metrics/weekly-observed.ts",
+              "apps/api/src/metrics-cli.ts",
+              "apps/api/src/metrics-import.test.ts",
+              "docs/metrics-import.md"
+            ]
+          }
+        ]
+      }
+    ]
+  }
+}

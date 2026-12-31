@@ -197,3 +197,32 @@ en la próxima consulta después de la ventana de caché. Los eventos omitidos
 por el adaptador se contabilizan. No se guarda ni transmite información a
 proveedores. Un futuro lector incremental podrá reducir la latencia de
 la importación inicial.
+
+### Informe semanal de tareas observadas (#311)
+
+```sh
+node apps/api/dist/metrics-cli.js --opencode-weekly "$HOME/.local/share/opencode/task-metrics-v1/events" 2026-12-31
+```
+
+La fecha explícita (UTC) excluye ese día y selecciona los siete días completos
+anteriores. El informe agrupa **tareas con fin observado en la ventana**, no
+llamadas facturadas durante la semana: sus observaciones de tokens/coste y
+actividad pueden empezar antes. Las tareas fallidas, canceladas, bloqueadas
+y desconocidas con fin observado pertenecen al denominador. Las iniciadas
+sin fin en la ventana y las sin inicio ni fin se cuentan aparte, sin imputar
+su consumo a la cohorte. Se conserva `omittedEvents` y cobertura parcial.
+
+Muestra mediana de duración observada (n y denominador), reintentos, bloqueos,
+cambios solicitados y fallos de validación reportados. Por origen `native` y
+`go`, y por resultado de tarea, conserva subtotales conocidos, recuentos de
+observaciones/tareas sin dato, y dinero por dimensión (estimado, lista, saldo,
+allowance) sin sumarlos. Los grupos sin tareas muestran `observed:null`,
+no se duplican bloques de ceros. Un desbordamiento conserva subtotal `null`
+y `aggregateOverflow:true`. Ausencia de stream no es consumo cero. No contiene
+identificadores de tarea, modelos ni rutas; no publica ni escribe archivos.
+
+No hay aceptación real en esta fuente (completed ≠ accepted), tiempos activos,
+CI/retrabajo completo ni ahorros reales. Esos campos quedan `null`. Comparar
+productividad requiere vinculación/aceptación y pares comparables #198/#311;
+este informe no es una factura, un benchmark ni una prueba de calidad. La
+CLI lee la tienda privada una sola vez, sin iniciar OpenCode, red o modelos.

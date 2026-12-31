@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { spawnSync } from 'node:child_process';
 import { opencodeMetricsAdapter as adapter, importOpencodeTaskInventory } from './metrics/opencode';
+import { weeklyObservedUsage } from './metrics/weekly-observed';
 
 const uuid = (n: number) => '00000000-0000-0000-0000-' + String(n).padStart(12, '0');
 const timestamp = (n: number) => '2026-01-01T00:00:' + String(n).padStart(2, '0') + '.000Z';
@@ -202,4 +203,49 @@ test('CLI is preview-only by default and actual explicit invocation never writes
     assert.equal(failed.stdout,'');
     assert.doesNotMatch(failed.stderr,/private-marker|di-metrics-test/);
   });
+});
+
+test('weekly observed cohort includes failures, keeps native and Go separate and never counts completed as accepted', async()=>{
+  await temp(async dir=>{
+    const failed=uuid(20),open=uuid(21),unknown=uuid(22),out=uuid(23);
+    for(const v of [start,native,go,finish,
+      {...base(5,'retry'),session:start.session,role:start.role},
+      {...start,...base(20,'start',failed,6)},
+      {...native,...base(7,'usage',failed,7),input:null},
+      {...base(8,'finish',failed,8),outcome:'failed'},
+      {...start,...base(21,'start',open,9)},
+      {...native,...base(10,'usage',unknown,10)},
+      {...base(11,'finish',out,11),time:'2026-01-03T00:00:00.000Z',outcome:'cancelled'},
+      {...native,...base(12,'usage'),prompt:'private-marker'},
+    ])await event(dir,v);
+    const run=(...args:string[])=>spawnSync(process.execPath,['--import','tsx',join(__dirname,'metrics-cli.ts'),...args],{encoding:'utf8'});
+    const r=run('--opencode-weekly',dir,'2026-01-03');assert.equal(r.status,0,r.stderr);const j=JSON.parse(r.stdout);
+    assert.deepEqual(j.period,{start:'2025-12-27T00:00:00.000Z',end:'2026-01-03T00:00:00.000Z'});
+    assert.equal(j.totalImportedTasks,5);assert.equal(j.ended.tasks,2);assert.equal(j.startedWithoutObservedFinish,1);assert.equal(j.unknownStartAndFinish,1);assert.equal(j.otherImportedTasks,1);assert.equal(j.omittedEvents,1);
+    assert.equal(j.ended.duration.medianMs,2500);assert.equal(j.ended.observedActivity.retries,1);assert.equal(j.byOutcome.find((x:{outcome:string})=>x.outcome==='failed').tasks,1);
+    const [n,g]=j.ended.streams;assert.equal(n.id,'native');assert.equal(n.taskStreams,2);assert.equal(n.tokens.knownSubtotal,165);assert.equal(n.tokens.unknownTaskStreams,1);assert.equal(n.tokens.completeTaskTotal,null);
+    assert.equal(g.id,'go');assert.equal(g.taskStreams,1);assert.equal(g.withoutStream,1);assert.equal(g.money.balanceCharge.knownSubtotal,0);assert.equal(g.money.allowanceConsumption.knownSubtotal,0.0007);
+    assert.equal(j.crossStreamTotal,null);assert.equal(j.acceptedTasks,null);assert.equal(j.actualCostSavings,null);assert.equal(j.modelCalls,0);assert.doesNotMatch(r.stdout,/private-marker|deepseek|session-|00000000-0000|taskId|byModel/);
+    const empty=JSON.parse(run('--opencode-weekly',dir,'2026-05-01').stdout);assert.equal(empty.ended.tasks,0);assert.equal(empty.ended.duration.medianMs,null);assert.equal(empty.ended.streams[0].tokens.knownSubtotal,null);
+    for(const arg of ['2026-02-31','2026-2-01','private-marker']){const bad=run('--opencode-weekly',dir,arg);assert.equal(bad.status,1);assert.equal(bad.stdout,'');assert.doesNotMatch(bad.stderr,/private-marker/);}
+  });
+});
+
+
+test('weekly full-task cohort includes cancellation, crossing date boundary and safe aggregate overflow',async()=>{
+ await temp(async dir=>{
+  const a=uuid(30),b=uuid(31);
+  for(const row of [
+   {...start,...base(30,'start',a,1),time:'2025-12-01T00:00:00.000Z'},
+   {...native,...base(32,'usage',a,2),time:'2025-12-01T00:00:01.000Z',input:Number.MAX_SAFE_INTEGER,output:0,reasoning:0,cache_read:0,cache_write:0},
+   {...base(33,'finish',a,3),outcome:'cancelled'},
+   {...start,...base(31,'start',b,4)},
+   {...native,...base(34,'usage',b,5),input:1,output:0,reasoning:0,cache_read:0,cache_write:0},
+   {...base(35,'finish',b,6),outcome:'blocked'},
+  ])await event(dir,row);
+  const report=weeklyObservedUsage(importOpencodeTaskInventory(dir),'2026-01-03');
+  assert.equal(report.ended.tasks,2);assert.equal(report.byOutcome.find(x=>x.outcome==='cancelled')?.tasks,1);assert.equal(report.byOutcome.find(x=>x.outcome==='blocked')?.tasks,1);
+  const nativeTotal=report.ended.streams[0].tokens;assert.equal(nativeTotal.knownTaskStreams,2);assert.equal(nativeTotal.knownObservations,2);assert.equal(nativeTotal.knownSubtotal,null);assert.equal(nativeTotal.aggregateOverflow,true);
+  assert.equal(report.wholeTaskUsage,true);assert.equal(report.ended.duration.known,2);assert.equal(report.acceptedTasks,null);
+ });
 });
