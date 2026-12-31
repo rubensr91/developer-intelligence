@@ -2,6 +2,27 @@
 
 **Contrato offline, no ejecuta ninguna acción.** El usuario quiere completar el bucle entre fallo observado, corrección verificada en develop y salud del proceso realmente actualizado. El `git pull` no prueba una instalación actualizada ni un reinicio. El worker #144 informa de observaciones; no interpreta mensajes como comandos. La fase #150 define un planner puramente sintético en `apps/api/src/delivery/reconcile-policy.ts` para impedir que el futuro supervisor confunda una intención o un estado desconocido con autorización.
 
+## Versionado del producto
+
+DI publica una versión conjunta para API, web y CLI. El campo `version` del
+`package.json` raíz es la fuente de verdad y sigue [SemVer](https://semver.org/).
+La primera versión es `0.1.0`. Durante `0.x`, una corrección compatible
+incrementa el parche (`0.1.1`); una funcionalidad nueva o un cambio incompatible
+incrementa la versión menor (`0.2.0`). Las notas deben identificar cambios
+incompatibles en API, CLI o configuración de instalación y explicar cómo migrar.
+`1.0.0` marcará el compromiso de compatibilidad de esos contratos.
+
+Para publicar, integra primero el cambio de versión en `develop` mediante PR
+aprobada. Una vez en verde el CI de ese SHA, comprueba el `package.json` de ese
+commit, crea un tag anotado `v<version>` apuntando al SHA exacto y publica una
+GitHub Release desde ese tag con los cambios y la migración si corresponde. No
+muevas tags publicados: cualquier corrección requiere una versión nueva.
+
+El supervisor sigue seleccionando y verificando revisiones por SHA. La consola
+puede mostrar la versión declarada del checkout que abrió una sesión de
+OpenCode si su raíz está autorizada; ese valor no identifica el SHA de la
+instancia de DI que sirve la consola.
+
 ## Contrato de evidencia y decisiones
 
 Config local de repo/ID/`develop`, origen HTTPS exacto; candidato SHA inmutable, observación reciente, relación fast-forward desde la última versión verificada (o instalación inicial sin procesos). CI **push** de ese SHA exacto, repositorio/branch y `.github/workflows/ci.yml`, resultado exitoso, las tres versiones Node y los ocho gates DI exitosos. Checkout limpio tanto rastreados como no rastreados; runtime y gestor fijados. No se aceptan offsets web, ramas arbitrarias, CI de PR no fusionada, credenciales ni instrucciones libres.
