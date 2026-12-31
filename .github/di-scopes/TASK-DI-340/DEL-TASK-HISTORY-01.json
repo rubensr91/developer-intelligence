@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "taskId": "TASK-DI-340",
-  "base": { "algorithm": "sha1", "hash": "782f30a6f3f5314a1c9ce1b65e1d7cdb16c123d8" },
+  "base": { "algorithm": "sha1", "hash": "91c5dc9342ac4e581d2b17f8e63a61f2c9f5dde2" },
   "allowedPrefixes": [
     ".github/di-scopes/TASK-DI-340/DEL-TASK-HISTORY-01.json",
     "apps/web/src/agent-task-usage.component.ts",
