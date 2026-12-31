@@ -10,7 +10,7 @@ const compatibilityRuntimes = new Set(['22.22.3', '24.24.0']);
 const safePath = /^[A-Za-z0-9_.@/-]+$/;
 // UI controls and configuration which change authorization, private data or
 // remote delivery are not ordinary presentation changes.
-const protectedWeb = /^(?:agent-(?:control-panel|question-inbox|console)|cv-(?:pdf|session|profile)|deployment-preferences|relay-history|main\.|index\.)/;
+const protectedWeb = /^(?:agent-(?:control-panel|question-inbox|console|quota-overview)|cv-(?:pdf|session|profile)|deployment-preferences|relay-history|main\.|index\.)/;
 const ordinary = path => path === 'README.md' || /^docs\/[A-Za-z0-9_.@/-]+\.md$/.test(path) ||
   (/^apps\/web\/src\/[A-Za-z0-9_.@/-]+\.(?:ts|html|css|scss|svg)$/.test(path) &&
     !protectedWeb.test(path.slice('apps/web/src/'.length))) ||
@@ -40,6 +40,29 @@ const contextPaths = new Set([
   'apps/api/src/mcp/context-gateway.ts',
 ]);
 
+// A second closed family for quota readers/cache. Keep security/scope/lint
+// gates even on secondary Node runtimes because these modules handle local
+// credential boundaries and SQLite. Shared CLI/MCP/API/UI and new paths are
+// deliberately excluded; quota + unrelated code is full as well.
+export const quotaCompatibilityTests=Object.freeze([
+  'src/delivery-quota-observation.test.ts',
+  'src/delivery-go-quota-reader.test.ts',
+  'src/delivery-go-quota-watch.test.ts',
+  'src/delivery-codex-quota-reader.test.ts',
+  'src/delivery-codex-quota-watch.test.ts',
+  'src/delivery-quota-cache.test.ts',
+  'src/delivery-quota-dashboard.test.ts',
+  'src/mcp-quota-cache.test.ts',
+]);
+const quotaPaths=new Set([
+  ...quotaCompatibilityTests.filter(p=>p!=='src/delivery-quota-dashboard.test.ts').map(p=>'apps/api/'+p),
+  ...['quota-observation.ts','go-quota-reader.ts','go-quota-watch.ts','codex-quota-reader.ts',
+    'codex-quota-session.ts','codex-quota-watch.ts','quota-cache.ts'].map(p=>'apps/api/src/delivery/'+p),
+  'apps/api/src/mcp/quota-cache.ts',
+]);
+const quotaDocs=new Set(['docs/delivery-cli.md','docs/mcp.md']);
+export const validQuotaPathChange=(path,status)=>!quotaPaths.has(path)||status==='M';
+
 export function classifyCiPaths(paths) {
   if (!Array.isArray(paths) || !paths.length || paths.length > 10000 ||
       paths.some(p => typeof p !== 'string' || p.length > 4096 || !safePath.test(p) ||
@@ -47,6 +70,7 @@ export function classifyCiPaths(paths) {
   const declarations=paths.filter(isScopeNamespace);
   if(declarations.length>1||declarations.some(p=>!isScopePath(p)))return 'full';
   const substantive = paths.filter(path => !isScopeNamespace(path));
+  if(substantive.some(path=>quotaPaths.has(path)))return substantive.every(path=>quotaPaths.has(path)||quotaDocs.has(path))?'quota':'full';
   if (!substantive.length || !substantive.every(path => ordinary(path) || contextPaths.has(path))) return 'full';
   return substantive.some(path => contextPaths.has(path)) ? 'context' : 'compatibility';
 }
@@ -77,7 +101,7 @@ export function readChangedPaths(base, candidate) {
   const paths=[];
   for(let i=0;i<entries.length;i+=2){
     const status=entries[i],path=entries[i+1];
-    if(!['A','M','D','T'].includes(status)||isScopeNamespace(path)&&!validScopeChange(path,status))
+    if(!['A','M','D','T'].includes(status)||isScopeNamespace(path)&&!validScopeChange(path,status)||!validQuotaPathChange(path,status))
       throw new Error('Unverified change scope');
     paths.push(path);
   }

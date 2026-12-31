@@ -18,12 +18,12 @@ function fixture(file='apps/api/src/delivery/example.ts') {
   const manifest=dogfoodCheck(root,base,candidate,head);
   return {root,base,head,candidate,manifest,clean:()=>rmSync(root,{recursive:true,force:true})};
 }
-function evidence(f:ReturnType<typeof fixture>,reduced:'full'|'compatibility'|'context'='full'){
+function evidence(f:ReturnType<typeof fixture>,reduced:'full'|'compatibility'|'context'|'quota'='full'){
   const refs={repositoryId:17,headRepositoryId:17,pr:12,baseRef:'develop',develop:f.base,prBase:f.base,head:f.head,candidate:f.candidate,at:instant,state:'open',draft:false,mergeable:true,reviews:'clear'};
-  const steps=[...dogfoodChecks,'profile','profileContract','context','trace','artifact'];
+  const steps=[...dogfoodChecks,'profile','profileContract','context','quota','trace','artifact'];
   const jobs=dogfoodRuntimes.map(runtime=>{
     const profile=runtime==='26.15.1'?'full':reduced;
-    const required=profile==='full'?[...dogfoodChecks,'profile','profileContract','trace','artifact']:profile==='context'?['build','smoke','profile','profileContract','context','artifact']:['build','smoke','profile','profileContract','artifact'];
+    const required=profile==='full'?[...dogfoodChecks,'profile','profileContract','trace','artifact']:profile==='context'?['build','smoke','profile','profileContract','context','artifact']:profile==='quota'?['secrets','scope','lint','build','smoke','profile','profileContract','quota','trace','artifact']:['build','smoke','profile','profileContract','artifact'];
     return {runtime,profile,runAttempt:1,conclusion:'success',steps:Object.fromEntries(steps.map(k=>[k,required.some(r=>r===k)?'pass':'not-run'])),artifact:{name:`di-dogfood-${runtime}-${f.candidate}`,expired:false}};
   });
   return {schemaVersion:1,first:refs,last:{...refs,at:later},run:{repositoryId:17,pr:12,id:99,attempt:1,base:f.base,head:f.head,candidate:f.candidate,manifestDigest:f.manifest.manifest.manifestDigest,status:'completed',conclusion:'success',inventoryComplete:true,jobs}};
@@ -56,6 +56,16 @@ test('only policy-admitted reduced profiles accepted; context needs its own focu
     }finally{f.clean();}
   }
   const f=fixture();try{assert.equal(assessMergeReadiness(f.root,evidence(f,'compatibility'),now+1000).status,'profile-mismatch');}finally{f.clean();}
+});
+test('quota reduced profile needs focused quota, secrets, scope, lint and trace; older full schema remains readable',()=>{
+  const f=fixture('apps/api/src/delivery/quota-cache.ts');try{
+    const input=evidence(f,'quota');assert.equal(assessMergeReadiness(f.root,input,now+1000).status,'consistent-reported-only');
+    for(const gate of ['quota','secrets','scope','lint','trace']){
+      const missing=structuredClone(input);missing.run.jobs[0].steps[gate]='not-run';assert.equal(assessMergeReadiness(f.root,missing,now+1000).status,'ci-incomplete',gate);
+    }
+    const missing=structuredClone(input);delete missing.run.jobs[0].steps.quota;assert.equal(assessMergeReadiness(f.root,missing,now+1000).status,'ci-incomplete');
+  }finally{f.clean();}
+  const legacy=fixture();try{const input=evidence(legacy);for(const j of input.run.jobs)delete j.steps.quota;assert.equal(assessMergeReadiness(legacy.root,input,now+1000).status,'consistent-reported-only');}finally{legacy.clean();}
 });
 test('review, malformed scope, mismatched artifacts, wrong digest, skipped gates, partial jobs and fork profile fail closed',()=>{
   const f=fixture();try{const base=evidence(f);const mutate=(fn:(v:ReturnType<typeof evidence>)=>void,reason:string)=>{const a=structuredClone(base);fn(a);assert.equal(assessMergeReadiness(f.root,a,now+1000).status,reason);};

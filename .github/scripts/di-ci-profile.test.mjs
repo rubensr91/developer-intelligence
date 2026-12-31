@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { test } from 'node:test';
-import { classifyCiPaths, contextCompatibilityTests, selectCiProfile } from './di-ci-profile.mjs';
+import { classifyCiPaths, contextCompatibilityTests, quotaCompatibilityTests, validQuotaPathChange, selectCiProfile } from './di-ci-profile.mjs';
 
 const scope = '.github/di-change-scope.json';
 const base = '1'.repeat(40), candidate = '2'.repeat(40);
@@ -55,6 +55,23 @@ test('context-only changes select the complete focused family, not a bypass for 
   assert.equal(selectCiProfile({ ...contextFixture, event: 'push' }), 'full');
   assert.equal(selectCiProfile({ ...contextFixture, sameRepo: 'false' }), 'full');
 });
+test('quota-only profile requires its closed modified family; no mixed scope or new module',()=>{
+  assert.equal(classifyCiPaths([scope,'apps/web/src/agent-quota-overview.component.ts']),'full');
+  const paths=[scope,'apps/api/src/delivery/quota-cache.ts','apps/api/src/delivery-go-quota-watch.test.ts','docs/delivery-cli.md'];
+  assert.equal(classifyCiPaths(paths),'quota');
+  for(const file of ['apps/api/src/delivery/codex-quota-session.ts','apps/api/src/delivery/go-quota-reader.ts','apps/api/src/mcp/quota-cache.ts'])assert.equal(classifyCiPaths([scope,file]),'quota');
+  for(const file of ['apps/api/src/delivery-cli.ts','apps/api/src/mcp/server.ts','apps/api/src/mcp/private-read.ts',
+    'apps/api/src/delivery/quota-dashboard.ts','apps/api/src/delivery-quota-dashboard.test.ts','apps/api/src/app.ts',
+    'apps/web/src/agent-quota-overview.component.ts','apps/api/src/delivery/context-gateway.ts','apps/api/src/delivery/quota-new.ts',
+    'apps/web/src/app.component.ts','README.md','pnpm-lock.yaml','.github/workflows/ci.yml','.github/scripts/di-up.mjs']){
+    assert.equal(classifyCiPaths([...paths,file]),'full',file);
+  }
+  for(const status of ['A','D','T'])assert.equal(validQuotaPathChange('apps/api/src/delivery/quota-cache.ts',status),false);
+  assert.equal(validQuotaPathChange('apps/api/src/delivery/quota-cache.ts','M'),true);
+  const x={...fixture,readPaths:()=>paths};
+  for(const runtime of ['22.22.3','24.24.0'])assert.equal(selectCiProfile({...x,runtime}),'quota');
+  for(const options of [{runtime:'26.15.1'},{event:'push'},{sameRepo:'false'}])assert.equal(selectCiProfile({...x,...options}),'full');
+});
 test('renamed sensitive paths and unverified diff never reduce the profile', () => {
   assert.equal(classifyCiPaths(['.github/scripts/old.mjs', 'docs/new.md']), 'full');
   assert.equal(selectCiProfile({ ...fixture, readPaths: () => ['docs/foo.md', 'apps/api/src/security.ts'] }), 'full');
@@ -74,6 +91,14 @@ test('workflow keeps exact push gate names, installation, build and smoke, and r
   assert.ok(focused?.includes("if: steps.profile.outputs.mode == 'context'"));
   assert.ok(focused?.includes('pnpm --filter @di/api exec node --import tsx --test'));
   assert.deepEqual(focused.match(/src\/[A-Za-z0-9.-]+\.test\.ts/g), contextCompatibilityTests);
+  const quota=workflow.split('      - name: Quota compatibility tests\n')[1]?.split('      - name: ')[0];
+  assert.ok(quota?.includes("if: steps.profile.outputs.mode == 'quota'"));
+  assert.ok(quota?.includes('pnpm --filter @di/api exec node --import tsx --test'));
+  assert.deepEqual(quota.match(/src\/[A-Za-z0-9.-]+\.test\.ts/g),quotaCompatibilityTests);
+  for(const name of ['Install pinned secret detector','Secret scanner synthetic tests','Secret scan tree and commit range','DI dogfood evidence tests','DI self-check on exact materialized revision','Lint']){
+    const step=workflow.split(`      - name: ${name}\n`)[1]?.split('      - name: ')[0];
+    assert.ok(step?.includes("if: steps.profile.outputs.mode == 'full' || steps.profile.outputs.mode == 'quota'"),name);
+  }
   // A focused pass must never substitute for the full Test gate used in the
   // manifest or by installed release verifiers.
   assert.match(workflow, /DI_CHECK_TEST: \$\{\{ steps.test.outcome \}\}/);
@@ -141,5 +166,20 @@ test('independent scope path gets ordinary profile only as a unique added declar
     assert.equal(profile(head,git('rev-parse','HEAD')),'full');
     git('rm',valid);git('commit','-qm','historical deletion');
     assert.equal(profile(head,git('rev-parse','HEAD')),'full');
+  }finally{rmSync(dir,{recursive:true,force:true});}
+});
+
+test('materialized quota modification is eligible; new family path and deletion stay full',()=>{
+  const dir=mkdtempSync(join(tmpdir(),'di-quota-ci-profile-'));
+  try{
+    const git=(...args)=>{const r=spawnSync('git',args,{cwd:dir,encoding:'utf8'});assert.equal(r.status,0);return r.stdout.trim();};
+    git('init','-q');git('config','user.name','Fixture');git('config','user.email','fixture@example.invalid');
+    const file='apps/api/src/delivery/quota-cache.ts',other='apps/api/src/delivery/go-quota-reader.ts';
+    mkdirSync(join(dir,'apps/api/src/delivery'),{recursive:true});writeFileSync(join(dir,file),'base');
+    git('add','.');git('commit','-qm','base');const base=git('rev-parse','HEAD');
+    const run=(b,h)=>spawnSync(process.execPath,[fileURLToPath(new URL('./di-ci-profile.mjs',import.meta.url))],{cwd:dir,encoding:'utf8',env:{...process.env,DI_CI_EVENT:'pull_request',EXPECTED_NODE:'24.24.0',DI_CI_SAME_REPO:'true',DI_CI_BASE:b,DI_CI_CANDIDATE:h}}).stdout.trim();
+    writeFileSync(join(dir,file),'modified');git('add','.');git('commit','-qm','modify');const modified=git('rev-parse','HEAD');assert.equal(run(base,modified),'quota');
+    writeFileSync(join(dir,other),'new');git('add','.');git('commit','-qm','new path');const added=git('rev-parse','HEAD');assert.equal(run(modified,added),'full');
+    git('rm',file);git('commit','-qm','remove');assert.equal(run(added,git('rev-parse','HEAD')),'full');
   }finally{rmSync(dir,{recursive:true,force:true});}
 });
