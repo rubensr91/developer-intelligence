@@ -220,3 +220,45 @@ La facturación permanece null salvo una declaración explícita separada
 `{"billedMs":120000,"proofRef":"REF-..."}`; se marca como reportada, no
 verificada ni convertida a cargo. No sumar facturación y duraciones como
 si fueran métricas equivalentes.
+
+### Preflight de integración (solo observación, #337)
+
+```bash
+pnpm --silent delivery merge-readiness --checkout /ruta/checkout-materializado < integration-observations.json
+```
+
+La entrada JSON explícita (schemaVersion 1) contiene `first` y `last`: dos
+observaciones del proveedor obtenidas antes y después de consultar la CI, con
+`repositoryId`, `headRepositoryId`, `pr`, `baseRef` (`develop`), `develop`
+(SHA real de develop, consultado separadamente de la PR), `prBase`, `head`,
+`candidate` (commit materializado de merge, no el head), `at` UTC ISO con
+milisegundos, `state` (`open`/`closed`), `draft`, `mergeable` (boolean/null) y
+`reviews` (`clear`/`blocked`/`unknown`). No sustituir un dato desconocido por
+una confirmación. Ambas observaciones deben ser recientes (120 s), coherentes
+y del mismo repositorio/PR. Si develop avanzó, el resultado es `stale-base`
+aunque la CI histórica fuera verde; no reejecuta tests ni modifica Git.
+
+`run` contiene `repositoryId`, `pr`, `id`, `attempt`, `base`, `head`,
+`candidate`, `manifestDigest` del self-check de CI (null si ausente), `status`
+(`pending`/`completed`), `conclusion` (`success`/`failure`/`cancelled`/
+`timed-out`/`unknown`/null), `inventoryComplete` y hasta tres `jobs` distintos.
+Cada job incluye `runtime`, `profile` (`full`/`context`/`compatibility`),
+`runAttempt`, `conclusion`, `artifact` (nombre exacto `di-dogfood-RUNTIME-CANDIDATE`
+y boolean `expired`, o null), y `steps` con resultados `pass`, `fail`,
+`not-run` o `unknown` para **secrets, scope, lint, test, build, postgres,
+smoke, browser, profile, profileContract, context, trace, artifact**. Los
+perfiles se recalculan a partir del manifiesto Git materializado mediante el
+selector de CI instalado: los runtimes secundarios solo necesitan las gates
+que realmente exige ese perfil, incluyendo la suite específica de contexto.
+No se vuelve a crear un perfil diferente ni a exigir suites innecesarias.
+
+Solo `consistent-reported-only` expresa que lo declarado coincide con el
+self-check local, el perfil y las gates esperadas. Cualquier otro estado es
+abstención con motivo (`stale-base`, `stale-head`, `stale-candidate`,
+`ci-pending`, `ci-failed`, `ci-incomplete`, `scope-unverified`, etc.). No
+verifica autenticidad del proveedor, no aprueba QA, no concede permisos ni
+fusiona nada. `mergeAuthorized` y `atomicBaseGuard` siempre son false: un
+merge manual concurrente puede mover develop incluso después de la segunda
+lectura. Se necesita nueva comprobación justo antes de fusionar y una
+protección de base en el proveedor para garantía efectiva. No cambies las
+protecciones ni saltes los controles. Cero llamadas a modelos.

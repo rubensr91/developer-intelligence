@@ -1,0 +1,52 @@
+{
+  "schemaVersion": 1,
+  "taskId": "TASK-DI-337",
+  "base": {
+    "algorithm": "sha1",
+    "hash": "4d7c27913c9e735bf412e606365a8365b886bf82"
+  },
+  "allowedPrefixes": [
+    ".github/di-scopes/TASK-DI-337/DEL-MERGE-READINESS.json",
+    "apps/api/src/delivery/merge-readiness.ts",
+    "apps/api/src/delivery-cli.ts",
+    "apps/api/src/delivery-merge-readiness.test.ts",
+    "docs/delivery-cli.md"
+  ],
+  "sensitivePrefixes": [
+    ".github",
+    ".github/di-scopes/TASK-DI-337/DEL-MERGE-READINESS.json",
+    "apps/api/src/delivery/merge-readiness.ts",
+    "apps/api/src/delivery-cli.ts",
+    "apps/api/src/delivery-merge-readiness.test.ts"
+  ],
+  "trace": {
+    "revision": 1,
+    "objective": "Preflight determinista de fuentes declaradas y candidate Git materializado, sin autoridad de fusión.",
+    "requirements": [
+      {
+        "id": "REQ-MERGE-READINESS",
+        "statement": "Detectar cambios de base/head/candidato y comparar evidencia CI y perfil de política sin permisos ni red.",
+        "criteria": [
+          {
+            "id": "AC-MERGE-READINESS",
+            "expected": "Rechazar referencias inconsistentes, antiguas o incompletas; comprobar manifest local y perfil efectivo; pruebas de candidatos simultáneos y abstención; salida sólo observación sin autoridad de merge.",
+            "checks": [
+              "scope",
+              "test",
+              "lint",
+              "build",
+              "secrets"
+            ],
+            "paths": [
+              ".github/di-scopes/TASK-DI-337/DEL-MERGE-READINESS.json",
+              "apps/api/src/delivery/merge-readiness.ts",
+              "apps/api/src/delivery-cli.ts",
+              "apps/api/src/delivery-merge-readiness.test.ts",
+              "docs/delivery-cli.md"
+            ]
+          }
+        ]
+      }
+    ]
+  }
+}

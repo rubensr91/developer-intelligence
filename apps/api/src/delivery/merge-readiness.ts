@@ -1,0 +1,73 @@
+import { createRequire } from 'node:module';
+import { resolve } from 'node:path';
+import { z } from 'zod';
+import { dogfoodCheck, dogfoodChecks, dogfoodRuntimes } from './dogfood';
+
+// This verifies consistency, not provider authenticity or permission to merge.
+// Use the SAME installed CI path classifier, never a caller-selected policy.
+type ProfileSelector=(input:{event:'pull_request';runtime:string;sameRepo:'true'|'false';base:string;candidate:string;readPaths:()=>string[]})=>'full'|'context'|'compatibility';
+function installedProfile():ProfileSelector {
+  const {selectCiProfile}=createRequire(__filename)(resolve(__dirname,'../../../../.github/scripts/di-ci-profile.mjs')) as {selectCiProfile:ProfileSelector};
+  return selectCiProfile;
+}
+const sha=z.string().regex(/^[a-f0-9]{40}$/);
+const digest=z.string().regex(/^[a-f0-9]{64}$/);
+const positive=z.number().int().min(1).max(Number.MAX_SAFE_INTEGER);
+const instant=z.string().refine(v=>Number.isFinite(Date.parse(v))&&new Date(v).toISOString()===v);
+const status=z.enum(['pass','fail','not-run','unknown']);
+const conclusion=z.enum(['success','failure','cancelled','timed-out','unknown']).nullable();
+const profile=z.enum(['full','context','compatibility']);
+const stepNames=[...dogfoodChecks,'profile','profileContract','context','trace','artifact'] as const;
+const steps=z.strictObject({secrets:status,scope:status,lint:status,test:status,build:status,postgres:status,smoke:status,browser:status,
+  profile:status,profileContract:status,context:status,trace:status,artifact:status});
+const refs=z.strictObject({repositoryId:positive,headRepositoryId:positive,pr:positive,baseRef:z.literal('develop'),
+  develop:sha,prBase:sha,head:sha,candidate:sha,at:instant,state:z.enum(['open','closed']),draft:z.boolean(),mergeable:z.boolean().nullable(),
+  reviews:z.enum(['clear','blocked','unknown'])});
+const job=z.strictObject({runtime:z.enum(dogfoodRuntimes),profile,runAttempt:positive,conclusion,steps,
+  artifact:z.strictObject({name:z.string().max(128),expired:z.boolean()}).nullable()});
+const inputSchema=z.strictObject({schemaVersion:z.literal(1),first:refs,last:refs,run:z.strictObject({repositoryId:positive,pr:positive,id:positive,attempt:positive,
+  base:sha,head:sha,candidate:sha,manifestDigest:digest.nullable(),status:z.enum(['pending','completed']),conclusion,inventoryComplete:z.boolean(),jobs:z.array(job).max(dogfoodRuntimes.length)})});
+
+type Reason='invalid-input'|'refs-unavailable'|'stale-base'|'stale-head'|'stale-candidate'|'review-blocked'|'ci-pending'|'ci-failed'|'ci-incomplete'|'scope-unverified'|'profile-mismatch'|'consistent-reported-only';
+function result(reason:Reason, pr:number|null, scopeChecked=false, observedJobs=0) {
+  return {schemaVersion:1,mode:'read-only-merge-readiness',status:reason,pr,scopeChecked,observedJobs,expectedJobs:dogfoodRuntimes.length,
+    trust:'caller-declared-unverified',providerAuthenticated:false,atomicBaseGuard:false,mergeAuthorized:false,executionAuthorized:false,networkUsed:false,modelCalls:0} as const;
+}
+
+/** Compare two provider ref observations with the exact materialized local PR
+ * candidate and declared CI steps. Stale/unknown is never treated as green.
+ * This cannot prevent another merge after the final snapshot; no mutations. */
+export function assessMergeReadiness(checkout:string, raw:unknown, now=Date.now()) {
+  const parsed=inputSchema.safeParse(raw);
+  if(!parsed.success||!Number.isFinite(now))return result('invalid-input',null);
+  const {first,last,run}=parsed.data,pr=last.pr;
+  const firstAt=Date.parse(first.at),lastAt=Date.parse(last.at);
+  if(first.repositoryId!==last.repositoryId||first.headRepositoryId!==last.headRepositoryId||first.pr!==pr||
+    run.repositoryId!==last.repositoryId||run.pr!==pr||firstAt>lastAt||lastAt>now||now-firstAt>120000)return result('refs-unavailable',pr);
+  if(first.develop!==last.develop||first.prBase!==first.develop||last.prBase!==last.develop||run.base!==last.develop)return result('stale-base',pr);
+  if(first.head!==last.head||run.head!==last.head)return result('stale-head',pr);
+  if(first.candidate!==last.candidate||run.candidate!==last.candidate||last.candidate===last.head)return result('stale-candidate',pr);
+  if(first.state!=='open'||last.state!=='open'||first.draft||last.draft||first.mergeable!==true||last.mergeable!==true)return result('refs-unavailable',pr);
+  if(first.reviews!=='clear'||last.reviews!=='clear')return result('review-blocked',pr);
+  if(run.status!=='completed')return result('ci-pending',pr);
+  if(run.conclusion!=='success')return result(run.conclusion===null||run.conclusion==='unknown'?'ci-incomplete':'ci-failed',pr);
+  const jobs=new Map(run.jobs.map(row=>[row.runtime,row]));
+  if(!run.inventoryComplete||jobs.size!==dogfoodRuntimes.length||jobs.size!==run.jobs.length||run.jobs.some(row=>row.runAttempt!==run.attempt))return result('ci-incomplete',pr,false,jobs.size);
+  let local:ReturnType<typeof dogfoodCheck>;
+  try { local=dogfoodCheck(checkout,last.develop,last.candidate,last.head); }
+  catch { return result('scope-unverified',pr,false,jobs.size); }
+  if(local.manifest.manifestDigest!==run.manifestDigest)return result('scope-unverified',pr,false,jobs.size);
+  let selectCiProfile:ProfileSelector;
+  try { selectCiProfile=installedProfile(); } catch { return result('profile-mismatch',pr,true,jobs.size); }
+  const readPaths=()=>local.manifest.changes.map(c=>c.path);
+  for(const runtime of dogfoodRuntimes){
+    const row=jobs.get(runtime)!;
+    const expected=selectCiProfile({event:'pull_request',runtime,sameRepo:last.repositoryId===last.headRepositoryId?'true':'false',base:last.develop,candidate:last.candidate,readPaths});
+    if(row.profile!==expected)return result('profile-mismatch',pr,true,jobs.size);
+    if(row.conclusion!=='success'||stepNames.some(k=>row.steps[k]==='fail'))return result(row.conclusion===null||row.conclusion==='unknown'?'ci-incomplete':'ci-failed',pr,true,jobs.size);
+    const required=expected==='full'?[...dogfoodChecks,'profile','profileContract','trace','artifact']as const:
+      expected==='context'?['build','smoke','profile','profileContract','context','artifact']as const:['build','smoke','profile','profileContract','artifact']as const;
+    if(required.some(k=>row.steps[k]!=='pass')||!row.artifact||row.artifact.expired||row.artifact.name!==`di-dogfood-${runtime}-${last.candidate}`)return result('ci-incomplete',pr,true,jobs.size);
+  }
+  return result('consistent-reported-only',pr,true,jobs.size);
+}
