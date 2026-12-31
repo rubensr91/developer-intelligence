@@ -113,7 +113,17 @@ enlaces. Arranque requiere `node`, `pnpm` y `/usr/bin/flock`.
    soporta la opción, `bash .github/scripts/di-up.sh update` vuelve a leerla.
    DI verifica identidad, autenticación y versión del servicio
    compartido y no lo inicia, reinicia ni detiene. Esto no habilita acceso
-   remoto ni control de agentes.
+   remoto ni control de agentes. El estado `registry-observation-stale`
+   distingue un snapshot válido pero antiguo (más de 120 s) de uno vacío
+   y fresco (`registry-observed`, incluso con cero sesiones). En modo
+   compartido el supervisor comprueba dos muestras antiguas iguales separadas
+   por al menos 15 s, después del margen de arranque de 120 s. Solo con
+   identidad/configuración verificadas, release sano y sin lock ni actualización
+   puede parar su watcher propio, confirmar su cierre y relanzarlo mediante
+   las guardas habituales, una vez por controlador. `observer.watchdog` muestra
+   el estado y número de intentos; no se reinicia OpenCode, no se borran
+   locks/snapshots y el histórico/relay no se usan como autoridad. Si no puede
+   recuperarse, sigue degradado o bloqueado y requiere diagnóstico del operador.
 4. **Relay:** reutiliza `di-relay/relay.json` y su PEM según la
    [configuración del buzón privado](docs/agent-relay.md#configuración-futura-solo-una-vez-por-el-operador).
    Para el histórico, añade `historyBaseRef` y `historyHeadRef` con las dos

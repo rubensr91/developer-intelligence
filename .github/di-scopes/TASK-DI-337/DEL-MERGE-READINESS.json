@@ -3,7 +3,7 @@
   "taskId": "TASK-DI-337",
   "base": {
     "algorithm": "sha1",
-    "hash": "564adaa1fd734c39dd2d24cfb415a8df379a2d26"
+    "hash": "4d7c27913c9e735bf412e606365a8365b886bf82"
   },
   "allowedPrefixes": [
     ".github/di-scopes/TASK-DI-337/DEL-MERGE-READINESS.json",

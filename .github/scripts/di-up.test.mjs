@@ -19,7 +19,7 @@ import {
   diUpPreflightRotation, diUpRotationGuard, diUpStartPreflight, diUpSupervisorLaunch,
   diUpWatcherRotationGuard, grantMutationRequiresConfirmedStop, openCodeSourceVersionConfigured,
   openCodeVersionFromToolOutput, ownsLoopbackListener,
-  probeDiUpRotationGuard, registryEvidence, relayEvidence, releaseStatusFromEvent, verifiedOpenCodeHealth,
+  probeDiUpRotationGuard, observerRecoveryDecision, registryEvidence, relayEvidence, releaseStatusFromEvent, verifiedOpenCodeHealth,
   settleProvisionalOpenCode, settings, supervisorReadinessConfirmed, waitForAuthenticatedOpenCode,
   withDiUpRotationGate
 } from './di-up.mjs';
@@ -167,10 +167,38 @@ test('registry distinguishes fresh idle observations, missing selections and old
       'registry-observation-unverified');
   }
   assert.equal(registryEvidence(api, snapshot, instance, now, now).reason, 'registry-observation-unverified');
-  assert.equal(registryEvidence(api, { ...snapshot, observedAt: iso(-121000) }, instance, 0, now).state, 'degraded');
+  assert.equal(registryEvidence(api, { ...snapshot, observedAt: iso(-121000) }, instance, 0, now).reason, 'registry-observation-stale');
+  assert.deepEqual(registryEvidence(api, { ...snapshot, sessions: [] }, instance, now - 2000, now),
+    { state: 'healthy', reason: 'registry-observed', observed: 0 });
   assert.equal(registryEvidence({ status: 'unavailable' },
     { ...snapshot, sessions: [], coverage: { selected: 1, unavailable: 1 } }, instance, 0, now).reason,
   'selected-session-unavailable');
+});
+
+test('shared observer watchdog requires a stable stale sample and limits recovery to one attempt', () => {
+  const observation = { schemaVersion:1, kind:'snapshot', sequence:2, instanceId:'INSTANCE-DEMO', adapter:'opencode', version:'2.7.0', observedAt:iso(-180000), sessions:[] };
+  const evidence = { observation, instance:'INSTANCE-DEMO', startedAt:now-180000, now, prior:null, eligible:true, unlocked:true, attempts:0 };
+  const first = observerRecoveryDecision(evidence);
+  assert.equal(first.state, 'confirming-stale');
+  assert.equal(observerRecoveryDecision({...evidence, prior:first.sample, now:now+14999}).state, 'confirming-stale');
+  assert.equal(observerRecoveryDecision({...evidence, prior:first.sample, now:now+15000}).state, 'restart-owned-watcher');
+  assert.equal(observerRecoveryDecision({...evidence, prior:first.sample, now:now+15000, attempts:1}).state, 'budget-exhausted');
+  assert.equal(observerRecoveryDecision({...evidence, prior:first.sample, now:now+15000, startedAt:now-170000}).state, 'confirming-stale');
+  assert.equal(observerRecoveryDecision({...evidence, prior:first.sample, now:now+15000, observation:{...observation,observedAt:iso(-175000)}}).state, 'confirming-stale');
+  assert.equal(observerRecoveryDecision({...evidence, prior:first.sample, now:now-1}).state, 'confirming-stale');
+});
+
+test('watchdog abstains on fresh empty observations, startup grace, lock, unavailable identity and bad metadata', () => {
+  const observation = { schemaVersion:1, kind:'snapshot', sequence:2, instanceId:'INSTANCE-DEMO', adapter:'opencode', version:'2.7.0', observedAt:iso(-180000), sessions:[] };
+  const evidence = { observation, instance:'INSTANCE-DEMO', startedAt:now-180000, now, prior:null, eligible:true, unlocked:true, attempts:0 };
+  const prior = observerRecoveryDecision(evidence).sample;
+  for (const change of [ { eligible:false }, { unlocked:false }, { startedAt:now-120000 }, { startedAt:NaN },
+    { instance:'INSTANCE-OTHER' }, { attempts:NaN }, { observation:null }, { observation:{...observation,adapter:'other'} },
+    { observation:{...observation,schemaVersion:2} }, { observation:{...observation,sequence:0} },
+    { observation:{...observation,version:'invalid'} }, { observation:{...observation,sessions:null} },
+    { observation:{...observation,observedAt:iso(-1000)} }, { observation:{...observation,observedAt:iso(1)} } ]) {
+    assert.deepEqual(observerRecoveryDecision({...evidence, prior, ...change}), {state:'not-eligible',sample:null});
+  }
 });
 
 test('OpenCode tool version parser accepts valid upgrades and rejects malformed output', () => {
