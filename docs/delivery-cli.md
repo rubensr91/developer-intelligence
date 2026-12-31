@@ -220,3 +220,59 @@ La facturación permanece null salvo una declaración explícita separada
 `{"billedMs":120000,"proofRef":"REF-..."}`; se marca como reportada, no
 verificada ni convertida a cargo. No sumar facturación y duraciones como
 si fueran métricas equivalentes.
+
+### Observación de cuotas Go y Codex (offline, #301)
+
+```bash
+pnpm --silent delivery quota-preview < quota-observations.json
+```
+
+Esta primera fase **no consulta proveedores**. La entrada es una selección
+explícita de observaciones JSON locales, sin credenciales: `schemaVersion:1`,
+`observations` (hasta 32) con `provider` (`opencode-go` o `openai-codex`),
+`accountId` (`ACCOUNT-…`) y `poolId` (`POOL-…`) opacos definidos por el operador,
+`observedAt` ISO UTC con milisegundos, `status` (`ok`, `unauthorized`,
+`forbidden`, `throttled` o `unavailable`), `retryAfterSeconds` (entero en segundos
+sólo si está limitado; en otro caso null), y `payload` (respuesta de lectura
+si está disponible; null en errores). El JSON de esta fase admite sólo valores
+numéricos enteros (el porcentaje en Go y en el App Server está documentado o
+tipado como entero); suministra sólo los campos de los medidores, sin detalles
+de créditos/precios ni respuestas ajenas. Nunca incluir una clave API, token OAuth
+ni datos privados en aliases o en el envoltorio. El monitor de red y la
+verificación de identidad real del proveedor son fases separadas.
+
+- OpenCode Go/Plus/Teams: `payload` sigue el objeto `usage` de la [API oficial
+  de consulta de Go](https://opencode.ai/docs/console/go/#usage), con tres
+  ventanas rolling, weekly y monthly. La cuota incluida es un pool, no un
+  presupuesto distinto por modelo. 401/403/429 se traducen a estados de la
+  observación; un 429 de lectura no demuestra que se haya agotado la inferencia.
+- Codex suscripción ChatGPT: `payload` es el resultado de la lectura
+  [account/rateLimits/read del App Server](https://developers.openai.com/codex/app-server#6-rate-limits-chatgpt)
+  (no una notificación parcial). Si existe `rateLimitsByLimitId`, prevalece
+  sobre la proyección legacy `rateLimits`; no se suman. Buckets se representan
+  por digest local; no se devuelven etiquetas, datos de créditos o reset-credit
+  IDs. Una vista solo legacy o incompleta conserva estado parcial. No se
+  mezclan Go, Codex suscripción y OpenAI API facturada. Según el [contrato
+  del protocolo](https://github.com/openai/codex/blob/main/codex-rs/app-server-protocol/src/protocol/v2/account.rs),
+  los campos `ordinaryUsageAllowed` y `spendControlReached`, cuando existen,
+  impiden interpretar porcentajes bajos como recuperación ante un bloqueo.
+  Ausencia de permiso ordinario no es evidencia de disponibilidad. Este corte
+  no cambia credenciales ni pide fallback a otros modelos.
+
+Ejemplo puramente sintético:
+
+```json
+{"schemaVersion":1,"observations":[{"provider":"opencode-go","accountId":"ACCOUNT-DEMO","poolId":"POOL-GO","observedAt":"2026-01-01T10:00:00.000Z","status":"ok","retryAfterSeconds":null,"payload":{"usage":{"rolling":{"status":"ok","percent":30,"resetsAt":"2026-01-01T15:00:00.000Z"},"weekly":{"status":"ok","percent":70,"resetsAt":"2026-01-05T00:00:00.000Z"},"monthly":{"status":"ok","percent":20,"resetsAt":"2026-02-01T00:00:00.000Z"}}}}]}
+```
+
+Usa timestamps reales para observar frescura; este ejemplo intencionalmente
+antiguo devuelve `stale`. Vencidas las ventanas o tras 120 s sin evidencia,
+no se muestra capacidad verde. Se reemplaza la observación antigua por la
+nueva con el mismo alias de proveedor/cuenta/pool, incluso si falla; evidencia
+simultánea contradictoria se marca conflicto. No se suman ventanas, PCs ni
+modelos. Los umbrales de consejo 70/90/100 se calculan sobre el porcentaje
+reportado por ventana, sin convertirlo a tokens o USD. Un límite explícito
+implica esperar confirmación de reset; no se reanuda automáticamente por la
+fecha estimada. El resultado nunca prueba cupo, permisos de ejecución ni
+identidad de cuenta (`caller-declared-unverified`); sin red, sin auto-switch,
+sin inferencia, sin consumir créditos ni activar pagos.
