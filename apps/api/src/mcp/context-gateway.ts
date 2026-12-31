@@ -119,17 +119,26 @@ export async function openContextGatewayGrant(env: NodeJS.ProcessEnv) {
         await revalidate();
         let text: string;
         let response;
+        let computeCache: 'hit' | 'miss' | undefined;
         if (request.operation === 'output') {
           if (!output) throw invalid();
           response = output.execute(request);
           text = serializeContextGatewayOutputResponse(response, request.budget.maxResponseBytes);
         } else {
           if (!source) throw invalid();
+          const before = request.operation === 'skeleton' ? source.skeletonCacheStats() : null;
           response = source.execute(request);
           text = serializeContextGatewayResponse(response, request.budget.maxResponseBytes);
+          if (before && (response.status === 'ok' || response.status === 'partial')) {
+            // The grant is busy for this exact invocation; only a single
+            // counter increment is per-call evidence, never a lifetime ratio.
+            const after = source.skeletonCacheStats();
+            if (after.hits - before.hits === 1 && after.misses === before.misses) computeCache = 'hit';
+            else if (after.misses - before.misses === 1 && after.hits === before.hits) computeCache = 'miss';
+          }
         }
         await revalidate();
-        observations?.record(response);
+        observations?.record(response, computeCache);
         return text;
       } finally { busy = false; }
     },

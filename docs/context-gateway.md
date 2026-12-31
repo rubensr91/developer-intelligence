@@ -683,3 +683,26 @@ medición de coste de transporte y recall exacto con fixtures pequeños y
 largos, búsqueda/rangos, skeleton/ampliación, relecturas y veredictos de
 capturas. No representa tokens facturados ni adopción automática. El
 piloto real por tarea aceptada sigue pendiente.
+
+### Visor de eficiencia de contexto (#387)
+
+El centro de control de agentes muestra la última observación Gateway antes
+del registro de sesiones, sin añadir peticiones de red. La observación local
+v2 añade únicamente el tamaño del payload compacto y del estructurado original
+para salidas servidas, y el acierto/fallo de cómputo AST de una llamada
+esqueleto cuando exactamente un contador del lector privado avanzó. No es un
+ratio de caché del proveedor ni una prueba de uso por el modelo. Las
+operaciones que no usan esa caché muestran «no aplica»; cuando no existe
+incremento verificable, «no observado». El lector nuevo admite registros v1
+sin inventar desglose ni caché; el escritor actual produce v2 tras revalidar la
+concesión. Un lector/escritor anterior desconoce v2 y falla cerrado: actualizar
+DI/cliente de forma coordinada, sin reiniciar otras sesiones ni borrar el
+registro para recuperarlo. Se preservan TTL, aislamiento y formato acotado.
+
+La UI distingue entrada (fuente + estructurado), payload de datos y tamaño
+serializado de la respuesta. Puede haber menos tokens estimados del payload
+y más bytes de respuesta por el envelope. La diferencia de representación
+no incluye catálogo MCP, llamadas, relecturas ni consumo del proveedor. No
+se vincula el último registro con tareas, sesiones o estrategias nativas no
+observadas, ni se afirma ahorro real de tokens/dinero. El historial y
+comparaciones por intento se añadirán sólo con fuentes reales y atribución.

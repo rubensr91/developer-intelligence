@@ -262,6 +262,10 @@ test('source grant uses sealed exact reader; unsupported mount topology fails cl
       assert.equal(sample?.sourceBytes, response.metrics.sourceBytes);
       assert.equal(sample?.estimatedTokens, null);
       assert.equal(sample?.observedTokens, null);
+      assert.equal(sample?.schemaVersion,2);
+      if(sample?.schemaVersion!==2)throw Error('v2 expected');
+      assert.equal(sample.outputPayload,null);
+      assert.equal(sample.computeCache,request.operation==='skeleton'?'miss':'not-applicable');
     }
     const sourceOnlyDir=join(f.root,'source-only');await mkdir(sourceOnlyDir,{mode:0o700});
     const sourceOnlyRaw=JSON.stringify({schemaVersion:1,source});
@@ -282,11 +286,18 @@ test('source grant uses sealed exact reader; unsupported mount topology fails cl
     const skeletonRequest = { schemaVersion: 1, contextRef, operation: 'skeleton', path: 'src/example.ts', budget: { maxResponseBytes: 4096 } };
     const warm = oneText(await call(client, skeletonRequest));
     assert.equal(oneText(await call(client, skeletonRequest)), warm);
+    const cached = gatewayObservationView(observations,true).observation;
+    assert.equal(cached?.schemaVersion,2);
+    if(cached?.schemaVersion!==2)throw Error('v2 expected');
+    assert.equal(cached.computeCache,'hit');
     await chmod(path, 0o600);
     const denied = ContextGatewayResponseV1Schema.parse(JSON.parse(oneText(await call(client, skeletonRequest))));
     assert.equal(denied.status, 'blocked');
     assert.equal(denied.completeness.reason, 'snapshot-mutable');
     assert.deepEqual(denied.data.items, []);
+    const blockedSample = gatewayObservationView(observations,true).observation;
+    if(blockedSample?.schemaVersion!==2)throw Error('v2 expected');
+    assert.equal(blockedSample.computeCache,'not-observed');
   } finally { await client.close(); }
 });
 

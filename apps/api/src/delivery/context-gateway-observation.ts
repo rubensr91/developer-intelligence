@@ -14,34 +14,58 @@ const invalid = () => new Error('Invalid local gateway observation');
 const count = z.number().int().min(0).max(Number.MAX_SAFE_INTEGER);
 const utc = z.string().refine(value => Number.isFinite(Date.parse(value)) && new Date(value).toISOString() === value);
 const estimation = z.strictObject({ before: count, after: count, method: z.literal('heuristic-utf8-bytes-div-4-v1') });
-const observationSchema = z.strictObject({
-  schemaVersion: z.literal(1), observedAt: utc,
+const observationFields = {
+  observedAt: utc,
   operation: z.enum(['skeleton', 'slice', 'search', 'output']),
   status: z.enum(['ok', 'partial', 'blocked', 'unavailable']),
   selectedCount: count.max(50), omittedCount: count.nullable(),
   sourceBytes: count.nullable(), responseBytes: count.min(1).max(CONTEXT_GATEWAY_LIMITS.maxResponseBytes),
   estimatedTokens: estimation.nullable(), observedTokens: z.null(),
   executionAuthorized: z.literal(false),
-}).refine(value => {
+};
+type BaseObservation = z.infer<z.ZodObject<typeof observationFields>>;
+const validObservation = (value: BaseObservation) => {
   const served = value.status === 'ok' || value.status === 'partial';
   return (served ? value.sourceBytes !== null : value.sourceBytes === null && value.selectedCount === 0 && value.omittedCount === null) &&
     (value.status !== 'ok' || value.omittedCount === 0) &&
     (value.operation === 'output' && served ? value.estimatedTokens !== null : value.estimatedTokens === null);
+};
+const legacyObservationSchema = z.strictObject({ schemaVersion: z.literal(1), ...observationFields }).refine(validObservation);
+const payload = z.strictObject({ structuredBytes: count.max(CONTEXT_GATEWAY_LIMITS.maxFileBytes), compactedBytes: count.max(CONTEXT_GATEWAY_LIMITS.maxResponseBytes) });
+const cache = z.enum(['hit', 'miss', 'not-observed', 'not-applicable']);
+const currentObservationSchema = z.strictObject({ schemaVersion: z.literal(2), ...observationFields, outputPayload: payload.nullable(), computeCache: cache }).refine(value => {
+  if (!validObservation(value)) return false;
+  const served = value.status === 'ok' || value.status === 'partial';
+  const output = value.operation === 'output' && served;
+  if (output !== (value.outputPayload !== null)) return false;
+  if (value.operation !== 'skeleton') { if (value.computeCache !== 'not-applicable') return false; }
+  else if (value.computeCache === 'not-applicable' || !served && value.computeCache !== 'not-observed') return false;
+  if (value.outputPayload) {
+    const total = value.sourceBytes! + value.outputPayload.structuredBytes;
+    if (!Number.isSafeInteger(total) || value.outputPayload.compactedBytes > value.responseBytes ||
+      value.estimatedTokens?.before !== Math.ceil(total / 4) || value.estimatedTokens?.after !== Math.ceil(value.outputPayload.compactedBytes / 4)) return false;
+  }
+  return true;
 });
+// New readers accept the old last-record shape without inventing fields.
+const observationSchema = z.union([legacyObservationSchema, currentObservationSchema]);
 type Observation = z.infer<typeof observationSchema>;
+export type GatewayComputeCache = z.infer<typeof cache>;
 
 type Response = ContextGatewayResponseV1 | ContextGatewayOutputCompactionResponseV1;
 // Only called after the exact response has been serialized and its grant revalidated.
 // No text, IDs, paths, digests, cursor, capture, task or client data are persisted.
-export function projectGatewayObservation(response: Response, observedAt: string): Observation {
+export function projectGatewayObservation(response: Response, observedAt: string, computeCache?: 'hit' | 'miss'): z.infer<typeof currentObservationSchema> {
   const served = response.status === 'ok' || response.status === 'partial';
   const metrics = response.metrics;
-  return observationSchema.parse({
-    schemaVersion: 1, observedAt, operation: response.operation, status: response.status,
+  return currentObservationSchema.parse({
+    schemaVersion: 2, observedAt, operation: response.operation, status: response.status,
     selectedCount: response.data.items.length, omittedCount: response.completeness.omittedCount,
     sourceBytes: served ? metrics.sourceBytes : null, responseBytes: metrics.responseBytes,
     estimatedTokens: served && 'estimationMethod' in metrics ?
       { before: metrics.estimatedInputTokensBefore, after: metrics.estimatedInputTokensAfter, method: metrics.estimationMethod } : null,
+    outputPayload: served && 'compactedBytes' in metrics ? { structuredBytes: metrics.structuredBytes, compactedBytes: metrics.compactedBytes } : null,
+    computeCache: response.operation === 'skeleton' ? (served ? computeCache ?? 'not-observed' : 'not-observed') : 'not-applicable',
     observedTokens: null, executionAuthorized: false,
   });
 }
@@ -140,14 +164,14 @@ export function openGatewayObservationWriter(dir: string | undefined, exclusions
   try {
     const identity = withRoot(dir, exclusions, r => ({ dev: r.dev, ino: r.ino, uid: r.uid }));
     let disabled = false;
-    return Object.freeze({ record(response: Response) {
+    return Object.freeze({ record(response: Response, computeCache?: 'hit' | 'miss') {
       if (disabled) return;
       try {
         withRoot(dir, exclusions, r => {
           if (!same(r, identity)) throw invalid();
           // A concurrent atomic replacement can make a previously opened file
           // disappear. Drop this measurement, not the next valid measurement.
-          try { write(r, projectGatewayObservation(response, new Date().toISOString())); } catch { /* non-authoritative telemetry */ }
+          try { write(r, projectGatewayObservation(response, new Date().toISOString(), computeCache)); } catch { /* non-authoritative telemetry */ }
           check(r);
         });
       } catch { disabled = true; } // root identity failure is latched; no private path exposed.

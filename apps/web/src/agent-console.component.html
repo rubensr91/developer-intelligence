@@ -19,6 +19,8 @@
 <app-agent-attention [feed]="feed()" [value]="feed()?.attention" [checkedAt]="feed()?.checkedAt ?? ''"
   [registryStatus]="feed()?.status ?? 'unavailable'" [connectionFailed]="failed() || !feed()" />
 
+<app-agent-context-observation [value]="feed()?.contextGatewayObservation" [connectionFailed]="failed() || !feed()" />
+
 <app-agent-quota-overview [value]="feed()?.quotaObservation" [connectionFailed]="failed() || !feed()" />
 
 @if (feed(); as data) {
@@ -297,7 +299,6 @@
   </div>
 </dialog>
 
-<app-agent-context-observation [value]="feed()?.contextGatewayObservation" [connectionFailed]="failed() || !feed()" />
 <app-agent-task-usage />
 <app-agent-dogfood-report />
 <app-agent-question-inbox />
