@@ -28,8 +28,9 @@ const help = {
     fixture: 'fixture --profile frontend|backend (synthetic JSON to stdout)',
     'ci-timing': 'ci-timing < job-metadata.json (offline, caller-declared)',
     'merge-readiness': 'merge-readiness --checkout ABS < integration-observations.json (read-only, caller-declared)',
-    'quota-codex-read': 'quota-codex-read --account ACCOUNT-ID --pool POOL-ID --codex-bin ABS --sha256 DIGEST --execute (one local App Server read, operator only)',
-    'quota-go-read': 'quota-go-read --account ACCOUNT-ID --pool POOL-ID --execute < explicit-key-stdin (one HTTPS GET, local operator only)',
+    'quota-status': 'quota-status --cache ABS (read-only local reported quota cache, no network)',
+    'quota-codex-read': 'quota-codex-read --account ACCOUNT-ID --pool POOL-ID --codex-bin ABS --sha256 DIGEST [--cache ABS] --execute (one local App Server read, operator only)',
+    'quota-go-read': 'quota-go-read --account ACCOUNT-ID --pool POOL-ID [--cache ABS] --execute < explicit-key-stdin (one HTTPS GET, local operator only)',
     'quota-preview': 'quota-preview < quota-observations.json (offline Go/Codex, caller-declared)',
     'worktree-inventory': 'worktree-inventory --checkout ABS (read-only local Git registration counts)',
     'validate-plan': 'validate-plan < draft.json',
@@ -73,8 +74,9 @@ const commands: Record<string, { required: string[]; optional?: string[]; write?
   'ci-timing': { required: [] },
   'merge-readiness': { required: ['checkout'] },
   'quota-preview': { required: [] },
-  'quota-codex-read': { required: ['account','pool','codex-bin','sha256'], write: true },
-  'quota-go-read': { required: ['account','pool'], write: true },
+  'quota-status': { required: ['cache'] },
+  'quota-codex-read': { required: ['account','pool','codex-bin','sha256'], optional: ['cache'], write: true },
+  'quota-go-read': { required: ['account','pool'], optional: ['cache'], write: true },
   'worktree-inventory': { required: ['checkout'] },
   'validate-plan': { required: [] },
   'import-plan': { required: [], write: true },
@@ -231,9 +233,15 @@ async function main() {
   if (command === 'help') return preview(help);
   if (command === 'ci-timing') return preview(summarizeCiTiming(decodeDeliveryJson(stdin())));
   if (command === 'merge-readiness') return preview(assessMergeReadiness(get(flags,'checkout'),decodeDeliveryJson(stdin())));
-  if (command === 'quota-codex-read') return preview(await readCodexQuotaLocal({accountId:get(flags,'account'),poolId:get(flags,'pool')},get(flags,'codex-bin'),get(flags,'sha256')));
+  if (command === 'quota-status') return preview((await import('./delivery/quota-cache')).readQuotaCache(get(flags,'cache')));
+  if (command === 'quota-codex-read') {
+    const binding={accountId:get(flags,'account'),poolId:get(flags,'pool')};
+    const result=await readCodexQuotaLocal(binding,get(flags,'codex-bin'),get(flags,'sha256'));
+    return preview(flags.has('cache')?{...result,cache:(await import('./delivery/quota-cache')).recordQuotaCache(get(flags,'cache'),{provider:'openai-codex',...binding},result)}:result);
+  }
   if (command === 'quota-go-read') {
-    const observer=createGoQuotaObserver({accountId:get(flags,'account'),poolId:get(flags,'pool')},()=>{
+    const binding={accountId:get(flags,'account'),poolId:get(flags,'pool')};
+    const observer=createGoQuotaObserver(binding,()=>{
       if(process.stdin.isTTY)throw new Error();
       const bytes=Buffer.alloc(2052);let length=0;
       try {
@@ -242,7 +250,8 @@ async function main() {
         return new TextDecoder('utf-8',{fatal:true}).decode(bytes.subarray(0,length)).replace(/\r?\n$/,'');
       }finally{bytes.fill(0);}
     });
-    return preview(await observer.observe());
+    const result=await observer.observe();
+    return preview(flags.has('cache')?{...result,cache:(await import('./delivery/quota-cache')).recordQuotaCache(get(flags,'cache'),{provider:'opencode-go',...binding},result)}:result);
   }
   if (command === 'quota-preview') return preview(previewQuotaObservation(decodeDeliveryJson(stdin())));
   if (command === 'worktree-inventory') return preview(observeRegisteredWorktrees(get(flags,'checkout')));

@@ -1,0 +1,52 @@
+{
+  "schemaVersion": 1,
+  "taskId": "TASK-DI-301",
+  "base": {
+    "algorithm": "sha1",
+    "hash": "10982ff192f6cc94e6b5743547e344aaf81fe99e"
+  },
+  "allowedPrefixes": [
+    ".github/di-scopes/TASK-DI-301/DEL-QUOTA-CACHE.json",
+    "apps/api/src/delivery/quota-cache.ts",
+    "apps/api/src/delivery-quota-cache.test.ts",
+    "apps/api/src/delivery-cli.ts",
+    "docs/delivery-cli.md"
+  ],
+  "sensitivePrefixes": [
+    ".github",
+    ".github/di-scopes/TASK-DI-301/DEL-QUOTA-CACHE.json",
+    "apps/api/src/delivery/quota-cache.ts",
+    "apps/api/src/delivery-quota-cache.test.ts",
+    "apps/api/src/delivery-cli.ts"
+  ],
+  "trace": {
+    "revision": 1,
+    "objective": "Caché privada y acotada de proyecciones de cuotas por pool, sin red ni autoridad.",
+    "requirements": [
+      {
+        "id": "REQ-QUOTA-CACHE",
+        "statement": "Reemplazo transaccional por pool, abstención ante datos viejos/conflictivos, lectura local sin red ni datos crudos.",
+        "criteria": [
+          {
+            "id": "AC-QUOTA-CACHE",
+            "expected": "Caché SQLite privada, un registro por pool hasta 32; tiempo/errores/concurrencia/expiración correctos, no side effects al leer ausente, CLI opt-in y sin ejecución/modelos.",
+            "checks": [
+              "scope",
+              "test",
+              "lint",
+              "build",
+              "secrets"
+            ],
+            "paths": [
+              ".github/di-scopes/TASK-DI-301/DEL-QUOTA-CACHE.json",
+              "apps/api/src/delivery/quota-cache.ts",
+              "apps/api/src/delivery-quota-cache.test.ts",
+              "apps/api/src/delivery-cli.ts",
+              "docs/delivery-cli.md"
+            ]
+          }
+        ]
+      }
+    ]
+  }
+}
