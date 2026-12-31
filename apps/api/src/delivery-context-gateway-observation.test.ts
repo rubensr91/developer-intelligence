@@ -41,6 +41,10 @@ test('closed last-response projection keeps only safe metrics; estimates are nev
   assert.equal(view.observation?.sourceBytes, response.metrics.sourceBytes);
   assert.equal(view.observation?.estimatedTokens?.before, response.metrics.estimatedInputTokensBefore);
   assert.equal(view.observation?.observedTokens, null);
+  assert.equal(view.observation?.schemaVersion, 2);
+  if (view.observation?.schemaVersion !== 2) throw Error('v2 observation expected');
+  assert.deepEqual(view.observation.outputPayload,{structuredBytes:response.metrics.structuredBytes,compactedBytes:response.metrics.compactedBytes});
+  assert.equal(view.observation.computeCache,'not-applicable');
   const raw = readFileSync(file, 'utf8');
   assert.doesNotMatch(raw, /PRIVATE-FIXTURE|private fixture text|digest|cursor|path|session/i);
   assert.deepEqual(readdirSync(dir), [filename]);
@@ -55,6 +59,24 @@ test('closed last-response projection keeps only safe metrics; estimates are nev
   assert.deepEqual(readdirSync(dir), [filename]);
   assert.equal(gatewayObservationView(dir, true, Date.parse(last.observation!.observedAt) + 120001).status, 'stale');
   assert.equal(gatewayObservationView(dir, true, Date.parse(last.observation!.observedAt) - 1).observation, null);
+});
+test('v1 metadata remains readable and can advance to a verified v2 projection', t => {
+  const { dir, file } = fixture(t);
+  const v2 = projectGatewayObservation(reader.execute(request), new Date().toISOString());
+  const { outputPayload, computeCache, ...fields } = v2;
+  assert.ok(outputPayload); assert.equal(computeCache,'not-applicable');
+  const v1 = { ...fields, schemaVersion: 1 };
+  writeFileSync(file, canonicalDeliveryJson(v1), { mode: 0o600 });
+  assert.deepEqual(gatewayObservationView(dir,true).observation,v1);
+  openGatewayObservationWriter(dir,[])!.record(reader.execute(request));
+  const upgraded = gatewayObservationView(dir,true).observation;
+  assert.equal(upgraded?.schemaVersion,2);
+  for(const invalid of [{...v2,computeCache:'hit'},{...v2,outputPayload:{...outputPayload,compactedBytes:v2.responseBytes+1}}, {...v2,estimatedTokens:{...v2.estimatedTokens,before:99999}}, {...v2,outputPayload:null}]) {
+    writeFileSync(file,canonicalDeliveryJson(invalid),{mode:0o600});
+    assert.equal(gatewayObservationView(dir,true).status,'unavailable');
+    openGatewayObservationWriter(dir,[])?.record(reader.execute(request));
+    assert.equal(readFileSync(file,'utf8'),canonicalDeliveryJson(invalid));
+  }
 });
 test('opt-in absent, remote disabled, unsafe paths and root replacement fail closed', t => {
   const { dir, parent, file } = fixture(t);

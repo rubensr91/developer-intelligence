@@ -1,0 +1,62 @@
+{
+  "schemaVersion": 1,
+  "taskId": "TASK-DI-387",
+  "base": {
+    "algorithm": "sha1",
+    "hash": "92117266f19bef60f7eb6687811a6e0eb93eaee3"
+  },
+  "allowedPrefixes": [
+    ".github/di-scopes/TASK-DI-387/DEL-CONTEXT-EFFICIENCY-PANEL.json",
+    "apps/api/src/delivery/context-gateway-observation.ts",
+    "apps/api/src/mcp/context-gateway.ts",
+    "apps/api/src/delivery-context-gateway-observation.test.ts",
+    "apps/api/src/mcp-context-gateway.test.ts",
+    "apps/web/src/agent-context-observation.component.ts",
+    "apps/web/src/agent-console.component.html",
+    "apps/web/e2e/agent-context-observation.spec.ts",
+    "docs/context-gateway.md"
+  ],
+  "sensitivePrefixes": [
+    ".github",
+    "apps/api/src/mcp/context-gateway.ts",
+    "apps/api/src/delivery-context-gateway-observation.test.ts",
+    "apps/api/src/mcp-context-gateway.test.ts",
+    "apps/web/e2e",
+    "apps/web/e2e/agent-context-observation.spec.ts"
+  ],
+  "trace": {
+    "revision": 1,
+    "objective": "Visor de eficiencia de contexto con métricas de representación y caché observadas, sin falsa atribución.",
+    "requirements": [
+      {
+        "id": "REQ-CONTEXT-EFFICIENCY-PANEL",
+        "statement": "Reutilizar feed local existente, compatibilidad del último registro y distinguir respuesta/payload/estimación/consumo no observado.",
+        "criteria": [
+          {
+            "id": "AC-CONTEXT-EFFICIENCY-PANEL",
+            "expected": "Payload y respuesta exactos, caché de cómputo por operación; v1 legible, desconocido/caducado/malformado seguro, UI accesible y responsive, sin nuevos endpoints ni permisos.",
+            "checks": [
+              "scope",
+              "test",
+              "lint",
+              "build",
+              "browser",
+              "secrets"
+            ],
+            "paths": [
+              ".github/di-scopes/TASK-DI-387/DEL-CONTEXT-EFFICIENCY-PANEL.json",
+              "apps/api/src/delivery/context-gateway-observation.ts",
+              "apps/api/src/mcp/context-gateway.ts",
+              "apps/api/src/delivery-context-gateway-observation.test.ts",
+              "apps/api/src/mcp-context-gateway.test.ts",
+              "apps/web/src/agent-context-observation.component.ts",
+              "apps/web/src/agent-console.component.html",
+              "apps/web/e2e/agent-context-observation.spec.ts",
+              "docs/context-gateway.md"
+            ]
+          }
+        ]
+      }
+    ]
+  }
+}
