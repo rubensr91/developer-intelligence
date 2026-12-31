@@ -26,7 +26,8 @@ const codexWindow=z.object({usedPercent:percent,windowDurationMins:z.number().in
   resetsAt:z.number().int().min(0).max(8_640_000_000_000).nullable()});
 const bucket=z.object({limitId:bucketId,primary:codexWindow.nullable(),secondary:codexWindow.nullable(),
   rateLimitReachedType:z.string().min(1).max(256).nullable().optional(),spendControlReached:z.boolean().nullable().optional()});
-const codexPayload=z.object({rateLimits:bucket.optional(),rateLimitsByLimitId:z.record(bucketId,bucket).nullable().optional(),
+const legacyBucket=bucket.extend({limitId:bucketId.nullable()});
+const codexPayload=z.object({rateLimits:legacyBucket.optional(),rateLimitsByLimitId:z.record(bucketId,bucket).nullable().optional(),
   ordinaryUsageAllowed:z.boolean().nullable().optional()})
   .refine(v=>v.rateLimits!==undefined||v.rateLimitsByLimitId!=null);
 type WindowKind='rolling'|'weekly'|'monthly'|'primary'|'secondary';
@@ -45,14 +46,14 @@ function decode(r:Row):Decoded {
   }
   const parsed=codexPayload.safeParse(r.payload);if(!parsed.success)return unknown();
   const map=parsed.data.rateLimitsByLimitId??undefined,legacy=parsed.data.rateLimits;
-  const buckets=map!==undefined?Object.entries(map):legacy?[[legacy.limitId,legacy] as const]:[];
+  const buckets:ReadonlyArray<readonly [string,z.infer<typeof legacyBucket>]> = map!==undefined?Object.entries(map):legacy?.limitId?[[legacy.limitId,legacy] as const]:[];
   if(buckets.length>16||buckets.some(([id,b])=>id!==b.limitId))return unknown();
   // The multi-bucket view supersedes legacy. An absent legacy bucket in a
   // supplied map means incomplete coverage, not permission to append it.
-  let complete=map!==undefined&&buckets.length>0&&(!legacy||Object.hasOwn(map,legacy.limitId));
+  let complete=map!==undefined&&buckets.length>0&&(!legacy||legacy.limitId!==null&&Object.hasOwn(map,legacy.limitId));
   const ordinaryUsageAllowed=parsed.data.ordinaryUsageAllowed??null;
   let serverLimited=false,providerBlocked:boolean|null=ordinaryUsageAllowed===false?true:null;const windows:Window[]=[];
-  for(const [id,b] of buckets.sort(([a],[b])=>a.localeCompare(b))){
+  for(const [id,b] of [...buckets].sort(([a],[b])=>a.localeCompare(b))){
     const limited=b.rateLimitReachedType===undefined?null:b.rateLimitReachedType==='rate_limit_reached';
     if(limited===true)serverLimited=true;
     if(b.spendControlReached===true||b.rateLimitReachedType!=null&&b.rateLimitReachedType!=='rate_limit_reached')providerBlocked=true;

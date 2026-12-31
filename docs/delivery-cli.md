@@ -356,3 +356,50 @@ recepción); `lastResponseCredentialAccepted` es la evidencia de la última
 respuesta válida, no una autenticación nueva al devolver caché. El subobjeto
 `quota` procede del normalizador offline y su `networkUsed:false` se refiere
 exclusivamente a esa proyección, no a la consulta exterior.
+
+### Codex: lectura de límites de una sesión local explícita (#301 A.3)
+
+El App Server documenta [account/rateLimits/read](https://developers.openai.com/codex/app-server#6-rate-limits-chatgpt)
+y el contrato público de [sus parámetros](https://github.com/openai/codex/blob/main/codex-rs/app-server-protocol/src/protocol/v2/account.rs).
+La prueba local `quota-codex-read` abre **un App Server propio**, sólo por stdio
+JSONL, en una carpeta temporal vacía. Requiere `--execute`, la ruta absoluta
+canónica del ejecutable nativo Codex instalado que el operador ya confía y su
+SHA-256 conocido. No busca binarios, no ejecuta wrappers/argumentos arbitrarios,
+no abre puertos, no usa el servidor compartido y no lee credenciales por sí
+mismo. Codex puede usar su configuración y autenticación local existente y
+consultar sus servicios; no se inicia sesión, no se pide token ni prompt.
+
+Ejemplo Bash en Linux (seleccionar el **binario nativo**, no el wrapper npm):
+
+```bash
+# Elegir el binario nativo de la instalación de confianza. Si es un wrapper,
+# sustituir CODEX_BIN por la ruta canónica al binario real.
+CODEX_BIN=$(realpath "$(command -v codex)")
+CODEX_SHA=$(sha256sum "$CODEX_BIN" | cut -d' ' -f1)
+pnpm --silent delivery quota-codex-read --account ACCOUNT-LOCAL --pool POOL-CODEX --codex-bin "$CODEX_BIN" --sha256 "$CODEX_SHA" --execute
+```
+
+En macOS calcular el digest con `shasum -a 256`; en PowerShell, con
+`(Get-FileHash -Algorithm SHA256 $CODEX_BIN).Hash.ToLowerInvariant()`.
+El pin local sólo verifica los bytes seleccionados, no certifica el proveedor
+ni protege contra un proceso hostil del mismo usuario. No usar rutas bajas de
+confianza. La consulta tiene 10 s totales, marcos JSONL de hasta 64 KiB, 128 KiB
+acumulados y 32 mensajes. Los tres mensajes salientes son `initialize`,
+`initialized` y `account/rateLimits/read` con `excludeResetCreditDetails:true`,
+`supportsLunaReserve:false`, sin thread ni capacidades experimentales. No se
+responden solicitudes del servidor; actualizaciones de cuota/cuenta concurrentes
+invalidan la observación: no se interpretan como evidencia completa. El lector
+sólo devuelve la proyección normalizada, no IDs de cuenta, crédito, rutas, datos
+brutos ni errores del servidor. Una vista legacy sin identificador no invalida
+el mapa válido, pero marca cobertura parcial. El alias local no prueba identidad.
+
+Se cierra stdin y sólo se señaliza el propio hijo si hace falta; si el cierre no
+se confirma se abstiene y requiere intervención. No toca otras sesiones. La
+prueba es manual, no un monitor persistente; no inicia inferencia, consume
+créditos, cambia modelos o activa fallbacks. El subobjeto `quota.networkUsed`
+se refiere a la proyección offline; `appServerMayContactProvider` distingue el
+proceso real de la proyección. Pruebas automáticas con streams sintéticos y
+binario ficticio sin ejecutarlo; no se acredita un piloto de cuenta real.
+El cierre confirmado corresponde al proceso hijo directo, no certifica el resto
+del sistema. Con `stop-unconfirmed` se devuelve sólo el PID propio si conocido,
+para revisión manual; no se reintenta ni se elimina el directorio de trabajo.
