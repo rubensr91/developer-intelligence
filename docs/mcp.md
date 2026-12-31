@@ -349,3 +349,30 @@ la petición MCP. Las estimaciones sólo existen para salida GW.4 (heurística
 UTF-8 / 4 sobre las magnitudes de su propio contrato); no son tokens reales
 ni ahorro certificado. Para fuente GW.1–3 no se inventa una estimación.
 La prueba de impacto medido por tarea sigue siendo #271.
+
+## Cuotas locales compactas por MCP (#301 A.5)
+
+Con una caché privada autorizada de `delivery quota-status`, el operador puede
+habilitar sólo `DI_MCP_ENABLED=true` y `DI_MCP_QUOTA_CACHE_DIR=/ruta/canónica/privada`
+en la configuración stdio de DI. El directorio debe existir, estar fuera del
+checkout y tener modo 0700 y propietario local (POSIX). No se crea desde MCP.
+La concesión se vuelve a verificar en cada lectura y queda rechazada si cambia
+la identidad del directorio. La base ausente devuelve `not-configured`.
+
+La herramienta `quota_overview` acepta sólo `provider` opcional (`opencode-go`
+o `openai-codex`) y `limit` de 1 a 8 (por defecto 4). Devuelve una sola proyección
+compacta de texto JSON, sin repetirla en `structuredContent`: estado, aviso,
+peor ventana fresca, próxima espera, cobertura y referencia pseudónima del pool.
+No se copian aliases privados, IDs reales, credenciales, créditos ni rutas. Los
+pools bloqueados/agotados se priorizan; no se suman cuotas ni se interpreta un
+snapshot obsoleto como disponible. El MCP no refresca el proveedor, no inicia
+OpenCode/Codex y no autoriza despacho, gasto ni inferencia. Usar antes de iniciar
+trabajo cuando aporte valor, no consultar por cada petición al modelo; `quota-status`
+conserva los detalles locales cuando se necesitan.
+
+Dogfood local de DI (31-12-2026, datos sintéticos, n=1): el CLI completo con
+cuatro pools y doce ventanas devolvió 4.676 bytes de JSON; el MCP stdio con
+los mismos cuatro pools, sólo su peor ventana fresca, devolvió 1.690 bytes de
+texto JSON y cero pools omitidos (una llamada 19,78 ms, sin red ni modelos,
+sin duplicación estructurada). Son bytes de salida y distinta granularidad,
+no una medición de tokens, coste, calidad ni ahorro causal en tareas reales.
