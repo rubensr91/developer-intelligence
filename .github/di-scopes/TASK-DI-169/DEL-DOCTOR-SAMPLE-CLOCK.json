@@ -1,0 +1,51 @@
+{
+  "schemaVersion": 1,
+  "taskId": "TASK-DI-169",
+  "base": {
+    "algorithm": "sha1",
+    "hash": "70bf9be041e105a3982bb565a83c5e4a45263cef"
+  },
+  "allowedPrefixes": [
+    ".github/di-scopes/TASK-DI-169/DEL-DOCTOR-SAMPLE-CLOCK.json",
+    ".github/scripts/di-doctor.mjs",
+    ".github/scripts/di-doctor.test.mjs",
+    ".github/scripts/di-diagnostic-relay.test.mjs",
+    "docs/diagnostics.md"
+  ],
+  "sensitivePrefixes": [
+    ".github",
+    ".github/scripts/di-doctor.mjs",
+    ".github/scripts/di-doctor.test.mjs",
+    ".github/scripts/di-diagnostic-relay.test.mjs"
+  ],
+  "trace": {
+    "revision": 1,
+    "objective": "Evitar falsos cambios de frescura y reservas redundantes sin tocar protección de capacidad o histórico.",
+    "requirements": [
+      {
+        "id": "REQ-SAMPLE-CLOCK",
+        "statement": "Tomar tiempo final común de informe después de probes/lecturas, preservar casos antiguos/futuros y cambios reales; no alterar journal, auth, transporte, guardas ni cuotas.",
+        "criteria": [
+          {
+            "id": "AC-SAMPLE-CLOCK",
+            "expected": "Reproducción determinista de escritura concurrente, frontera temporal y comparación con antiguos timestamps; diez avisos potenciales pasan a uno al no cambiar la salud, transiciones genuinas y solicitud válida mantienen reserva; cero proveedor/modelo.",
+            "checks": [
+              "scope",
+              "test",
+              "lint",
+              "build",
+              "secrets"
+            ],
+            "paths": [
+              ".github/di-scopes/TASK-DI-169/DEL-DOCTOR-SAMPLE-CLOCK.json",
+              ".github/scripts/di-doctor.mjs",
+              ".github/scripts/di-doctor.test.mjs",
+              ".github/scripts/di-diagnostic-relay.test.mjs",
+              "docs/diagnostics.md"
+            ]
+          }
+        ]
+      }
+    ]
+  }
+}

@@ -95,14 +95,31 @@ export function writeDiagnosticRecord(dir,root,r){privateDir(dir,root);if(!valid
   try{fd=openSync(temp,constants.O_WRONLY|constants.O_CREAT|constants.O_EXCL|constants.O_NOFOLLOW,0o600);writeFileSync(fd,JSON.stringify(r));fsyncSync(fd);closeSync(fd);fd=undefined;privateExisting(dest);renameSync(temp,dest);}
   finally{if(fd!==undefined)closeSync(fd);rmSync(temp,{force:true});}
 }
-export function readDiagnosticRecord(dir,root,service,now=new Date()){
-  try{privateDir(dir,root);const path=recordPath(dir,service);if(!privateExisting(path))return {status:'not-recorded'};const r=JSON.parse(boundedFile(path,8192));if(!validRecord(r,service))throw invalid();const age=+now-Date.parse(r.observedAt);return {status:age<0||age>120000?'historical':'observed',record:r};}catch{return {status:'unavailable'};}
+function readValidatedDiagnosticRecord(dir,root,service){
+  try{privateDir(dir,root);const path=recordPath(dir,service);if(!privateExisting(path))return {status:'not-recorded'};const r=JSON.parse(boundedFile(path,8192));if(!validRecord(r,service))throw invalid();return {record:r};}catch{return {status:'unavailable'};}
 }
-export async function collectDoctor(root,{stateDir=null,node=process.versions.node,probe=loopbackProbe,now=new Date(),git=checkout}={}){
+function classifyRecord(sample,now){
+  if(!('record' in sample))return sample;
+  const age=+now-Date.parse(sample.record.observedAt);
+  return {status:!Number.isFinite(age)||age<0||age>120000?'historical':'observed',record:sample.record};
+}
+export function readDiagnosticRecord(dir,root,service,now){
+  const sample=readValidatedDiagnosticRecord(dir,root,service);
+  return classifyRecord(sample,now??new Date());
+}
+export async function collectDoctor(root,{stateDir=null,node=process.versions.node,probe=loopbackProbe,now,clock=()=>new Date(),git=checkout}={}){
   const real=realpathSync(root),deps=dependencyEvidence(real),current=git(real);const checks=Object.fromEntries(await Promise.all(Object.keys(endpoints).map(async k=>[k,await probe(k)])));
   const config={privateConfigSelected:Boolean(process.env.DI_CONFIG_PATH),authModeConfigured:Boolean(process.env.DI_AUTH_MODE),databaseConfigured:Boolean(process.env.DATABASE_URL)};
-  const logs=Object.fromEntries(services.map(service=>[service,stateDir?readDiagnosticRecord(stateDir,real,service,now):{status:'not-configured'}]));
-  return {schemaVersion:1,mode:'di-local-diagnostics',observedAt:now.toISOString(),node:version.test(node)?node:null,nodeCompatible:compatibleNode(node),checkout:current,dependencies:deps,configurationPresence:config,loopback:checks,logs,executionAuthorized:false,externalNetworkUsed:false,rawLogsIncluded:false};
+  const samples=Object.fromEntries(services.map(service=>[service,stateDir?readValidatedDiagnosticRecord(stateDir,real,service):{status:'not-configured'}]));
+  // Use one timestamp AFTER probes and file reads. The owned services refresh
+  // their snapshots concurrently; sampling the clock before the probes used
+  // to misclassify a freshly written record as future/historical, causing
+  // alternating fingerprints and unnecessary durable relay reservations.
+  // A genuinely future or >120s old record is still historical. Explicit
+  // fixture `now` retains its original fixed-time semantics.
+  const observed=now??clock();if(!(observed instanceof Date)||!Number.isFinite(+observed))throw invalid();
+  const logs=Object.fromEntries(services.map(service=>[service,classifyRecord(samples[service],observed)]));
+  return {schemaVersion:1,mode:'di-local-diagnostics',observedAt:observed.toISOString(),node:version.test(node)?node:null,nodeCompatible:compatibleNode(node),checkout:current,dependencies:deps,configurationPresence:config,loopback:checks,logs,executionAuthorized:false,externalNetworkUsed:false,rawLogsIncluded:false};
 }
 async function runService(root,service,dir){
   const real=realpathSync(root);privateDir(dir,real);if(!services.includes(service))throw invalid();
