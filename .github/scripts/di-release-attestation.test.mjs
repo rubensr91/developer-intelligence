@@ -72,3 +72,64 @@ test('GitHub cooldown uses the later provider bound and never exposes HTTP bodie
   assert.equal(failure(200, {}), null);
   assert.equal(releaseFailureDetails({ reason: 'github-rate-limited', retryAt: 'anything' }), null);
 });
+
+const v2Full='DI release policy v2 full',v2Compat='DI release policy v2 compatibility',v2Test='Runtime compatibility tests';
+const v2Common=['Select CI validation profile','CI profile contract tests','Record DI dogfood observations','Save DI dogfood observations'];
+const omitted=['DI self-check on exact materialized revision','Secret scan tree and commit range','Lint','Test','Validate Compose PostgreSQL and run database tests','Web E2E tests'];
+const step=(name,conclusion='success')=>({name,status:'completed',conclusion});
+function profileV2(v,secondary=[true,true]){
+  if(!v.jobs)return v;
+  v.jobs.forEach((j,i)=>{
+    const compat=i<2&&secondary[i];
+    if(compat)for(const g of j.steps)if(omitted.includes(g.name))g.conclusion='skipped';
+    j.steps.push(...v2Common.map(name=>step(name)),step(v2Full,compat?'skipped':'success'),step(v2Compat,compat?'success':'skipped'),step(v2Test,compat?'success':'skipped'),step('Build DI criterion trace report',compat?'skipped':'success'));
+  });
+  return v;
+}
+test('v2 exact successful primary plus two explicit compatibility jobs; omitted gates honestly not-run',async()=>{
+  const evidence=await inspect(fixture(v=>profileV2(v)));
+  assert.equal(evidence.schemaVersion,2);assert.equal(evidence.ci.validationPolicy,'profiled-v2');
+  for(const [i,j] of evidence.ci.jobs.entries()){
+    assert.equal(j.profile,i===2?'full':'compatibility');
+    assert.equal(j.compatibilityTests,i===2?'not-run':'pass');
+    for(const [name,outcome] of Object.entries(j.checks))assert.equal(outcome,i===2||name==='build'||name==='smoke'?'pass':'not-run');
+  }
+  assert.equal(evidence.executionAuthorized,false);assert.equal(evidence.providerIdentityVerified,false);assert.throws(()=>requireFreshPublicRelease(evidence,config,new Date(now)));
+  const historical=await inspect(fixture());assert.equal(historical.schemaVersion,1);assert.equal(historical.ci.validationPolicy,undefined);assert.equal(historical.ci.jobs[0].profile,undefined);
+});
+test('v2 all-full matrix remains valid and does not skip any gate',async()=>{
+  const evidence=await inspect(fixture(v=>profileV2(v,[false,false])));
+  assert.equal(evidence.schemaVersion,2);assert.ok(evidence.ci.jobs.every(j=>j.profile==='full'&&j.compatibilityTests==='not-run'&&Object.values(j.checks).every(x=>x==='pass')));
+});
+test('v2 refuses inconsistent profiles, primary compatibility, missing/duplicate markers, missing gates, false skips, stale jobs and downgrade',async()=>{
+  const find=(j,name)=>j.steps.find(s=>s.name===name);
+  const remove=(j,name)=>{j.steps=j.steps.filter(s=>s.name!==name);};
+  const negatives=[
+    v=>{profileV2(v,[true,false]);},
+    v=>{profileV2(v);const j=v.jobs[2];find(j,v2Full).conclusion='skipped';find(j,v2Compat).conclusion='success';find(j,v2Test).conclusion='success';for(const name of omitted)find(j,name).conclusion='skipped';find(j,'Build DI criterion trace report').conclusion='skipped';},
+    v=>{profileV2(v);remove(v.jobs[0],v2Full);},
+    v=>{profileV2(v);remove(v.jobs[1],v2Compat);},
+    v=>{profileV2(v);v.jobs[0].steps.push(step(v2Compat));},
+    v=>{profileV2(v);find(v.jobs[0],v2Full).conclusion='success';},
+    v=>{profileV2(v);find(v.jobs[0],v2Compat).status='in_progress';},
+    v=>{profileV2(v);find(v.jobs[0],v2Test).conclusion='skipped';},
+    v=>{profileV2(v);remove(v.jobs[0],v2Test);},
+    v=>{profileV2(v);find(v.jobs[0],'Build').conclusion='failure';},
+    v=>{profileV2(v);find(v.jobs[1],'Smoke API and web').conclusion='skipped';},
+    v=>{profileV2(v);find(v.jobs[1],'Install dependencies').conclusion='skipped';},
+    v=>{profileV2(v);remove(v.jobs[0],'Secret scan tree and commit range');},
+    v=>{profileV2(v);find(v.jobs[0],'Lint').conclusion='success';},
+    v=>{profileV2(v);find(v.jobs[2],'Test').conclusion='skipped';},
+    v=>{profileV2(v);find(v.jobs[2],'DI self-check on exact materialized revision').conclusion='skipped';},
+    v=>{profileV2(v);remove(v.jobs[2],'Build DI criterion trace report');},
+    v=>{profileV2(v);find(v.jobs[1],'Save DI dogfood observations').conclusion='skipped';},
+    v=>{profileV2(v);find(v.jobs[0],'CI profile contract tests').conclusion='failure';},
+    v=>{profileV2(v);v.jobs[1].run_attempt=2;},
+    v=>{profileV2(v);v.jobs[0].head_sha=other;},
+    v=>{profileV2(v);v.jobs[1].id=v.jobs[0].id;},
+    v=>{profileV2(v);v.jobs[0].steps=v.jobs[0].steps.filter(s=>![v2Full,v2Compat,v2Test].includes(s.name));},
+    v=>{profileV2(v);for(const j of v.jobs)j.steps=j.steps.filter(s=>![v2Full,v2Compat,v2Test].includes(s.name));},
+    v=>{v.jobs[0].steps.push(step(v2Test,'skipped'));}
+  ];
+  for(const [i,mutate] of negatives.entries())await assert.rejects(inspect(fixture(v=>{if(v.jobs)mutate(v);return v;})),undefined,`negative ${i}`);
+});
