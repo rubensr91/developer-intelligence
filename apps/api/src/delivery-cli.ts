@@ -16,6 +16,7 @@ import { decodeDeliveryJson, policySnapshot, sealPlan } from './delivery/snapsho
 import { benchmarkFixture, deliveryReport } from './delivery/report';
 import { summarizeCiTiming } from './delivery/ci-timing';
 import { assessMergeReadiness } from './delivery/merge-readiness';
+import { previewQuotaObservation } from './delivery/quota-observation';
 import { observeRegisteredWorktrees } from './delivery/git-manifest';
 import { pilotPreparation } from './delivery/isolation-spike';
 
@@ -25,6 +26,7 @@ const help = {
     fixture: 'fixture --profile frontend|backend (synthetic JSON to stdout)',
     'ci-timing': 'ci-timing < job-metadata.json (offline, caller-declared)',
     'merge-readiness': 'merge-readiness --checkout ABS < integration-observations.json (read-only, caller-declared)',
+    'quota-preview': 'quota-preview < quota-observations.json (offline Go/Codex, caller-declared)',
     'worktree-inventory': 'worktree-inventory --checkout ABS (read-only local Git registration counts)',
     'validate-plan': 'validate-plan < draft.json',
     'import-plan': 'import-plan --execute < draft.json',
@@ -66,6 +68,7 @@ const commands: Record<string, { required: string[]; optional?: string[]; write?
   fixture: { required: ['profile'] },
   'ci-timing': { required: [] },
   'merge-readiness': { required: ['checkout'] },
+  'quota-preview': { required: [] },
   'worktree-inventory': { required: ['checkout'] },
   'validate-plan': { required: [] },
   'import-plan': { required: [], write: true },
@@ -222,6 +225,7 @@ function main() {
   if (command === 'help') return preview(help);
   if (command === 'ci-timing') return preview(summarizeCiTiming(decodeDeliveryJson(stdin())));
   if (command === 'merge-readiness') return preview(assessMergeReadiness(get(flags,'checkout'),decodeDeliveryJson(stdin())));
+  if (command === 'quota-preview') return preview(previewQuotaObservation(decodeDeliveryJson(stdin())));
   if (command === 'worktree-inventory') return preview(observeRegisteredWorktrees(get(flags,'checkout')));
   if (command === 'fixture') return preview(fixture(get(flags,'profile')));
   if (command === 'benchmark-fixture') return preview(benchmarkFixture());

@@ -1,0 +1,52 @@
+{
+  "schemaVersion": 1,
+  "taskId": "TASK-DI-301",
+  "base": {
+    "algorithm": "sha1",
+    "hash": "98599643ad33846b558cc079832ca505ac40c9d5"
+  },
+  "allowedPrefixes": [
+    ".github/di-scopes/TASK-DI-301/DEL-QUOTA-NORMALIZATION.json",
+    "apps/api/src/delivery/quota-observation.ts",
+    "apps/api/src/delivery-cli.ts",
+    "apps/api/src/delivery-quota-observation.test.ts",
+    "docs/delivery-cli.md"
+  ],
+  "sensitivePrefixes": [
+    ".github",
+    ".github/di-scopes/TASK-DI-301/DEL-QUOTA-NORMALIZATION.json",
+    "apps/api/src/delivery/quota-observation.ts",
+    "apps/api/src/delivery-cli.ts",
+    "apps/api/src/delivery-quota-observation.test.ts"
+  ],
+  "trace": {
+    "revision": 1,
+    "objective": "Normalización local sin red de cuotas Go y Codex para continuidad de tareas.",
+    "requirements": [
+      {
+        "id": "REQ-QUOTA-NORMALIZATION",
+        "statement": "Distinguir ventanas de cuota de tokens/coste, reemplazar snapshot por pool, no autorizar inferencia, y abstenerse ante datos desconocidos o antiguos.",
+        "criteria": [
+          {
+            "id": "AC-QUOTA-NORMALIZATION",
+            "expected": "Tres ventanas Go y mapa Codex sin duplicar legacy, sin datos de cuenta sensibles, errores y expiración explícitos, no suma por PC/modelo, aviso 70/90/100 como consejo, sin red ni autoridad.",
+            "checks": [
+              "scope",
+              "test",
+              "lint",
+              "build",
+              "secrets"
+            ],
+            "paths": [
+              ".github/di-scopes/TASK-DI-301/DEL-QUOTA-NORMALIZATION.json",
+              "apps/api/src/delivery/quota-observation.ts",
+              "apps/api/src/delivery-cli.ts",
+              "apps/api/src/delivery-quota-observation.test.ts",
+              "docs/delivery-cli.md"
+            ]
+          }
+        ]
+      }
+    ]
+  }
+}
