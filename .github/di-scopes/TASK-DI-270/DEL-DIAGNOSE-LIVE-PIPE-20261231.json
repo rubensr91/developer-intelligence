@@ -11,7 +11,11 @@
     "packages/di-cli/lib/diagnose.mjs",
     "packages/di-cli/test/cli.test.mjs"
   ],
-  "sensitivePrefixes": [".github"],
+  "sensitivePrefixes": [
+    ".github",
+    "packages/di-cli/test",
+    "packages/di-cli/test/cli.test.mjs"
+  ],
   "trace": {
     "revision": 1,
     "objective": "Hacer utilizable el diagnóstico de sólo lectura con el informe real del supervisor durante la validación PC1 de Gateway.",
