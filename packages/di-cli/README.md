@@ -93,3 +93,15 @@ consumo valorado de allowance. Los desconocidos siguen siendo `null`;
 la cobertura del task completo y la frescura de la fuente no se prueban
 por una lectura reciente de caché. Sin prompts, nombres de modelos, rutas,
 UUID crudo ni consultas al proveedor. Sin ejecución ni permisos de gasto.
+
+## Agentes observados
+
+`di agents list [--json]` consulta `/api/agents/overview` de API y proxy
+locales, el mismo registro del visor. Muestra hasta 16 sesiones con estado
+efectivo, prioriza externas/espera/activas, diferencia fixtures y omisiones,
+y sólo presenta título, proyecto/versión, rol y modelo si fueron observados
+y son aptos para esta proyección. No abre el directorio de trabajo ni lee
+prompts, preguntas, logs, binding o identificadores originales. El remoto
+queda deshabilitado. Idle no significa capacidad disponible ni permiso para
+control, ejecución o asignación. No contactar proveedores ni sumar las dos
+observaciones.

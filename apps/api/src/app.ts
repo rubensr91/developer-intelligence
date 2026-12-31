@@ -21,6 +21,7 @@ import { McpUsageEvidence } from './delivery/mcp-usage-evidence';
 import { TaskUsageModule } from './metrics/task-usage-http';
 import { TaskUsageLinkModule } from './metrics/task-usage-link-http';
 import { CvStore } from './cv-store';
+import { agentCliOverview } from './delivery/agent-cli-overview';
 import { quotaDashboardView } from './delivery/quota-dashboard';
 import { gatewayObservationView } from './delivery/context-gateway-observation';
 const PUBLIC_CONFIG = Symbol('public-config');
@@ -76,6 +77,9 @@ export class IntelligenceController {
   @Get('agents/quota')
   @Header('Cache-Control', 'no-store')
   agentsQuota() { return this.quotaObservation(); }
+  @Get('agents/overview')
+  @Header('Cache-Control', 'no-store')
+  agentsOverview() { return agentCliOverview(this.agentRegistry,this.agentTitleLocal); }
   @Post('agents/opencode/interrupt')
   @HttpCode(200)
   async interruptOpenCode(@Req() req:IncomingMessage) {

@@ -13,8 +13,8 @@ test('portable entrypoint reports its own package version; JSON is versioned and
   assert.equal(cli('--version').stdout.trim(),version);
   const r=cli('version','--json');assert.equal(r.status,0);assert.equal(r.stderr,'');
   assert.deepEqual(JSON.parse(r.stdout),{schemaVersion:1,command:'version',ok:true,result:{name:'Developer Intelligence CLI',version},executionAuthorized:false,modelCalls:0});
-  assert.equal(cli('--help').status,0);assert.match(cli().stdout,/di \[help\|version\|paths\|status\|quota\|metrics\|project info\|project map\]/);
-  assert.equal(JSON.parse(cli('help','--json').stdout).result.commands.length,8);
+  assert.equal(cli('--help').status,0);assert.match(cli().stdout,/di \[help\|version\|paths\|status\|quota\|metrics\|agents list\|project info\|project map\]/);
+  assert.equal(JSON.parse(cli('help','--json').stdout).result.commands.length,9);
 });
 test('strict bounded arguments do not echo user input, errors are controllable',async()=>{
   for(const args of [['--json','version'],['version','--json','--json'],['unknown'],['--version','extra'],['paths','--execute'],['project'],['project','info','--execute'],['project','search','--json'],['project','map','--execute'],['secret-looking-argument','--json']]){

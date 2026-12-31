@@ -1,0 +1,69 @@
+{
+  "schemaVersion": 1,
+  "taskId": "TASK-DI-322",
+  "base": {
+    "algorithm": "sha1",
+    "hash": "9ad0e4eaa7e80db1097cb7dfbcb7db61f452743b"
+  },
+  "allowedPrefixes": [
+    ".github/di-scopes/TASK-DI-322/DEL-CLI-AGENTS.json",
+    "apps/api/src/app.ts",
+    "apps/api/src/delivery/agent-cli-overview.ts",
+    "apps/api/src/delivery-agent-console-health.test.ts",
+    "packages/di-cli/lib/status.mjs",
+    "packages/di-cli/lib/agents.mjs",
+    "packages/di-cli/lib/cli.mjs",
+    "packages/di-cli/test/cli.test.mjs",
+    "packages/di-cli/test/status.test.mjs",
+    "packages/di-cli/test/pack.mjs",
+    "packages/di-cli/README.md"
+  ],
+  "sensitivePrefixes": [
+    ".github",
+    "apps/api/src/app.ts",
+    "apps/api/src/delivery/agent-cli-overview.ts",
+    "apps/api/src/delivery-agent-console-health.test.ts",
+    "packages/di-cli/lib/status.mjs",
+    "packages/di-cli/lib/agents.mjs",
+    "packages/di-cli/lib/cli.mjs",
+    "packages/di-cli/test",
+    "packages/di-cli/test/cli.test.mjs",
+    "packages/di-cli/test/status.test.mjs"
+  ],
+  "trace": {
+    "revision": 1,
+    "objective": "Observar agentes desde CLI local, sin confundir fixture/obsoleto/capacidad ni volver a importar datos.",
+    "requirements": [
+      {
+        "id": "REQ-CLI-AGENTS",
+        "statement": "Proyección de registro existente sólo local, hasta16 sesiones priorizadas deterministas, modo y estados efectivos, recuentos/omisiones separados, refs seudónimas, sólo metadatos ya observados y saneados, ningún dato de unión, pregunta o capacidad; rechazo de respuesta inesperada, no ejecutar.",
+        "criteria": [
+          {
+            "id": "AC-CLI-AGENTS",
+            "expected": "Pruebas API real registro fresco/obsoleto/fixture/remoto, títulos/proyectos admitidos y credencial bloqueada, CLI transporte fijo, schema/timestamp/invariantes, pack nativo; dogfood API con fixtures explícitos, cero proveedor/ejecución.",
+            "checks": [
+              "scope",
+              "test",
+              "lint",
+              "build",
+              "secrets"
+            ],
+            "paths": [
+              ".github/di-scopes/TASK-DI-322/DEL-CLI-AGENTS.json",
+              "apps/api/src/app.ts",
+              "apps/api/src/delivery/agent-cli-overview.ts",
+              "apps/api/src/delivery-agent-console-health.test.ts",
+              "packages/di-cli/lib/status.mjs",
+              "packages/di-cli/lib/agents.mjs",
+              "packages/di-cli/lib/cli.mjs",
+              "packages/di-cli/test/cli.test.mjs",
+              "packages/di-cli/test/status.test.mjs",
+              "packages/di-cli/test/pack.mjs",
+              "packages/di-cli/README.md"
+            ]
+          }
+        ]
+      }
+    ]
+  }
+}
