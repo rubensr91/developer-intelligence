@@ -1,0 +1,53 @@
+{
+  "schemaVersion": 1,
+  "taskId": "TASK-DI-270",
+  "base": {
+    "algorithm": "sha1",
+    "hash": "8623a1d0c588277b7a169cbf0cca7cd4c14acd3a"
+  },
+  "allowedPrefixes": [
+    ".github/di-scopes/TASK-DI-270/DEL-DIAGNOSE-LIVE-PIPE-20261231.json",
+    "packages/di-cli/lib/cli.mjs",
+    "packages/di-cli/lib/diagnose.mjs",
+    "packages/di-cli/test/cli.test.mjs"
+  ],
+  "sensitivePrefixes": [".github"],
+  "trace": {
+    "revision": 1,
+    "objective": "Hacer utilizable el diagnóstico de sólo lectura con el informe real del supervisor durante la validación PC1 de Gateway.",
+    "requirements": [
+      {
+        "id": "REQ-LIVE-PIPE",
+        "statement": "Consumir stdin explícito y acotado aunque di-up tarde en producir salida, sin leer un TTY ni aceptar más de 64 KiB.",
+        "criteria": [
+          {
+            "id": "AC-LIVE-PIPE",
+            "expected": "Un pipe real con entrega diferida y fragmentada conserva el resultado del informe; entrada sobredimensionada, documentos múltiples y claves repetidas siguen rechazados.",
+            "checks": ["scope", "test", "lint", "build", "secrets"],
+            "paths": [
+              ".github/di-scopes/TASK-DI-270/DEL-DIAGNOSE-LIVE-PIPE-20261231.json",
+              "packages/di-cli/lib/cli.mjs",
+              "packages/di-cli/lib/diagnose.mjs",
+              "packages/di-cli/test/cli.test.mjs"
+            ]
+          }
+        ]
+      },
+      {
+        "id": "REQ-RELEASE-REASONS",
+        "statement": "Reconocer motivos cerrados de release emitidos por el supervisor sin atribuir frescura, capacidad ni autoridad.",
+        "criteria": [
+          {
+            "id": "AC-RELEASE-REASONS",
+            "expected": "running exige SHA válido para aparecer como sano reportado; CI pendiente o no verificada se conserva como atención de atestación, sin alterar salud efectiva ni inventar observaciones.",
+            "checks": ["scope", "test", "secrets"],
+            "paths": [
+              "packages/di-cli/lib/diagnose.mjs",
+              "packages/di-cli/test/cli.test.mjs"
+            ]
+          }
+        ]
+      }
+    ]
+  }
+}

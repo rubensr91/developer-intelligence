@@ -6,7 +6,7 @@ import { collectLocalMetrics } from './metrics.mjs';
 import { collectLocalAgents } from './agents.mjs';
 import { projectInfo, projectMap } from './project.mjs';
 import { requestCommands, isRequestCommand, compileGatewayRequest } from './request.mjs';
-import { projectDiagnosis, renderDiagnosis } from './diagnose.mjs';
+import { projectDiagnosis, readDiagnosisStdin, renderDiagnosis } from './diagnose.mjs';
 import { isTaskPlanCommand,readTaskPlanStdin,projectTaskPlan,renderTaskPlan } from './task-plan.mjs';
 
 export const VERSION_SCHEMA=1;
@@ -76,7 +76,7 @@ export function stateLocation(platform=process.platform,env=process.env,home=hom
 const envelope=(command,result)=>({schemaVersion:VERSION_SCHEMA,command,ok:true,result,executionAuthorized:false,modelCalls:0});
 const helpText=()=>['Developer Intelligence CLI','Uso: di [help|version|paths|status|quota|metrics|agents list|project info|project map] [--json]','',...commands.map(c=>`  ${c.name.padEnd(10)} ${c.description}`),'','--request requiere --context CTX-ID y --budget BYTES (1024–16384); emite JSON, no consulta ni autoriza. Consulta README para opciones.','tasks plan --stdin [--json] recibe la inspección de tareas de DI.', '--help y --version funcionan también. Ningún comando usa un modelo.'].join('\n');
 /** @param {string[]} args @param {unknown} version
- * @param {{platform?:string,env?:NodeJS.ProcessEnv,home?:string,statusProbe?:typeof collectLocalStatus,quotaProbe?:typeof collectLocalQuota,metricsProbe?:typeof collectLocalMetrics,agentsProbe?:typeof collectLocalAgents,taskPlanInput?:()=>Buffer,diagnoseInput?:()=>Buffer}} system
+ * @param {{platform?:string,env?:NodeJS.ProcessEnv,home?:string,statusProbe?:typeof collectLocalStatus,quotaProbe?:typeof collectLocalQuota,metricsProbe?:typeof collectLocalMetrics,agentsProbe?:typeof collectLocalAgents,taskPlanInput?:()=>Buffer,diagnoseInput?:()=>Buffer|Promise<Buffer>}} system
  * @returns {Promise<{code:number,stdout:string,stderr:string}>} */
 export async function runCli(args,version,system={}){
   const json=Array.isArray(args)&&args.includes('--json');
@@ -90,7 +90,7 @@ export async function runCli(args,version,system={}){
     }
     if(args[0]==='diagnose'){
       if(args.length!==(json?3:2)||args[1]!=='--stdin'||json&&args[2]!=='--json')return error(2,'Uso: di diagnose --stdin [--json].');
-      try{const result=projectDiagnosis((system.diagnoseInput??readTaskPlanStdin)());return {code:result.status==='reported-components-healthy'?0:1,stdout:(json?JSON.stringify(envelope('diagnose',result)):renderDiagnosis(result))+'\n',stderr:''};}
+      try{const result=projectDiagnosis(await (system.diagnoseInput??readDiagnosisStdin)());return {code:result.status==='reported-components-healthy'?0:1,stdout:(json?JSON.stringify(envelope('diagnose',result)):renderDiagnosis(result))+'\n',stderr:''};}
       catch{return error(1,'Informe de supervisor no disponible o inválido.');}
     }
     if(isTaskPlanCommand(args)){
