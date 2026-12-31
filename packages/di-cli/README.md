@@ -105,3 +105,30 @@ prompts, preguntas, logs, binding o identificadores originales. El remoto
 queda deshabilitado. Idle no significa capacidad disponible ni permiso para
 control, ejecución o asignación. No contactar proveedores ni sumar las dos
 observaciones.
+
+## Peticiones explícitas al Context Gateway
+
+La CLI portable construye únicamente una petición v1 cuando se escribe
+`--request`; imprime un JSON de una línea, **no el resultado del análisis**.
+El presupuesto y el `contextRef` de una concesión ya preparada son
+obligatorios. Para ejecutarla, el operador conecta explícitamente la salida
+al runtime local previamente verificado y configurado (`--grant-stdin`), que
+revalida el esquema, exclusiones, scope, snapshot y digest. La CLI no busca
+binarios ni concede permisos o ejecuta shell.
+
+```bash
+di project search --request --context CTX-LOCAL --budget 4096 --query 'function' --path-filter src
+di context skeleton --request --context CTX-LOCAL --budget 4096 --path src/example.ts
+di context slice --request --context CTX-LOCAL --budget 4096 --path 'src/my file.ts' --start 10 --end 25
+di tests summarize --request --context CTX-LOCAL --budget 4096 --output OUT-TEST
+# Desde apps/api del runtime DI verificado, con la concesión previamente configurada:
+di project search --request --context CTX-LOCAL --budget 4096 --query 'function' | node --import tsx src/context-gateway-cli.ts --grant-stdin
+```
+
+Búsqueda literal; rangos 1–1000 líneas por solicitud, presupuesto 1024–16384
+bytes (no tokens); rutas POSIX relativas con sintaxis literal ASCII que exige
+el contrato actual, espacios internos admitidos. Query Unicode admitida.
+Las rutas y el texto enviados son datos privados del operador; no poner
+credenciales en argumentos. El compilador no autoriza rutas: todas las
+exclusiones adicionales se aplican en el Gateway. No hay cursor, reintento,
+lectura del cwd ni ejecución automática.
