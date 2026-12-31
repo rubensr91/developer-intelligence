@@ -73,6 +73,9 @@ export class IntelligenceController {
   @Get('agents/health')
   @Header('Cache-Control', 'no-store')
   agentsHealth() { return this.agentConsoleHealth.snapshot(); }
+  @Get('agents/quota')
+  @Header('Cache-Control', 'no-store')
+  agentsQuota() { return this.quotaObservation(); }
   @Post('agents/opencode/interrupt')
   @HttpCode(200)
   async interruptOpenCode(@Req() req:IncomingMessage) {

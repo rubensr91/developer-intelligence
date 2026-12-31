@@ -1,7 +1,8 @@
 import { get } from 'node:http';
 
 const targets=Object.freeze({api:3000,proxy:4200});
-const MAX_BYTES=8192,DEADLINE=2000;
+const endpoints=Object.freeze({health:{path:'/api/agents/health',maxBytes:8192},quota:{path:'/api/agents/quota',maxBytes:32768}});
+const DEADLINE=2000;
 const states=['active','idle','waiting-for-human','paused','stop-requested','stopped','failed','unknown','stale'];
 const registryStates=['ok','partial','unavailable','not-configured'];
 const historyStates=['not-configured','not-recorded','unavailable','stopped','fresh','stale'];
@@ -40,18 +41,19 @@ export function projectLocalHealth(body,now=Date.now()){
 /** Fixed loopback, bounded total deadline/body, no auth, redirect, DNS or
  * proxy configuration. Test injection is a transport function; the CLI has
  * no host/port/URL options. */
-export function probeLocalStatus(target,transport=get){
-  if(!Object.hasOwn(targets,target))return Promise.resolve(outcome('unexpected-response'));
+export function probeLocalProjection(target,kind,project,unavailable,transport=get){
+  if(!Object.hasOwn(targets,target)||!Object.hasOwn(endpoints,kind))return Promise.resolve(unavailable('unexpected-response'));
+  const endpoint=endpoints[kind];
   return new Promise(resolve=>{
     let done=false,request,response;
     const finish=status=>{
-      if(done)return;done=true;clearTimeout(timer);resolve(typeof status==='string'?outcome(status):status);
+      if(done)return;done=true;clearTimeout(timer);resolve(typeof status==='string'?unavailable(status):status);
       if(response&&!response.readableEnded)response.destroy();
       if(request&&!request.destroyed)request.destroy();
     };
     const timer=setTimeout(()=>finish('timeout'),DEADLINE);
     try{
-      request=transport({hostname:'127.0.0.1',port:targets[target],path:'/api/agents/health',method:'GET',agent:false,headers:{accept:'application/json','accept-encoding':'identity'}},res=>{
+      request=transport({hostname:'127.0.0.1',port:targets[target],path:endpoint.path,method:'GET',agent:false,headers:{accept:'application/json','accept-encoding':'identity'}},res=>{
         response=res;
         if(res.statusCode===401||res.statusCode===403){finish('authentication-required');return;}
         if(res.statusCode!==200||!/^application\/json(?:\s*;\s*charset=utf-8)?$/i.test(String(res.headers['content-type']??''))||
@@ -59,7 +61,7 @@ export function probeLocalStatus(target,transport=get){
         let size=0;const chunks=[];
         res.on('data',chunk=>{
           if(done)return;
-          if(!Buffer.isBuffer(chunk)||chunk.length>MAX_BYTES-size){finish('unexpected-response');return;}
+          if(!Buffer.isBuffer(chunk)||chunk.length>endpoint.maxBytes-size){finish('unexpected-response');return;}
           size+=chunk.length;chunks.push(chunk);
         });
         res.on('end',()=>{
@@ -70,7 +72,7 @@ export function probeLocalStatus(target,transport=get){
             // Nest's v1 response is compact JSON. This also rejects duplicate
             // keys instead of silently believing the last one.
             if(JSON.stringify(decoded)!==raw){finish('unexpected-response');return;}
-            finish(projectLocalHealth(decoded));
+            finish(project(decoded));
           }catch{finish('unexpected-response');}
         });
         res.on('error',()=>finish('unreachable'));res.on('aborted',()=>finish('unreachable'));
@@ -78,6 +80,9 @@ export function probeLocalStatus(target,transport=get){
       request.on('error',()=>finish('unreachable'));
     }catch{finish('unreachable');}
   });
+}
+export function probeLocalStatus(target,transport=get){
+  return probeLocalProjection(target,'health',projectLocalHealth,outcome,transport);
 }
 export async function collectLocalStatus(probe=probeLocalStatus){
   const [api,proxy]=await Promise.all([probe('api'),probe('proxy')]);

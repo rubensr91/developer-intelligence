@@ -1,0 +1,66 @@
+{
+  "schemaVersion": 1,
+  "taskId": "TASK-DI-322",
+  "base": {
+    "algorithm": "sha1",
+    "hash": "01b77b7e17d36a9346e3b3c0761c34dc44b01b51"
+  },
+  "allowedPrefixes": [
+    ".github/di-scopes/TASK-DI-322/DEL-CLI-QUOTA.json",
+    "apps/api/src/app.ts",
+    "apps/api/src/delivery-quota-dashboard.test.ts",
+    "packages/di-cli/lib/status.mjs",
+    "packages/di-cli/lib/quota.mjs",
+    "packages/di-cli/lib/cli.mjs",
+    "packages/di-cli/test/cli.test.mjs",
+    "packages/di-cli/test/status.test.mjs",
+    "packages/di-cli/test/pack.mjs",
+    "packages/di-cli/README.md"
+  ],
+  "sensitivePrefixes": [
+    ".github",
+    "apps/api/src/app.ts",
+    "apps/api/src/delivery-quota-dashboard.test.ts",
+    "packages/di-cli/lib/status.mjs",
+    "packages/di-cli/lib/quota.mjs",
+    "packages/di-cli/lib/cli.mjs",
+    "packages/di-cli/test",
+    "packages/di-cli/test/cli.test.mjs",
+    "packages/di-cli/test/status.test.mjs"
+  ],
+  "trace": {
+    "revision": 1,
+    "objective": "Consultar cuotas desde consola portable con el mismo visor local, sin acceso al proveedor ni autoridad.",
+    "requirements": [
+      {
+        "id": "REQ-CLI-QUOTA",
+        "statement": "Endpoint local de proyección ya existente, CLI GET fijo/api y proxy, contrato cerrado, frescura y límites de cuerpo/tiempo, sin aliases reales/tokens/costes/modelos/ejecución; distinguir fuente, ausencia, bloqueo y remoto deshabilitado.",
+        "criteria": [
+          {
+            "id": "AC-CLI-QUOTA",
+            "expected": "Pruebas de API real cache y remoto, transporte loopback, rechazo extra/duplicado/desconexión/timeout, stale/exhausted/unknown y paquete native DI portátil. Dogfood real API sin provider/inferencia, no disponibilidad autorizada.",
+            "checks": [
+              "scope",
+              "test",
+              "lint",
+              "build",
+              "secrets"
+            ],
+            "paths": [
+              ".github/di-scopes/TASK-DI-322/DEL-CLI-QUOTA.json",
+              "apps/api/src/app.ts",
+              "apps/api/src/delivery-quota-dashboard.test.ts",
+              "packages/di-cli/lib/status.mjs",
+              "packages/di-cli/lib/quota.mjs",
+              "packages/di-cli/lib/cli.mjs",
+              "packages/di-cli/test/cli.test.mjs",
+              "packages/di-cli/test/status.test.mjs",
+              "packages/di-cli/test/pack.mjs",
+              "packages/di-cli/README.md"
+            ]
+          }
+        ]
+      }
+    ]
+  }
+}

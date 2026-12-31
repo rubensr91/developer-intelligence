@@ -2,15 +2,16 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createServer,get } from 'node:http';
 import { probeLocalStatus,projectLocalHealth,collectLocalStatus } from '../lib/status.mjs';
+import { probeLocalQuota,projectLocalQuota,collectLocalQuota } from '../lib/quota.mjs';
 import { runCli } from '../lib/cli.mjs';
 const date=new Date().toISOString();
 const states=['active','idle','waiting-for-human','paused','stop-requested','stopped','failed','unknown','stale'];
 const counts=Object.fromEntries(states.map(s=>[s,0]));
 const fixture=()=>({schemaVersion:1,readOnly:true,executionAuthorized:false,status:'local',registry:{status:'ok',checkedAt:date,sources:{total:1,observed:1,stale:0,unknown:0},external:{total:1,byState:{...counts,idle:1}},fixture:{total:0,byState:counts}},history:{status:'not-configured',checkedAt:date,source:null,observedAt:null,messageCount:null}});
-async function serverFixture(handler,fn){
+async function serverFixture(handler,fn,path='/api/agents/health'){
  const server=createServer(handler);await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
  try{const address=server.address();assert.ok(address&&typeof address!=='string');const proxy=(opts,cb)=>{
-   assert.equal(opts.hostname,'127.0.0.1');assert.equal(opts.port,4200);assert.equal(opts.path,'/api/agents/health');assert.equal(opts.method,'GET');assert.equal(opts.agent,false);assert.equal(opts.headers.authorization,undefined);
+   assert.equal(opts.hostname,'127.0.0.1');assert.equal(opts.port,4200);assert.equal(opts.path,path);assert.equal(opts.method,'GET');assert.equal(opts.agent,false);assert.equal(opts.headers.authorization,undefined);
    return get({...opts,port:address.port},cb);
  };await fn(proxy);}finally{await new Promise(resolve=>server.close(resolve));}
 }
@@ -52,4 +53,24 @@ test('CLI reports distinct observations, partial or unavailable without authorit
  const q=await runCli(['status','--json'],'0.1.0',{statusProbe:async()=>missing});
  assert.equal(q.code,1);assert.equal(JSON.parse(q.stdout).result.status,'unavailable');
  assert.equal((await runCli(['status','--execute'],'0.1.0')).code,2);
+});
+
+const quotaFixture=()=>({schemaVersion:1,readOnly:true,executionAuthorized:false,capacityVerified:false,networkUsed:false,trust:'local-reported-unverified',status:'ok',checkedAt:date,total:1,omitted:0,items:[{provider:'opencode-go',poolRef:'a'.repeat(16),observedAt:date,state:'fresh-complete',level:'checkpoint',advice:'checkpoint-before-new-work',operatorRequired:false,providerBlocked:null,nextPollAt:null,retryAt:null,pollState:null,windowCount:1,omittedWindows:0,windows:[{bucketRef:'b'.repeat(12),kind:'rolling',usedPercent:92,resetsAt:new Date(Date.parse(date)+3600000).toISOString(),serverLimited:false}]}]});
+test('quota read shares sanitized UI projection over fixed local endpoint, never provider access',async()=>{
+ await serverFixture((_req,res)=>send(res,quotaFixture()),async transport=>{
+  const r=await probeLocalQuota('proxy',transport);assert.equal(r.status,'reported-local');assert.equal(r.quota.items[0].windows[0].usedPercent,92);assert.equal(r.quota.capacityVerified,false);assert.equal(r.identityVerified,false);
+ },'/api/agents/quota');
+ const stale=quotaFixture();stale.items[0]={...stale.items[0],state:'stale',level:'unknown',windows:[],omittedWindows:1,observedAt:new Date(Date.parse(date)-121000).toISOString()};
+ assert.equal(projectLocalQuota(stale).quota.items[0].state,'stale');assert.deepEqual(projectLocalQuota(stale).quota.items[0].windows,[]);
+ for(const status of ['not-configured','remote-disabled','unavailable']){const empty={...quotaFixture(),status,total:0,items:[]};assert.equal(projectLocalQuota(empty).quota.status,status);}
+ const report=await collectLocalQuota(async target=>target==='api'?projectLocalQuota(quotaFixture()):{status:'unreachable',quota:null,identityVerified:false});
+ const cli=await runCli(['quota','--json'],'0.1.0',{quotaProbe:async()=>report});assert.equal(cli.code,0);const parsed=JSON.parse(cli.stdout);assert.equal(parsed.result.status,'partial');assert.equal(parsed.result.capacityVerified,false);assert.equal(parsed.result.modelCalls,0);assert.equal((await runCli(['quota','--execute'],'0.1.0')).code,2);
+ const missing=await collectLocalQuota(async()=>({status:'unreachable',quota:null,identityVerified:false}));assert.equal((await runCli(['quota','--json'],'0.1.0',{quotaProbe:async()=>missing})).code,1);
+});
+test('quota rejects stale fresh data, untrusted fields, inconsistent totals, duplicate and excessive payloads',async()=>{
+ const bads=[q=>q.extra='PRIVATE-MARKER',q=>q.items[0].accountId='PRIVATE-MARKER',q=>q.items[0].windows[0].usedPercent=101,q=>q.items[0].observedAt=new Date(Date.parse(date)-121000).toISOString(),q=>q.items[0].provider='unknown',q=>q.items[0].level='invented',q=>q.items[0].level='normal',q=>q.items[0].windows[0].kind='primary',q=>q.items[0].windows[0].resetsAt=new Date(Date.now()-1000).toISOString(),q=>q.omitted=1,q=>q.total=2,q=>q.items[0].omittedWindows=1];
+ for(const modify of bads){const q=quotaFixture();modify(q);const r=projectLocalQuota(q);assert.equal(r.status,'unexpected-response');assert.doesNotMatch(JSON.stringify(r),/PRIVATE-MARKER/);}
+ for(const body of ['x'.repeat(32769),'{"schemaVersion":1,"schemaVersion":1}',JSON.stringify({...quotaFixture(),checkedAt:new Date(Date.now()-120001).toISOString()})])
+  await serverFixture((_req,res)=>send(res,body),async t=>assert.equal((await probeLocalQuota('proxy',t)).status,'unexpected-response'),'/api/agents/quota');
+ for(const status of [401,403,302])await serverFixture((_req,res)=>{res.setHeader('location','http://127.0.0.1:1/');send(res,{},status)},async t=>assert.equal((await probeLocalQuota('proxy',t)).status,[401,403].includes(status)?'authentication-required':'unexpected-response'),'/api/agents/quota');
 });
