@@ -1,12 +1,13 @@
 import { randomUUID } from 'node:crypto';
 import { closeSync, constants, fstatSync, lstatSync, openSync, opendirSync, readlinkSync, readSync, realpathSync, renameSync, unlinkSync, writeFileSync, type Stats } from 'node:fs';
-import { isAbsolute, relative, resolve, sep } from 'node:path';
+import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { z } from 'zod/v4';
 import { canonicalDeliveryJson, decodeDeliveryJson } from './snapshots';
 import { CONTEXT_GATEWAY_LIMITS, type ContextGatewayResponseV1 } from './context-gateway';
-import type { ContextGatewayOutputCompactionResponseV1 } from './context-gateway-output';
+import type { ContextGatewayOutputCompactionResponseV1, nativeTapSummary } from './context-gateway-output';
 
 const filename = 'gateway-observation.json';
+const nativeFilename = 'native-tap-observation.json';
 const maxBytes = 1024;
 const ttl = 120_000;
 const repo = resolve(__dirname, '../../../..');
@@ -49,7 +50,6 @@ const currentObservationSchema = z.strictObject({ schemaVersion: z.literal(2), .
 });
 // New readers accept the old last-record shape without inventing fields.
 const observationSchema = z.union([legacyObservationSchema, currentObservationSchema]);
-type Observation = z.infer<typeof observationSchema>;
 export type GatewayComputeCache = z.infer<typeof cache>;
 
 type Response = ContextGatewayResponseV1 | ContextGatewayOutputCompactionResponseV1;
@@ -103,9 +103,10 @@ function withRoot<T>(path: string, excluded: readonly string[], action: (root: R
     return action(r);
   } finally { closeSync(fd); }
 }
-function read(r: Root): Observation | null {
+type Codec<T> = { parse(value: unknown): T };
+function read<T>(r: Root, name: string, schema: Codec<T>): T | null {
   check(r);
-  const target = anchor(r) + '/' + filename;
+  const target = anchor(r) + '/' + name;
   let before: Stats;
   try { before = lstatSync(target); }
   catch (error) { if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null; throw invalid(); }
@@ -125,23 +126,23 @@ function read(r: Root): Observation | null {
     if (!privateFile(after) || offset !== opened.size || after.size !== opened.size ||
       after.mtimeMs !== opened.mtimeMs || after.ctimeMs !== opened.ctimeMs) throw invalid();
     check(r);
-    const decoded = observationSchema.parse(decodeDeliveryJson(bytes.subarray(0, offset)));
+    const decoded = schema.parse(decodeDeliveryJson(bytes.subarray(0, offset)));
     if (!Buffer.from(canonicalDeliveryJson(decoded)).equals(bytes.subarray(0, offset))) throw invalid();
     return decoded;
   } finally { closeSync(fd); }
 }
 // The dedicated directory is operator-selected; a same-UID owner can replace
 // evidence, so this is not authenticated usage/billing or a security ledger.
-function write(r: Root, observation: Observation) {
-  read(r); // refuse to overwrite a malformed or foreign file.
+function write<T>(r: Root, name: string, schema: Codec<T>, observation: T) {
+  read(r, name, schema); // refuse to overwrite a malformed or foreign file.
   const entries = opendirSync(anchor(r));
   try {
     let n = 0;
     for (let entry = entries.readSync(); entry; entry = entries.readSync()) {
-      if (++n >= 16 || (entry.name !== filename && !/^\.tmp-[0-9a-f-]{36}$/.test(entry.name))) throw invalid();
+      if (++n >= 16 || (entry.name !== name && !/^\.tmp-[0-9a-f-]{36}$/.test(entry.name))) throw invalid();
     }
   } finally { entries.closeSync(); }
-  const bytes = canonicalDeliveryJson(observationSchema.parse(observation));
+  const bytes = canonicalDeliveryJson(schema.parse(observation));
   if (Buffer.byteLength(bytes) > maxBytes) throw invalid();
   const temp = anchor(r) + '/.tmp-' + randomUUID();
   let created = false;
@@ -153,7 +154,7 @@ function write(r: Root, observation: Observation) {
       if (!privateFile(fstatSync(fd))) throw invalid();
     } finally { closeSync(fd); }
     check(r);
-    renameSync(temp, anchor(r) + '/' + filename);
+    renameSync(temp, anchor(r) + '/' + name);
     created = false;
     check(r);
   } finally { if (created) unlinkSync(temp); }
@@ -171,7 +172,7 @@ export function openGatewayObservationWriter(dir: string | undefined, exclusions
           if (!same(r, identity)) throw invalid();
           // A concurrent atomic replacement can make a previously opened file
           // disappear. Drop this measurement, not the next valid measurement.
-          try { write(r, projectGatewayObservation(response, new Date().toISOString(), computeCache)); } catch { /* non-authoritative telemetry */ }
+          try { write(r, filename, observationSchema, projectGatewayObservation(response, new Date().toISOString(), computeCache)); } catch { /* non-authoritative telemetry */ }
           check(r);
         });
       } catch { disabled = true; } // root identity failure is latched; no private path exposed.
@@ -185,7 +186,77 @@ export function gatewayObservationView(dir: string | undefined, local: boolean, 
   if (!local) return empty('remote-disabled');
   if (dir === undefined) return empty('not-configured');
   try {
-    const observation = withRoot(dir, [], read);
+    const observation = withRoot(dir, [], r => read(r, filename, observationSchema));
+    if (!observation) return empty('missing');
+    const age = now - Date.parse(observation.observedAt);
+    if (age < 0 || age > ttl) return empty('stale');
+    return { ...common, status: 'observed' as const, observation };
+  } catch { return empty('unavailable'); }
+}
+
+// A separate private root preserves compatibility with existing Gateway
+// writers and prevents unrelated CLI output from replacing their evidence.
+const nativeSummary = z.strictObject({ total: count.min(1).max(4096), passed: count.max(4096), failed: count.max(32) });
+const nativeObservationSchema = z.strictObject({
+  schemaVersion: z.literal(1), observedAt: utc, source: z.literal('native-tap-summary'),
+  trust: z.literal('caller-supplied-unverified'),
+  status: z.enum(['reported-pass','reported-fail','unavailable']),
+  reason: z.enum(['unsupported-tap','unsafe-content','limit-exceeded']).nullable(),
+  sourceBytes: count.min(1).max(CONTEXT_GATEWAY_LIMITS.maxFileBytes).nullable(),
+  responseBytes: count.min(1).max(CONTEXT_GATEWAY_LIMITS.maxResponseBytes + 1),
+  summary: nativeSummary.nullable(), observedTokens: z.null(), actualCost: z.null(),
+  taskAcceptance: z.null(), processExitCode: z.null(), executionAuthorized: z.literal(false),
+}).refine(value => {
+  if (value.status === 'unavailable') return value.reason !== null && value.summary === null && value.sourceBytes === null;
+  return value.reason === null && value.sourceBytes !== null && value.summary !== null &&
+    value.summary.passed + value.summary.failed === value.summary.total &&
+    (value.status === 'reported-pass' ? value.summary.failed === 0 : value.summary.failed > 0);
+});
+type NativeResult = ReturnType<typeof nativeTapSummary>;
+export function projectNativeTapObservation(result: NativeResult, observedAt: string) {
+  const served = result.status !== 'unavailable';
+  return nativeObservationSchema.parse({
+    schemaVersion: 1, observedAt, source: 'native-tap-summary', trust: 'caller-supplied-unverified',
+    status: result.status, reason: served ? null : result.reason,
+    sourceBytes: served ? result.sourceBytes : null,
+    responseBytes: Buffer.byteLength(JSON.stringify(result) + '\n'),
+    summary: served ? result.summary : null, observedTokens: null, actualCost: null,
+    taskAcceptance: null, processExitCode: null, executionAuthorized: false,
+  });
+}
+function nativeRoot<T>(dir: string, exclusions: readonly string[], action: (root: Root) => T): T {
+  return withRoot(dir, exclusions, r => {
+    // Refuse directories in other checkouts too, including Git worktrees.
+    for (let candidate = dir; ; candidate = dirname(candidate)) {
+      try { lstatSync(join(candidate, '.git')); throw invalid(); }
+      catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error; }
+      if (dirname(candidate) === candidate) break;
+    }
+    check(r);
+    return action(r);
+  });
+}
+export function nativeTapObservationExclusions(env: NodeJS.ProcessEnv): string[] {
+  return [env.DI_MCP_GATEWAY_OBSERVATION_DIR, env.DI_QUOTA_CACHE_DIR, env.DI_TASK_METRICS_DIR,
+    env.DI_AGENT_REGISTRY_DIR, env.DI_RELAY_HISTORY_DIR, env.DI_MCP_USAGE_EVIDENCE_DIR,
+    env.DI_TASK_USAGE_LINK_DIR, env.DI_CV_PROFILE_DIR].filter((value): value is string => !!value);
+}
+/** Deliberately opt-in; caller-supplied TAP is not evidence of process or task
+ * acceptance. Failed observation writes never affect extraction itself. */
+export function recordNativeTapObservation(dir: string | undefined, exclusions: readonly string[], result: NativeResult) {
+  if (!dir) return 'not-configured' as const;
+  try {
+    nativeRoot(dir, exclusions, r => write(r, nativeFilename, nativeObservationSchema,
+      projectNativeTapObservation(result, new Date().toISOString())));
+    return 'recorded' as const;
+  } catch { return 'unavailable' as const; }
+}
+export function nativeTapObservationView(dir: string | undefined, local: boolean, exclusions: readonly string[], now = Date.now()) {
+  const empty = (status: 'not-configured' | 'remote-disabled' | 'missing' | 'stale' | 'unavailable') => ({ ...common, status, observation: null });
+  if (!local) return empty('remote-disabled');
+  if (dir === undefined) return empty('not-configured');
+  try {
+    const observation = nativeRoot(dir, exclusions, r => read(r, nativeFilename, nativeObservationSchema));
     if (!observation) return empty('missing');
     const age = now - Date.parse(observation.observedAt);
     if (age < 0 || age > ttl) return empty('stale');

@@ -19,7 +19,7 @@
 <app-agent-attention [feed]="feed()" [value]="feed()?.attention" [checkedAt]="feed()?.checkedAt ?? ''"
   [registryStatus]="feed()?.status ?? 'unavailable'" [connectionFailed]="failed() || !feed()" />
 
-<app-agent-context-observation [value]="feed()?.contextGatewayObservation" [connectionFailed]="failed() || !feed()" />
+<app-agent-context-observation [value]="feed()?.contextGatewayObservation" [nativeValue]="feed()?.nativeTapObservation" [connectionFailed]="failed() || !feed()" />
 
 <app-agent-quota-overview [value]="feed()?.quotaObservation" [connectionFailed]="failed() || !feed()" />
 

@@ -465,3 +465,19 @@ autoridad, y una concesión revocada no se renueva por consultar el catálogo.
 Para cargas que sólo compactan logs, no anunciar las otras operaciones
 reduce el tamaño de la definición MCP sin consumir un modelo. Ver el
 benchmark GW.6; las cifras allí son bytes, no tokens facturados.
+
+### Observación nativa TAP junto al Gateway
+
+Para verla en el centro de agentes, el operador puede añadir
+`"nativeTapObservationDir": "/example/private/native-tap-observation"` en el
+mismo settings.json privado y crear previamente ese directorio dedicado
+0700. No usar el directorio de Gateway ni otro estado. Se valida y pasa
+`DI_NATIVE_TAP_OBSERVATION_DIR` únicamente a la API gestionada; el CLI
+requiere la misma variable más `--observe` explícito, como se describe en
+[Context Gateway Output](context-gateway-output.md). Las dos fuentes son
+independientes y no reemplazan archivos de la otra. Una configuración
+ausente/insegura se omite; el panel distingue ausencia, obsolescencia y
+evidencia no disponible. El supervisor rechaza solapamientos directos.
+Los clientes Gateway previos conservan su propio directorio, sin cambios
+en su esquema. Relevar sólo DI en una ventana coordinada para activar
+la nueva opción; no reiniciar OpenCode ni cambiar permisos o históricos.

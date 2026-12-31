@@ -655,6 +655,19 @@ test('gateway observation requires a separate private directory and is scoped to
     assert.throws(() => validateObservationDirs({...opts, gatewayObservationDir: path}, root));
   }
   assert.throws(() => validateObservationDirs({...opts, stateDir: nestedState, gatewayObservationDir: containing}, root));
+  const native = directory('native'), nativeFlag='--native-tap-observation-dir';
+  const nativeOpts=parseSupervisorArgs([...flags,flag,observation,nativeFlag,native]);
+  assert.equal(nativeOpts.nativeTapObservationDir,native);
+  assert.doesNotThrow(()=>validateObservationDirs(nativeOpts,root));
+  assert.throws(()=>parseSupervisorArgs([...flags,nativeFlag]));
+  for(const path of [observation,alias,quotaCacheDir,dir,controlDir,insideCheckout]) {
+    assert.throws(()=>validateObservationDirs({...nativeOpts,nativeTapObservationDir:path},root));
+  }
+  const nativeRelease={repo:'/release/repo',sha:a,stageVerified:true};
+  assert.equal(ownedCommand(nativeRelease,'api',diagnosticDir,nativeOpts).env.DI_NATIVE_TAP_OBSERVATION_DIR,native);
+  assert.equal(ownedCommand(nativeRelease,'web',diagnosticDir,nativeOpts).env.DI_NATIVE_TAP_OBSERVATION_DIR,undefined);
+  assert.equal(ownedCommand(nativeRelease,'api',diagnosticDir,opts).env.DI_NATIVE_TAP_OBSERVATION_DIR,undefined);
+  chmodSync(native,0o755); assert.throws(()=>validateObservationDirs(nativeOpts,root));
   chmodSync(observation, 0o750);
   assert.throws(() => validateObservationDirs(opts, root));
   const release = {repo: '/release/repo', sha: a, stageVerified: true};
