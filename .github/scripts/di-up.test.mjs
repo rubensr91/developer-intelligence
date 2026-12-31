@@ -807,7 +807,7 @@ const fakeSupervisorSource = `import { appendFileSync, existsSync, readFileSync,
 import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { pathToFileURL } from 'node:url';
-export { linuxBootTime, portsFree } from './di-release-supervisor-real.mjs';
+export { linuxBootTime, portsFree, validateObservationDirs } from './di-release-supervisor-real.mjs';
 import { requestDiagnosticsDrain } from './di-release-supervisor-real.mjs';
 import { bootstrapEntryFromEnv } from './di-rotation-startup-bootstrap.mjs';
 if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) {
@@ -1032,6 +1032,19 @@ async function controllerFixture(t, { dedicated = false } = {}) {
   });
   return fixture;
 }
+
+test('copied controller fixture imports the real optional quota observation validator', async t => {
+  const f=await controllerFixture(t);
+  const scripts=join(f.repo,'.github','scripts');
+  const real=await import(pathToFileURL(join(scripts,'di-release-supervisor-real.mjs')).href);
+  const fixture=await import(pathToFileURL(join(scripts,'di-release-supervisor.mjs')).href);
+  assert.equal(fixture.validateObservationDirs,real.validateObservationDirs);
+  const copied=await import(pathToFileURL(join(scripts,'di-up.mjs')).href);
+  const quota=join(f.base,'private-quota-cache');await mkdir(quota,{mode:0o700});
+  assert.equal(copied.optionalQuotaCacheDir({},f.paths,f.paths.release,f.repo),null);
+  assert.equal(copied.optionalQuotaCacheDir({quotaCacheDir:quota},f.paths,f.paths.release,f.repo),quota);
+  assert.equal(copied.optionalQuotaCacheDir({quotaCacheDir:f.paths.history},f.paths,f.paths.release,f.repo),null);
+});
 
 for (const version of [2, 3]) test(`di-up owns a lease-bound V${version} worker through HTTP readiness, drain, update and restart`, { timeout: 75000 }, async t => {
   const f = await controllerFixture(t);
