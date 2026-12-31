@@ -376,3 +376,15 @@ los mismos cuatro pools, sólo su peor ventana fresca, devolvió 1.690 bytes de
 texto JSON y cero pools omitidos (una llamada 19,78 ms, sin red ni modelos,
 sin duplicación estructurada). Son bytes de salida y distinta granularidad,
 no una medición de tokens, coste, calidad ni ahorro causal en tareas reales.
+
+#### Catálogo reducido de Context Gateway
+
+El catálogo de `context_gateway` refleja la concesión que se verificó al
+arrancar ese servidor stdio: source-only (slice, skeleton, search),
+output-only (output) o ambas. Las solicitudes permitidas conservan el
+mismo contrato v1, presupuesto y procedencia sellada; se rechazan las
+operaciones no concedidas. El esquema anunciado no es un cambio de
+autoridad, y una concesión revocada no se renueva por consultar el catálogo.
+Para cargas que sólo compactan logs, no anunciar las otras operaciones
+reduce el tamaño de la definición MCP sin consumir un modelo. Ver el
+benchmark GW.6; las cifras allí son bytes, no tokens facturados.

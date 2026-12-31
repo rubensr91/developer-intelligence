@@ -1,0 +1,56 @@
+{
+  "schemaVersion": 1,
+  "taskId": "TASK-DI-271",
+  "base": {
+    "algorithm": "sha1",
+    "hash": "adc6e868452447976114d4eb8ea498b4f5945735"
+  },
+  "allowedPrefixes": [
+    ".github/di-scopes/TASK-DI-271/DEL-GRANT-SCHEMA-PRUNING.json",
+    "apps/api/src/delivery/context-gateway.ts",
+    "apps/api/src/mcp/context-gateway.ts",
+    "apps/api/src/mcp/server.ts",
+    "apps/api/src/mcp-context-gateway.test.ts",
+    "docs/context-gateway-benchmark.md",
+    "docs/mcp.md"
+  ],
+  "sensitivePrefixes": [
+    ".github",
+    "apps/api/src/delivery/context-gateway.ts",
+    "apps/api/src/mcp/context-gateway.ts",
+    "apps/api/src/mcp/server.ts",
+    "apps/api/src/mcp-context-gateway.test.ts"
+  ],
+  "trace": {
+    "revision": 1,
+    "objective": "Reducir overhead de catálogo MCP según la concesión autorizada sin ampliar acceso.",
+    "requirements": [
+      {
+        "id": "REQ-GRANT-SCHEMA",
+        "statement": "Prune tool input schema and description to existing source/output grant, keep exact domain request and response validators and revocation.",
+        "criteria": [
+          {
+            "id": "AC-GRANT-SCHEMA",
+            "expected": "Mismos argumentos permitidos, menores bytes de tools/list output-only, source-only y combinado exactos, operaciones no concedidas rechazadas, respuesta fail sellada idéntica, sin tokens reales ni inferencia.",
+            "checks": [
+              "scope",
+              "test",
+              "lint",
+              "build",
+              "secrets"
+            ],
+            "paths": [
+              ".github/di-scopes/TASK-DI-271/DEL-GRANT-SCHEMA-PRUNING.json",
+              "apps/api/src/delivery/context-gateway.ts",
+              "apps/api/src/mcp/context-gateway.ts",
+              "apps/api/src/mcp/server.ts",
+              "apps/api/src/mcp-context-gateway.test.ts",
+              "docs/context-gateway-benchmark.md",
+              "docs/mcp.md"
+            ]
+          }
+        ]
+      }
+    ]
+  }
+}

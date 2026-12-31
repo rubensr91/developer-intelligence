@@ -10,7 +10,7 @@ import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js'
 import { ContextGatewayResponseV1Schema, serializeContextGatewayResponse, splitContextGatewayLines } from './delivery/context-gateway';
 import { ContextGatewayOutputCompactionResponseV1Schema, serializeContextGatewayOutputResponse } from './delivery/context-gateway-output';
 import { snapshotMountTopologyAllowed, supportsAnchoredNofollowRead } from './delivery/context-gateway-reader';
-import { openContextGatewayGrant } from './mcp/context-gateway';
+import { openContextGatewayGrant, gatewayToolForGrant } from './mcp/context-gateway';
 import { createReadOnlyMcp } from './mcp/server';
 import { gatewayObservationView } from './delivery/context-gateway-observation';
 import { retrieveCommittedContext } from './delivery/context-retrieval';
@@ -59,6 +59,22 @@ function oneText(result: Awaited<ReturnType<typeof call>>): string {
   return block.text as string;
 }
 
+test('grant-specific advertisement uses exact domain schema subsets, no broader request',()=>{
+  const all=gatewayToolForGrant(true,true),source=gatewayToolForGrant(true,false),out=gatewayToolForGrant(false,true);
+  assert.throws(()=>gatewayToolForGrant(false,false));
+  for(const [request,allowedSource,allowedOutput] of [[sliceRequest,true,false],[outputRequest,false,true]] as const){
+    assert.equal(all.inputSchema.safeParse({request}).success,true);
+    assert.equal(source.inputSchema.safeParse({request}).success,allowedSource);
+    assert.equal(out.inputSchema.safeParse({request}).success,allowedOutput);
+  }
+  for(const tool of [all,source,out]){
+    assert.equal(tool.inputSchema.safeParse({request:{...sliceRequest,startOffset:0,endOffset:10}}).success,false);
+    assert.equal(tool.inputSchema.safeParse({request:{...outputRequest,root:'/private/elsewhere'}}).success,false);
+  }
+  assert.doesNotMatch(out.description,/skeleton|search|slice/);
+  assert.doesNotMatch(source.description,/capture/);
+});
+
 test('gateway is opt-in and configuration is digest-pinned, private and independently scoped', async t => {
   const f = await fixture(t);
   const env = await f.set({ schemaVersion: 1, output });
@@ -87,6 +103,11 @@ test('real stdio: one tool, one canonical response without duplicate JSON, safe 
     assert.deepEqual(tools.map(x => x.name), ['context_gateway']);
     assert.equal(tools[0].annotations?.readOnlyHint, true);
     assert.equal(tools[0].annotations?.idempotentHint, false);
+    const advertised=JSON.stringify(tools[0].inputSchema);
+    assert.match(advertised,/"const":"output"/);
+    assert.doesNotMatch(advertised,/"const":"(?:slice|skeleton|search)"/);
+    assert.ok(Buffer.byteLength(JSON.stringify(tools))<1800,'output-only grant should not carry source schema bytes');
+
     const text = oneText(await call(client, outputRequest));
     const response = ContextGatewayOutputCompactionResponseV1Schema.parse(JSON.parse(text));
     assert.equal(response.status, 'ok');
@@ -149,10 +170,15 @@ test('source grant uses sealed exact reader; unsupported mount topology fails cl
   }
   const client = await openClient(env);
   try {
+    const combinedList=await client.listTools();
+    const combinedSchema=JSON.stringify(combinedList.tools[0].inputSchema);
+    for(const operation of ['slice','skeleton','search','output'])assert.ok(combinedSchema.includes('"const":"'+operation+'"'));
+    let combinedSlice:string|undefined;
     for (const request of [sliceRequest, { schemaVersion: 1, contextRef, operation: 'search', query: 'fixture', budget: { maxResponseBytes: 4096 } },
       { schemaVersion: 1, contextRef, operation: 'skeleton', path: 'src/example.ts', budget: { maxResponseBytes: 4096 } }]) {
       const text = oneText(await call(client, request));
       const response = ContextGatewayResponseV1Schema.parse(JSON.parse(text));
+      if(request.operation==='slice')combinedSlice=text;
       assert.equal(response.status, 'ok');
       assert.equal(text, serializeContextGatewayResponse(response));
       assert.ok(!text.includes(root));
@@ -163,6 +189,22 @@ test('source grant uses sealed exact reader; unsupported mount topology fails cl
       assert.equal(sample?.estimatedTokens, null);
       assert.equal(sample?.observedTokens, null);
     }
+    const sourceOnlyDir=join(f.root,'source-only');await mkdir(sourceOnlyDir,{mode:0o700});
+    const sourceOnlyRaw=JSON.stringify({schemaVersion:1,source});
+    await writeFile(join(sourceOnlyDir,'context-gateway.json'),sourceOnlyRaw,{mode:0o600});
+    const sourceOnly=await openClient({DI_MCP_ENABLED:'true',DI_MCP_GATEWAY_DIR:sourceOnlyDir,DI_MCP_GATEWAY_SHA256:digest(sourceOnlyRaw)});
+    try{
+      const sourceList=await sourceOnly.listTools(),sourceSchema=JSON.stringify(sourceList.tools[0].inputSchema);
+      for(const operation of ['slice','skeleton','search'])assert.ok(sourceSchema.includes('"const":"'+operation+'"'));
+      assert.doesNotMatch(sourceSchema,/"const":"output"/);
+      assert.ok(Buffer.byteLength(JSON.stringify(sourceList))<Buffer.byteLength(JSON.stringify(combinedList)));
+      const sourceText=oneText(await call(sourceOnly,sliceRequest));
+      const sourceResponse=ContextGatewayResponseV1Schema.parse(JSON.parse(sourceText));
+      const combinedResponse=ContextGatewayResponseV1Schema.parse(JSON.parse(combinedSlice!));
+      assert.deepEqual(sourceResponse.data,combinedResponse.data);
+      assert.deepEqual(sourceResponse.source,combinedResponse.source);
+      assert.equal((await call(sourceOnly,outputRequest).catch(()=>({isError:true}))).isError,true);
+    }finally{await sourceOnly.close();}
     const skeletonRequest = { schemaVersion: 1, contextRef, operation: 'skeleton', path: 'src/example.ts', budget: { maxResponseBytes: 4096 } };
     const warm = oneText(await call(client, skeletonRequest));
     assert.equal(oneText(await call(client, skeletonRequest)), warm);

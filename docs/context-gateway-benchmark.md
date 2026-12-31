@@ -83,3 +83,30 @@ overhead efectivo y cache read/write sin dobles recuentos. Usar #198
 los ofrece. Comparar consumo y coste por tarea aceptada, no sólo respuestas
 compactas. #271 sigue abierta hasta ese piloto. Repomix queda reservado
 para auditorías completas explícitas, no presente en este experimento.
+
+### Catálogo MCP ajustado a la concesión
+
+No se anuncian las operaciones que el operador no ha concedido: source-only
+anuncia slice/skeleton/search, output-only anuncia sólo output, y una
+concesión combinada conserva el contrato completo. El SDK recibe los mismos
+subschemas de dominio; el servidor conserva el validador completo, la
+comprobación de concesión/digest antes y después y la revocación enclavada.
+No se eliminan campos de procedencia o métricas en la respuesta sellada.
+
+Comparación local n=3 con el **mismo** fixture output-only, SDK MCP real
+por stdio y la misma captura TAP fallida (Node 24.24):
+
+- JSON de respuesta a tools/list: 3561 → 1225 bytes (-65,60 %).
+- JSON de inputSchema del tool: 3100 → 839 bytes (-72,94 %).
+- Captura compuesta resultante: 1364 bytes en ambos; digest SHA-256
+  idéntico y veredicto fail preservado. El benchmark GW.6 aislado del
+  catálogo adicional bajó de 3550 a 1214 bytes en modalidad output-only.
+- Medianas de tools/list en tres muestras: 2,79 → 1,16 ms local;
+  no extrapolar a latencia del IDE ni atribuir causalidad con n=3.
+
+El host cloud no soportó el lector sellado de código, por lo que source-only
+positivo y comparaciones de código quedan en CI, donde se mantienen exigibles.
+La modalidad combinada conserva las cuatro operaciones. Estos descuentos
+son **bytes serializados de metadatos de herramientas**; no tokens
+observados ni facturados, ni ahorro total de una tarea aceptada. No
+habilitar una segunda concesión o herramienta para eludir límites.
