@@ -3,7 +3,7 @@
   "taskId": "TASK-DI-303",
   "base": {
     "algorithm": "sha1",
-    "hash": "70bf9be041e105a3982bb565a83c5e4a45263cef"
+    "hash": "dad88d1c9cf24e353379d35cacdc7eed462696ba"
   },
   "allowedPrefixes": [
     ".github/di-scopes/TASK-DI-303/DEL-CI-ATTESTATION-V2.json",
