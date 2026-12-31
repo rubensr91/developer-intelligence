@@ -44,3 +44,44 @@ cambios observados o exceso del límite devuelven `unavailable` y conteos null.
 No se deducen ausencias globales ni se despachan tareas. Se necesita una
 vinculación explícita a las reservas y fuente de capacidad comprobada para
 que el planificador pueda tomar decisiones reales.
+
+### Inspección local de preparación del planificador (read-only)
+
+El siguiente paso reúne evidencias **ya existentes**. No consulta GitHub por
+sí solo: recibe por stdin el JSON normalizado de inventario descrito arriba.
+El operador selecciona explícitamente un checkout principal canónico y, si
+existen, directorios privados de registro/cuotas/reservas shadow:
+
+```bash
+cd apps/api
+node --import tsx src/issue-planner-cli.ts --inspect \
+  --checkout /ruta/canonica/al/repositorio \
+  --registry /ruta/privada/registro \
+  --quota-cache /ruta/privada/cuotas \
+  --shadow /ruta/privada/reservas < inventory.json
+```
+
+Los tres directorios de estado son opcionales, deben existir, ser privados del
+usuario y ser disjuntos entre sí y del checkout. Una concesión con symlink o
+solapamiento se rechaza; no se crea estado ni se abre una ruta remota. El diario
+shadow usa el lector existente, incluida su exclusión temporal local; si la
+exclusión no se puede verificar, se informa como no disponible, sin borrar ni
+reparar el diario.
+
+El informe compacto contiene la coincidencia del HEAD local con la base
+declarada (no prueba identidad del proveedor, limpieza o liveness), recuentos
+de worktrees registrados, sesiones externas/fixture, ventanas de cuota
+reportadas por nivel y reservas shadow retenidas o expiradas sin reconciliar,
+más el estado/prioridad observado y la evidencia positiva de PR/claim de cada
+issue. No muestra paths, alias de cuenta, scopes, IDs de agentes o sesiones,
+prompts ni modelos. No se convierte una sesión idle, una ventana normal o
+la ausencia de registros/PR en capacidad disponible. La cobertura global
+sigue parcial/no disponible hasta vincular identidad, ownership y permisos,
+dependencias/aceptación, scopes y presupuesto comprobados. Por ello no crea
+candidatos de ejecución, reservas, worktrees ni despachos. Cero inferencia y
+cero red dentro de la inspección; obtener el inventario del proveedor es una
+operación separada.
+
+El modo anterior `--stdin` se conserva sin cambios para el selector offline
+de inventario normalizado. La inspección sirve para localizar el próximo
+bloqueo del piloto real de DI, no para eludir los requisitos de #250.
