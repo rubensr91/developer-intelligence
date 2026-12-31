@@ -671,6 +671,41 @@ function hasTapNotOk(raw: string): boolean {
   return splitLogLines(sanitized).some(line => /^\s*not ok\b/.test(line));
 }
 
+/** Narrow adapter for the native Node test flat TAP reporter. Do not infer
+ * counts from a trailer alone: every numbered passing record and its
+ * bounded diagnostic stanza must match the complete final plan. Ambiguous
+ * streams (nested, skip/todo, stderr, failed or truncated) use the old path.
+ * It is still reported, untrusted output, not proof of task acceptance. */
+function reportedFlatNodeTap(capture: ContextGatewayOutputCaptureV1): ContextGatewayOutputCaptureV1['structured'] {
+  if (capture.structured !== undefined || capture.kind !== 'test' || capture.exitCode !== 0 || capture.signal !== null ||
+      capture.timedOut || capture.cancelled || capture.resultUnknown || capture.truncated.stdout || capture.truncated.stderr ||
+      capture.stderr !== '' || !capture.stdout.endsWith('\n') || /\r(?!\n)/.test(capture.stdout)) return undefined;
+  const lines = splitLogLines(normalizeLineBreaks(capture.stdout));
+  // Fixed shape: header, six lines per successful test, nine-line footer.
+  const payloadLines = lines.length - 10;
+  if (lines[0] !== 'TAP version 13' || payloadLines < 6 || payloadLines % 6 !== 0) return undefined;
+  const count = payloadLines / 6;
+  if (count > 4096) return undefined;
+  const validDuration = (line: string, prefix: string) => {
+    if (!line.startsWith(prefix)) return false;
+    const number = line.slice(prefix.length);
+    return /^(?:0|[1-9]\d{0,8})(?:\.\d{1,9})?$/.test(number) && Number.isFinite(Number(number));
+  };
+  for (let n = 1; n <= count; n++) {
+    const i = 1 + (n - 1) * 6;
+    if (!lines[i].startsWith('# Subtest: ')) return undefined;
+    const name = lines[i].slice('# Subtest: '.length);
+    if (name.length === 0 || name.length > 2048 || /#\s*(?:skip|todo)\b/i.test(name) ||
+        lines[i + 1] !== `ok ${n} - ${name}` || lines[i + 2] !== '  ---' ||
+        !validDuration(lines[i + 3], '  duration_ms: ') || lines[i + 4] !== "  type: 'test'" || lines[i + 5] !== '  ...') return undefined;
+  }
+  const footer = lines.slice(1 + count * 6);
+  if (footer.length !== 9 || footer[0] !== `1..${count}` || footer[1] !== `# tests ${count}` ||
+      footer[2] !== '# suites 0' || footer[3] !== `# pass ${count}` || footer[4] !== '# fail 0' ||
+      footer[5] !== '# cancelled 0' || footer[6] !== '# skipped 0' || footer[7] !== '# todo 0' || !validDuration(footer[8], '# duration_ms ')) return undefined;
+  return { format: 'tap', summary: { total: count, passed: count, failed: 0, skipped: 0 } };
+}
+
 function hasConclusiveStructuredEvidence(
   structured: ContextGatewayOutputCaptureV1['structured'],
 ): boolean {
@@ -783,7 +818,9 @@ function prepareCapture(
   const stderr = prepareStream('stderr', capture.stderr, stderrSanitized, capture.truncated.stderr);
   if (!stdout || !stderr) return { ok: false, reason: 'limit-exceeded' };
 
-  const structured = capture.structured;
+  const derived = reportedFlatNodeTap(capture);
+  const structured = capture.structured ?? derived;
+  const effective = derived === undefined ? capture : { ...capture, structured: derived };
   const outputFailures: ContextGatewayOutputFailure[] = [];
   for (const failure of structured?.failures ?? []) {
     const name = displayField(failure.name, CONTEXT_GATEWAY_OUTPUT_LIMITS.maxNameChars);
@@ -913,7 +950,7 @@ function prepareCapture(
     lineLimitChars: CONTEXT_GATEWAY_OUTPUT_LIMITS.maxLineChars,
     fragmentLimitPerStream: CONTEXT_GATEWAY_OUTPUT_LIMITS.maxFragmentGroupsPerStream,
   };
-  const verdict = computeVerdict(capture, {
+  const verdict = computeVerdict(effective, {
     viewTruncated: truncation.viewOmittedGroups > 0,
     sourceTruncated: truncation.sourceTruncated.stdout || truncation.sourceTruncated.stderr,
   });
@@ -921,7 +958,7 @@ function prepareCapture(
     outputRef: capture.outputRef,
     kind: capture.kind,
     verdict,
-    summary: buildSummary(verdict, capture),
+    summary: buildSummary(verdict, effective) + (derived === undefined ? '' : ' summarySource=validated-node-tap'),
     truncation,
     runner,
     trust: 'untrusted-data',

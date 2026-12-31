@@ -9,7 +9,7 @@ import { localRelayConfig, tryAcquireLocalRelaySendGate, withLocalRelaySendLock 
 import { spawnSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { diagnosticTick,diagnosticCapacity,openDiagnosticJournal,previewAgentObservation,openPinnedAgentObservation,revokeManagedMailboxMismatch,pollDiagnosticInbox,parseRelayArgs,doctorCollector } from './di-diagnostic-relay.mjs';
-import { writeDiagnosticRecord,readDiagnosticRecord,logProjector } from './di-doctor.mjs';
+import { writeDiagnosticRecord,readDiagnosticRecord,logProjector,collectDoctor } from './di-doctor.mjs';
 import { relayEnvelopeConfirmation, GitHubRelayMailboxMismatchError, GitHubRelayTransientError } from '../../apps/api/src/delivery/relay-github.ts';
 import { parseRelayBinding } from '../../apps/api/src/delivery/relay.ts';
 import { planDiagnosticRotation, verifyDiagnosticRotationPlan, checkDiagnosticRotationRequest } from './di-diagnostic-rotation.mjs';
@@ -851,4 +851,35 @@ test('B.4 missing or altered epoch marker and legacy journal in active epoch are
   writeFileSync(join(e.next,'di-relay-diagnostic-journal.json'),JSON.stringify(legacy),{mode:0o600});
   assert.throws(()=>openDiagnosticJournal(e.next,e.root,e.nextBinding));
  }finally{cleanup(e);}
+});
+
+test('doctor final sampling avoids redundant durable diagnostic status reservations; genuine change and explicit request retained',async()=>{
+ const root=temp(),dir=temp(),referenceDir=temp(),doctor=temp();try{
+  const epoch=Date.parse('2026-01-01T10:00:00.000Z');
+  const log=logProjector();log.push('stdout',Buffer.from('Developer Intelligence API listening on loopback\n'));log.finish();
+  const record={schemaVersion:1,service:'api',attempt:'00000000-0000-4000-8000-000000000001',checkoutSha:null,startedAt:new Date(epoch).toISOString(),observedAt:new Date(epoch).toISOString(),stage:'running',exitCode:null,signal:null,logs:log.snapshot()};
+  const simulate=async (journalDir,legacy)=>{
+   let journal=openDiagnosticJournal(journalDir,root,b);const sent=[];let tick=epoch;
+   const check=async(i,old=false,requestEnvelope)=>{
+    tick=epoch+i*301000;const start=tick;
+    writeDiagnosticRecord(doctor,root,{...record,observedAt:new Date(old?start-120001:start).toISOString()});
+    const result=await diagnosticTick({binding:b,expectedServices:['api'],journal,inbox:inbox(requestEnvelope,sent.length+(requestEnvelope?1:0)),clock:()=>new Date(tick),
+     collect:()=>collectDoctor(root,{stateDir:doctor,node:'24.24.0',git:()=>({sha:null,trackedChanges:'unknown'}),...(legacy?{now:new Date(start)}:{}),clock:()=>new Date(tick),probe:async key=>{
+      if(key==='api'&&!old&&i%2===1){tick+=5;writeDiagnosticRecord(doctor,root,{...record,observedAt:new Date(tick).toISOString()});}
+      if(key==='proxy')tick+=1;return 'healthy';
+     }}),send:async(body,digest)=>{assert.equal(relayEnvelopeConfirmation(body),digest);sent.push(JSON.parse(body));}});
+    journal=openDiagnosticJournal(journalDir,root,b);return result;
+   };
+   for(let i=0;i<10;i++)await check(i);
+   const before=journal.read().posts;
+   if(!legacy){assert.equal(before,1);assert.equal(sent[0].report.logs.api.status,'observed');assert.equal((await check(10,true)).sent,true);assert.equal(sent[1].report.logs.api.status,'historical');
+    const createdAt=new Date(epoch+11*301000).toISOString(),expiresAt=new Date(epoch+11*301000+600000).toISOString();const req={...request('MSG-FRESH-REQUEST'),createdAt,expiresAt};
+    assert.equal((await check(11,true,req)).sent,true);assert.equal(sent[2].replyTo,req.messageId);assert.equal(journal.read().posts,3);assert.equal(journal.read().requests.length,1);
+   }
+   return before;
+  };
+  // Reproduce the former pre-probe time semantics with the same ten status
+  // changes and actual journal writes. New collector must not spend 9 slots.
+  assert.equal(await simulate(referenceDir,true),10);assert.equal(await simulate(dir,false),1);
+ }finally{for(const path of [root,dir,referenceDir,doctor])rmSync(path,{recursive:true,force:true});}
 });

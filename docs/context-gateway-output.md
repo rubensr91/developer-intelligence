@@ -244,6 +244,24 @@ logs.
 - `realSavingsClaimed: false`: no es consumo de proveedor, no es facturación y
   no se declara ahorro real ni porcentaje promocional.
 
+## TAP plano de Node test
+
+Una captura de tipo `test` sin `structured` puede derivar un resumen de
+recuento **reportado** si contiene el TAP13 plano completo de Node: salida
+exit0, sin señal, timeout, cancelación, resultado desconocido, stderr ni
+stream truncado. Se verifica la cabecera, cada resultado `ok N` numerado y
+coincidente con su subtest, bloque de diagnóstico del reporter, plan y los
+nueve campos finales, incluidos totales, suites/cancelled/skipped/todo/fail
+cero y duración válida. No se confía en un pie de log aislado. Casos anidados,
+formatos alternativos, fallos, campos desconocidos o discrepancias conservan
+la ruta anterior sin inferir un nuevo recuento. El resumen lleva la marca
+`summarySource=validated-node-tap`; no cambia el digest del original ni
+cuenta bytes de structured que no fueron aportados. Una vista omitida sigue
+siendo `partial`, aunque el recuento completo del reporter permita un verdict
+reportado `pass`. Sigue siendo **untrusted-data**, no autenticación del runner,
+prueba de calidad, aceptación ni autorización de ejecución. No se ejecutan
+tests desde el compactador.
+
 ## CLI de fixtures
 
 ```bash

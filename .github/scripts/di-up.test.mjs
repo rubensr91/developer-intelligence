@@ -20,7 +20,7 @@ import {
   diUpWatcherRotationGuard, grantMutationRequiresConfirmedStop, openCodeSourceVersionConfigured,
   openCodeVersionFromToolOutput, ownsLoopbackListener,
   probeDiUpRotationGuard, observerRecoveryDecision, registryEvidence, relayEvidence, releaseStatusFromEvent, verifiedOpenCodeHealth,
-  settleProvisionalOpenCode, settings, optionalQuotaCacheDir, supervisorReadinessConfirmed, waitForAuthenticatedOpenCode,
+  settleProvisionalOpenCode, settings, optionalGatewayObservationDir, optionalQuotaCacheDir, supervisorReadinessConfirmed, waitForAuthenticatedOpenCode,
   withDiUpRotationGate
 } from './di-up.mjs';
 import { openAgentObservationState, revokeStoppedAgentObservation } from './di-agent-observation-grant.mjs';
@@ -2050,4 +2050,32 @@ test('unsafe optional quota cache is omitted instead of blocking the release',as
  assert.equal(optionalQuotaCacheDir({},paths,release,project),null);assert.equal(optionalQuotaCacheDir({quotaCacheDir:quota},paths,release,project),quota);
  for(const path of [join(base,'absent'),control,history,registry,release,project])assert.equal(optionalQuotaCacheDir({quotaCacheDir:path},paths,release,project),null);
  await chmod(quota,0o755);assert.equal(optionalQuotaCacheDir({quotaCacheDir:quota},paths,release,project),null);
+});
+
+test('gateway observation is an explicit canonical setting and omits unsafe directories', async t => {
+  const base = await stateDir(t), paths = layout(base), project = join(base, 'project');
+  const target = join(base, 'gateway'), alias = join(base, 'alias'), nested = join(paths.opencode, 'gateway');
+  const quota = join(base, 'quota'), metrics = join(base, 'metrics'), file = join(paths.control, 'settings.json');
+  for (const dir of [paths.control, paths.release, paths.localRelease, paths.relay, paths.opencode, nested,
+    paths.registry, paths.history, paths.diagnostics, paths.doctorState, paths.anchor, dirname(paths.releaseConfig),
+    join(base, 'opencode'), project, target, quota, metrics]) await mkdir(dir, { mode: 0o700 });
+  await symlink(target, alias);
+  const select = config => optionalGatewayObservationDir(config, paths, paths.release, project);
+  assert.equal(select({}), null);
+  assert.equal(select({gatewayObservationDir: target}), target);
+  assert.equal(select({gatewayObservationDir: target, quotaCacheDir: join(base, 'absent')}), target);
+  for (const value of ['relative', target + '/', target + '/../gateway', 7, null]) {
+    await writeFile(file, JSON.stringify({gatewayObservationDir: value}), {mode: 0o600});
+    assert.throws(() => settings(paths), /settings-invalid/);
+  }
+  await writeFile(file, JSON.stringify({gatewayObservationDir: target, quotaCacheDir: quota, taskMetricsDir: metrics}));
+  const config = settings(paths);
+  assert.equal(select(config), target);
+  for (const dir of [base, alias, nested, quota, metrics, paths.control, paths.release, paths.localRelease,
+    paths.relay, paths.registry, paths.history, paths.diagnostics, paths.doctorState, paths.anchor,
+    dirname(paths.releaseConfig), join(base, 'opencode'), project, file, join(base, 'absent')]) {
+    assert.equal(select({...config, gatewayObservationDir: dir}), null);
+  }
+  await chmod(target, 0o500);
+  assert.equal(select(config), null);
 });

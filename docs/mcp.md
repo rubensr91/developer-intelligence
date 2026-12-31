@@ -314,9 +314,86 @@ proceso de manera permanente; restaurar los bytes no reanuda el acceso. Una
 nueva configuración requiere reiniciar expresamente el servidor. No se emite
 `unchanged` ni se presume que el modelo recuerda respuestas anteriores; los
 cursores no sobreviven a otro proceso. El cliente debe pedir el mínimo rango
-útil y ampliar únicamente cuando falte evidencia. La caché de cómputo y observación local se describen en GW.5. Las pruebas del
-cliente OpenCode real y la comparación de costes de schemas siguen pendientes;
-este transporte no activa el MCP en ningún IDE existente.
+útil y ampliar únicamente cuando falte evidencia. La caché de cómputo y
+observación local se describen en GW.5. Este transporte no activa el MCP en
+ningún IDE existente.
+
+### Comprobación local aislada
+
+1. Preparar la prueba con `umask 077`. Materializar únicamente archivos
+   revisados de una revisión exacta y registrar tamaño y SHA-256 de cada
+   archivo. Usar un árbol privado
+   dedicado, fuera del checkout y de directorios sensibles como `.local`,
+   `.config` u `.opencode`. Sellar los archivos a `0400` y los directorios
+   del snapshot a `0500`. No sustituir el sellado por permisos amplios si
+   el lector rechaza la raíz o la topología de montajes.
+2. Separar snapshot, concesión y observación. En la configuración privada
+   de un cliente o perfil desechable, adaptar el ejemplo OpenCode v2 con
+   la ruta del binario verificado y sólo las variables `DI_MCP_*` de esta
+   concesión. No modificar la configuración global ni reiniciar el
+   OpenCode compartido. Confirmar `tools/list` y una llamada por operación
+   concedida. Un cliente SDK por stdio verifica el protocolo, pero no
+   demuestra que una sesión OpenCode haya invocado la herramienta.
+3. Si se verifica el panel, configurar el directorio de observación
+   también **al lanzar la API**; exportarlo en el cliente MCP no modifica
+   el entorno de una API ya iniciada. Para la instalación habitual, usar
+   la opción de `di-up` descrita abajo. Comparar
+   inmediatamente operación, estado, selección, omisiones y bytes con la
+   respuesta real, y verificar que no se presentan como tokens observados.
+4. Probar un archivo sensible no concedido y una respuesta limitada.
+   Revocar retirando `context-gateway.json`, comprobar el rechazo en el
+   mismo proceso MCP y cerrar el cliente dedicado. No restaurar la
+   concesión para dejarla activa después de la prueba.
+
+### Activación con `di-up` y renovación por tarea
+
+Crear un directorio dedicado `0700`. Añadir sólo la clave no secreta
+`"gatewayObservationDir": "/example/private/gateway-observation"` al
+`di-up/settings.json` privado ya existente, conservando el resto de ajustes.
+Debe ser una ruta absoluta canónica, del UID, sin enlaces ni solapamiento
+con checkouts, releases, registro, historial, métricas, cuota u otros estados
+de DI/OpenCode. `di-up` omite una concesión cuyo directorio no esté disponible
+o no sea seguro; el supervisor rechaza una ruta explícita insegura.
+El supervisor sólo pasa `DI_MCP_GATEWAY_OBSERVATION_DIR` a su API gestionada,
+no a web ni a OpenCode. El cliente MCP se configura aparte con la misma
+ruta. No se concede código al API ni se activa ningún modelo.
+
+Como el supervisor fija su entorno al iniciar, añadir, cambiar o retirar
+esta opción requiere relevar **sólo DI** con su controlador actualizado
+(`di-up.sh stop`, confirmar parada, y `di-up.sh start`). Hacerlo en una
+ventana coordinada: la parada drena el worker de diagnósticos propio.
+Con `observerSource: "shared"` no se reinicia OpenCode. Usar un checkout
+verificado y modo `attested`; `update` en un controlador que sigue en
+memoria no sustituye sus opciones de arranque. Si no se puede confirmar la
+parada o la identidad de los puertos, no iniciar procesos alternativos.
+Comprobar el SHA efectivo, el estado del API/UI y una observación fresca
+real en el panel, no sólo que la opción figure en el archivo.
+
+Para cada tarea, crear directorios nuevos y revisar qué archivos exactos
+necesita. Ejemplo para un archivo conocido, desde un checkout autenticado:
+
+```bash
+umask 077
+rev=$(git rev-parse --verify HEAD)
+task_dir=$(mktemp -d "$HOME/di-task-gateway.XXXXXXXX")
+file=apps/api/src/delivery/context-gateway-observation.ts
+mkdir -p "$task_dir/snapshot/${file%/*}" "$task_dir/grant"
+git show "$rev:$file" > "$task_dir/snapshot/$file"
+wc -c < "$task_dir/snapshot/$file"
+sha256sum "$task_dir/snapshot/$file"
+```
+
+Revisar el contenido materializado. Construir `source` según
+[el contrato v1](context-gateway.md#configuración-local-opt-in-operador) con
+`snapshot.root` canónica, el SHA de `rev`, tamaño y digest de cada archivo
+revisado, y el prefijo mínimo. Usar un `contextRef` nuevo por tarea. Sellar
+archivos a `0400` y directorios de `snapshot/` a `0500`. Guardar el manifiesto
+en `grant/context-gateway.json` (`0600`) y fijar `DI_MCP_GATEWAY_SHA256` con
+`sha256sum` sobre esos bytes. Conceder `output` sólo si hace falta una captura
+ya revisada; no añadir repositorios vivos, historial o credenciales por
+comodidad. Si cambia la revisión, revocar la concesión anterior, cerrar
+sólo su proceso MCP y generar un snapshot y manifiesto nuevos. No editar el
+árbol sellado ni reutilizar cursores.
 
 ### Observación local opt-in de GW.5
 

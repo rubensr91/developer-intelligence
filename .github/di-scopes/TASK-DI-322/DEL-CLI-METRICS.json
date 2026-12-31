@@ -3,7 +3,7 @@
   "taskId": "TASK-DI-322",
   "base": {
     "algorithm": "sha1",
-    "hash": "f105b4f1d88ef2a9649bc7d831fc9ff0180c9d83"
+    "hash": "9f46a881cdb2afefc967cd5989b5ad6a48f87917"
   },
   "allowedPrefixes": [
     ".github/di-scopes/TASK-DI-322/DEL-CLI-METRICS.json",

@@ -623,3 +623,43 @@ test('quota cache directory is explicit, private, disjoint and passed only to ow
  assert.throws(()=>validateObservationDirs({...opts,quotaCacheDir:historyDir},root));const alias=join(base,'quota-alias');symlinkSync(quotaCacheDir,alias);assert.throws(()=>validateObservationDirs({...opts,quotaCacheDir:alias},root));
  const release={repo:'/release/repo',sha:a,stageVerified:true};assert.equal(ownedCommand(release,'api',diagnosticDir,opts).env.DI_QUOTA_CACHE_DIR,quotaCacheDir);assert.equal(ownedCommand(release,'web',diagnosticDir,opts).env.DI_QUOTA_CACHE_DIR,undefined);assert.equal(ownedCommand(release,'api',diagnosticDir).env.DI_QUOTA_CACHE_DIR,undefined);
 });
+
+test('gateway observation requires a separate private directory and is scoped to the managed API', t => {
+  const { root, dir } = fixture(t), base = join(dir, '..');
+  const directory = name => {
+    const path = join(base, name);
+    mkdirSync(path, { mode: 0o700 });
+    return path;
+  };
+  const diagnosticDir = directory('doctor'), journalDir = directory('journal'), quotaCacheDir = directory('quota');
+  const taskMetricsDir = directory('metrics'), historyDir = directory('history'), agentRegistryDir = directory('registry');
+  const controlDir = directory('control'), relay = directory('relay'), config = directory('config');
+  const rotationAnchor = directory('anchor'), observation = directory('gateway');
+  const containing = directory('nested-release'), nestedState = directory('nested-release/state');
+  const otherCheckout = directory('other-checkout'), insideCheckout = directory('other-checkout/gateway');
+  writeFileSync(join(otherCheckout, '.git'), 'gitdir: /example');
+  const alias = join(base, 'alias');
+  symlinkSync(observation, alias);
+  const flags = ['--config', join(config, 'release.json'), '--state-dir', dir, '--diagnostic-dir', diagnosticDir,
+    '--journal-dir', journalDir, '--pnpm', '/bin/pnpm', '--relay-config', join(relay, 'relay.json'),
+    '--control-dir', controlDir, '--rotation-anchor', rotationAnchor, '--history-dir', historyDir,
+    '--agent-registry-dir', agentRegistryDir, '--task-metrics-dir', taskMetricsDir, '--quota-cache-dir', quotaCacheDir,
+    '--allow-network-install', '--allow-start', '--execute'];
+  const flag = '--gateway-observation-dir', opts = parseSupervisorArgs([...flags, flag, observation]);
+  assert.equal(opts.gatewayObservationDir, observation);
+  assert.throws(() => parseSupervisorArgs([...flags, flag]));
+  assert.throws(() => parseSupervisorArgs([...flags, flag, observation, flag, observation]));
+  assert.doesNotThrow(() => validateObservationDirs(opts, root));
+  for (const path of [alias, dir, diagnosticDir, journalDir, quotaCacheDir, taskMetricsDir, historyDir,
+    agentRegistryDir, controlDir, relay, config, rotationAnchor, insideCheckout, root, observation + '/']) {
+    assert.throws(() => validateObservationDirs({...opts, gatewayObservationDir: path}, root));
+  }
+  assert.throws(() => validateObservationDirs({...opts, stateDir: nestedState, gatewayObservationDir: containing}, root));
+  chmodSync(observation, 0o750);
+  assert.throws(() => validateObservationDirs(opts, root));
+  const release = {repo: '/release/repo', sha: a, stageVerified: true};
+  const variable = 'DI_MCP_GATEWAY_OBSERVATION_DIR';
+  assert.equal(ownedCommand(release, 'api', diagnosticDir, opts).env[variable], observation);
+  assert.equal(ownedCommand(release, 'web', diagnosticDir, opts).env[variable], undefined);
+  assert.equal(ownedCommand(release, 'api', diagnosticDir, parseSupervisorArgs(flags)).env[variable], undefined);
+});

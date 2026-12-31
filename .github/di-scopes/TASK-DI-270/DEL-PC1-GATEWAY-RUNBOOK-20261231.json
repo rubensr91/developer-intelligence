@@ -1,0 +1,47 @@
+{
+  "schemaVersion": 1,
+  "taskId": "TASK-DI-270",
+  "base": {
+    "algorithm": "sha1",
+    "hash": "e0cc34053d53610f355c2bea576ea6eeba7e36f8"
+  },
+  "allowedPrefixes": [
+    ".github/di-scopes/TASK-DI-270/DEL-PC1-GATEWAY-RUNBOOK-20261231.json",
+    "docs/mcp.md",
+    "docs/context-gateway-benchmark.md"
+  ],
+  "sensitivePrefixes": [".github"],
+  "trace": {
+    "revision": 1,
+    "objective": "Documentar activación Gateway local aislada y política adaptativa reproducible sin modificar permisos ni afirmar ahorros no medidos.",
+    "requirements": [
+      {
+        "id": "REQ-ACTIVATION",
+        "statement": "Aclarar rutas selladas, aislamiento, revocación y separación de observación MCP/API.",
+        "criteria": [
+          {
+            "id": "AC-ACTIVATION",
+            "expected": "La guía mantiene opt-in, declara los casos no verificados y no modifica procesos, despliegue, contratos ni permisos.",
+            "checks": ["scope", "test", "lint", "build", "secrets"],
+            "paths": [
+              ".github/di-scopes/TASK-DI-270/DEL-PC1-GATEWAY-RUNBOOK-20261231.json",
+              "docs/mcp.md"
+            ]
+          }
+        ]
+      },
+      {
+        "id": "REQ-ROUTING",
+        "statement": "Convertir el benchmark existente en una decisión de herramientas por tarea, con control de cuota y medición atribuible.",
+        "criteria": [
+          {
+            "id": "AC-ROUTING",
+            "expected": "Rango directo para casos conocidos, Gateway condicional para contexto selectivo o logs grandes y abstención si faltan métricas, cuota o calidad. No usar inferencia para compactar ni Repomix ordinario.",
+            "checks": ["scope", "test", "secrets"],
+            "paths": ["docs/context-gateway-benchmark.md"]
+          }
+        ]
+      }
+    ]
+  }
+}

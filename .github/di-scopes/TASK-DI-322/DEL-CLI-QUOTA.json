@@ -3,7 +3,7 @@
   "taskId": "TASK-DI-322",
   "base": {
     "algorithm": "sha1",
-    "hash": "01b77b7e17d36a9346e3b3c0761c34dc44b01b51"
+    "hash": "06d71fb2d7f4c9106012d8b3b669b0184814b31e"
   },
   "allowedPrefixes": [
     ".github/di-scopes/TASK-DI-322/DEL-CLI-QUOTA.json",
