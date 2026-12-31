@@ -1,0 +1,49 @@
+{
+  "schemaVersion": 1,
+  "taskId": "TASK-DI-311",
+  "base": {
+    "algorithm": "sha1",
+    "hash": "7eec275868531d0c31c7ab58a7793b31b3b5f04b"
+  },
+  "allowedPrefixes": [
+    ".github/di-scopes/TASK-DI-311/DEL-CI-TIMING-OBSERVATION.json",
+    "apps/api/src/metrics/ci-timing.ts",
+    "apps/api/src/metrics-ci-timing-cli.ts",
+    "apps/api/src/metrics-ci-timing.test.ts",
+    "docs/ci-timing-observation.md"
+  ],
+  "sensitivePrefixes": [
+    ".github",
+    "apps/api/src/metrics-ci-timing.test.ts"
+  ],
+  "trace": {
+    "revision": 1,
+    "objective": "Medir intervalos de actividad de CI observados sin inventar facturación, espera ni aceptación.",
+    "requirements": [
+      {
+        "id": "REQ-CI-OBS",
+        "statement": "Un intento exacto; inventario acotado y explícito, suma/unión/span de límites log, incluir fallos, desconocidos null, sin red ni logs crudos.",
+        "criteria": [
+          {
+            "id": "AC-CI-OBS",
+            "expected": "Pruebas solapamiento, huecos, parcial, fallo/cancelación, duplicados, cronología, entrada acotada y redacción CLI; datos completos distinguibles de subtotales.",
+            "checks": [
+              "scope",
+              "test",
+              "lint",
+              "build",
+              "secrets"
+            ],
+            "paths": [
+              ".github/di-scopes/TASK-DI-311/DEL-CI-TIMING-OBSERVATION.json",
+              "apps/api/src/metrics/ci-timing.ts",
+              "apps/api/src/metrics-ci-timing-cli.ts",
+              "apps/api/src/metrics-ci-timing.test.ts",
+              "docs/ci-timing-observation.md"
+            ]
+          }
+        ]
+      }
+    ]
+  }
+}
