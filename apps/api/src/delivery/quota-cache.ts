@@ -177,9 +177,9 @@ const denied=(state:'busy'|'deferred'|'operator-required'|'clock-regression'|'un
 /** Durable lease coordinates the documented GET only, NOT inference. A crash
  * retains the minimum interval even if the request outcome was uncertain.
  * Account/pool aliases are local declarations, not global account locks. */
-export function reserveGoQuotaPoll(dir:string,binding:Binding,now=Date.now(),resumeAuth=false){
+function reserveQuotaPoll(dir:string,binding:Binding,now=Date.now(),resumeAuth=false){
   try{
-    const b=bindingSchema.parse(binding);if(b.provider!=='opencode-go'||!timeValid(now))throw err();const k=key(b);
+    const b=bindingSchema.parse(binding);if(!timeValid(now))throw err();const k=key(b);
     return transaction(dir,db=>{
       const p=priorPoll(db,k),r=latestRow(db,k);
       if(p&&p.updated>now||r&&Date.parse(r.observedAt)>now)return denied('clock-regression');
@@ -197,16 +197,16 @@ export function reserveGoQuotaPoll(dir:string,binding:Binding,now=Date.now(),res
 }
 /** Recheck immediately before the bounded GET. Never follow another owner's
  * lease; a paused/expired process must not renew itself. */
-export function goQuotaPollCurrent(dir:string,binding:Binding,lease:GoPollLease,now=Date.now()):boolean{
+function quotaPollCurrent(dir:string,binding:Binding,lease:GoPollLease,now=Date.now()):boolean{
   let store:ReturnType<typeof setup>=null;
-  try{const b=bindingSchema.parse(binding),l=leaseSchema.parse(lease);if(b.provider!=='opencode-go'||key(b)!==l.poolKey||!timeValid(now)||now<l.startedAt||now>=l.expiresAt)return false;
+  try{const b=bindingSchema.parse(binding),l=leaseSchema.parse(lease);if(key(b)!==l.poolKey||!timeValid(now)||now<l.startedAt||now>=l.expiresAt)return false;
     store=setup(dir,false);if(!store||store.version!==2)return false;store.check();const p=priorPoll(store.db,l.poolKey);store.check();return p!==null&&p.owner===l.owner&&p.lease_until===l.expiresAt&&p.updated===l.startedAt;
   }catch{return false;}finally{try{store?.db.close();}catch{/* no raw error */}}
 }
 /** Commit the result and the cooldown together; late/foreign completion is
  * ignored, retaining the reservation's cooldown. No raw provider data saved. */
-export function finishGoQuotaPoll(dir:string,binding:Binding,lease:GoPollLease,reader:unknown,now=Date.now()){
-  try{const b=bindingSchema.parse(binding),l=leaseSchema.parse(lease);if(b.provider!=='opencode-go'||key(b)!==l.poolKey||!timeValid(now)||now<l.startedAt||now>=l.expiresAt)throw err();const incoming=project(b,reader,now);
+function finishQuotaPoll(dir:string,binding:Binding,lease:GoPollLease,reader:unknown,now=Date.now()){
+  try{const b=bindingSchema.parse(binding),l=leaseSchema.parse(lease);if(key(b)!==l.poolKey||!timeValid(now)||now<l.startedAt||now>=l.expiresAt)throw err();const incoming=project(b,reader,now);
     return transaction(dir,db=>{const p=priorPoll(db,l.poolKey);if(!p||p.owner!==l.owner||p.lease_until!==l.expiresAt||p.updated!==l.startedAt)throw err();
       if(Date.parse(incoming.observedAt)<l.startedAt)throw err();
       const current=latestRow(db,l.poolKey);const next=Math.max(p.next_allowed,now+MIN_POLL_MS,when(incoming.nextPollAt),when(incoming.retryAt),current?when(current.nextPollAt):0,current?when(current.retryAt):0);
@@ -216,6 +216,41 @@ export function finishGoQuotaPoll(dir:string,binding:Binding,lease:GoPollLease,r
       return {state:'recorded' as const,outcome,nextPollAt:block===null?new Date(next).toISOString():null,operatorRequired:block!==null,...pollBase};
     });
   }catch{return {state:'unavailable' as const,operatorRequired:true,...pollBase};}
+}
+// Keep each public reservation bound to its provider. The same durable
+// cadence is applied to an account/rateLimits/read, never account mutations.
+export function reserveGoQuotaPoll(dir:string,binding:Binding,now=Date.now(),resumeAuth=false){
+  return binding.provider==='opencode-go'?reserveQuotaPoll(dir,binding,now,resumeAuth):denied('unavailable');
+}
+export function goQuotaPollCurrent(dir:string,binding:Binding,lease:GoPollLease,now=Date.now()){
+  return binding.provider==='opencode-go'&&quotaPollCurrent(dir,binding,lease,now);
+}
+export function finishGoQuotaPoll(dir:string,binding:Binding,lease:GoPollLease,reader:unknown,now=Date.now()){
+  return binding.provider==='opencode-go'?finishQuotaPoll(dir,binding,lease,reader,now):{state:'unavailable' as const,operatorRequired:true,...pollBase};
+}
+export function reserveCodexQuotaPoll(dir:string,binding:Binding,now=Date.now(),resumeAuth=false){
+  return binding.provider==='openai-codex'?reserveQuotaPoll(dir,binding,now,resumeAuth):denied('unavailable');
+}
+export function codexQuotaPollCurrent(dir:string,binding:Binding,lease:GoPollLease,now=Date.now()){
+  return binding.provider==='openai-codex'&&quotaPollCurrent(dir,binding,lease,now);
+}
+export function finishCodexQuotaPoll(dir:string,binding:Binding,lease:GoPollLease,reader:unknown,now=Date.now()){
+  return binding.provider==='openai-codex'?finishQuotaPoll(dir,binding,lease,reader,now):{state:'unavailable' as const,operatorRequired:true,...pollBase};
+}
+/** A provider notification or loss of the dedicated transport is not a
+ * quota snapshot. Invalidate only the exact previously recorded observation;
+ * never overwrite a later reader's data, shorten cooldown or erase a block. */
+export function invalidateCodexQuotaCache(dir:string,binding:Binding,observedAt:string,now=Date.now()){
+  try{
+    const b=bindingSchema.parse(binding);if(b.provider!=='openai-codex'||!timeValid(now)||!iso.safeParse(observedAt).success||Date.parse(observedAt)>now)throw err();
+    return transaction(dir,db=>{
+      const r=latestRow(db,key(b));if(!r||r.observedAt!==observedAt)return {state:'superseded' as const};
+      // A stale invalidation uses a new timestamp since its semantic is loss
+      // of evidence, not a new account observation. Same-ms conflict is safe.
+      const {outcome}=upsertRow(db,{...empty(b,new Date(now).toISOString()),retryAt:r.retryAt,nextPollAt:r.nextPollAt,operatorRequired:r.operatorRequired});
+      return {state:'invalidated' as const,outcome};
+    });
+  }catch{return {state:'unavailable' as const};}
 }
 function view(r:Row,now:number){
   const stale=now<Date.parse(r.observedAt)||now-Date.parse(r.observedAt)>FRESH_MS||r.windows.some(w=>w.resetsAt!==null&&Date.parse(w.resetsAt)<=now);
