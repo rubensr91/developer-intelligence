@@ -1,0 +1,66 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { execFileSync,spawnSync } from 'node:child_process';
+import { mkdirSync,mkdtempSync,rmSync,writeFileSync } from 'node:fs';
+import { dirname,join } from 'node:path';
+import { tmpdir } from 'node:os';
+import { dogfoodCheck,dogfoodChecks,dogfoodRuntimes } from './delivery/dogfood';
+import { assessMergeReadiness } from './delivery/merge-readiness';
+const git=(repo:string,...args:string[])=>execFileSync('/usr/bin/git',['-c','user.name=Fixture','-c','user.email=fixture@example.invalid',...args],{cwd:repo,encoding:'utf8',env:{PATH:'/usr/bin:/bin',GIT_CONFIG_NOSYSTEM:'1',GIT_CONFIG_GLOBAL:'/dev/null',LC_ALL:'C'},stdio:['ignore','pipe','pipe']}).trim();
+const instant='2026-01-01T10:00:00.000Z',now=Date.parse(instant),later='2026-01-01T10:00:01.000Z';
+const path='.github/di-scopes/TASK-DI-337/DEL-FIXTURE.json';
+function fixture(file='apps/api/src/delivery/example.ts') {
+  const root=mkdtempSync(join(tmpdir(),'di-merge-ready-'));
+  git(root,'init','--object-format=sha1','-q','-b','develop');mkdirSync(join(root,dirname(file)),{recursive:true});writeFileSync(join(root,file),'base\n');git(root,'add','.');git(root,'commit','-qm','base');const base=git(root,'rev-parse','HEAD');
+  git(root,'switch','-qc','feature');mkdirSync(join(root,dirname(path)),{recursive:true});
+  writeFileSync(join(root,path),JSON.stringify({schemaVersion:1,taskId:'TASK-DI-337',base:{algorithm:'sha1',hash:base},allowedPrefixes:[path,file],sensitivePrefixes:['.github'],trace:{revision:1,objective:'Scope fixture',requirements:[{id:'REQ-FIXTURE',statement:'Observe local candidate',criteria:[{id:'AC-FIXTURE',expected:'Match manifest and CI',checks:['scope','test'],paths:[path,file]}]}]}}));
+  writeFileSync(join(root,file),'candidate\n');git(root,'add','.');git(root,'commit','-qm','head');const head=git(root,'rev-parse','HEAD');git(root,'switch','-q','develop');git(root,'merge','--no-ff','-qm','candidate','feature');const candidate=git(root,'rev-parse','HEAD');
+  const manifest=dogfoodCheck(root,base,candidate,head);
+  return {root,base,head,candidate,manifest,clean:()=>rmSync(root,{recursive:true,force:true})};
+}
+function evidence(f:ReturnType<typeof fixture>,reduced:'full'|'compatibility'|'context'='full'){
+  const refs={repositoryId:17,headRepositoryId:17,pr:12,baseRef:'develop',develop:f.base,prBase:f.base,head:f.head,candidate:f.candidate,at:instant,state:'open',draft:false,mergeable:true,reviews:'clear'};
+  const steps=[...dogfoodChecks,'profile','profileContract','context','trace','artifact'];
+  const jobs=dogfoodRuntimes.map(runtime=>{
+    const profile=runtime==='26.15.1'?'full':reduced;
+    const required=profile==='full'?[...dogfoodChecks,'profile','profileContract','trace','artifact']:profile==='context'?['build','smoke','profile','profileContract','context','artifact']:['build','smoke','profile','profileContract','artifact'];
+    return {runtime,profile,runAttempt:1,conclusion:'success',steps:Object.fromEntries(steps.map(k=>[k,required.some(r=>r===k)?'pass':'not-run'])),artifact:{name:`di-dogfood-${runtime}-${f.candidate}`,expired:false}};
+  });
+  return {schemaVersion:1,first:refs,last:{...refs,at:later},run:{repositoryId:17,pr:12,id:99,attempt:1,base:f.base,head:f.head,candidate:f.candidate,manifestDigest:f.manifest.manifest.manifestDigest,status:'completed',conclusion:'success',inventoryComplete:true,jobs}};
+}
+test('exact materialized candidate and all current gates are consistent but cannot authorize a merge',()=>{
+  const f=fixture();try{const input=evidence(f),r=assessMergeReadiness(f.root,input,now+1000);assert.equal(r.status,'consistent-reported-only');assert.equal(r.scopeChecked,true);assert.equal(r.observedJobs,3);assert.equal(r.mergeAuthorized,false);assert.equal(r.atomicBaseGuard,false);assert.equal(r.providerAuthenticated,false);assert.equal(r.modelCalls,0);assert.doesNotMatch(JSON.stringify(r),new RegExp(f.root));
+  }finally{f.clean();}
+});
+test('competing candidate changes develop; stale base, head, and CI candidate stop before reading checkout',()=>{
+  const a=fixture();try{const input=evidence(a);
+    // Real sibling feature from the exact same base, with a different tree.
+    const declared=git(a.root,'show',`${a.head}:${path}`);git(a.root,'switch','--detach',a.base);
+    git(a.root,'switch','-qc','other');mkdirSync(join(a.root,dirname(path)),{recursive:true});writeFileSync(join(a.root,path),declared);
+    writeFileSync(join(a.root,'apps/api/src/delivery/example.ts'),'other candidate\n');git(a.root,'add','.');git(a.root,'commit','-qm','other head');const otherHead=git(a.root,'rev-parse','HEAD');
+    git(a.root,'switch','--detach',a.base);git(a.root,'merge','--no-ff','-qm','other candidate','other');const otherCandidate=git(a.root,'rev-parse','HEAD');
+    const otherManifest=dogfoodCheck(a.root,a.base,otherCandidate,otherHead);
+    const second=evidence({...a,head:otherHead,candidate:otherCandidate,manifest:otherManifest});assert.equal(assessMergeReadiness(a.root,second,now+1000).status,'consistent-reported-only');
+    git(a.root,'switch','-q','develop');assert.equal(git(a.root,'rev-parse','HEAD'),a.candidate);
+    const stale=structuredClone(second);stale.last.develop=a.candidate;assert.equal(assessMergeReadiness('/unavailable',stale,now+1000).status,'stale-base');
+    const moved=structuredClone(input);moved.last.head=otherHead;assert.equal(assessMergeReadiness('/unavailable',moved,now+1000).status,'stale-head');
+    const staleRun=structuredClone(input);staleRun.run.candidate=otherCandidate;assert.equal(assessMergeReadiness('/unavailable',staleRun,now+1000).status,'stale-candidate');
+    assert.equal(assessMergeReadiness(a.root,input,now+121000).status,'refs-unavailable');
+  }finally{a.clean();}
+});
+test('only policy-admitted reduced profiles accepted; context needs its own focused check',()=>{
+  for(const [file,profile] of [['README.md','compatibility'],['apps/api/src/delivery/context-gateway.ts','context']] as const){
+    const f=fixture(file);try{const input=evidence(f,profile);assert.equal(assessMergeReadiness(f.root,input,now+1000).status,'consistent-reported-only');
+      const wrong=structuredClone(input);wrong.run.jobs[0].profile='full';assert.equal(assessMergeReadiness(f.root,wrong,now+1000).status,'profile-mismatch');
+      if(profile==='context'){input.run.jobs[0].steps.context='not-run';assert.equal(assessMergeReadiness(f.root,input,now+1000).status,'ci-incomplete');}
+    }finally{f.clean();}
+  }
+  const f=fixture();try{assert.equal(assessMergeReadiness(f.root,evidence(f,'compatibility'),now+1000).status,'profile-mismatch');}finally{f.clean();}
+});
+test('review, malformed scope, mismatched artifacts, wrong digest, skipped gates, partial jobs and fork profile fail closed',()=>{
+  const f=fixture();try{const base=evidence(f);const mutate=(fn:(v:ReturnType<typeof evidence>)=>void,reason:string)=>{const a=structuredClone(base);fn(a);assert.equal(assessMergeReadiness(f.root,a,now+1000).status,reason);};
+    mutate(a=>{a.last.reviews='unknown';},'review-blocked');mutate(a=>{a.run.inventoryComplete=false;},'ci-incomplete');mutate(a=>{a.run.jobs[0].runAttempt=2;},'ci-incomplete');mutate(a=>{a.run.jobs[0].steps.scope='not-run';},'ci-incomplete');mutate(a=>{a.run.jobs[0].steps.test='fail';},'ci-failed');mutate(a=>{a.run.jobs[0].artifact.expired=true;},'ci-incomplete');mutate(a=>{a.run.manifestDigest='0'.repeat(64);},'scope-unverified');mutate(a=>{a.run.status='pending';},'ci-pending');mutate(a=>{a.run.jobs[1]=a.run.jobs[0];},'ci-incomplete');assert.equal(assessMergeReadiness(f.root,{...base,execute:true},now+1000).status,'invalid-input');
+    const cli=join(__dirname,'delivery-cli.ts'),r=spawnSync(process.execPath,['--import','tsx',cli,'merge-readiness','--checkout',f.root],{input:JSON.stringify(base),encoding:'utf8'});assert.equal(r.status,0,r.stderr);assert.equal(JSON.parse(r.stdout).mergeAuthorized,false);const denied=spawnSync(process.execPath,['--import','tsx',cli,'merge-readiness','--checkout',f.root,'--execute'],{input:JSON.stringify(base),encoding:'utf8'});assert.notEqual(denied.status,0);
+  }finally{f.clean();}
+  const f2=fixture('README.md');try{const e=evidence(f2,'compatibility');e.first.headRepositoryId=18;e.last.headRepositoryId=18;assert.equal(assessMergeReadiness(f2.root,e,now+1000).status,'profile-mismatch');}finally{f2.clean();}
+});

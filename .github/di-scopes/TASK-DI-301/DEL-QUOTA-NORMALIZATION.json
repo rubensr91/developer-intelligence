@@ -3,7 +3,7 @@
   "taskId": "TASK-DI-301",
   "base": {
     "algorithm": "sha1",
-    "hash": "4d7c27913c9e735bf412e606365a8365b886bf82"
+    "hash": "98599643ad33846b558cc079832ca505ac40c9d5"
   },
   "allowedPrefixes": [
     ".github/di-scopes/TASK-DI-301/DEL-QUOTA-NORMALIZATION.json",
