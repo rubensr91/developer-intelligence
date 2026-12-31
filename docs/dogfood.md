@@ -105,6 +105,14 @@ controles sobre el árbol materializado; si develop avanza, renovar **sólo**
 el manifiesto de esa rama y repetir CI. No se garantiza integración de
 código que realmente se solape.
 
+Si una PR se fusionó con un manifiesto desactualizado y falló CI en
+`develop`, reejecutar ese run conserva los mismos SHA y vuelve a comprobar
+la misma discrepancia. Para recuperar CI, abrir una entrega nueva desde
+el `develop` actual con su propio manifiesto. Antes de fusionarla,
+comprobar que la PR sigue al día con `develop` y que pasan todos los
+checks requeridos. El nuevo run verifica su propia revisión; el fallo
+anterior queda registrado.
+
 El perfil reducido de CI reconoce una declaración nueva únicamente si
 es una adición inequívoca en el diff materializado. La versión primaria
 sigue haciendo todos los gates incluido self-check; cambios de pipeline,

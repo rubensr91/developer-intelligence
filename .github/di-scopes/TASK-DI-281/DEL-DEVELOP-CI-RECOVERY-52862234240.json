@@ -1,0 +1,37 @@
+{
+  "schemaVersion": 1,
+  "taskId": "TASK-DI-281",
+  "base": {
+    "algorithm": "sha1",
+    "hash": "9a17905185e764f311df797110f8a7b6804e240f"
+  },
+  "allowedPrefixes": [
+    ".github/di-scopes/TASK-DI-281/DEL-DEVELOP-CI-RECOVERY-52862234240.json",
+    "docs/dogfood.md"
+  ],
+  "sensitivePrefixes": [
+    ".github",
+    ".github/di-scopes/TASK-DI-281/DEL-DEVELOP-CI-RECOVERY-52862234240.json"
+  ],
+  "trace": {
+    "revision": 1,
+    "objective": "Recuperar CI de develop tras integrar #281 con un manifiesto de base desactualizada.",
+    "requirements": [
+      {
+        "id": "REQ-CI-RECOVERY",
+        "statement": "Entregar una revisión nueva con base exacta y documentar la recuperación sin modificar declaraciones históricas.",
+        "criteria": [
+          {
+            "id": "AC-CI-RECOVERY",
+            "expected": "Self-check acepta la revisión nueva en una copia limpia; el procedimiento conserva el run fallido y exige validar de nuevo si cambia la base.",
+            "checks": ["scope"],
+            "paths": [
+              ".github/di-scopes/TASK-DI-281/DEL-DEVELOP-CI-RECOVERY-52862234240.json",
+              "docs/dogfood.md"
+            ]
+          }
+        ]
+      }
+    ]
+  }
+}
