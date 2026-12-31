@@ -113,7 +113,7 @@ test('workflow keeps exact push gate names, installation, build and smoke, and r
     const step=workflow.split(`      - name: ${name}\n`)[1]?.split('      - name: ')[0];
     assert.ok(step?.includes("if: steps.profile.outputs.mode == 'full' || steps.profile.outputs.mode == 'quota'"),name);
   }
-  const application=workflow.split('      - name: Runtime compatibility tests\n')[1]?.split('      - name: ')[0];
+  const application=workflow.split('      - name: Application compatibility tests\n')[1]?.split('      - name: ')[0];
   assert.ok(application?.includes("if: steps.profile.outputs.mode == 'application'"));
   for(const name of ['--application-targets','pnpm --filter @di/api test','npm --prefix packages/di-cli test','npm --prefix packages/di-cli run test:pack','pnpm --filter @di/web test'])assert.ok(application?.includes(name),name);
   assert.doesNotMatch(application??'',/playwright|docker compose|eval|bash -c/);

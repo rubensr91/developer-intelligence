@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, realpathSync, writeFileSync, chmodSync, symlinkSync, rmSync } from 'node:fs';
+import { mkdtempSync, realpathSync, writeFileSync, readFileSync, chmodSync, symlinkSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
@@ -73,7 +73,7 @@ test('GitHub cooldown uses the later provider bound and never exposes HTTP bodie
   assert.equal(releaseFailureDetails({ reason: 'github-rate-limited', retryAt: 'anything' }), null);
 });
 
-const v2Full='DI release policy v2 full',v2Compat='DI release policy v2 compatibility',v2Test='Runtime compatibility tests';
+const v2Full='DI release policy v2 full',v2Compat='DI release policy v2 compatibility',v2Test='DI release policy v2 runtime compatibility tests';
 const v2Common=['Select CI validation profile','CI profile contract tests','Record DI dogfood observations','Save DI dogfood observations'];
 const omitted=['DI self-check on exact materialized revision','Secret scan tree and commit range','Lint','Test','Validate Compose PostgreSQL and run database tests','Web E2E tests'];
 const step=(name,conclusion='success')=>({name,status:'completed',conclusion});
@@ -132,4 +132,35 @@ test('v2 refuses inconsistent profiles, primary compatibility, missing/duplicate
     v=>{v.jobs[0].steps.push(step(v2Test,'skipped'));}
   ];
   for(const [i,mutate] of negatives.entries())await assert.rejects(inspect(fixture(v=>{if(v.jobs)mutate(v);return v;})),undefined,`negative ${i}`);
+});
+
+test('PR-only application gate collision: legacy full push with all skipped is accepted, never partial or mixed evidence',async()=>{
+ const names=['Runtime compatibility tests','Application compatibility tests'];
+ for(const name of names){
+  const legacy=v=>{if(v.jobs)for(const j of v.jobs)j.steps.push(step(name,'skipped'));return v;};
+  const verified=await inspect(fixture(legacy));
+  assert.equal(verified.schemaVersion,1);
+  assert.ok(verified.ci.jobs.every(j=>Object.values(j.checks).every(x=>x==='pass')));
+  const negative=[
+   v=>{legacy(v);v.jobs[0].steps.find(s=>s.name===name).conclusion='success';},
+   v=>{legacy(v);v.jobs[1].steps=v.jobs[1].steps.filter(s=>s.name!==name);},
+   v=>{legacy(v);v.jobs[0].steps.push(step(name,'skipped'));},
+   v=>{legacy(v);v.jobs[0].steps.find(s=>s.name==='Test').conclusion='skipped';},
+   v=>{legacy(v);v.jobs[0].steps.find(s=>s.name===name).status='in_progress';},
+   v=>{legacy(v);for(const j of v.jobs)j.steps.push(step(names.find(n=>n!==name),'skipped'));},
+   v=>{legacy(v);v.jobs[0].steps.push(step(v2Test,'skipped'));},
+  ];
+  for(const mutate of negative)await assert.rejects(inspect(fixture(v=>{if(v.jobs)mutate(v);return v;})));
+ }
+ // Even a complete v2 marker set may not mix with the historical alias.
+ await assert.rejects(inspect(fixture(v=>{profileV2(v);if(v.jobs)for(const j of v.jobs)j.steps.push(step(names[0],'skipped'));return v;})));
+ const future=await inspect(fixture(v=>{profileV2(v);if(v.jobs)for(const j of v.jobs)j.steps.push(step(names[1],'skipped'));return v;}));
+ assert.equal(future.schemaVersion,2);
+});
+
+test('current CI PR application gate never emits the historical alias or reserved release v2 gate names',()=>{
+ const workflow=readFileSync(new URL('../workflows/ci.yml',import.meta.url),'utf8');
+ const names=[...workflow.matchAll(/^\s*- name: ([^\r\n]+)$/gm)].map(match=>match[1].trim());
+ assert.equal(names.filter(n=>n==='Application compatibility tests').length,1);
+ for(const name of ['Runtime compatibility tests',v2Full,v2Compat,v2Test])assert.ok(!names.includes(name),name);
 });

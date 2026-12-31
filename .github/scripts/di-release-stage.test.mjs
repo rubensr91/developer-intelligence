@@ -1,11 +1,11 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync, readFileSync, statSync } from 'node:fs';
+import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync, readFileSync, statSync, readdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { openStageJournal, openSupervisorJournal, rotationCandidate, rotateStageJournal, verifyReleaseDirectory, withStageLock, withSupervisorLock } from './di-release-state.mjs';
-import { prepareRelease, requirePinnedPnpmVersion, stageCommandPlan, stageFailureReport, stageFixture, validateProject, validateReleaseTree, verifyPreparedRelease, verifyRuntimeExecutable, verifyStagePnpm } from './di-release-stage.mjs';
+import { prepareRelease, requireStageStorage, requirePinnedPnpmVersion, stageCommandPlan, stageFailureReport, stageFixture, validateProject, validateReleaseTree, verifyPreparedRelease, verifyRuntimeExecutable, verifyStagePnpm } from './di-release-stage.mjs';
 const config={schemaVersion:1,repository:'fixture/di',repositoryId:'101',origin:'https://github.com/fixture/di.git',branch:'develop',workflowId:'200'},a='a'.repeat(40),b='b'.repeat(40),now='2026-01-01T10:00:00.000Z';
 const temp=()=>mkdtempSync(join(realpathSync(tmpdir()),'di-stage-'));
 const record=(sha=a)=>({sha,previous:null,runId:'300',updatedAt:now,state:'preparing',reason:'reserved',tree:null,lockDigest:null});
@@ -27,7 +27,7 @@ test('ready evidence journal tied to candidate and one attempt only, prepared pa
 });
 test('fixed command plan uses exact HTTPS origin, frozen lock, scripts off, private store/home; fixture failure stops sequence',async()=>{
  const p=stageCommandPlan({sha:a,origin:config.origin,branch:'develop'},{release:'/private/release',repo:'/private/release/repo',home:'/private/release/home',store:'/private/release/store'},'/trusted/pnpm');
- assert.ok(p.clone.args.includes(config.origin));assert.ok(p.clone.args.includes('--no-checkout'));assert.ok(p.install.args.includes('--ignore-scripts'));assert.ok(p.install.args.includes('--ignore-pnpmfile'));assert.ok(p.install.args.includes('--frozen-lockfile'));assert.equal(p.environment.HOME,'/private/release/home');assert.equal(p.environment.GIT_ALLOW_PROTOCOL,'https');assert.equal(p.environment.COREPACK_ENABLE_NETWORK,'0');assert.ok(!Object.hasOwn(p.environment,'OPENAI_API_KEY'));assert.equal(p.buildApi.args.at(-1),'node_modules/typescript/bin/tsc');assert.equal(p.buildWeb.args.at(-1),'build');
+ assert.ok(p.clone.args.includes(config.origin));assert.ok(p.clone.args.includes('--no-checkout'));assert.ok(p.install.args.includes('--ignore-scripts'));assert.ok(p.install.args.includes('--ignore-pnpmfile'));assert.ok(p.install.args.includes('--frozen-lockfile'));assert.equal(p.environment.HOME,'/private/release/home');assert.equal(p.environment.TMPDIR,p.environment.HOME);assert.equal(p.environment.GIT_ALLOW_PROTOCOL,'https');assert.equal(p.environment.COREPACK_ENABLE_NETWORK,'0');assert.ok(!Object.hasOwn(p.environment,'OPENAI_API_KEY'));assert.equal(p.buildApi.args.at(-1),'node_modules/typescript/bin/tsc');assert.equal(p.buildWeb.args.at(-1),'build');
  assert.throws(()=>stageCommandPlan({sha:a,origin:'file:///etc',branch:'develop'},{},'/trusted/pnpm'));
  const result=await stageFixture(p,async label=>label!=='install');assert.equal(result.state,'blocked');assert.equal(result.seen.at(-1),'install');assert.equal(result.executionAuthorized,false);assert.equal((await stageFixture(p,async()=>true)).state,'staged-declared');
  await assert.rejects(prepareRelease({configPath:'/missing',stateDir:'/missing',pnpmPath:'/missing',execute:false,allowNetworkInstall:true}));
@@ -74,9 +74,19 @@ test('stage checks pnpm with a fresh HOME before reserving or attesting a candid
  assert.equal(openStageJournal(state,new URL('../..',import.meta.url).pathname,config).read().records.length,0);
  writeFileSync(standalone,`#!/bin/sh
 [ "$1" = --version ] && [ -d "$HOME" ] && [ ! -e "$HOME/.cache" ] &&
-[ "$COREPACK_ENABLE_NETWORK" = 0 ] && [ -z "$COREPACK_HOME" ] && printf '10.28.0\\n'
+[ "$COREPACK_ENABLE_NETWORK" = 0 ] && [ -z "$COREPACK_HOME" ] && [ "$TMPDIR" = "$HOME" ] && touch "$TMPDIR/probe" && printf '10.28.0\\n'
 `,{mode:0o700});
- assert.equal(await verifyStagePnpm(standalone,fixture),standalone);
+ writeFileSync(join(state,'sentinel'),'keep',{mode:0o600});
+ const originalTmp=process.env.TMPDIR;
+ try{
+  process.env.TMPDIR=join(fixture,'missing-global-temp');
+  assert.equal(await verifyStagePnpm(standalone,fixture,undefined,state),standalone);
+ }finally{if(originalTmp===undefined)delete process.env.TMPDIR;else process.env.TMPDIR=originalTmp;}
+ assert.equal(readFileSync(join(state,'sentinel'),'utf8'),'keep');
+ assert.ok(!readdirSync(state).some(name=>name.startsWith('di-pnpm-check-')));
+ const unsafe=join(fixture,'alias');symlinkSync(state,unsafe);
+ await assert.rejects(verifyStagePnpm(standalone,fixture,undefined,unsafe),e=>stageFailureReport(e).detail==='temp-identity-unverified');
+
 });
 
 test('fifth release migrates v1 atomically, preserves active and rollback, files and replay evidence',async()=>{
@@ -172,4 +182,13 @@ test('legacy 32-entry archive extends atomically; 1024 entries retain tombstones
   writeFileSync(path,JSON.stringify(full)+' '.repeat(512*1024));assert.throws(()=>openStageJournal(d,root,config));
   const supervisorPath=join(d,'di-release-supervisor.json');writeFileSync(supervisorPath,JSON.stringify(curr)+' '.repeat(16384));assert.throws(()=>openSupervisorJournal(d,root,config));
  }finally{rmSync(d,{recursive:true,force:true});rmSync(root,{recursive:true,force:true});}
+});
+
+test('private stage checks known inode exhaustion independently of bytes and redacts disk failure details',()=>{
+ const good={bavail:1048576n,bsize:4096n,files:100n,ffree:1n};
+ assert.doesNotThrow(()=>requireStageStorage(good));
+ assert.doesNotThrow(()=>requireStageStorage({...good,files:0n,ffree:0n}));
+ for(const [sample,detail] of [[{...good,ffree:0n},'inodes-exhausted'],[{...good,bavail:1n},'bytes-unavailable'],[{...good,files:-1n},'temp-identity-unverified']]){
+  assert.throws(()=>requireStageStorage(sample),e=>{assert.deepEqual(stageFailureReport(e),{state:'blocked',reason:'disk-limit',detail,activationAuthorized:false});return true;});
+ }
 });
