@@ -1,0 +1,48 @@
+{
+  "schemaVersion": 1,
+  "taskId": "TASK-DI-301",
+  "base": {
+    "algorithm": "sha1",
+    "hash": "ae5437e533d11d832fe43837a2dd54d33609bb97"
+  },
+  "allowedPrefixes": [
+    ".github/di-scopes/TASK-DI-301/DEL-OPENAI-API-HEADER-PREVIEW.json",
+    "apps/api/src/delivery/quota-observation.ts",
+    "apps/api/src/delivery-quota-observation.test.ts",
+    "docs/delivery-cli.md"
+  ],
+  "sensitivePrefixes": [
+    ".github",
+    "apps/api/src/delivery/quota-observation.ts",
+    "apps/api/src/delivery-quota-observation.test.ts"
+  ],
+  "trace": {
+    "revision": 1,
+    "objective": "A.9: normalizar límites OpenAI API desde cabeceras reportadas, sin mezclar allowance, coste ni reintentos.",
+    "requirements": [
+      {
+        "id": "REQ-API-HEADER",
+        "statement": "Proyección pura, contrato de cabeceras cerrado, requests/tokens/project separados, reset y retry distintos, clasificación explícita 429, sin red/credenciales/inferencia ni autoridad.",
+        "criteria": [
+          {
+            "id": "AC-API-HEADER",
+            "expected": "Pruebas campos documentados, stale/reset/futuro, parcial/malformado, 429 billing/unknown/temporal, retry-after-ms y HTTP-date, stop explícito, metadata rechazada; consumidores de cuota intactos; no tokens facturados inferidos.",
+            "checks": [
+              "scope",
+              "test",
+              "lint",
+              "build",
+              "secrets"
+            ],
+            "paths": [
+              ".github/di-scopes/TASK-DI-301/DEL-OPENAI-API-HEADER-PREVIEW.json",
+              "apps/api/src/delivery/quota-observation.ts",
+              "apps/api/src/delivery-quota-observation.test.ts",
+              "docs/delivery-cli.md"
+            ]
+          }
+        ]
+      }
+    ]
+  }
+}
