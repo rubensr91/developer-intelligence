@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { test } from 'node:test';
-import { classifyCiPaths, contextCompatibilityTests, quotaCompatibilityTests, validQuotaPathChange, validCliPathChange, requiresCliCompatibility, selectCiProfile } from './di-ci-profile.mjs';
+import { classifyCiPaths, contextCompatibilityTests, quotaCompatibilityTests, validQuotaPathChange, validCliPathChange, validApplicationPathChange, applicationCompatibilityTargets, requiresCliCompatibility, selectCiProfile } from './di-ci-profile.mjs';
 
 const scope = '.github/di-change-scope.json';
 const base = '1'.repeat(40), candidate = '2'.repeat(40);
@@ -23,7 +23,7 @@ test('conservative allowlist excludes runtime, dependency, execution, security a
   for (const path of ['docs/agent-console.md', 'apps/web/src/app.component.ts', 'apps/api/src/jobs-service.ts']) {
     assert.equal(classifyCiPaths([scope, path]), 'compatibility');
   }
-  for (const path of ['.github/workflows/ci.yml', '.github/scripts/di-up.mjs', 'pnpm-lock.yaml', 'package.json', 'apps/web/package.json', 'apps/web/tsconfig.json', 'apps/web/e2e/agent-console.spec.ts', 'apps/web/src/agent-control-panel.component.ts', 'apps/web/src/relay-history.component.ts', 'apps/web/src/main.ts', 'apps/api/src/delivery/context-pack.ts', 'apps/api/src/mcp/server.ts', 'apps/api/src/security.ts', 'apps/api/src/app.ts', 'apps/api/src/db/migrate.ts', 'unknown.ts', 'docs/../package.json', 'docs/with\nnewline.md']) {
+  for (const path of ['.github/workflows/ci.yml', '.github/scripts/di-up.mjs', 'pnpm-lock.yaml', 'package.json', 'apps/web/package.json', 'apps/web/tsconfig.json', 'apps/web/e2e/agent-console.spec.ts', 'apps/web/src/agent-control-panel.component.ts', 'apps/web/src/relay-history.component.ts', 'apps/web/src/main.ts', 'apps/api/src/delivery/context-pack.ts', 'apps/api/src/mcp/server.ts', 'apps/api/src/security.ts', 'apps/api/src/db/migrate.ts', 'unknown.ts', 'docs/../package.json', 'docs/with\nnewline.md']) {
     assert.equal(classifyCiPaths([scope, 'apps/web/src/app.component.ts', path]), 'full', path);
   }
   assert.equal(classifyCiPaths([scope]), 'full');
@@ -42,7 +42,7 @@ test('context-only changes select the complete focused family, not a bypass for 
   assert.equal(classifyCiPaths([...prior306, 'README.md', 'apps/web/src/app.component.ts']), 'context');
   for (const path of ['apps/api/src/mcp/server.ts', 'apps/api/src/mcp/private-read.ts',
     'apps/api/src/delivery/context-pack.ts', 'apps/api/src/delivery/context-gateway-extra.ts',
-    'apps/api/src/delivery/relay.ts', 'apps/api/src/db/migrate.ts', 'apps/api/src/app.ts',
+    'apps/api/src/delivery/relay.ts', 'apps/api/src/db/migrate.ts',
     'apps/api/src/security.ts', 'pnpm-lock.yaml', '.github/workflows/ci.yml',
     'apps/web/src/agent-console.component.ts', 'docs/../package.json']) {
     assert.equal(classifyCiPaths([...prior306, path]), 'full', path);
@@ -72,11 +72,11 @@ test('quota-only profile requires its closed modified family; no mixed scope or 
   for(const runtime of ['22.22.3','24.24.0'])assert.equal(selectCiProfile({...x,runtime}),'quota');
   for(const options of [{runtime:'26.15.1'},{event:'push'},{sameRepo:'false'}])assert.equal(selectCiProfile({...x,...options}),'full');
 });
-test('portable CLI family requires only known existing modified paths and independent OS evidence',()=>{
+test('portable CLI focused family still requires only known existing modified paths and independent OS evidence',()=>{
   const paths=[scope,'packages/di-cli/lib/cli.mjs','packages/di-cli/lib/project.mjs','packages/di-cli/test/pack.mjs','packages/di-cli/README.md'];
   assert.equal(classifyCiPaths(paths),'cli');
-  for(const file of ['packages/di-cli/package.json','packages/di-cli/lib/new.mjs','packages/di-cli/LICENSE','.github/workflows/cli-compatibility.yml','.github/workflows/ci.yml',
-    'package.json','pnpm-lock.yaml','docs/delivery-cli.md','apps/api/src/delivery/quota-observation.ts','apps/api/src/app.ts']){
+  for(const file of ['packages/di-cli/package.json','packages/di-cli/LICENSE','.github/workflows/cli-compatibility.yml','.github/workflows/ci.yml',
+    'package.json','pnpm-lock.yaml','apps/api/src/delivery/quota-observation.ts']){
     assert.equal(classifyCiPaths([...paths,file]),'full',file);
   }
   for(const status of ['A','D','T'])assert.equal(validCliPathChange('packages/di-cli/lib/cli.mjs',status),false);
@@ -113,6 +113,10 @@ test('workflow keeps exact push gate names, installation, build and smoke, and r
     const step=workflow.split(`      - name: ${name}\n`)[1]?.split('      - name: ')[0];
     assert.ok(step?.includes("if: steps.profile.outputs.mode == 'full' || steps.profile.outputs.mode == 'quota'"),name);
   }
+  const application=workflow.split('      - name: Runtime compatibility tests\n')[1]?.split('      - name: ')[0];
+  assert.ok(application?.includes("if: steps.profile.outputs.mode == 'application'"));
+  for(const name of ['--application-targets','pnpm --filter @di/api test','npm --prefix packages/di-cli test','npm --prefix packages/di-cli run test:pack','pnpm --filter @di/web test'])assert.ok(application?.includes(name),name);
+  assert.doesNotMatch(application??'',/playwright|docker compose|eval|bash -c/);
   const cli=workflow.split('      - name: CLI compatibility tests\n')[1]?.split('      - name: ')[0];
   assert.ok(cli?.includes("if: steps.profile.outputs.mode == 'cli'"));
   assert.ok(cli?.includes('npm --prefix packages/di-cli test'));
@@ -223,4 +227,35 @@ test('materialized CLI M is eligible; added, deleted, manifest or mixed path sta
     writeFileSync(join(dir,other),'new');git('add','.');git('commit','-qm','added');assert.equal(run(head,git('rev-parse','HEAD')),'full');
     head=git('rev-parse','HEAD');git('rm',file);git('commit','-qm','deleted');assert.equal(run(head,git('rev-parse','HEAD')),'full');
   }finally{rmSync(dir,{recursive:true,force:true});}
+});
+
+test('application profile covers new and mixed product files without enumerating module names; primary and push stay full',()=>{
+ const paths=[scope,'apps/api/src/app.ts','apps/api/src/task-usage-http.ts','apps/api/src/new-product-http.test.ts','packages/di-cli/lib/new-feature.mjs','packages/di-cli/test/pack.mjs','docs/delivery-cli.md'];
+ assert.equal(classifyCiPaths(paths),'application');assert.deepEqual(applicationCompatibilityTargets(paths),['api','cli']);
+ const extra=[...paths,'apps/web/src/app.component.ts'];assert.deepEqual(applicationCompatibilityTargets(extra),['api','cli','web']);
+ assert.equal(classifyCiPaths([scope,'packages/di-cli/lib/new-feature.mjs']),'application');assert.deepEqual(applicationCompatibilityTargets([scope,'packages/di-cli/lib/new-feature.mjs']),['cli']);
+ assert.equal(classifyCiPaths([scope,'apps/api/src/app.ts']),'application');assert.deepEqual(applicationCompatibilityTargets([scope,'apps/api/src/app.ts']),['api']);
+ assert.equal(classifyCiPaths([...paths,'apps/api/src/metrics/task-usage-http.ts','apps/api/src/delivery/agent-cli-overview.ts','apps/api/src/delivery-agent-console-health.test.ts']),'application');
+ assert.deepEqual(applicationCompatibilityTargets([...paths,'apps/api/src/metrics/task-usage-http.ts']),['api','cli']);
+ for(const path of ['.github/workflows/ci.yml','.github/scripts/di-up.mjs','package.json','pnpm-lock.yaml','apps/api/src/main.ts','apps/api/src/security.ts','apps/api/src/agent-interaction.ts','apps/api/src/provider-auth.ts','apps/api/src/feature-permission.ts','apps/api/src/db/migrate.ts','apps/api/src/delivery/quota-cache.ts','apps/api/src/delivery/relay.ts','apps/api/src/mcp/server.ts','apps/api/src/some-unknown-subtree/x.ts','apps/api/src/metrics/credential-store.ts','apps/api/src/delivery/relay-cli-overview.ts','packages/di-cli/package.json','apps/web/src/agent-control-panel.component.ts','unknown.ts']){
+   assert.equal(classifyCiPaths([...paths,path]),'full',path);assert.throws(()=>applicationCompatibilityTargets([...paths,path]));
+ }
+ for(const status of ['D','T'])assert.equal(validApplicationPathChange('packages/di-cli/lib/new-feature.mjs',status),false);
+ assert.equal(validApplicationPathChange('packages/di-cli/lib/new-feature.mjs','A'),true);
+ for(const extra of [{runtime:'26.15.1'},{event:'push'},{sameRepo:'false'}])assert.equal(selectCiProfile({...fixture,...extra,readPaths:()=>paths}),'full');
+ assert.equal(selectCiProfile({...fixture,readPaths:()=>paths}),'application');
+});
+test('materialized mixed API/CLI additions select exact fixed target inventory; delete/type change fail closed',()=>{
+ const dir=mkdtempSync(join(tmpdir(),'di-app-ci-profile-'));
+ try{
+  const git=(...args)=>{const r=spawnSync('git',args,{cwd:dir,encoding:'utf8'});assert.equal(r.status,0);return r.stdout.trim();};
+  git('init','-q');git('config','user.name','Fixture');git('config','user.email','fixture@example.invalid');
+  mkdirSync(join(dir,'apps/api/src'),{recursive:true});writeFileSync(join(dir,'apps/api/src/app.ts'),'base');git('add','.');git('commit','-qm','base');const base=git('rev-parse','HEAD');
+  writeFileSync(join(dir,'apps/api/src/app.ts'),'feature');mkdirSync(join(dir,'packages/di-cli/lib'),{recursive:true});writeFileSync(join(dir,'packages/di-cli/lib/new.mjs'),'new module');git('add','.');git('commit','-qm','mixed');let head=git('rev-parse','HEAD');
+  const script=fileURLToPath(new URL('./di-ci-profile.mjs',import.meta.url));
+  const run=(b,h,args=[])=>spawnSync(process.execPath,[script,...args],{cwd:dir,encoding:'utf8',env:{...process.env,DI_CI_EVENT:'pull_request',EXPECTED_NODE:'24.24.0',DI_CI_SAME_REPO:'true',DI_CI_BASE:b,DI_CI_CANDIDATE:h}});
+  assert.equal(run(base,head).stdout.trim(),'application');const targets=run(base,head,['--application-targets']);assert.equal(targets.status,0);assert.equal(targets.stdout.trim(),'api cli');
+  assert.notEqual(run(base,base,['--application-targets']).status,0);assert.notEqual(run(base,head,['--unexpected']).status,0);
+  git('rm','packages/di-cli/lib/new.mjs');git('commit','-qm','delete');const deleted=git('rev-parse','HEAD');assert.equal(run(head,deleted).stdout.trim(),'full');assert.notEqual(run(head,deleted,['--application-targets']).status,0);
+ }finally{rmSync(dir,{recursive:true,force:true});}
 });

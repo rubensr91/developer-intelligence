@@ -1,0 +1,59 @@
+{
+  "schemaVersion": 1,
+  "taskId": "TASK-DI-303",
+  "base": {
+    "algorithm": "sha1",
+    "hash": "210aa35342b8da6c2d92cfabce2539bb62e8eac2"
+  },
+  "allowedPrefixes": [
+    ".github/di-scopes/TASK-DI-303/DEL-APPLICATION-CI-PROFILE.json",
+    ".github/scripts/di-ci-profile.mjs",
+    ".github/scripts/di-ci-profile.test.mjs",
+    ".github/workflows/ci.yml",
+    "apps/api/src/delivery/merge-readiness.ts",
+    "apps/api/src/delivery-merge-readiness.test.ts",
+    "docs/reconcile.md",
+    "docs/delivery-cli.md"
+  ],
+  "sensitivePrefixes": [
+    ".github",
+    ".github/scripts/di-ci-profile.mjs",
+    ".github/scripts/di-ci-profile.test.mjs",
+    ".github/workflows/ci.yml",
+    "apps/api/src/delivery/merge-readiness.ts",
+    "apps/api/src/delivery-merge-readiness.test.ts"
+  ],
+  "trace": {
+    "revision": 1,
+    "objective": "Reducir CI redundante de PR de producto mediante compatibilidad por superficies, conservando primary full y releases históricos.",
+    "requirements": [
+      {
+        "id": "REQ-APP-CI",
+        "statement": "Perfil estructural application para nueva/mixta superficie de aplicación en PR propia secundaria: suites API/CLI/web de targets conocidos, build/smoke, primary y push full, paths sensibles, cambios de tipo y desconocido full. No confundir focused con Test completo.",
+        "criteria": [
+          {
+            "id": "AC-APP-CI",
+            "expected": "Clasificador materializado y advisory coherentes, targets fijos y exactos, negativo para fork/infra/seguridad/tipo/deps/unknown, gate application propia y CLI multiplataforma exacta; full histórico sigue válido. Sin activación v2 push ni estimar ahorro hasta prueba real.",
+            "checks": [
+              "scope",
+              "test",
+              "lint",
+              "build",
+              "secrets"
+            ],
+            "paths": [
+              ".github/di-scopes/TASK-DI-303/DEL-APPLICATION-CI-PROFILE.json",
+              ".github/scripts/di-ci-profile.mjs",
+              ".github/scripts/di-ci-profile.test.mjs",
+              ".github/workflows/ci.yml",
+              "apps/api/src/delivery/merge-readiness.ts",
+              "apps/api/src/delivery-merge-readiness.test.ts",
+              "docs/reconcile.md",
+              "docs/delivery-cli.md"
+            ]
+          }
+        ]
+      }
+    ]
+  }
+}

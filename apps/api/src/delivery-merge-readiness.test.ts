@@ -18,12 +18,12 @@ function fixture(file='apps/api/src/delivery/example.ts') {
   const manifest=dogfoodCheck(root,base,candidate,head);
   return {root,base,head,candidate,manifest,clean:()=>rmSync(root,{recursive:true,force:true})};
 }
-function evidence(f:ReturnType<typeof fixture>,reduced:'full'|'compatibility'|'context'|'quota'|'cli'='full'){
+function evidence(f:ReturnType<typeof fixture>,reduced:'full'|'compatibility'|'context'|'quota'|'cli'|'application'='full'){
   const refs={repositoryId:17,headRepositoryId:17,pr:12,baseRef:'develop',develop:f.base,prBase:f.base,head:f.head,candidate:f.candidate,at:instant,state:'open',draft:false,mergeable:true,reviews:'clear'};
-  const steps=[...dogfoodChecks,'profile','profileContract','context','quota','cli','trace','artifact'];
+  const steps=[...dogfoodChecks,'profile','profileContract','context','quota','cli','application','trace','artifact'];
   const jobs=dogfoodRuntimes.map(runtime=>{
     const profile=runtime==='26.15.1'?'full':reduced;
-    const required=profile==='full'?[...dogfoodChecks,'profile','profileContract','trace','artifact']:profile==='context'?['build','smoke','profile','profileContract','context','artifact']:profile==='quota'?['secrets','scope','lint','build','smoke','profile','profileContract','quota','trace','artifact']:profile==='cli'?['secrets','scope','lint','build','smoke','profile','profileContract','cli','trace','artifact']:['build','smoke','profile','profileContract','artifact'];
+    const required=profile==='full'?[...dogfoodChecks,'profile','profileContract','trace','artifact']:profile==='context'?['build','smoke','profile','profileContract','context','artifact']:profile==='quota'?['secrets','scope','lint','build','smoke','profile','profileContract','quota','trace','artifact']:profile==='cli'?['secrets','scope','lint','build','smoke','profile','profileContract','cli','trace','artifact']:profile==='application'?['build','smoke','profile','profileContract','application','artifact']:['build','smoke','profile','profileContract','artifact'];
     return {runtime,profile,runAttempt:1,conclusion:'success',steps:Object.fromEntries(steps.map(k=>[k,required.some(r=>r===k)?'pass':'not-run'])),artifact:{name:`di-dogfood-${runtime}-${f.candidate}`,expired:false}};
   });
   return {schemaVersion:1,first:refs,last:{...refs,at:later},run:{repositoryId:17,pr:12,id:99,attempt:1,base:f.base,head:f.head,candidate:f.candidate,manifestDigest:f.manifest.manifest.manifestDigest,status:'completed',conclusion:'success',inventoryComplete:true,jobs}};
@@ -75,7 +75,7 @@ test('review, malformed scope, mismatched artifacts, wrong digest, skipped gates
   const f2=fixture('README.md');try{const e=evidence(f2,'compatibility');e.first.headRepositoryId=18;e.last.headRepositoryId=18;assert.equal(assessMergeReadiness(f2.root,e,now+1000).status,'profile-mismatch');}finally{f2.clean();}
 });
 
-function cliEvidence(f:ReturnType<typeof fixture>,reduced:'full'|'cli'='cli'){
+function cliEvidence(f:ReturnType<typeof fixture>,reduced:'full'|'cli'|'application'='cli'){
   return {...evidence(f,reduced),cliRun:{repositoryId:17,pr:12,id:100,attempt:1,workflow:'CLI compatibility',base:f.base,head:f.head,candidate:f.candidate,
     status:'completed',conclusion:'success',inventoryComplete:true,jobs:['ubuntu-latest','windows-latest','macos-latest'].map(os=>({os,runAttempt:1,conclusion:'success',contract:'pass',pack:'pass'}))}};
 }
@@ -104,4 +104,19 @@ test('full main CI still needs separate OS evidence if the CLI workflow is trigg
     }finally{f.clean();}
   }
   const f=fixture();try{const input=evidence(f);for(const j of input.run.jobs)delete j.steps.cli;assert.equal(assessMergeReadiness(f.root,input,now+1000).status,'consistent-reported-only');}finally{f.clean();}
+});
+
+test('application compatibility cannot replace the primary full suite and requires exact focused and OS evidence',()=>{
+  const f=fixture('apps/api/src/metrics/task-usage-http.ts');try{
+    const input=evidence(f,'application');assert.equal(assessMergeReadiness(f.root,input,now+1000).status,'consistent-reported-only');
+    const missing=structuredClone(input);delete missing.run.jobs[0].steps.application;assert.equal(assessMergeReadiness(f.root,missing,now+1000).status,'ci-incomplete');
+    const skipped=structuredClone(input);skipped.run.jobs[0].steps.application='not-run';assert.equal(assessMergeReadiness(f.root,skipped,now+1000).status,'ci-incomplete');
+    const primary=structuredClone(input);primary.run.jobs[2].steps.test='not-run';assert.equal(assessMergeReadiness(f.root,primary,now+1000).status,'ci-incomplete');
+    const wrong=structuredClone(input);wrong.run.jobs[2].profile='application';assert.equal(assessMergeReadiness(f.root,wrong,now+1000).status,'profile-mismatch');
+  }finally{f.clean();}
+  const cli=fixture('packages/di-cli/lib/new-product.mjs');try{assert.equal(assessMergeReadiness(cli.root,evidence(cli,'application'),now+1000).status,'ci-incomplete');
+    assert.equal(assessMergeReadiness(cli.root,cliEvidence(cli,'application'),now+1000).status,'consistent-reported-only');
+    const failed=cliEvidence(cli,'application');failed.run.jobs[0].steps.application='fail';assert.equal(assessMergeReadiness(cli.root,failed,now+1000).status,'ci-failed');
+  }finally{cli.clean();}
+  const critical=fixture('apps/api/src/security.ts');try{assert.equal(assessMergeReadiness(critical.root,evidence(critical,'application'),now+1000).status,'profile-mismatch');}finally{critical.clean();}
 });
