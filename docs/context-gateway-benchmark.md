@@ -3,6 +3,7 @@
 Ejecutar desde el checkout de DI, con las dependencias del lockfile:
 
 ```bash
+umask 077
 cd apps/api
 node --import tsx --test src/mcp-context-gateway.test.ts
 ```
@@ -81,6 +82,30 @@ aparte.
 | Consulta amplia o pocos símbolos en archivos grandes | Búsqueda nativa acotada como baseline; Gateway selectivo si el alcance está sellado y evita más transferencias o relecturas que su sobrecoste | Pedir `slice` exacto sólo para la evidencia necesaria; `partial` no prueba ausencia. Si el catálogo y las llamadas adicionales cuestan más, volver a la lectura nativa exacta. |
 | Salida grande ya capturada | Probar `output` con concesión output-only si no se necesita código | Si se omiten fallos obligatorios o el veredicto no es concluyente, revisar el original acotado y autorizado. No relanzar el comando desde Gateway. Para salidas pequeñas, leer directamente. |
 
+En el flujo habitual de DI, una vez comprobada la concesión del cliente real,
+usar la recomendación offline antes de una consulta representativa:
+
+```bash
+pnpm --silent delivery gateway-route <<'JSON'
+{"task":"small-or-known-range","grant":"none","nativeTotalBytes":null,"gatewayTotalBytes":null,"mandatoryEvidencePreserved":null}
+JSON
+```
+
+`grant` admite `none`, `source`, `output` o `both`; no lo declares operativo
+desde una configuración escrita o una PR, sino desde la comprobación del
+cliente habitual. `task` admite `small-or-known-range`, `large-source` o
+`large-output`. Para consultas grandes, usa el comparador nativo acotado
+equivalente y los bytes del mismo tipo de consulta, con su catálogo,
+inicialización, llamadas y ampliaciones. Si no existen datos comparables
+o se desconoce si toda la evidencia se conserva, sigue con nativo. La CLI
+recomienda Gateway sólo desde un 30% de ventaja en bytes y con concesión
+compatible; no activa nada ni autentica la declaración. Si recomienda
+Gateway, usa el MCP concedido (`search` seguido de `slice` exacto sólo si
+se necesita, u `output` para una captura existente). El compilador
+`di context … --request` sólo genera la petición para el cliente elegido.
+No uses el skeleton para editar sin consultar el original exacto. No
+cambies configuración ni concedas nuevas operaciones para evitar un fallback.
+
 No usar un modelo para compactar ni Repomix para desarrollo ordinario. Antes de
 lanzar el primer par, comprobar el modelo y cuenta autorizados, cuota fresca
 atribuible, límite aplicable sin facturación adicional y vínculo de la tarea
@@ -103,6 +128,99 @@ overhead efectivo y cache read/write sin dobles recuentos. Usar #198
 los ofrece. Comparar consumo y coste por tarea aceptada, no sólo respuestas
 compactas. #271 sigue abierta hasta ese piloto. Repomix queda reservado
 para auditorías completas explícitas, no presente en este experimento.
+
+### Registrar y evaluar intentos
+
+```bash
+pnpm --silent delivery gateway-evaluation < gateway-attempts.json
+```
+
+Entrada privada, esquema v1 en `context-gateway-evaluation.ts`; ejemplo
+ejecutable en `delivery-context-gateway-evaluation.test.ts`. El comando
+no abre sesiones, inspecciona el proveedor ni ejecuta tareas.
+
+1. Preparar `comparison`, con el contrato `paired-comparison` de #198:
+   misma tarea y oráculo por par, mismo SHA base, entorno, criterio, ventana
+   y stream. Registrar inicio, fin y resultado de **cada** intento, incluido
+   el fallido, cancelado o rehecho. Alternar orden por par. Usar dos informes
+   separados: `gateway-enabled-unused` y `gateway-used`. No ocultar
+   intentos de una tarea no aceptada.
+2. Añadir `oracles` por `pairId` con IDs `GOLD-*` predeclarados. En
+   `attempts`, enlazar `attemptId` + `observationId` con el intento de
+   `comparison`. Registrar `quality` con gold recuperado, escapes y
+   referencias/digests de tests y QA, o `null` si no observados. Una
+   aceptación declarada requiere que el intento final termine, recupere
+   todo el gold, no tenga escapes y pase tests y QA. Una pérdida de
+   aceptación bloquea el comparativo de bytes, aunque la respuesta sea
+   menor. Las referencias no autentican los artefactos: la revisión
+   independiente se realiza fuera de este informe.
+3. En `transport`, medir bytes UTF-8 efectivamente serializados y separar
+   `promptBytes`, `catalogBytes`, `initializationBytes`, `requestBytes`
+   y `responseBytes`. Incluir cada reenvío del catálogo o inicialización
+   **si** se observa; no prorratear facturación a partir de este registro.
+   Añadir `toolCalls`, `gatewayCalls`, `rereads`, `toolFailures` y
+   `toolWallMs` (suma de duraciones observadas, no tiempo activo ni
+   latencia del modelo). Si el host no expone el transporte completo,
+   declarar `transport: null`. En un fixture declarar
+   `kind: "offline-fixture"`; en el host, `kind: "host-observation"`.
+4. Reportar uso en el stream original, sin sumar streams ni contar
+   reasoning dos veces. Si no hay uso atribuible al intento, mantener
+   `usageEvidence: null` y medidas de proveedor con `coverage: "unknown"`
+   y `observedLower: null`. Un agregado de myopencode sólo describe la
+   tarea; no lo repartas entre intentos. Para consumir historial sellado
+   #186 del intento, añade a `usageEvidence` el bloque
+   `snapshot: { attemptNumber, planDigest, history }`, deja las medidas
+   de proveedor de entrada desconocidas y usa `scope: "attempt"`,
+   `evidence.reference` igual a `bindingRef` y `evidence.digest` igual al
+   digest de la última revisión. Se verifica el historial, alcance
+   explícito, run, tarea, ventana y stream, sin sumar revisiones o
+   fuentes. Los subtotales permanecen `partial`; dinero se proyecta en
+   microUSD sólo si la conversión es exacta. Una observación externa
+   explícita sin snapshot es una declaración no verificada incluso si
+   tiene recibo. No publicar estos JSON ni sus historiales.
+
+El informe muestra resultados por intento, totales por tarea y razones
+de bytes por tarea aceptada; el numerador incluye también tareas no
+aceptadas e intentos fallidos. No emite esa razón con cobertura de
+intentos incompleta, transporte faltante, pérdida de aceptación o
+parejas incoherentes. Mantiene el comparador de #198/#311 para uso de
+proveedor en dimensiones separadas. Un número en `estimatedInputTokens`
+es sólo la heurística UTF-8/4, no representa facturación ni da permiso
+para iniciar el piloto.
+
+### Corte de instrumentación por intento (#271)
+
+Comparación local del fixture con `tools/list` e inicialización del SDK,
+con dos concesiones MCP separadas (source-only y output-only);
+no se simula la exposición del cliente OpenCode. Proceso Node 26.15.1.
+
+| Caso | Nativo normal | Nativo acotado | Nativo normal con Gateway sin usar | Gateway mínimo | Gateway con relectura |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Frontend pequeño | 1097 | 937 | 3910 | 4688 | 5923 |
+| Backend grande | 8544 | 1243 | 11357 | 5942 | 7297 |
+| Log concluyente `pass` | 30989 | 1054 | 32203 | 5042 | 8260 |
+| Log concluyente `fail` | 30917 | 1019 | 32131 | 4853 | 7882 |
+
+Cada cifra es bytes de fixture, incluida la parte observada de catálogo e
+inicialización. Fuente: 7/7 líneas gold, cero escapes o slices inválidos.
+Source-only añadió 2813 B de catálogo; output-only, 1214 B. La
+inicialización no cambió en este SDK. `p50Ms` / `p95Ms` de SDK son
+descriptivos con `n` por variante (1–3 llamadas); no estiman colas del
+IDE. El comparador nativo acotado de logs simula búsqueda TAP y lectura
+de metadatos estructurados; cuando están disponibles, fue más barato
+que Gateway también en logs largos. Gateway sí ganó frente a transferir
+la captura íntegra. En logs `unknown` se excluye el ahorro y se mantiene
+el fallback, aunque el JSON compactado sea más corto. Quedan por medir
+los comparadores efectivos y su overhead en el OpenCode habitual.
+
+No se ejecutó el piloto: sigue pendiente comprobar la concesión del
+cliente habitual y una observación sin inferencia (#270), así como el
+presupuesto y un guard efectivo para el modelo/API autorizados. Los
+tokens, el coste y la aceptación comparables reales siguen desconocidos.
+En la comprobación de PC1 del corte, la API habitual devolvió
+`contextGatewayObservation.status: "not-configured"` y
+`quotaObservation.status: "not-configured"`; es una observación puntual,
+no una prueba de qué herramientas anuncia el cliente.
 
 ### Catálogo MCP ajustado a la concesión
 

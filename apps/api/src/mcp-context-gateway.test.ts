@@ -15,6 +15,7 @@ import { createReadOnlyMcp } from './mcp/server';
 import { gatewayObservationView } from './delivery/context-gateway-observation';
 import { retrieveCommittedContext } from './delivery/context-retrieval';
 import { renderContextPack, verifyContextRender } from './delivery/context-render';
+import { selectGatewayRoute } from './delivery/context-gateway-evaluation';
 
 const digest = (v: string) => createHash('sha256').update(v, 'utf8').digest('hex');
 const cli = join(__dirname, 'mcp-cli.ts');
@@ -360,6 +361,16 @@ const schemaView = async (client:Client) => ({
   initialization:{serverInfo:client.getServerVersion(),capabilities:client.getServerCapabilities(),instructions:client.getInstructions()},
   tools:await client.listTools()
 });
+type Overhead = { catalogBytes: number; initializationBytes: number };
+function overhead(view: Awaited<ReturnType<typeof schemaView>>, baseline: Awaited<ReturnType<typeof schemaView>>): Overhead {
+  return { catalogBytes: jsonBytes(view.tools) - jsonBytes(baseline.tools),
+    initializationBytes: jsonBytes(view.initialization) - jsonBytes(baseline.initialization) };
+}
+function latency(samples: number[]) {
+  const sorted = [...samples].sort((a, b) => a - b);
+  const at = (p: number) => sorted.length ? Number(sorted[Math.ceil(sorted.length * p) - 1].toFixed(3)) : null;
+  return { n: sorted.length, p50Ms: at(0.5), p95Ms: at(0.95) };
+}
 type Range = {path:string;start:number;end:number;text:string};
 type FixtureTask = {id:string;prompt:string;path:string;query:string|null;gold:{start:number;end:number}};
 function exactRecall(files:Record<string,string>, task:FixtureTask, rows:Range[]) {
@@ -376,25 +387,28 @@ function exactRecall(files:Record<string,string>, task:FixtureTask, rows:Range[]
   let hit=0;for(let n=task.gold.start;n<=task.gold.end;n++)if(found.has(n))hit++;
   return {hit,total,escapes,invalidSlices,eligible:hit===total&&escapes===0&&invalidSlices===0};
 }
-function transcript(task:FixtureTask, strategy:string, definitionsBytes:number) {
+function transcript(task:FixtureTask, strategy:string, catalogBytes:number, initializationBytes=0) {
   let requestBytes=0,responseBytes=0,calls=0,repeatedReads=0,failures=0;
+  const samples: number[] = [];
   const seen=new Set<string>();
   const start=performance.now();
   return {
-    add(name:string,args:unknown,result:unknown,readKey?:string,failed=false) {
+    add(name:string,args:unknown,result:unknown,readKey?:string,failed=false,callMs?:number) {
       requestBytes+=jsonBytes({name,arguments:args});responseBytes+=jsonBytes(result);calls++;
       if(readKey){if(seen.has(readKey))repeatedReads++;seen.add(readKey);}
       if(failed)failures++;
+      if(callMs!==undefined)samples.push(callMs);
     },
     finish(recall:ReturnType<typeof exactRecall>|null) {
-      const totalBytes=jsonBytes(task.prompt)+definitionsBytes+requestBytes+responseBytes;
-      return {case:task.id,strategy,definitionsBytes,requestBytes,responseBytes,calls,repeatedReads,failures,totalBytes,
+      const definitionsBytes=catalogBytes+initializationBytes,promptBytes=jsonBytes(task.prompt);
+      const totalBytes=promptBytes+definitionsBytes+requestBytes+responseBytes;
+      return {case:task.id,strategy,promptBytes,definitionsBytes,catalogBytes,initializationBytes,requestBytes,responseBytes,calls,repeatedReads,failures,totalBytes,
         approximateTokens:Math.ceil(totalBytes/4),fixtureLatencyMs:Math.round(performance.now()-start),
-        recall,actualTokens:null,actualCost:null,acceptedTasks:null};
+        sdkCallLatency:latency(samples),recall,actualTokens:null,actualCost:null,acceptedTasks:null};
     }
   };
 }
-async function benchmarkSource(t:TestContext,client:Client|null,files:Record<string,string>,task:FixtureTask,addedDefinitions:number,repo:{root:string;hash:string}) {
+async function benchmarkSource(t:TestContext,client:Client|null,files:Record<string,string>,task:FixtureTask,added:Overhead,repo:{root:string;hash:string}) {
   // Search all allowed fixture files, without selecting the oracle path first.
   // Known ranges are supplied in the task prompt.
   const hits=task.query?Object.entries(files).flatMap(([path,content])=>splitContextGatewayLines(content).flatMap((text,i)=>text.includes(task.query!)?[{path,line:i+1,text}]:[])):[];
@@ -408,8 +422,9 @@ async function benchmarkSource(t:TestContext,client:Client|null,files:Record<str
   const variants=[];
   for(const kind of ['native-normal-fixture','native-exact-fixture','native-gateway-unused-fixture','code-mode-fixture'] as const) {
     const noUse=kind==='native-gateway-unused-fixture';
+    if(noUse&&!client)continue;
     const batch=kind==='code-mode-fixture';
-    const m=transcript(task,kind,batch?jsonBytes([batchSchema]):normalSchemaBytes+(noUse?addedDefinitions:0));
+    const m=transcript(task,kind,batch?jsonBytes([batchSchema]):normalSchemaBytes+(noUse?added.catalogBytes:0),noUse?added.initializationBytes:0);
     const exact=kind==='native-exact-fixture'||batch;
     const r=exact?nativeRange(found,end):nativeRange(1,lines.length);
     if(task.query && !batch)m.add('search',{query:task.query},{matches:hits});
@@ -418,7 +433,8 @@ async function benchmarkSource(t:TestContext,client:Client|null,files:Record<str
     variants.push(m.finish(exactRecall(files,task,[r])));
   }
   assert.ok(variants.every(v=>v.recall?.eligible));
-  assert.equal(variants[2].totalBytes-variants[0].totalBytes,addedDefinitions);
+  if(client)assert.equal(variants.find(v=>v.strategy==='native-gateway-unused-fixture')!.totalBytes-variants[0].totalBytes,
+    added.catalogBytes+added.initializationBytes);
   const m=transcript(task,'di-selective-render',normalSchemaBytes+selectiveSchemaBytes);
   const retrieval=retrieveCommittedContext({schemaVersion:1,checkout:repo.root,allowedPrefixes:['src'],maxOutputBytes:16384,
     task:{taskId:'TASK-GW-BENCH',revision:{algorithm:'sha1',hash:repo.hash},objective:task.prompt,
@@ -431,14 +447,15 @@ async function benchmarkSource(t:TestContext,client:Client|null,files:Record<str
   assert.equal(selectiveRecall.escapes,0);assert.equal(selectiveRecall.invalidSlices,0);
   variants.push(m.finish(selectiveRecall));
   if(client)for(const strategy of ['gateway-minimal','gateway-skeleton-first','gateway-minimal-reread'] as const) {
-    const g=transcript(task,strategy,normalSchemaBytes+addedDefinitions);
+    const g=transcript(task,strategy,normalSchemaBytes+added.catalogBytes,added.initializationBytes);
     const rows:Range[]=[];
     const send=async(req:Record<string,unknown>,readKey?:string)=>{
       const args={schemaVersion:1,contextRef,budget:{maxResponseBytes:16384},...req};
-      const response=await call(client,args), text=oneText(response);
+      const before=performance.now();
+      const response=await call(client,args), elapsed=performance.now()-before, text=oneText(response);
       const parsed=ContextGatewayResponseV1Schema.parse(JSON.parse(text));
       assert.equal(text,serializeContextGatewayResponse(parsed));
-      g.add('context_gateway',{request:args},response,readKey,parsed.status==='blocked'||parsed.status==='unavailable');
+      g.add('context_gateway',{request:args},response,readKey,parsed.status==='blocked'||parsed.status==='unavailable',elapsed);
       assert.ok(!text.includes('ESCAPE-MARKER-FIXTURE'));
       return parsed;
     };
@@ -467,12 +484,22 @@ async function benchmarkSource(t:TestContext,client:Client|null,files:Record<str
     const row=g.finish(exactRecall(files,task,rows));assert.ok(row.recall?.eligible);
     variants.push(row);
   }
-  const normal=variants[0], exact=variants[1], minimal=variants[5];
+  const normal=variants[0], exact=variants[1], minimal=variants.find(v=>v.strategy==='gateway-minimal');
   const comparison=!!(minimal?.recall?.eligible&&normal.recall?.eligible&&exact.recall?.eligible);
+  const selection=selectGatewayRoute({task:task.query===null?'small-or-known-range':'large-source',
+    grant:client?'source':'none',nativeTotalBytes:exact.totalBytes,gatewayTotalBytes:minimal?.totalBytes??null,
+    mandatoryEvidencePreserved:comparison});
+  if(task.query===null)assert.equal(selection.route,'native');
+  if(minimal){
+    const reread=variants.find(v=>v.strategy==='gateway-minimal-reread')!;
+    assert.equal(reread.calls,minimal.calls+1);
+    assert.equal(reread.repeatedReads,1);
+    assert.ok(reread.totalBytes>minimal.totalBytes);
+  }
   const result={case:task.id,variants,comparable:comparison,
     relativeToNativeNormal:comparison?1-minimal.totalBytes/normal.totalBytes:null,
     relativeToNativeExact:comparison?1-minimal.totalBytes/exact.totalBytes:null,
-    recommended:comparison&&minimal.totalBytes<exact.totalBytes?'experimental-gateway':'native-exact-fallback',
+    selection,
     actualTokenSavings:null};
   t.diagnostic(JSON.stringify(result));
   return result;
@@ -530,42 +557,91 @@ test('GW.6 offline benchmark: count MCP schema overhead, exact evidence, rereads
   ];
   const env={DI_MCP_ENABLED:'true',DI_MCP_PLAN_DIR:planDir};
   const without=await openClient(env);
-  let disabledBytes:number;
-  try{const view=await schemaView(without);assert.deepEqual(view.tools.tools.map(x=>x.name),['learning_plan']);disabledBytes=jsonBytes(view);}
+  let disabled:Awaited<ReturnType<typeof schemaView>>;
+  try{disabled=await schemaView(without);assert.deepEqual(disabled.tools.tools.map(x=>x.name),['learning_plan']);}
   finally{await without.close();}
-  const withGateway=await openClient({...env,...await f.set({schemaVersion:1,...(supported?{source}:{}),output:{...output,captures}})});
+  const catalog=async (client:Client, grant:'source'|'output')=>{
+    const view=await schemaView(client);assert.deepEqual(view.tools.tools.map(x=>x.name).sort(),['context_gateway','learning_plan']);
+    const added=overhead(view,disabled),addedBytes=added.catalogBytes+added.initializationBytes;
+    assert.ok(addedBytes>0);
+    t.diagnostic(JSON.stringify({kind:'mcp-definition-proxy',grant,disabledBytes:jsonBytes(disabled),enabledBytes:jsonBytes(view),
+      ...added,addedBytes,addedHeuristicTokens:Math.ceil(addedBytes/4),actualProviderTokens:null,client:'synthetic MCP SDK stdio',providerOverhead:null}));
+    return added;
+  };
+  const withSource=supported?await openClient({...env,...await f.set({schemaVersion:1,source})}):null;
+  const cases=[];
   try{
-    const view=await schemaView(withGateway);assert.deepEqual(view.tools.tools.map(x=>x.name).sort(),['context_gateway','learning_plan']);
-    const enabledBytes=jsonBytes(view), added=enabledBytes-disabledBytes;
-    assert.ok(added>0);
-    t.diagnostic(JSON.stringify({kind:'mcp-definition-proxy',disabledBytes,enabledBytes,addedBytes:added,
-      addedHeuristicTokens:Math.ceil(added/4),actualProviderTokens:null,client:'synthetic MCP SDK stdio',providerOverhead:null}));
-    const cases=[];
-    if(supported){
-      const denied=ContextGatewayResponseV1Schema.parse(JSON.parse(oneText(await call(withGateway,{...sliceRequest,path:'outside.txt'}))));
+    const added=withSource?await catalog(withSource,'source'):{catalogBytes:0,initializationBytes:0};
+    if(withSource){
+      const denied=ContextGatewayResponseV1Schema.parse(JSON.parse(oneText(await call(withSource,{...sliceRequest,path:'outside.txt'}))));
       assert.equal(denied.status,'blocked');assert.deepEqual(denied.data.items,[]);
       assert.equal(denied.completeness.reason,'path-not-allowed');
     }
     else t.diagnostic(JSON.stringify({kind:'source-gateway-benchmark',status:'unavailable',reason:'unsupported-sealed-mount',actualTokenSavings:null}));
-    for(const task of tasks)cases.push(await benchmarkSource(t,supported?withGateway:null,files,task,added,repo));
+    for(const task of tasks)cases.push(await benchmarkSource(t,withSource,files,task,added,repo));
+  }finally{await withSource?.close();}
+  const withOutput=await openClient({...env,...await f.set({schemaVersion:1,output:{...output,captures}})});
+  try{
+    const added=await catalog(withOutput,'output');
     for(const capture of captures){
       const task={id:capture.outputRef,prompt:'Inspect the test result and preserve mandatory evidence.',path:'',query:null,gold:{start:1,end:1}};
       const native=transcript(task,'native-capture-fixture',normalSchemaBytes);
-      native.add('test_capture',{ref:capture.outputRef},{content:[{type:'text',text:JSON.stringify(capture)}]});
+      const captureArgs={ref:capture.outputRef},captureResult={content:[{type:'text',text:JSON.stringify(capture)}]};
+      native.add('test_capture',captureArgs,captureResult);
       const n=native.finish(null);
-      const g=transcript(task,'gateway-output',normalSchemaBytes+added);
+      const nativeIdle=transcript(task,'native-gateway-unused-fixture',normalSchemaBytes+added.catalogBytes,added.initializationBytes);
+      nativeIdle.add('test_capture',captureArgs,captureResult);
+      const idle=nativeIdle.finish(null);
+      assert.equal(idle.totalBytes-n.totalBytes,added.catalogBytes+added.initializationBytes);
+      const bounded=transcript(task,'native-bounded-capture-fixture',normalSchemaBytes);
+      const {stdout,stderr,...metadata}=capture;
+      assert.equal(stderr,'');
+      const tap=splitContextGatewayLines(stdout).flatMap((text,i)=>text.startsWith('not ok ')?[{line:i+1,text}]:[]);
+      bounded.add('search',{query:'not ok '},{matches:tap});
+      bounded.add('test_capture',captureArgs,{metadata});
+      const nativeBounded=bounded.finish(null);
+      const g=transcript(task,'gateway-output',normalSchemaBytes+added.catalogBytes,added.initializationBytes);
       const req={...outputRequest,outputRef:capture.outputRef,budget:{maxResponseBytes:8192}};
-      const raw=await call(withGateway,req),text=oneText(raw);
+      const before=performance.now();
+      const raw=await call(withOutput,req),elapsed=performance.now()-before,text=oneText(raw);
       const response=ContextGatewayOutputCompactionResponseV1Schema.parse(JSON.parse(text));assert.equal(text,serializeContextGatewayOutputResponse(response));
       const item=response.data.items[0];assert.ok(item);assert.equal(response.nextCursor,null,'all required evidence in this fixture fits');
       const expected=capture.outputRef==='OUT-UNKNOWN'?'unknown':capture.outputRef==='OUT-PASS'?'pass':'fail';
+      const structured='structured' in metadata?metadata.structured:null;
       assert.equal(item.verdict.status,expected);
-      if(expected==='unknown')assert.ok(item.verdict.reasons.includes('incomplete-evidence'));
-      if(expected==='fail')assert.ok(item.evidence.some(e=>e.required&&e.text.includes('not ok 301')));
-      if(expected==='pass')assert.equal(item.runner?.summary?.passed,300);
-      g.add('context_gateway',{request:req},raw);
+      if(expected==='unknown'){
+        assert.ok(item.verdict.reasons.includes('incomplete-evidence'));
+        assert.equal(metadata.truncated.stdout,true);
+        assert.deepEqual(structured,{format:'generic',failures:[],gates:[]});
+      }
+      if(expected==='fail'){
+        assert.equal(tap.length,1);
+        assert.equal(tap[0].text,'not ok 301 - dispatch fee assertion\n');
+        assert.ok(item.evidence.some(e=>e.required&&e.text.includes(tap[0].text.trimEnd())));
+      }
+      if(expected==='pass'){
+        assert.deepEqual(structured,{format:'generic',summary:{total:300,passed:300,failed:0,skipped:0}});
+        assert.equal(item.runner?.summary?.passed,300);
+      }
+      g.add('context_gateway',{request:req},raw,capture.outputRef,false,elapsed);
       const gw=g.finish(null);
-      t.diagnostic(JSON.stringify({kind:'output-verdict-benchmark',case:task.id,verdict:expected,native:n,gateway:gw,
+      const reread=transcript(task,'gateway-output-reread',normalSchemaBytes+added.catalogBytes,added.initializationBytes);
+      reread.add('context_gateway',{request:req},raw,capture.outputRef,false,elapsed);
+      const secondStart=performance.now();
+      const second=await call(withOutput,req),secondElapsed=performance.now()-secondStart;
+      assert.equal(oneText(second),text);
+      reread.add('context_gateway',{request:req},second,capture.outputRef,false,secondElapsed);
+      const gwReread=reread.finish(null);
+      assert.equal(gwReread.repeatedReads,1);
+      assert.equal(gwReread.totalBytes-gw.totalBytes,gw.requestBytes+gw.responseBytes);
+      const selection=selectGatewayRoute({task:'large-output',grant:'output',nativeTotalBytes:n.totalBytes,gatewayTotalBytes:gw.totalBytes,
+        mandatoryEvidencePreserved:expected!=='unknown'});
+      assert.equal(selection.route,expected==='unknown'?'native':'gateway-output');
+      const boundedSelection=selectGatewayRoute({task:'large-output',grant:'output',nativeTotalBytes:nativeBounded.totalBytes,
+        gatewayTotalBytes:gw.totalBytes,mandatoryEvidencePreserved:expected!=='unknown'});
+      assert.equal(boundedSelection.route,'native');
+      t.diagnostic(JSON.stringify({kind:'output-verdict-benchmark',case:task.id,verdict:expected,native:n,nativeIdle:idle,
+        nativeBounded,gateway:gw,gatewayReread:gwReread,selection,boundedSelection,
         eligibleForByteComparison:expected!=='unknown',relativeBytes:expected==='unknown'?null:1-gw.totalBytes/n.totalBytes,actualTokenSavings:null}));
     }
     const eligible=cases.flatMap(c=>c.relativeToNativeNormal===null?[]:[c.relativeToNativeNormal]).sort((a,b)=>a-b);
@@ -573,5 +649,5 @@ test('GW.6 offline benchmark: count MCP schema overhead, exact evidence, rereads
     t.diagnostic(JSON.stringify({kind:'gw6-summary',sourceCases:cases.length,comparableCases:eligible.length,
       medianRelativeToNativeNormal:median,smallNoRegression:typeof cases[0]?.relativeToNativeExact==='number'?cases[0].relativeToNativeExact>=0:null,
       adoption:'experimental-fallback',inferencePerformed:false,actualTokenSavings:null,actualCost:null,taskAcceptance:null}));
-  }finally{await withGateway.close();}
+  }finally{await withOutput.close();}
 });

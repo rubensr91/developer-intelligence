@@ -3,7 +3,7 @@
   "taskId": "TASK-DI-311",
   "base": {
     "algorithm": "sha1",
-    "hash": "3048632abb693c320bb224e62cb56482d1cbfc1e"
+    "hash": "7eec275868531d0c31c7ab58a7793b31b3b5f04b"
   },
   "allowedPrefixes": [
     ".github/di-scopes/TASK-DI-311/DEL-CI-TIMING-OBSERVATION.json",

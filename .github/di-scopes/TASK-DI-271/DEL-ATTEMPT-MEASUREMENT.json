@@ -1,0 +1,56 @@
+{
+  "schemaVersion": 1,
+  "taskId": "TASK-DI-271",
+  "base": { "algorithm": "sha1", "hash": "3048632abb693c320bb224e62cb56482d1cbfc1e" },
+  "allowedPrefixes": [
+    ".github/di-scopes/TASK-DI-271/DEL-ATTEMPT-MEASUREMENT.json",
+    "apps/api/src/delivery/context-gateway-evaluation.ts",
+    "apps/api/src/delivery-context-gateway-evaluation.test.ts",
+    "apps/api/src/delivery-cli.ts",
+    "apps/api/src/mcp-context-gateway.test.ts",
+    "docs/context-gateway-benchmark.md"
+  ],
+  "sensitivePrefixes": [
+    ".github",
+    "apps/api/src/delivery-cli.ts",
+    "apps/api/src/delivery-context-gateway-evaluation.test.ts",
+    "apps/api/src/mcp-context-gateway.test.ts"
+  ],
+  "trace": {
+    "revision": 1,
+    "objective": "Instrumentar intentos emparejados y seleccionar Gateway sólo con ventaja reproducible, sin inferencia ni cambios de instalación.",
+    "requirements": [
+      {
+        "id": "REQ-GW-ATTEMPTS",
+        "statement": "Extender el comparador #198/#311 con medición de transporte y evidencia explícita por intento, preservando la separación de métricas #186.",
+        "criteria": [{
+          "id": "AC-GW-ATTEMPTS",
+          "expected": "Todos los intentos incluidos; rechazar duplicados y aceptación sin gold, tests y QA. Bytes y heurística separados de métricas observadas; no aceptar agregados de tarea como uso de un intento.",
+          "checks": ["scope", "test", "lint", "build", "secrets"],
+          "paths": [
+            ".github/di-scopes/TASK-DI-271/DEL-ATTEMPT-MEASUREMENT.json",
+            "apps/api/src/delivery/context-gateway-evaluation.ts",
+            "apps/api/src/delivery-context-gateway-evaluation.test.ts",
+            "apps/api/src/delivery-cli.ts",
+            "docs/context-gateway-benchmark.md"
+          ]
+        }]
+      },
+      {
+        "id": "REQ-GW-SELECTIVE",
+        "statement": "Evaluar uso selectivo con las pruebas GW.6 y concesiones existentes, sin cambiar permisos.",
+        "criteria": [{
+          "id": "AC-GW-SELECTIVE",
+          "expected": "Nativo para caso pequeño/rango conocido, grant ausente o evidencia insuficiente; en comparaciones medibles contar catálogo, llamadas y relecturas. Caso de logs desconocido conserva fallback.",
+          "checks": ["scope", "test", "lint", "build", "secrets"],
+          "paths": [
+            "apps/api/src/delivery/context-gateway-evaluation.ts",
+            "apps/api/src/delivery-context-gateway-evaluation.test.ts",
+            "apps/api/src/mcp-context-gateway.test.ts",
+            "docs/context-gateway-benchmark.md"
+          ]
+        }]
+      }
+    ]
+  }
+}
