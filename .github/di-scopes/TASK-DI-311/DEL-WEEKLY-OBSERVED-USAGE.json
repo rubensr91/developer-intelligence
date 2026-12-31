@@ -3,7 +3,7 @@
   "taskId": "TASK-DI-311",
   "base": {
     "algorithm": "sha1",
-    "hash": "bd9036d71a78430e9f5525fee75a17f89c894b3b"
+    "hash": "f86d8a5e3c4dc6d34ec2444cd31ed23a376130af"
   },
   "allowedPrefixes": [
     ".github/di-scopes/TASK-DI-311/DEL-WEEKLY-OBSERVED-USAGE.json",

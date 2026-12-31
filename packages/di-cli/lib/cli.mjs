@@ -6,6 +6,7 @@ import { collectLocalMetrics } from './metrics.mjs';
 import { collectLocalAgents } from './agents.mjs';
 import { projectInfo, projectMap } from './project.mjs';
 import { requestCommands, isRequestCommand, compileGatewayRequest } from './request.mjs';
+import { isTaskPlanCommand,readTaskPlanStdin,projectTaskPlan,renderTaskPlan } from './task-plan.mjs';
 
 export const VERSION_SCHEMA=1;
 const commands=Object.freeze([
@@ -18,6 +19,7 @@ const commands=Object.freeze([
   {name:'metrics',description:'Consulta tokens y coste observados por tarea y fuente.'},
   {name:'project info',description:'Muestra metadatos directos del proyecto actual.'},
   {name:'project map',description:'Muestra estructura inmediata sin leer contenido.'},
+  {name:'tasks plan --stdin',description:'Muestra la inspección de tareas del runtime DI, sin ejecución.'},
   ...requestCommands,
 ]);
 /** @typedef {{command:'help'|'version'|'paths'|'status'|'quota'|'metrics'|'agents-list'|'project-info'|'project-map',json:boolean}} Command */
@@ -70,9 +72,9 @@ export function stateLocation(platform=process.platform,env=process.env,home=hom
   return {...unavailable,stateDirectory:directory,source};
 }
 const envelope=(command,result)=>({schemaVersion:VERSION_SCHEMA,command,ok:true,result,executionAuthorized:false,modelCalls:0});
-const helpText=()=>['Developer Intelligence CLI','Uso: di [help|version|paths|status|quota|metrics|agents list|project info|project map] [--json]','',...commands.map(c=>`  ${c.name.padEnd(10)} ${c.description}`),'','--request requiere --context CTX-ID y --budget BYTES (1024–16384); emite JSON, no consulta ni autoriza. Consulta README para opciones.','--help y --version funcionan también. Ningún comando usa un modelo.'].join('\n');
+const helpText=()=>['Developer Intelligence CLI','Uso: di [help|version|paths|status|quota|metrics|agents list|project info|project map] [--json]','',...commands.map(c=>`  ${c.name.padEnd(10)} ${c.description}`),'','--request requiere --context CTX-ID y --budget BYTES (1024–16384); emite JSON, no consulta ni autoriza. Consulta README para opciones.','tasks plan --stdin [--json] recibe la inspección de tareas de DI.', '--help y --version funcionan también. Ningún comando usa un modelo.'].join('\n');
 /** @param {string[]} args @param {unknown} version
- * @param {{platform?:string,env?:NodeJS.ProcessEnv,home?:string,statusProbe?:typeof collectLocalStatus,quotaProbe?:typeof collectLocalQuota,metricsProbe?:typeof collectLocalMetrics,agentsProbe?:typeof collectLocalAgents}} system
+ * @param {{platform?:string,env?:NodeJS.ProcessEnv,home?:string,statusProbe?:typeof collectLocalStatus,quotaProbe?:typeof collectLocalQuota,metricsProbe?:typeof collectLocalMetrics,agentsProbe?:typeof collectLocalAgents,taskPlanInput?:()=>Buffer}} system
  * @returns {Promise<{code:number,stdout:string,stderr:string}>} */
 export async function runCli(args,version,system={}){
   const json=Array.isArray(args)&&args.includes('--json');
@@ -83,6 +85,11 @@ export async function runCli(args,version,system={}){
     if(isRequestCommand(args)){
       try{return {code:0,stdout:JSON.stringify(compileGatewayRequest(args))+'\n',stderr:''};}
       catch{return error(2,'Petición de contexto no admitida. Ejecuta di help.');}
+    }
+    if(isTaskPlanCommand(args)){
+      if(args.length!==(json?4:3)||args[2]!=='--stdin'||json&&args[3]!=='--json')return error(2,'Uso: di tasks plan --stdin [--json].');
+      try{const result=projectTaskPlan((system.taskPlanInput??readTaskPlanStdin)());return {code:result.status==='stale'?1:0,stdout:(json?JSON.stringify(envelope('tasks-plan',result)):renderTaskPlan(result))+'\n',stderr:''};}
+      catch{return error(1,'Informe de planificación no disponible o inválido.');}
     }
     let parsed;
     try{parsed=parseArgs(args);}catch{return error(2,'Argumentos no admitidos. Ejecuta di help.');}
