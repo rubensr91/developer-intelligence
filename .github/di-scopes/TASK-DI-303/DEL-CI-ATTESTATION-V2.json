@@ -1,0 +1,48 @@
+{
+  "schemaVersion": 1,
+  "taskId": "TASK-DI-303",
+  "base": {
+    "algorithm": "sha1",
+    "hash": "dad88d1c9cf24e353379d35cacdc7eed462696ba"
+  },
+  "allowedPrefixes": [
+    ".github/di-scopes/TASK-DI-303/DEL-CI-ATTESTATION-V2.json",
+    ".github/scripts/di-release-attestation.mjs",
+    ".github/scripts/di-release-attestation.test.mjs",
+    "docs/reconcile.md"
+  ],
+  "sensitivePrefixes": [
+    ".github",
+    ".github/scripts/di-release-attestation.mjs",
+    ".github/scripts/di-release-attestation.test.mjs"
+  ],
+  "trace": {
+    "revision": 1,
+    "objective": "Preparar lectura versionada de evidencia CI con una suite principal completa y pares de compatibilidad, sin activar el workflow nuevo.",
+    "requirements": [
+      {
+        "id": "REQ-CI-ATTEST-V2",
+        "statement": "Conservar evidencia histórica full y validar evidencia v2 explícita de SHA/intento exactos, primario completo y ambos secundarios compatibles o full, sin falsificar checks ni activar release.",
+        "criteria": [
+          {
+            "id": "AC-CI-ATTEST-V2",
+            "expected": "Fixtures v1 y v2 full/compat válidos; rechazar markers ambiguos, gates omitidos o incompletos, versiones mixtas, IDs/refs/intento stale y downgrade; resultado no-run explícito y fixture no autoriza. Guía de migración antes de cambiar workflow.",
+            "checks": [
+              "scope",
+              "test",
+              "lint",
+              "build",
+              "secrets"
+            ],
+            "paths": [
+              ".github/di-scopes/TASK-DI-303/DEL-CI-ATTESTATION-V2.json",
+              ".github/scripts/di-release-attestation.mjs",
+              ".github/scripts/di-release-attestation.test.mjs",
+              "docs/reconcile.md"
+            ]
+          }
+        ]
+      }
+    ]
+  }
+}
