@@ -117,3 +117,100 @@ export function previewQuotaObservation(input:unknown,now=Date.now()) {
     pools,observationsReceived:data.observations.length,providerAuthenticated:false,quotaVerified:false,networkUsed:false,modelCalls:0,automaticSwitch:false,
     executionAuthorized:false} as const;
 }
+
+// A.9: OpenAI API rate-limit header evidence is deliberately distinct from
+// subscription allowance. Accept only the documented header subset supplied
+// by an operator/adapter from an already performed response, never raw headers.
+const apiHeader=z.string().min(1).max(80).optional();
+const apiHeaders=z.strictObject({
+  'x-ratelimit-limit-requests':apiHeader,'x-ratelimit-remaining-requests':apiHeader,'x-ratelimit-reset-requests':apiHeader,
+  'x-ratelimit-limit-tokens':apiHeader,'x-ratelimit-remaining-tokens':apiHeader,'x-ratelimit-reset-tokens':apiHeader,
+  'x-ratelimit-limit-project-tokens':apiHeader,'x-ratelimit-remaining-project-tokens':apiHeader,'x-ratelimit-reset-project-tokens':apiHeader,
+  'x-should-retry':apiHeader,'retry-after-ms':apiHeader,'retry-after':apiHeader,
+});
+const apiObservation=z.strictObject({schemaVersion:z.literal(1),provider:z.literal('openai-api'),accountId:account,poolId:pool,
+  observedAt:iso,httpStatus:z.number().int().min(200).max(599),
+  failure:z.enum(['temporary-rate-limit','temporary-overload','billing-or-quota','unknown']).nullable(),headers:apiHeaders})
+  .refine(v=>(v.httpStatus<300?v.failure===null:true)&&
+    (v.failure!=='temporary-rate-limit'||v.httpStatus===429)&&
+    (v.failure!=='temporary-overload'||v.httpStatus===503));
+type ApiHeaders=z.infer<typeof apiHeaders>;
+const MAX_DELAY_MS=86_400_000;
+const maxDate=8_640_000_000_000_000;
+const decimalInteger=(v:string|undefined):number|null=>{
+  if(v===undefined||!/^(?:0|[1-9]\d{0,14})$/.test(v))return null;
+  const n=Number(v);return Number.isSafeInteger(n)?n:null;
+};
+function apiResetDuration(v:string|undefined):number|null {
+  if(v===undefined||v.length>48)return null;
+  // Bounded duration grammar, e.g. 1s, 6m0s, 250ms. No arbitrary Date.parse
+  // on a reset duration; unsupported or out-of-range values are unknown.
+  const m=/^(?:(\d{1,6})d)?(?:(\d{1,6})h)?(?:(\d{1,6})m)?(?:(\d{1,6}(?:\.\d{1,3})?)s)?(?:(\d{1,6})ms)?$/.exec(v);
+  if(!m||m.slice(1).every(x=>x===undefined))return null;
+  const [d,h,min,s,ms]=m.slice(1).map(x=>Number(x??0));
+  const result=d*86400000+h*3600000+min*60000+Math.round(s*1000)+ms;
+  return Number.isSafeInteger(result)&&result<=MAX_DELAY_MS?result:null;
+}
+function after(observed:number,delay:number|null):string|null{
+  return delay!==null&&delay>=0&&delay<=MAX_DELAY_MS&&observed<=maxDate-delay?new Date(observed+delay).toISOString():null;
+}
+function apiRetryDelay(h:ApiHeaders,observed:number):number|null{
+  const millis=decimalInteger(h['retry-after-ms']);if(millis!==null&&millis<=MAX_DELAY_MS)return millis;
+  const value=h['retry-after'];if(value===undefined)return null;
+  const seconds=decimalInteger(value);if(seconds!==null)return seconds<=MAX_DELAY_MS/1000?seconds*1000:null;
+  // HTTP-date is accepted only in its canonical IMF-fixdate spelling.
+  const date=Date.parse(value);if(!Number.isFinite(date)||new Date(date).toUTCString()!==value)return null;
+  const delay=Math.max(0,date-observed);return delay<=MAX_DELAY_MS?delay:null;
+}
+const apiLevel=(used:number):Level=>used>=100?'exhausted':used>=90?'checkpoint':used>=70?'warning':'normal';
+
+/** Pure caller-reported projection for the API, not an allowance/billing
+ * reading and not retry advice or capacity authorization. In particular
+ * x-ratelimit-reset-* describes a limit reset; it is NEVER used for retry.
+ */
+export function previewOpenAiApiRateLimits(input:unknown,now=Date.now()){
+  if(!Number.isSafeInteger(now)||now<0||now>maxDate)throw invalid();
+  let validated:z.infer<typeof apiObservation>;
+  try {
+    const raw=canonicalDeliveryJson(input);if(Buffer.byteLength(raw)>4096)throw invalid();
+    const parsed=apiObservation.safeParse(decodeDeliveryJson(Buffer.from(raw,'utf8')));if(!parsed.success)throw invalid();
+    validated=parsed.data;
+  }catch{throw invalid();}
+  const r=validated;
+  const observed=Date.parse(r.observedAt),fresh=observed<=now&&now-observed<=TTL;
+  const header=r.headers;
+  const dims=['requests','tokens','project-tokens'] as const;
+  const windows=dims.map(kind=>{
+    const limitKey=`x-ratelimit-limit-${kind}` as const, remainingKey=`x-ratelimit-remaining-${kind}` as const, resetKey=`x-ratelimit-reset-${kind}` as const;
+    const present=[header[limitKey],header[remainingKey],header[resetKey]].some(v=>v!==undefined);
+    let limit=decimalInteger(header[limitKey]),remaining=decimalInteger(header[remainingKey]);
+    if(limit===null||limit<=0||remaining===null||remaining>limit){limit=null;remaining=null;}
+    const resetAt=after(observed,apiResetDuration(header[resetKey]));
+    const state=!present?'not-reported':!fresh||resetAt!==null&&Date.parse(resetAt)<=now?'stale':
+      limit===null?'unavailable':resetAt===null?'partial':'fresh';
+    // A precise reported remaining counter is not actual task consumption.
+    const usedPercent=limit!==null&&remaining!==null&&(state==='fresh'||state==='partial')?
+      Number((BigInt(limit-remaining)*100n+BigInt(limit)-1n)/BigInt(limit)):null;
+    return {kind,unit:kind==='requests'?'requests':'tokens',state,limit:state==='stale'?null:limit,remaining:state==='stale'?null:remaining,resetAt,usedPercent,
+      reportedLevel:usedPercent===null?'unknown' as Level:apiLevel(usedPercent)};
+  });
+  const observedLevel=windows.reduce<Level>((max,w)=>compare(max,w.reportedLevel),'unknown');
+  const reportedLevel=r.httpStatus>=300&&observedLevel==='normal'?'unknown':observedLevel;
+  const complete=windows[0].state==='fresh'&&windows[1].state==='fresh'&&['fresh','not-reported'].includes(windows[2].state);
+  const successful=r.httpStatus<300;
+  const retryDirective=header['x-should-retry']==='false'?'stop':header['x-should-retry']==='true'?'may-retry':'unknown';
+  const explicitTemporary=r.failure==='temporary-rate-limit'||r.failure==='temporary-overload';
+  // A 429 may instead be billing/quota. A positive directive never overrides
+  // replay safety, cancellation, attempts, or a deadline; this function never
+  // schedules a retry or declares it permitted.
+  const retryNotBefore=fresh&&explicitTemporary&&retryDirective!=='stop'?after(observed,apiRetryDelay(header,observed)):null;
+  const advice=retryDirective==='stop'?'stop-retry':!fresh?'refresh-required':
+    successful?(complete?'observe-reported-rate-limits':'insufficient-evidence'):
+    r.failure==='billing-or-quota'?'operator-check-billing-quota':
+    explicitTemporary?(retryNotBefore!==null&&Date.parse(retryNotBefore)>now?'reported-delay-active':'operator-review-retry-policy'):'operator-check-required';
+  return {schemaVersion:1,mode:'read-only-api-rate-limit-preview',provider:r.provider,accountId:r.accountId,poolId:r.poolId,
+    observedAt:r.observedAt,checkedAt:new Date(now).toISOString(),state:!fresh?'stale':complete?'fresh-complete':windows.some(w=>w.state==='fresh'||w.state==='partial')?'fresh-partial':'unavailable',
+    httpStatus:r.httpStatus,source:'caller-reported-response-headers',windows,reportedLevel,retryDirective,retryNotBefore,advice,
+    providerAuthenticated:false,quotaVerified:false,capacityVerified:false,executionAuthorized:false,retryAuthorized:false,automaticRetry:false,
+    actualUsageTokens:null,subscriptionAllowance:null,costUsd:null,networkUsed:false,modelCalls:0} as const;
+}
