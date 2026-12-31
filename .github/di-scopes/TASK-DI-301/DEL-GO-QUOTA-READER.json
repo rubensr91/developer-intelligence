@@ -3,7 +3,7 @@
   "taskId": "TASK-DI-301",
   "base": {
     "algorithm": "sha1",
-    "hash": "28fe1eb59c12a67be0c5f0bcaf1b0000f6ef201f"
+    "hash": "d5012ba8cd4fdd294b96ab8bf53a4be327cde280"
   },
   "allowedPrefixes": [
     ".github/di-scopes/TASK-DI-301/DEL-GO-QUOTA-READER.json",
