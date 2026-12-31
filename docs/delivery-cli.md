@@ -268,9 +268,20 @@ si la CI principal es full. Es evidencia declarada del workflow separado
 `conclusion`, `inventoryComplete`, y tres jobs distintos con `os`
 (`ubuntu-latest`, `windows-latest`, `macos-latest`), `runAttempt`,
 `conclusion`, `contract` y `pack` (los dos últimos con los estados de steps).
-Los tres deben acreditar su contrato CLI y pack exitoso, en el mismo
-intento y candidato. Ausencia, inventario parcial, duplicados, base/head
-distintos, workflow pendiente o gate fallida impiden un resultado consistente.
+Los tres deben acreditar su contrato CLI y pack exitoso para el mismo candidato.
+El caso normal de un solo intento no cambia. Si GitHub relanza únicamente un
+job (por ejemplo macOS), la observación de **los tres jobs efectivos** del
+inventario más reciente debe incluir, en cada job, `checkout`:
+`source` (`github-actions-checkout-log`), `jobId` distinto, `repositoryId`,
+`runId`, `runAttempt`, `base`, `head` y `candidate` exactos. El intento del job
+no puede superar el del run y al menos uno debe corresponder al último intento.
+Obtén los SHA del checkout real de cada job y cruza el run y los refs de la PR;
+no copies un SHA a todos los jobs ni inventes intentos si el proveedor no los
+expone. Si no hay evidencia suficiente, conserva `ci-incomplete`. Esta
+proyección no autentica los logs ni otorga autorización; el merge requiere los
+checks oficiales actuales y autorización independiente. Ausencia, inventario
+parcial, duplicados, base/head distintos, workflow pendiente o gate fallida
+impiden un resultado consistente.
 Para PRs no relacionadas, la evidencia anterior v1 sigue siendo aceptable.
 El workflow separado no modifica los tres jobs full de atestación en push.
 

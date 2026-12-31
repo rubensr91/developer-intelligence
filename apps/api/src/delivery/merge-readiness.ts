@@ -25,7 +25,12 @@ const refs=z.strictObject({repositoryId:positive,headRepositoryId:positive,pr:po
 const job=z.strictObject({runtime:z.enum(dogfoodRuntimes),profile,runAttempt:positive,conclusion,steps,
   artifact:z.strictObject({name:z.string().max(128),expired:z.boolean()}).nullable()});
 const cliOs=z.enum(['ubuntu-latest','windows-latest','macos-latest']);
-const cliJob=z.strictObject({os:cliOs,runAttempt:positive,conclusion,contract:status,pack:status});
+// The caller may report a selective retry from the latest provider inventory.
+// A checkout claim is deliberately bound to every job/run/ref, not evidence
+// of provider authentication. Only the separate portable CLI workflow uses it.
+const cliCheckout=z.strictObject({source:z.literal('github-actions-checkout-log'),jobId:positive,repositoryId:positive,
+  runId:positive,runAttempt:positive,base:sha,head:sha,candidate:sha});
+const cliJob=z.strictObject({os:cliOs,runAttempt:positive,conclusion,contract:status,pack:status,checkout:cliCheckout.optional()});
 const cliRunSchema=z.strictObject({repositoryId:positive,pr:positive,id:positive,attempt:positive,workflow:z.literal('CLI compatibility'),
   base:sha,head:sha,candidate:sha,status:z.enum(['pending','completed']),conclusion,inventoryComplete:z.boolean(),jobs:z.array(cliJob).max(3)});
 const inputSchema=z.strictObject({schemaVersion:z.literal(1),first:refs,last:refs,cliRun:cliRunSchema.optional(),run:z.strictObject({repositoryId:positive,pr:positive,id:positive,attempt:positive,
@@ -84,7 +89,20 @@ export function assessMergeReadiness(checkout:string, raw:unknown, now=Date.now(
     if(cliRun.status!=='completed')return result('ci-pending',pr,true,jobs.size);
     if(cliRun.conclusion!=='success')return result(cliRun.conclusion===null||cliRun.conclusion==='unknown'?'ci-incomplete':'ci-failed',pr,true,jobs.size);
     const os=new Set(cliRun.jobs.map(j=>j.os));
-    if(!cliRun.inventoryComplete||os.size!==3||cliRun.jobs.length!==3||cliRun.jobs.some(j=>j.runAttempt!==cliRun.attempt))return result('ci-incomplete',pr,true,jobs.size);
+    if(!cliRun.inventoryComplete||os.size!==3||cliRun.jobs.length!==3||cliRun.jobs.some(j=>j.runAttempt>cliRun.attempt)||
+      !cliRun.jobs.some(j=>j.runAttempt===cliRun.attempt))return result('ci-incomplete',pr,true,jobs.size);
+    // Legacy same-attempt evidence is unchanged. For mixed attempts do not
+    // infer that old green jobs tested the same candidate: every current OS
+    // row must carry explicit checkout provenance from its own job logs.
+    const mixed=cliRun.jobs.some(j=>j.runAttempt!==cliRun.attempt);
+    const jobIds=new Set<number>();
+    for(const j of cliRun.jobs){
+      const c=j.checkout;
+      if(!c){if(mixed)return result('ci-incomplete',pr,true,jobs.size);continue;}
+      if(jobIds.has(c.jobId)||c.repositoryId!==cliRun.repositoryId||c.runId!==cliRun.id||c.runAttempt!==j.runAttempt||
+        c.base!==last.develop||c.head!==last.head||c.candidate!==last.candidate)return result('ci-incomplete',pr,true,jobs.size);
+      jobIds.add(c.jobId);
+    }
     if(cliRun.jobs.some(j=>j.contract==='fail'||j.pack==='fail'||j.conclusion!==null&&j.conclusion!=='unknown'&&j.conclusion!=='success'))return result('ci-failed',pr,true,jobs.size);
     if(cliRun.jobs.some(j=>j.conclusion!=='success'||j.contract!=='pass'||j.pack!=='pass'))return result('ci-incomplete',pr,true,jobs.size);
   }
