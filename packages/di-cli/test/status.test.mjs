@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { createServer,get } from 'node:http';
 import { probeLocalStatus,projectLocalHealth,collectLocalStatus } from '../lib/status.mjs';
 import { probeLocalQuota,projectLocalQuota,collectLocalQuota } from '../lib/quota.mjs';
+import { probeLocalMetrics,projectLocalMetrics,collectLocalMetrics } from '../lib/metrics.mjs';
 import { runCli } from '../lib/cli.mjs';
 const date=new Date().toISOString();
 const states=['active','idle','waiting-for-human','paused','stop-requested','stopped','failed','unknown','stale'];
@@ -73,4 +74,19 @@ test('quota rejects stale fresh data, untrusted fields, inconsistent totals, dup
  for(const body of ['x'.repeat(32769),'{"schemaVersion":1,"schemaVersion":1}',JSON.stringify({...quotaFixture(),checkedAt:new Date(Date.now()-120001).toISOString()})])
   await serverFixture((_req,res)=>send(res,body),async t=>assert.equal((await probeLocalQuota('proxy',t)).status,'unexpected-response'),'/api/agents/quota');
  for(const status of [401,403,302])await serverFixture((_req,res)=>{res.setHeader('location','http://127.0.0.1:1/');send(res,{},status)},async t=>assert.equal((await probeLocalQuota('proxy',t)).status,[401,403].includes(status)?'authentication-required':'unexpected-response'),'/api/agents/quota');
+});
+
+const metric=(knownSubtotal,observedValue=knownSubtotal,knownObservations=1,missingObservations=0)=>({knownSubtotal,observedValue,knownObservations,missingObservations});
+const metricsFixture=()=>({schemaVersion:1,readOnly:true,executionAuthorized:false,attribution:'source-task-only',crossStreamTotal:null,sourceFreshness:'not-observed',coverage:'partial',checkedAt:date,readAt:date,cached:false,status:'ok',snapshot:{totalTasks:1,omittedTasks:0,omittedEvents:2,tasks:[{taskId:'a'.repeat(64),startedAt:null,finishedAt:null,durationMs:null,outcome:'unknown',usageCoverage:'partial',omittedStreams:0,streams:[{id:'native',observations:1,tokens:metric(13),money:{currency:'USD',estimatedCost:metric(null,null,0,1),listPrice:metric(null,null,0,1),balanceCharge:metric(null,null,0,1),allowanceConsumption:metric(null,null,0,1)}},{id:'go',observations:1,tokens:metric(null,null,0,1),money:{currency:'USD',estimatedCost:metric(null,null,0,1),listPrice:metric(.03),balanceCharge:metric(.01),allowanceConsumption:metric(.02)}}]}]}});
+test('metrics endpoint keeps missing values and charges separated, transport fixed and no identity claim',async()=>{
+ await serverFixture((_req,res)=>send(res,metricsFixture()),async transport=>{const r=await probeLocalMetrics('proxy',transport);assert.equal(r.status,'reported-local');const v=r.metrics.snapshot.tasks[0];assert.equal(v.streams[0].tokens.knownSubtotal,13);assert.equal(v.streams[1].tokens.knownSubtotal,null);assert.equal(v.streams[1].money.balanceCharge.knownSubtotal,.01);assert.equal(r.metrics.crossStreamTotal,null);assert.equal(r.identityVerified,false);},'/api/agents/task-usage-summary');
+ const result=await collectLocalMetrics(async target=>target==='api'?projectLocalMetrics(metricsFixture()):{status:'unreachable',metrics:null,identityVerified:false});
+ const r=await runCli(['metrics','--json'],'0.1.0',{metricsProbe:async()=>result});assert.equal(r.code,0);assert.equal(JSON.parse(r.stdout).result.status,'partial');assert.equal(JSON.parse(r.stdout).result.modelCalls,0);assert.equal((await runCli(['metrics','--execute'],'0.1.0')).code,2);
+ const missing=await collectLocalMetrics(async()=>({status:'unreachable',metrics:null,identityVerified:false}));assert.equal((await runCli(['metrics','--json'],'0.1.0',{metricsProbe:async()=>missing})).code,1);
+ for(const status of ['not-configured','remote-disabled','unavailable']){const empty={...metricsFixture(),status,readAt:status==='unavailable'?date:null,snapshot:null};assert.equal(projectLocalMetrics(empty).metrics.status,status);}
+});
+test('metrics fail closed on unknown fields, invented values, stale/future cache or duplicated streams',async()=>{
+ for(const change of [m=>m.crossStreamTotal=13,m=>m.extra='PRIVATE-MARKER',m=>m.snapshot.tasks[0].model='PRIVATE-MARKER',m=>m.snapshot.tasks[0].streams[1].tokens.observedValue=0,m=>m.snapshot.tasks[0].streams[1].tokens.knownSubtotal=0,m=>m.snapshot.tasks[0].streams[1].id='native',m=>m.readAt=new Date(Date.parse(date)-60000).toISOString(),m=>m.readAt=new Date(Date.parse(date)+1).toISOString(),m=>m.snapshot.omittedTasks=1]){const m=metricsFixture();change(m);const r=projectLocalMetrics(m);assert.equal(r.status,'unexpected-response');assert.doesNotMatch(JSON.stringify(r),/PRIVATE-MARKER/);}
+ for(const body of ['x'.repeat(32769),'{"schemaVersion":1,"schemaVersion":1}'])await serverFixture((_req,res)=>send(res,body),async transport=>assert.equal((await probeLocalMetrics('proxy',transport)).status,'unexpected-response'),'/api/agents/task-usage-summary');
+ for(const status of [401,403,302])await serverFixture((_req,res)=>{res.setHeader('location','http://127.0.0.1:1/');send(res,{},status)},async t=>assert.equal((await probeLocalMetrics('proxy',t)).status,[401,403].includes(status)?'authentication-required':'unexpected-response'),'/api/agents/task-usage-summary');
 });

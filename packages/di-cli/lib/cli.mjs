@@ -2,6 +2,7 @@ import { homedir } from 'node:os';
 import { posix, win32 } from 'node:path';
 import { collectLocalStatus } from './status.mjs';
 import { collectLocalQuota } from './quota.mjs';
+import { collectLocalMetrics } from './metrics.mjs';
 import { projectInfo, projectMap } from './project.mjs';
 
 export const VERSION_SCHEMA=1;
@@ -11,10 +12,11 @@ const commands=Object.freeze([
   {name:'paths',description:'Muestra la ubicación propuesta de estado local, sin crearla.'},
   {name:'status',description:'Consulta salud local de API/proxy, sin ejecutar tareas.'},
   {name:'quota',description:'Consulta cuotas reportadas en caché local, sin contactar proveedores.'},
+  {name:'metrics',description:'Consulta tokens y coste observados por tarea y fuente.'},
   {name:'project info',description:'Muestra metadatos directos del proyecto actual.'},
   {name:'project map',description:'Muestra estructura inmediata sin leer contenido.'},
 ]);
-/** @typedef {{command:'help'|'version'|'paths'|'status'|'quota'|'project-info'|'project-map',json:boolean}} Command */
+/** @typedef {{command:'help'|'version'|'paths'|'status'|'quota'|'metrics'|'project-info'|'project-map',json:boolean}} Command */
 const usageError=()=>new Error('Argumentos no admitidos.');
 /** @param {string} v */
 const hasControl=v=>Array.from(v).some(c=>{const code=c.charCodeAt(0);return code<32||code===127;});
@@ -29,7 +31,7 @@ export function parseArgs(args){
   if(copy.length===2&&copy[0]==='project'&&copy[1]==='map')return {command:'project-map',json};
   if(copy.length>1)throw usageError();
   const verb=copy[0];
-  const command=verb===undefined||verb==='--help'||verb==='help'?'help':verb==='--version'||verb==='version'?'version':verb==='paths'?'paths':verb==='status'?'status':verb==='quota'?'quota':null;
+  const command=verb===undefined||verb==='--help'||verb==='help'?'help':verb==='--version'||verb==='version'?'version':verb==='paths'?'paths':verb==='status'?'status':verb==='quota'?'quota':verb==='metrics'?'metrics':null;
   if(command===null)throw usageError();
   return {command,json};
 }
@@ -63,9 +65,9 @@ export function stateLocation(platform=process.platform,env=process.env,home=hom
   return {...unavailable,stateDirectory:directory,source};
 }
 const envelope=(command,result)=>({schemaVersion:VERSION_SCHEMA,command,ok:true,result,executionAuthorized:false,modelCalls:0});
-const helpText=()=>['Developer Intelligence CLI','Uso: di [help|version|paths|status|quota|project info|project map] [--json]','',...commands.map(c=>`  ${c.name.padEnd(10)} ${c.description}`),'','--help y --version funcionan también. Ningún comando usa un modelo.'].join('\n');
+const helpText=()=>['Developer Intelligence CLI','Uso: di [help|version|paths|status|quota|metrics|project info|project map] [--json]','',...commands.map(c=>`  ${c.name.padEnd(10)} ${c.description}`),'','--help y --version funcionan también. Ningún comando usa un modelo.'].join('\n');
 /** @param {string[]} args @param {unknown} version
- * @param {{platform?:string,env?:NodeJS.ProcessEnv,home?:string,statusProbe?:typeof collectLocalStatus,quotaProbe?:typeof collectLocalQuota}} system
+ * @param {{platform?:string,env?:NodeJS.ProcessEnv,home?:string,statusProbe?:typeof collectLocalStatus,quotaProbe?:typeof collectLocalQuota,metricsProbe?:typeof collectLocalMetrics}} system
  * @returns {Promise<{code:number,stdout:string,stderr:string}>} */
 export async function runCli(args,version,system={}){
   const json=Array.isArray(args)&&args.includes('--json');
@@ -76,7 +78,7 @@ export async function runCli(args,version,system={}){
     try{parsed=parseArgs(args);}catch{return error(2,'Argumentos no admitidos. Ejecuta di help.');}
     let result,text,code=0;
     switch(parsed.command){
-      case 'help':result={commands,usage:'di [help|version|paths|status|quota|project info|project map] [--json]'};text=helpText();break;
+      case 'help':result={commands,usage:'di [help|version|paths|status|quota|metrics|project info|project map] [--json]'};text=helpText();break;
       case 'version':result={name:'Developer Intelligence CLI',version};text=version;break;
       case 'status':
         result=await (system.statusProbe??collectLocalStatus)();
@@ -92,6 +94,16 @@ export async function runCli(args,version,system={}){
         {const line=(name,v)=>v.status==='reported-local'?
           [name+': '+v.quota.status,...v.quota.items.map(p=>`${p.provider} ${p.state} ${p.level}: ${p.windows.map(w=>w.kind+' '+w.usedPercent+'%').join(', ')||'sin ventana fresca'}`),`Omitidos: ${v.quota.omitted}`].join('\n'):`${name}: ${v.status}`;
           text=[line('API',result.api),line('Proxy',result.proxy),'Observación reportada; identidad, capacidad y gasto no verificados.'].join('\n');}
+        break;
+      case 'metrics':
+        result=await (system.metricsProbe??collectLocalMetrics)();
+        code=result.status==='unavailable'?1:0;
+        {const value=(m)=>m.knownSubtotal===null?'desconocido':`${m.knownSubtotal} (observaciones ${m.knownObservations}/${m.knownObservations+m.missingObservations})`;
+          const line=(name,v)=>v.status==='reported-local'?[name+': '+v.metrics.status,...(v.metrics.snapshot?.tasks??[]).flatMap(t=>[
+            `Tarea ${t.taskId.slice(0,12)} (${t.outcome}; cobertura ${t.usageCoverage})`,
+            ...t.streams.map(s=>`  ${s.id}: tokens ${value(s.tokens)}; USD estimado ${value(s.money.estimatedCost)}; lista ${value(s.money.listPrice)}; cargo ${value(s.money.balanceCharge)}; allowance ${value(s.money.allowanceConsumption)}`),
+            `  Fuentes omitidas: ${t.omittedStreams}`]),`Tareas omitidas: ${v.metrics.snapshot?.omittedTasks??'no observado'}`].join('\n'):`${name}: ${v.status}`;
+          text=[line('API',result.api),line('Proxy',result.proxy),'Subtotales reportados, no totales completos; no sumar fuentes ni API/proxy.'].join('\n');}
         break;
       case 'project-info':
         result=projectInfo();

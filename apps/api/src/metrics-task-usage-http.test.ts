@@ -5,7 +5,7 @@ import { chmodSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { NestFactory } from '@nestjs/core';
-import { TaskUsageModule, createTaskUsageReader } from './metrics/task-usage-http';
+import { TaskUsageModule, createTaskUsageReader, taskUsageSummary } from './metrics/task-usage-http';
 import { opencodeMetricsAdapter } from './metrics/opencode';
 import { AppModule } from './app';
 
@@ -47,6 +47,12 @@ test('actual guarded loopback HTTP imports bounded task-only usage without path,
     assert.equal(task.streams[1].money.balanceCharge.knownSubtotal,0.01);
     assert.equal(task.streams[1].money.listPrice.knownSubtotal,0.03);
     for(const text of [dir,taskId,privateMarker,'session-','private synthetic marker','byModel'])assert(!JSON.stringify(body).includes(text));
+    const compact=await fetch(url+'-summary');assert.equal(compact.status,200);assert.equal(compact.headers.get('cache-control'),'no-store');
+    const summary=await compact.json();assert.equal(summary.status,'ok');assert.equal(summary.cached,true);assert.equal(summary.coverage,'partial');assert.equal(summary.crossStreamTotal,null);assert.equal(summary.sourceFreshness,'not-observed');
+    assert.equal(summary.snapshot.tasks[0].taskId,task.taskId);assert.deepEqual(summary.snapshot.tasks[0].streams.map((v:{id:string})=>v.id),['native','go']);
+    assert.deepEqual(summary.snapshot.tasks[0].streams[0].tokens,task.streams[0].tokens.totalExcludingDoubleCount);assert.deepEqual(summary.snapshot.tasks[0].streams[1].money,task.streams[1].money);
+    for(const text of [dir,taskId,privateMarker,'session-','private synthetic marker','byModel'])assert(!JSON.stringify(summary).includes(text));
+    assert.equal((await fetch(url+'-summary?path=arbitrary')).status,400);assert.equal((await fetch(url+'-summary',{headers:{Origin:'https://outside.example'}})).status,403);
     assert.equal((await fetch(url+'?path=arbitrary')).status,400);
     assert.equal((await fetch(url,{headers:{Origin:'https://outside.example'}})).status,403);
     assert.notEqual((await fetch(url,{method:'POST'})).status,200);
@@ -99,6 +105,7 @@ test('bounded deterministic projection of many task IDs; does not merge task agg
   assert.equal(new Set(result.tasks.map(t=>t.taskId)).size,100);
   assert.deepEqual(result.tasks.map(t=>t.taskId),[...result.tasks.map(t=>t.taskId)].sort());
   assert.deepEqual(reader.snapshot().snapshot,result);
+  const compact=taskUsageSummary(reader.snapshot());assert.equal(compact.snapshot?.tasks.length,8);assert.equal(compact.snapshot?.omittedTasks,94);assert.equal(compact.snapshot?.totalTasks,102);
   result.tasks[0].taskId="fixture mutation";assert.notEqual(reader.snapshot().snapshot?.tasks[0].taskId,"fixture mutation");
 });
 
@@ -109,11 +116,11 @@ test('actual AppModule route applies single-user authentication and remote deplo
   try{await app.listen(0,'127.0.0.1');const url=await app.getUrl()+'/api/agents/task-usage';
     assert.equal((await fetch(url)).status,401);
     const response=await fetch(url,{headers:{Authorization:authorization}});assert.equal(response.status,200);assert.equal(response.headers.get('cache-control'),'no-store');
-    assert.equal((await response.json()).status,'ok');
+    assert.equal((await response.json()).status,'ok');assert.equal((await fetch(url+'-summary')).status,401);assert.equal((await (await fetch(url+'-summary',{headers:{Authorization:authorization}})).json()).status,'ok');
   }finally{await app.close();}
   const remote=await NestFactory.create(AppModule.register({env:{...env,DI_HTTPS_ORIGIN:'https://di.example.invalid'}}),{logger:false,bodyParser:false});
   try{await remote.listen(0,'127.0.0.1');const url=await remote.getUrl()+'/api/agents/task-usage';
     const response=await fetch(url,{headers:{Authorization:authorization}});assert.equal(response.status,200);
-    const body=await response.json();assert.equal(body.status,'remote-disabled');assert.equal(body.snapshot,null);
+    const body=await response.json();assert.equal(body.status,'remote-disabled');assert.equal(body.snapshot,null);const summary=await (await fetch(url+'-summary',{headers:{Authorization:authorization}})).json();assert.equal(summary.status,'remote-disabled');assert.equal(summary.snapshot,null);
   }finally{await remote.close();}
 });
