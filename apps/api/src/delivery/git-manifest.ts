@@ -157,6 +157,22 @@ export function observeRegisteredWorktrees(checkout:string) {
   }catch{return {...basis,status:'unavailable',registeredWorktrees:null,linkedRegistrations:null,symbolicHeads:null,detachedHeads:null,lockedLinkedRegistrations:null,duplicateSymbolicRefs:null} as const;}
 }
 
+/** Bind the worktree observation to a caller-declared revision without
+ * emitting branch names or asserting repository identity, cleanliness or liveness. */
+export function observePlannerCheckout(checkout:string,expected:unknown) {
+  const unknown=()=>({baseStatus:'unavailable' as const,worktrees:null,repositoryIdentityVerified:false});
+  try{
+    const revision=GitRevisionV1Schema.parse(expected);ownDirectory(checkout);const root=privateGitRoot(checkout);
+    const format=text(git(root,['rev-parse','--show-object-format'])).trim();
+    if(format!==revision.algorithm)return unknown();
+    const before=parseOid(text(git(root,['rev-parse','--verify','HEAD'])).trim(),revision.algorithm);
+    const worktrees=observeRegisteredWorktrees(root);
+    const after=parseOid(text(git(root,['rev-parse','--verify','HEAD'])).trim(),revision.algorithm);
+    if(before!==after||worktrees.status!=='observed')return unknown();
+    return {baseStatus:before===revision.hash?'matches' as const:'mismatch' as const,worktrees,repositoryIdentityVerified:false};
+  }catch{return unknown();}
+}
+
 // Only fixed read-only Git commands over a caller-selected standalone local
 // checkout. No shell, external diff, textconv, hooks, remote fetch, inherited
 // credentials or arbitrary command strings. No code from the candidate runs.
