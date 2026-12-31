@@ -3,7 +3,7 @@
   "taskId": "TASK-DI-320",
   "base": {
     "algorithm": "sha1",
-    "hash": "51159d8f46b05da67d0e3407f128d100cf85e0cd"
+    "hash": "1f0a377e9459204ad34dcede0c8266144fcd61fa"
   },
   "allowedPrefixes": [
     ".github/di-scopes/TASK-DI-320/DEL-CLI-GRANTED-CONTEXT.json",
