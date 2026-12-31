@@ -9,7 +9,7 @@ const stream=(id:string,n:number)=>({id,observations:2,tokens:{uncachedInput:m(n
   money:{currency:'USD',estimatedCost:m(0.7,true),listPrice:m(0.9,true),balanceCharge:m(null,true),allowanceConsumption:m(1,true)}});
 const dec=(status:string,match:string|null=null,declarationPersisted=false,conflictAttempt=false)=>({status,match,declarationPersisted,conflictAttempt,sourceInstanceVerified:false,bindingApplied:false,attribution:'none'});
 const linkDeclarations=(status='ok')=>({status,sourceInstanceVerified:false,matchScope:'observation-digest-only',bindingApplied:false,attribution:'none'});
-const tasks=[{taskId:id,binding:'unlinked-task',usageCoverage:'partial',streams:[stream('native',100),stream('go',60)],declaration:dec('absent')},
+const tasks=[{taskId:id,startedAt:CHECKED_AT,outcome:'completed',binding:'unlinked-task',usageCoverage:'partial',streams:[stream('native',100),stream('go',60)],declaration:dec('absent')},
   {taskId:other,binding:'unlinked-task',usageCoverage:'partial',streams:[stream('native',50)],declaration:dec('absent')}];
 function feed(status='ok',linkStatus='ok',items=tasks){return {schemaVersion:1,checkedAt:CHECKED_AT,readAt:CHECKED_AT,cached:false,status,readOnly:true,executionAuthorized:false,ledgerEnforced:false,
   attribution:'source-task-only',crossStreamTotal:null,sourceFreshness:'not-observed',linkDeclarations:linkDeclarations(linkStatus),
@@ -29,15 +29,17 @@ function declarationFeed(phase:DeclarationPhase){
 test('explicit selection compares separate imported streams and saves only local scoped limits',async({page})=>{
   const mocks=await installApiMocks(page,{taskUsage:feed()});
   await page.goto('/#agentes');
-  const panel=page.getByRole('region',{name:'Consumo por tarea importada'});
+  const panel=page.getByRole('region',{name:'Historial de consumo por tarea'});
+  const advanced=panel.getByText('Costes, presupuestos y datos técnicos',{exact:true});
+  await advanced.click();
   await expect(panel.getByText('Frescura de ejecución no observada',{exact:false})).toBeVisible();
   await panel.getByLabel('Tarea de origen').selectOption(id);
-  await panel.getByLabel('Stream de consumo').selectOption('native');
+  await panel.getByLabel('Fuente de consumo').selectOption('native');
   await panel.getByLabel('Dimensión del presupuesto').selectOption('totalTokens');
   const limit=panel.getByLabel('Límite local');
   await limit.fill('100');await panel.getByRole('button',{name:'Guardar presupuesto local'}).click();
   await expect(panel.getByText('Subtotal importado alcanzó o superó el 100 %',{exact:false})).toBeVisible();
-  await panel.getByLabel('Stream de consumo').selectOption('go');
+  await panel.getByLabel('Fuente de consumo').selectOption('go');
   await panel.getByLabel('Dimensión del presupuesto').selectOption('totalTokens');
   await expect(panel.getByText('Presupuesto sin configurar.')).toBeVisible();
   await limit.fill('100');await panel.getByRole('button',{name:'Guardar presupuesto local'}).click();
@@ -46,12 +48,12 @@ test('explicit selection compares separate imported streams and saves only local
   await limit.fill('1000000');await panel.getByRole('button',{name:'Guardar presupuesto local'}).click();
   await expect(panel.getByText('Subtotal importado alcanzó el 90 %',{exact:false})).toBeVisible();
   await limit.fill('1e3');await expect(panel.getByRole('button',{name:'Guardar presupuesto local'})).toBeDisabled();
-  await page.reload();await panel.getByLabel('Tarea de origen').selectOption(id);
-  await panel.getByLabel('Stream de consumo').selectOption('native');
+  await page.reload();await advanced.click();await panel.getByLabel('Tarea de origen').selectOption(id);
+  await panel.getByLabel('Fuente de consumo').selectOption('native');
   await panel.getByLabel('Dimensión del presupuesto').selectOption('totalTokens');
   await expect(limit).toHaveValue('100');
   await panel.getByLabel('Tarea de origen').selectOption(other);
-  await panel.getByLabel('Stream de consumo').selectOption('native');
+  await panel.getByLabel('Fuente de consumo').selectOption('native');
   await panel.getByLabel('Dimensión del presupuesto').selectOption('totalTokens');
   await expect(panel.getByText('Presupuesto sin configurar.')).toBeVisible();
   await panel.getByRole('button',{name:'Borrar todos los presupuestos locales'}).click();
@@ -64,13 +66,14 @@ test('missing source clears prior observations; local invalid preferences and na
   await page.addInitScript(k=>localStorage.setItem(k,'{"schemaVersion":1,"entries":[{"limit":0}]}'),storageKey);
   await installApiMocks(page,{taskUsage:()=>feed(status)});
   await page.setViewportSize({width:390,height:844});await page.goto('/#agentes');
-  const panel=page.getByRole('region',{name:'Consumo por tarea importada'});
+  const panel=page.getByRole('region',{name:'Historial de consumo por tarea'});
+  await panel.getByText('Costes, presupuestos y datos técnicos',{exact:true}).click();
   await expect(panel.getByRole('alert')).toHaveText('Presupuestos locales no disponibles o inválidos.');
   await panel.getByRole('button',{name:'Borrar todos los presupuestos locales'}).click();
   expect(await page.evaluate(k=>localStorage.getItem(k),storageKey)).toBeNull();
   const task=panel.getByLabel('Tarea de origen');
   await task.focus();await expect(task).toBeFocused();await page.keyboard.press('ArrowDown');await page.keyboard.press('Enter');
-  await task.selectOption(id);await panel.getByLabel('Stream de consumo').selectOption('native');
+  await task.selectOption(id);await panel.getByLabel('Fuente de consumo').selectOption('native');
   await panel.getByLabel('Dimensión del presupuesto').selectOption('balanceCharge');
   await panel.getByLabel('Límite local').fill('1000');await panel.getByRole('button',{name:'Guardar presupuesto local'}).click();
   await expect(panel.getByText('Umbral indeterminado: sin valor observado',{exact:false})).toBeVisible();
@@ -87,7 +90,8 @@ test('declaration projection distinguishes possible declaration, expired, revoke
   page.on('request',request=>{if(new URL(request.url()).pathname.startsWith('/api/')&&request.method()!=='GET')mutations.push(request.method());});
   await page.setViewportSize({width:390,height:844});
   await page.goto('/#agentes');
-  const panel=page.getByRole('region',{name:'Consumo por tarea importada'});
+  const panel=page.getByRole('region',{name:'Historial de consumo por tarea'});
+  await panel.getByText('Costes, presupuestos y datos técnicos',{exact:true}).click();
   const declaration=panel.getByRole('status',{name:'Estado de declaración persistida'});
   await expect(panel.getByText('sin vincular a agentes o sesiones',{exact:false})).toBeVisible();
   await expect(declaration).toContainText('Inventario de declaraciones disponible; selecciona una tarea');
@@ -124,7 +128,8 @@ test('declaration source states remain visible without a snapshot and never clai
   let status:'not-configured'|'unavailable'|'remote-disabled'='not-configured';
   const mock=await installApiMocks(page,{taskUsage:()=>feed(status,status)});
   await page.goto('/#agentes');
-  const panel=page.getByRole('region',{name:'Consumo por tarea importada'});
+  const panel=page.getByRole('region',{name:'Historial de consumo por tarea'});
+  await panel.getByText('Costes, presupuestos y datos técnicos',{exact:true}).click();
   const declaration=panel.getByRole('status',{name:'Estado de declaración persistida'});
   await expect(declaration).toContainText('sin configurar');
   await expect(declaration).not.toContainText('ausente');
@@ -147,8 +152,9 @@ test('consumption and inventory states render independently across all combinati
   let current:{feed:FeedStatus;inventory:InventoryStatus}={feed:'not-configured',inventory:'ok'};
   const mock=await installApiMocks(page,{taskUsage:()=>feed(current.feed,current.inventory)});
   await page.goto('/#agentes');
-  const panel=page.getByRole('region',{name:'Consumo por tarea importada'});
-  const consumption=panel.getByRole('status',{name:'Estado de la fuente de consumo'});
+  const panel=page.getByRole('region',{name:'Historial de consumo por tarea'});
+  await panel.getByText('Costes, presupuestos y datos técnicos',{exact:true}).click();
+  const consumption=panel.getByRole('status',{name:'Estado de importación'});
   const declaration=panel.getByRole('status',{name:'Estado de declaración persistida'});
   const refresh=panel.getByRole('button',{name:'Actualizar consumo'});
   const consumptionText:Record<FeedStatus,string>={
@@ -177,4 +183,30 @@ test('consumption and inventory states render independently across all combinati
     }
   }
   expect(mock.unexpectedApiRequests).toEqual([]);expect(mock.externalRequests).toEqual([]);
+});
+
+test('history shows separate usage immediately and names survive reload only in this browser',async({page})=>{
+  const mock=await installApiMocks(page,{taskUsage:feed()});
+  await page.goto('/#agentes');
+  const panel=page.getByRole('region',{name:'Historial de consumo por tarea'});
+  const rows=panel.getByRole('list',{name:'Tareas recientes'}).getByRole('listitem');
+  const completed=rows.filter({hasText:'Terminada'});
+  await expect(rows).toHaveCount(2);
+  await expect(completed).toContainText('OpenCode: 100 tokens');
+  await expect(completed).toContainText('OpenCode Go: 60 tokens');
+  await expect(completed).not.toContainText('160 tokens');
+  await expect(panel.getByLabel('Tarea de origen')).toBeHidden();
+  await completed.getByText('Cambiar nombre',{exact:true}).press('Enter');
+  await completed.getByLabel('Nombre de la tarea').fill('Revisar el informe mensual');
+  await completed.getByRole('button',{name:'Guardar nombre'}).click();
+  await expect(completed.getByRole('heading')).toHaveText('Revisar el informe mensual');
+  await page.reload();
+  await expect(completed.getByRole('heading')).toHaveText('Revisar el informe mensual');
+  await expect(rows.filter({hasText:'Fecha desconocida'}).getByRole('heading')).toHaveText('Tarea sin nombre');
+  await completed.getByText('Cambiar nombre',{exact:true}).click();
+  await completed.getByLabel('Nombre de la tarea').clear();
+  await completed.getByRole('button',{name:'Guardar nombre'}).click();
+  await expect(completed.getByRole('heading')).toHaveText('Tarea sin nombre');
+  expect(mock.unexpectedApiRequests).toEqual([]);
+  expect(mock.externalRequests).toEqual([]);
 });

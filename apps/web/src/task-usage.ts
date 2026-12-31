@@ -6,7 +6,8 @@ export type DeclarationStatus='absent'|'not-configured'|'unreadable'|'expired'|'
 export type DeclarationState={status:DeclarationStatus;match:'observation-digest-only'|null;declarationPersisted:boolean;conflictAttempt:boolean;sourceInstanceVerified:false;bindingApplied:false;attribution:'none'};
 export type LinkDeclarations={status:'ok'|'not-configured'|'remote-disabled'|'unavailable';sourceInstanceVerified:false;matchScope:'observation-digest-only';bindingApplied:false;attribution:'none'};
 type Stream={id:string;observations:number;tokens:{totalExcludingDoubleCount:Metric};money:{currency:'USD'}&Record<Exclude<BudgetDimension,'totalTokens'>,Metric>};
-type Task={taskId:string;binding:'unlinked-task';usageCoverage:'partial'|'none';streams:Stream[];declaration:DeclarationState};
+type TaskOutcome='completed'|'failed'|'blocked'|'cancelled'|'unknown';
+type Task={taskId:string;startedAt?:string|null;finishedAt?:string|null;outcome?:TaskOutcome;binding:'unlinked-task';usageCoverage:'partial'|'none';streams:Stream[];declaration:DeclarationState};
 type Snapshot={adapter:{id:string;version:number};coverage:'partial';omittedEvents:number;totalTasks:number;returnedTasks:number;omittedTasks:number;tasks:Task[]};
 export type TaskFeed={status:'ok'|'not-configured'|'unavailable'|'remote-disabled';readAt:string|null;checkedAt:string;cached:boolean;snapshot:Snapshot|null;sourceFreshness:'not-observed';linkDeclarations:LinkDeclarations};
 const obj=(v:unknown):v is Record<string,unknown>=>!!v&&typeof v==='object'&&!Array.isArray(v);
@@ -45,6 +46,9 @@ function linkDeclarations(v:unknown):v is LinkDeclarations{
     v.sourceInstanceVerified===false&&v.matchScope==='observation-digest-only'&&v.bindingApplied===false&&v.attribution==='none';
 }
 function task(v:unknown):v is Task{return obj(v)&&digest(v.taskId)&&v.binding==='unlinked-task'&&['partial','none'].includes(String(v.usageCoverage))&&
+  (v.startedAt===undefined||v.startedAt===null||date(v.startedAt))&&
+  (v.finishedAt===undefined||v.finishedAt===null||date(v.finishedAt))&&
+  (v.outcome===undefined||['completed','failed','blocked','cancelled','unknown'].some(outcome=>outcome===v.outcome))&&
   Array.isArray(v.streams)&&v.streams.length<=32&&v.streams.every(stream)&&new Set(v.streams.map(s=>s.id)).size===v.streams.length&&
   declarationState(v.declaration);}
 export function validTaskFeed(v:unknown):v is TaskFeed{
