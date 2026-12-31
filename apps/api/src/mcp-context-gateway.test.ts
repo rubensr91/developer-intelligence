@@ -129,6 +129,44 @@ test('real stdio: one tool, one canonical response without duplicate JSON, safe 
   } finally { await client.close(); }
 });
 
+function grantedCli(env: Record<string, string>, input: unknown, raw = false) {
+  const isolated = Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith('DI_MCP_')));
+  return spawnSync(process.execPath, ['--import', 'tsx', join(__dirname, 'context-gateway-cli.ts'), '--grant-stdin'], {
+    env: { ...isolated, ...env }, input: raw ? String(input) : JSON.stringify(input), encoding: 'utf8', timeout: 10000,
+  });
+}
+
+test('operator grant console shares canonical MCP output and rejects cursor, unpinned and mismatched input', { timeout: 30000 }, async t => {
+  const f = await fixture(t), env = await f.set({ schemaVersion: 1, output });
+  const expected = await (await openContextGatewayGrant(env)).execute(outputRequest);
+  const valid = grantedCli(env, outputRequest);
+  assert.equal(valid.status, 0, valid.stderr);
+  assert.equal(valid.stdout, expected);
+  assert.equal(valid.stderr, '');
+  assert.ok(Buffer.byteLength(valid.stdout) <= outputRequest.budget.maxResponseBytes);
+  assert.doesNotMatch(valid.stdout, /di-gateway-mcp-/);
+  const badCases: [Record<string,string>, unknown, boolean?][] = [
+    [{ ...env, DI_MCP_ENABLED: 'false' }, outputRequest],
+    [{ ...env, DI_MCP_GATEWAY_SHA256: '0'.repeat(64) }, outputRequest],
+    [env, { ...outputRequest, cursor: 'CUR-ABCDEFGHIJKLMNOP' }],
+    [env, { ...outputRequest, root: '/example/other' }],
+    [env, { schemaVersion: 1, config: { shell: 'SYNTHETIC-UNAUTHORIZED' }, request: outputRequest }],
+    [env, JSON.stringify(outputRequest).replace('"schemaVersion":1','"schemaVersion":1,"schemaVersion":1'), true],
+    [env, sliceRequest],
+  ];
+  for (const [e, request, raw] of badCases) {
+    const denied = grantedCli(e, request, raw);
+    assert.equal(denied.status, 1, denied.stderr);
+    assert.equal(denied.stdout, '');
+    assert.deepEqual(JSON.parse(denied.stderr), { status: 'blocked', code: 'invalid-input', executionAuthorized: false, networkAuthorized: false });
+    assert.doesNotMatch(denied.stderr, /SYNTHETIC-UNAUTHORIZED|di-gateway-mcp-/);
+  }
+  await chmod(f.file, 0o644);
+  const denied = grantedCli(env, outputRequest);
+  assert.equal(denied.status, 1);
+  assert.equal(denied.stdout, '');
+});
+
 test('revocation is latched even after restoring the old bytes; independent processes require explicit fresh grant', { timeout: 20000 }, async t => {
   const f = await fixture(t);
   const env = await f.set({ schemaVersion: 1, output });
@@ -165,9 +203,20 @@ test('source grant uses sealed exact reader; unsupported mount topology fails cl
   try { supported = supportsAnchoredNofollowRead() && snapshotMountTopologyAllowed(await readFile('/proc/self/mountinfo', 'utf8'), root); } catch { /* fail closed */ }
   if (!supported && process.env.GITHUB_ACTIONS !== 'true') {
     await assert.rejects(openContextGatewayGrant(env));
+    const blocked = grantedCli(env, sliceRequest);
+    assert.equal(blocked.status, 1);
+    assert.equal(blocked.stdout, '');
     t.diagnostic('Host mount topology unsupported; verified fail-closed. Positive source stdio required in CI.');
     return;
   }
+  const consoleEnv: Record<string,string> = { ...env };
+  delete consoleEnv.DI_MCP_GATEWAY_OBSERVATION_DIR;
+  const localConsole = grantedCli(consoleEnv, sliceRequest);
+  assert.equal(localConsole.status, 0, localConsole.stderr);
+  const consoleResponse = ContextGatewayResponseV1Schema.parse(JSON.parse(localConsole.stdout));
+  assert.equal(consoleResponse.status, 'ok');
+  assert.equal(localConsole.stdout, serializeContextGatewayResponse(consoleResponse));
+  assert.equal(localConsole.stdout, await (await openContextGatewayGrant(consoleEnv)).execute(sliceRequest));
   const client = await openClient(env);
   try {
     const combinedList=await client.listTools();
