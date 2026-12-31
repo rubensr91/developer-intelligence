@@ -1,0 +1,15 @@
+{
+  "name": "@di/cli",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Developer Intelligence portable local CLI foundation",
+  "type": "module",
+  "license": "MIT",
+  "bin": {"di": "bin/di.mjs"},
+  "files": ["bin", "lib", "README.md", "LICENSE"],
+  "engines": {"node": "^22.22.3 || ^24.15.0 || ^26.0.0"},
+  "scripts": {
+    "test": "node --test test/cli.test.mjs",
+    "test:pack": "node test/pack.mjs"
+  }
+}

@@ -1,0 +1,49 @@
+{
+  "schemaVersion": 1,
+  "taskId": "TASK-DI-318",
+  "base": {
+    "algorithm": "sha1",
+    "hash": "9df617d598204128cdfea4a476cce14795328090"
+  },
+  "allowedPrefixes": [
+    ".github/di-scopes/TASK-DI-318/DEL-PORTABLE-CLI.json",
+    ".github/workflows/cli-compatibility.yml",
+    "packages/di-cli"
+  ],
+  "sensitivePrefixes": [
+    ".github",
+    "packages/di-cli/bin",
+    "packages/di-cli/lib",
+    "packages/di-cli/package.json",
+    "packages/di-cli/test",
+    "packages/di-cli/test/cli.test.mjs"
+  ],
+  "trace": {
+    "revision": 1,
+    "objective": "CLI portable empaquetable sin dependencias runtime ni inferencia.",
+    "requirements": [
+      {
+        "id": "REQ-CLI-BASE",
+        "statement": "Comandos limitados, JSON versionado, códigos salida, paths nativos advisory sin crear estado, artefacto con shims y pruebas en tres plataformas.",
+        "criteria": [
+          {
+            "id": "AC-CLI-BASE",
+            "expected": "help/version/paths funcionan en paquete instalado temporal; args no admitidos no se ejecutan ni exponen; no red ni instalación global; Linux/Windows/macOS CI focalizada, sin tocar CI de release.",
+            "checks": [
+              "scope",
+              "test",
+              "lint",
+              "build",
+              "secrets"
+            ],
+            "paths": [
+              ".github/di-scopes/TASK-DI-318/DEL-PORTABLE-CLI.json",
+              ".github/workflows/cli-compatibility.yml",
+              "packages/di-cli"
+            ]
+          }
+        ]
+      }
+    ]
+  }
+}
