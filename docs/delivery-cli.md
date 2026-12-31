@@ -242,17 +242,34 @@ aunque la CI histórica fuera verde; no reejecuta tests ni modifica Git.
 `candidate`, `manifestDigest` del self-check de CI (null si ausente), `status`
 (`pending`/`completed`), `conclusion` (`success`/`failure`/`cancelled`/
 `timed-out`/`unknown`/null), `inventoryComplete` y hasta tres `jobs` distintos.
-Cada job incluye `runtime`, `profile` (`full`/`context`/`compatibility`/`quota`),
+Cada job incluye `runtime`, `profile` (`full`/`context`/`compatibility`/`quota`/`cli`),
 `runAttempt`, `conclusion`, `artifact` (nombre exacto `di-dogfood-RUNTIME-CANDIDATE`
 y boolean `expired`, o null), y `steps` con resultados `pass`, `fail`,
 `not-run` o `unknown` para **secrets, scope, lint, test, build, postgres,
-smoke, browser, profile, profileContract, context, quota, trace, artifact**. Los
+smoke, browser, profile, profileContract, context, quota, cli, trace, artifact**. Los
 perfiles se recalculan a partir del manifiesto Git materializado mediante el
 selector de CI instalado: los runtimes secundarios solo necesitan las gates
 que realmente exige ese perfil, incluyendo las suites específicas de contexto
-y cuotas. `quota` exige también secretos, scope, lint y trace; una evidencia
-v1 sin el campo `quota` se interpreta como not-run, no como aprobado.
+y cuotas. `quota` y `cli` exigen también secretos, scope, lint y trace;
+una evidencia v1 sin el campo específico se interpreta como not-run, no aprobado.
+`cli` ejecuta la suite y el empaquetado temporal completos del CLI en los
+runtimes secundarios, sólo para los paths M existentes admitidos por el selector.
 No se vuelve a crear un perfil diferente ni a exigir suites innecesarias.
+
+Si el manifiesto modifica `packages/di-cli/**`, `package.json` raíz o
+`.github/workflows/cli-compatibility.yml`, también se exige `cliRun` incluso
+si la CI principal es full. Es evidencia declarada del workflow separado
+`CLI compatibility`: `repositoryId`, `pr`, `id` distinto del run principal,
+`attempt`, `workflow` (literal), `base`, `head`, `candidate`, `status`,
+`conclusion`, `inventoryComplete`, y tres jobs distintos con `os`
+(`ubuntu-latest`, `windows-latest`, `macos-latest`), `runAttempt`,
+`conclusion`, `contract` y `pack` (los dos últimos con los estados de steps).
+Los tres deben acreditar su contrato CLI y pack exitoso, en el mismo
+intento y candidato. Ausencia, inventario parcial, duplicados, base/head
+distintos, workflow pendiente o gate fallida impiden un resultado consistente.
+Para PRs no relacionadas, la evidencia anterior v1 sigue siendo aceptable.
+El workflow separado no modifica los tres jobs full de atestación en push.
+
 
 Solo `consistent-reported-only` expresa que lo declarado coincide con el
 self-check local, el perfil y las gates esperadas. Cualquier otro estado es

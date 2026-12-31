@@ -3,7 +3,7 @@
   "taskId": "TASK-DI-320",
   "base": {
     "algorithm": "sha1",
-    "hash": "9f2c287f9c4a64c0b5372eab4cc22531936745ae"
+    "hash": "51159d8f46b05da67d0e3407f128d100cf85e0cd"
   },
   "allowedPrefixes": [
     ".github/di-scopes/TASK-DI-320/DEL-CLI-ROOT-MAP.json",
