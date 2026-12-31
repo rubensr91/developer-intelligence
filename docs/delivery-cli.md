@@ -242,18 +242,22 @@ aunque la CI histórica fuera verde; no reejecuta tests ni modifica Git.
 `candidate`, `manifestDigest` del self-check de CI (null si ausente), `status`
 (`pending`/`completed`), `conclusion` (`success`/`failure`/`cancelled`/
 `timed-out`/`unknown`/null), `inventoryComplete` y hasta tres `jobs` distintos.
-Cada job incluye `runtime`, `profile` (`full`/`context`/`compatibility`/`quota`/`cli`),
+Cada job incluye `runtime`, `profile` (`full`/`context`/`compatibility`/`quota`/`cli`/`application`),
 `runAttempt`, `conclusion`, `artifact` (nombre exacto `di-dogfood-RUNTIME-CANDIDATE`
 y boolean `expired`, o null), y `steps` con resultados `pass`, `fail`,
 `not-run` o `unknown` para **secrets, scope, lint, test, build, postgres,
-smoke, browser, profile, profileContract, context, quota, cli, trace, artifact**. Los
+smoke, browser, profile, profileContract, context, quota, cli, application, trace, artifact**. Los
 perfiles se recalculan a partir del manifiesto Git materializado mediante el
 selector de CI instalado: los runtimes secundarios solo necesitan las gates
 que realmente exige ese perfil, incluyendo las suites específicas de contexto
 y cuotas. `quota` y `cli` exigen también secretos, scope, lint y trace;
 una evidencia v1 sin el campo específico se interpreta como not-run, no aprobado.
 `cli` ejecuta la suite y el empaquetado temporal completos del CLI en los
-runtimes secundarios, sólo para los paths M existentes admitidos por el selector.
+runtimes secundarios, sólo para los paths M existentes admitidos por el selector. El perfil
+`application` exige la gate `Application compatibility tests` (campo `application`),
+que ejecuta toda la suite API, CLI test/pack o web typecheck según los límites
+de código afectados, además de build/smoke y evidencia; el primario sigue full.
+Los pushes no cambian.
 No se vuelve a crear un perfil diferente ni a exigir suites innecesarias.
 
 Si el manifiesto modifica `packages/di-cli/**`, `package.json` raíz o

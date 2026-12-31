@@ -2079,3 +2079,10 @@ test('gateway observation is an explicit canonical setting and omits unsafe dire
   await chmod(target, 0o500);
   assert.equal(select(config), null);
 });
+
+test('release capacity failure reports closed disk detail without paths or subprocess output',()=>{
+ const candidate={state:'candidate-blocked',reason:'disk-limit',detail:'inodes-exhausted'};
+ assert.deepEqual(releaseStatusFromEvent(candidate,'a'.repeat(40)),{state:'degraded',reason:'disk-limit',detail:'inodes-exhausted'});
+ assert.deepEqual(releaseStatusFromEvent({...candidate,detail:'/private/file'},null),{state:'blocked',reason:'disk-limit'});
+ assert.deepEqual(releaseStatusFromEvent({...candidate,reason:'runtime'},null),{state:'blocked',reason:'runtime'});
+});

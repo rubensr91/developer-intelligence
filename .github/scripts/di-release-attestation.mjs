@@ -15,7 +15,12 @@ const gates=Object.freeze({scope:'DI self-check on exact materialized revision',
 // A legacy workflow never emits them. Partial/mixed evidence cannot downgrade
 // into legacy acceptance. Deploy this reader under full CI before changing CI.
 const primaryRuntime='26.15.1';
-const policyV2=Object.freeze({full:'DI release policy v2 full',compatibility:'DI release policy v2 compatibility',test:'Runtime compatibility tests'});
+const policyV2=Object.freeze({full:'DI release policy v2 full',compatibility:'DI release policy v2 compatibility',test:'DI release policy v2 runtime compatibility tests'});
+// #369 temporarily used a generic PR-only step name that collided with the
+// reserved v2 gate. It was skipped on every full push. Never interpret it
+// as successful release compatibility; preserve legacy full evidence only.
+const historicalApplicationGate='Runtime compatibility tests';
+const applicationGate='Application compatibility tests';
 const v2Common=Object.freeze(['Select CI validation profile','CI profile contract tests','Record DI dogfood observations','Save DI dogfood observations']);
 const verified=new WeakSet();
 export const releaseFailureCodes=Object.freeze([
@@ -119,6 +124,15 @@ function validateJobs(v,head,run,c){
   // Absence permits only the original full evidence. Never infer v2 by a
   // successful job or by the presence of a subset of old steps.
   const isV2=v.jobs.some(j=>j.steps.some(s=>obj(s)&&Object.values(policyV2).includes(s.name)));
+  const present=name=>v.jobs.some(j=>j.steps.some(s=>obj(s)&&s.name===name));
+  const historical=present(historicalApplicationGate),application=present(applicationGate);
+  // A push must never execute a PR-only application step. The historical
+  // name is admitted exclusively as an all-skipped v1 marker; full gates
+  // below remain mandatory. No partial/mixed v2 can downgrade via the alias.
+  if(historical)requireFact(!isV2&&!application);
+  for(const name of [historicalApplicationGate,applicationGate])if(present(name)){
+    for(const j of v.jobs)requireStep(j,name,'skipped');
+  }
   const result=[];
   for(const j of v.jobs){
     const runtime=runtimes.find(x=>j.name===`verify (${x})`);

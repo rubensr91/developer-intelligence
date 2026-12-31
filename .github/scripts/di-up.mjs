@@ -11,7 +11,7 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { compatibleNode, loopbackProbe } from './di-doctor.mjs';
 import { readReleaseConfig, releaseFailureCodes } from './di-release-attestation.mjs';
-import { verifyStagePnpm } from './di-release-stage.mjs';
+import { verifyStagePnpm, stageFailureReport, diskDetails } from './di-release-stage.mjs';
 import { archivePreviousBootLock, releaseSha, verifyReleaseDirectory, within } from './di-release-state.mjs';
 import { linuxBootTime, portsFree, validateObservationDirs } from './di-release-supervisor.mjs';
 import { isOpenCodeVersion, openCodeInfoContract, readSharedOpenCodeService, sameSharedOpenCodeIdentity } from './di-opencode-service.mjs';
@@ -63,7 +63,8 @@ export function releaseStatusFromEvent(event, active) {
   const retryAt = typeof event.retryAt === 'string' ? Date.parse(event.retryAt) : NaN;
   const cooldown = reason === 'github-rate-limited' && Number.isFinite(retryAt) &&
     new Date(retryAt).toISOString() === event.retryAt ? { retryAt: event.retryAt } : {};
-  return status(hasFallback ? 'degraded' : 'blocked', reason, { ...cooldown, ...provenance });
+  const disk = reason === 'disk-limit' && diskDetails.includes(event.detail) ? { detail: event.detail } : {};
+  return status(hasFallback ? 'degraded' : 'blocked', reason, { ...cooldown, ...provenance, ...disk });
 }
 
 function isPrivate(info, mode) {
@@ -1273,6 +1274,17 @@ function startController(paths) {
         }
       }
       if (!updatePending) {
+        const pnpm = config.pnpmPath ?? executable('pnpm');
+        if (!pnpm) return status('blocked', 'install-pinned-pnpm');
+        const releaseDir = config.releaseMode === 'local-head' ? paths.localRelease : paths.release;
+        try { await verifyStagePnpm(pnpm, root, undefined, releaseDir); }
+        catch (error) {
+          const failure=stageFailureReport(error);
+          return failure.reason==='disk-limit'?status('blocked','disk-limit',failure.detail?{detail:failure.detail}:{}):status('blocked','install-pinned-pnpm');
+        }
+        if (!alive('supervisor') || supervisorLease !== held || !rotationLaunchAllowed(leaseDecisionFor(held))) {
+          return status('blocked', 'rotation-startup-guard');
+        }
         if (!await stopOwned('diagnostics')) return status('blocked', 'stop-unconfirmed');
         if (!alive('supervisor') || supervisorLease !== held || !rotationLaunchAllowed(leaseDecisionFor(held))) {
           return status('blocked', 'rotation-startup-guard');
@@ -1295,13 +1307,17 @@ function startController(paths) {
     }
     const pnpm = config.pnpmPath ?? executable('pnpm');
     if (!pnpm) return status('blocked', 'install-pinned-pnpm');
-    try { await verifyStagePnpm(pnpm, root); }
-    catch { return status('blocked', 'install-pinned-pnpm'); }
     if (!rotationLaunchAllowed(diUpRotationGuard(paths,config))) {
       return status('blocked', 'rotation-startup-guard');
     }
     const releaseDir = localMode ? paths.localRelease : paths.release;
-    for (const dir of [releaseDir, ...(handoffMode ? [] : [paths.diagnostics]), paths.doctorState, paths.history, paths.registry, paths.relay]) privateDirectory(dir, true);
+    privateDirectory(releaseDir, true);
+    try { await verifyStagePnpm(pnpm, root, undefined, releaseDir); }
+    catch (error) {
+      const failure=stageFailureReport(error);
+      return failure.reason==='disk-limit'?status('blocked','disk-limit',failure.detail?{detail:failure.detail}:{}):status('blocked','install-pinned-pnpm');
+    }
+    for (const dir of [...(handoffMode ? [] : [paths.diagnostics]), paths.doctorState, paths.history, paths.registry, paths.relay]) privateDirectory(dir, true);
     if (config.taskMetricsDir) verifyReleaseDirectory(privateDirectory(config.taskMetricsDir), root);
     const quotaCacheDir=optionalQuotaCacheDir(config,paths,releaseDir,root);
     const gatewayObservationDir=optionalGatewayObservationDir(config,paths,releaseDir,root);
@@ -1371,7 +1387,7 @@ function startController(paths) {
         gate,
         args: [join(root, '.github/scripts/di-release-supervisor.mjs'), ...args],
         cwd: root,
-        env,
+        env: { ...env, TMPDIR: releaseDir },
         timeoutMs: 10000
       });
       if (!spawned.started) {

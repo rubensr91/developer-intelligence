@@ -77,6 +77,37 @@ export const requiresCliCompatibility=paths=>paths.some(path=>path.startsWith('p
   path==='.github/workflows/cli-compatibility.yml'||path==='package.json');
 
 
+// A structural application tier for new/mixed application code. The complete
+// primary suite (including every security, DB and browser gate) remains
+// mandatory; secondaries retain all API tests when API code changes and the
+// portable CLI contract/pack when CLI code changes. Do not admit delivery,
+// runtime, credential, release, relay, dependency or unknown subtrees by
+// wildcard. New ordinary source files can qualify without enumerating names.
+const portableCliPath=path=>path==='packages/di-cli/README.md'||
+  /^packages\/di-cli\/(?:bin|lib|test)\/[A-Za-z0-9_.-]+\.mjs$/.test(path);
+const protectedApiRoot=/^(?:main|security|auth|credential|secret|configuration|config|pin|relay|diagnostic|opencode|remote|delivery-|mcp|db|database|ai-|release|supervisor|quota-|rate-limit|provider|agent-control|agent-interaction)[-.a-z0-9]|(?:^|[-.])(?:auth|credential|secret|permission|security|exec|spawn|sandbox|remote)(?:[-.]|$)/i;
+const rootApiApplication=path=>/^apps\/api\/src\/[A-Za-z0-9_.-]+\.ts$/.test(path)&&
+  !protectedApiRoot.test(path.slice('apps/api/src/'.length));
+// Metrics is a separate application domain. The read-only CLI overview
+// presentation family is limited by its directory/name convention, not a
+// blanket admission of delivery internals. Every admitted API change gets
+// the complete API tests at each major, including HTTP auth/scope regressions.
+const apiPresentationPath=path=>
+  (/^apps\/api\/src\/metrics\/[A-Za-z0-9_.-]+\.ts$/.test(path)&&!protectedApiRoot.test(path.slice('apps/api/src/metrics/'.length)))||
+  /^apps\/api\/src\/delivery\/[A-Za-z0-9_-]+-cli-overview\.ts$/.test(path)&&!protectedApiRoot.test(path.slice('apps/api/src/delivery/'.length))||
+  /^apps\/api\/src\/delivery-[A-Za-z0-9_-]+-console-health\.test\.ts$/.test(path)&&!protectedApiRoot.test(path.slice('apps/api/src/delivery-'.length));
+const applicationSource=path=>portableCliPath(path)||rootApiApplication(path)||apiPresentationPath(path)||contextPaths.has(path)||ordinary(path);
+export const validApplicationPathChange=(path,status)=>!applicationSource(path)||status==='A'||status==='M';
+function isApplicationFamily(paths){
+  return paths.length>0&&paths.every(applicationSource)&&paths.some(p=>portableCliPath(p)||rootApiApplication(p)||apiPresentationPath(p));
+}
+export function applicationCompatibilityTargets(paths){
+  const substantive=paths.filter(path=>!isScopeNamespace(path));
+  if(!isApplicationFamily(substantive))throw new Error('Unverified application scope');
+  return ['api','cli','web'].filter(target=>substantive.some(path=>target==='api'?path.startsWith('apps/api/'):
+    target==='cli'?portableCliPath(path):path.startsWith('apps/web/')));
+}
+
 export function classifyCiPaths(paths) {
   if (!Array.isArray(paths) || !paths.length || paths.length > 10000 ||
       paths.some(p => typeof p !== 'string' || p.length > 4096 || !safePath.test(p) ||
@@ -84,10 +115,10 @@ export function classifyCiPaths(paths) {
   const declarations=paths.filter(isScopeNamespace);
   if(declarations.length>1||declarations.some(p=>!isScopePath(p)))return 'full';
   const substantive = paths.filter(path => !isScopeNamespace(path));
-  if(substantive.some(path=>cliPaths.has(path)))return substantive.every(path=>cliPaths.has(path))?'cli':'full';
+  if(substantive.some(path=>cliPaths.has(path))&&substantive.every(path=>cliPaths.has(path)))return 'cli';
   if(substantive.some(path=>quotaPaths.has(path)))return substantive.every(path=>quotaPaths.has(path)||quotaDocs.has(path))?'quota':'full';
-  if (!substantive.length || !substantive.every(path => ordinary(path) || contextPaths.has(path))) return 'full';
-  return substantive.some(path => contextPaths.has(path)) ? 'context' : 'compatibility';
+  if(substantive.length&&substantive.every(path=>ordinary(path)||contextPaths.has(path)))return substantive.some(path=>contextPaths.has(path))?'context':'compatibility';
+  return isApplicationFamily(substantive)?'application':'full';
 }
 
 export function selectCiProfile({ event, runtime, sameRepo, base, candidate, readPaths = readChangedPaths }) {
@@ -116,7 +147,7 @@ export function readChangedPaths(base, candidate) {
   const paths=[];
   for(let i=0;i<entries.length;i+=2){
     const status=entries[i],path=entries[i+1];
-    if(!['A','M','D','T'].includes(status)||isScopeNamespace(path)&&!validScopeChange(path,status)||!validQuotaPathChange(path,status)||!validCliPathChange(path,status))
+    if(!['A','M','D','T'].includes(status)||isScopeNamespace(path)&&!validScopeChange(path,status)||!validQuotaPathChange(path,status)||!validCliPathChange(path,status)||!validApplicationPathChange(path,status))
       throw new Error('Unverified change scope');
     paths.push(path);
   }
@@ -125,6 +156,11 @@ export function readChangedPaths(base, candidate) {
 
 if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) {
   const env = process.env;
-  console.log(selectCiProfile({ event: env.DI_CI_EVENT, runtime: env.EXPECTED_NODE,
-    sameRepo: env.DI_CI_SAME_REPO, base: env.DI_CI_BASE, candidate: env.DI_CI_CANDIDATE }));
+  const input={event:env.DI_CI_EVENT,runtime:env.EXPECTED_NODE,sameRepo:env.DI_CI_SAME_REPO,base:env.DI_CI_BASE,candidate:env.DI_CI_CANDIDATE};
+  const profile=selectCiProfile(input);
+  if(process.argv.length===3&&process.argv[2]==='--application-targets'){
+    if(profile!=='application')throw new Error('Unverified application profile');
+    console.log(applicationCompatibilityTargets(readChangedPaths(input.base,input.candidate)).join(' '));
+  }else if(process.argv.length===2)console.log(profile);
+  else throw new Error('Unsupported CI profile invocation');
 }

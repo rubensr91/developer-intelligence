@@ -3,7 +3,7 @@
   "taskId": "TASK-DI-320",
   "base": {
     "algorithm": "sha1",
-    "hash": "79b020a8a46cfda2d63b1f739dc4835e6409d5c5"
+    "hash": "85bb9e66d4384c8db8ee01d1258bd97bec1b3277"
   },
   "allowedPrefixes": [
     ".github/di-scopes/TASK-DI-320/DEL-CLI-CONTEXT-REQUEST.json",

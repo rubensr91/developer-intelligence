@@ -3,7 +3,7 @@
   "taskId": "TASK-DI-322",
   "base": {
     "algorithm": "sha1",
-    "hash": "3a6501da2787e68515703d7e83d7da2d5ce5b450"
+    "hash": "9ad0e4eaa7e80db1097cb7dfbcb7db61f452743b"
   },
   "allowedPrefixes": [
     ".github/di-scopes/TASK-DI-322/DEL-CLI-AGENTS.json",
