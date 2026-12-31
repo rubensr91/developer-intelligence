@@ -1,0 +1,55 @@
+{
+  "schemaVersion": 1,
+  "taskId": "TASK-DI-301",
+  "base": {
+    "algorithm": "sha1",
+    "hash": "a5a4059c5b4f28ca489e2bca9b25ed19f7102b61"
+  },
+  "allowedPrefixes": [
+    ".github/di-scopes/TASK-DI-301/DEL-CODEX-QUOTA-READER.json",
+    "apps/api/src/delivery/codex-quota-reader.ts",
+    "apps/api/src/delivery-codex-quota-reader.test.ts",
+    "apps/api/src/delivery/quota-observation.ts",
+    "apps/api/src/delivery-cli.ts",
+    "docs/delivery-cli.md"
+  ],
+  "sensitivePrefixes": [
+    ".github",
+    ".github/di-scopes/TASK-DI-301/DEL-CODEX-QUOTA-READER.json",
+    "apps/api/src/delivery/codex-quota-reader.ts",
+    "apps/api/src/delivery-codex-quota-reader.test.ts",
+    "apps/api/src/delivery/quota-observation.ts",
+    "apps/api/src/delivery-cli.ts"
+  ],
+  "trace": {
+    "revision": 1,
+    "objective": "Lector local explícito y acotado de límites Codex sin inferencia ni fallback.",
+    "requirements": [
+      {
+        "id": "REQ-CODEX-QUOTA-READ",
+        "statement": "App Server propio verificado manualmente, sólo handshake y read estable de cuotas, sin threads/login/pagos ni datos privados y con cierre acotado.",
+        "criteria": [
+          {
+            "id": "AC-CODEX-QUOTA-READ",
+            "expected": "Tres mensajes permitidos, pin binario nativo, no shell/puertos/credenciales, límites de tiempo y bytes, notificaciones invalidan, errores y cierre no confirmado se abstienen, pruebas offline.",
+            "checks": [
+              "scope",
+              "test",
+              "lint",
+              "build",
+              "secrets"
+            ],
+            "paths": [
+              ".github/di-scopes/TASK-DI-301/DEL-CODEX-QUOTA-READER.json",
+              "apps/api/src/delivery/codex-quota-reader.ts",
+              "apps/api/src/delivery-codex-quota-reader.test.ts",
+              "apps/api/src/delivery/quota-observation.ts",
+              "apps/api/src/delivery-cli.ts",
+              "docs/delivery-cli.md"
+            ]
+          }
+        ]
+      }
+    ]
+  }
+}

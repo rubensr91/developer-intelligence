@@ -16,6 +16,7 @@ import { decodeDeliveryJson, policySnapshot, sealPlan } from './delivery/snapsho
 import { benchmarkFixture, deliveryReport } from './delivery/report';
 import { summarizeCiTiming } from './delivery/ci-timing';
 import { assessMergeReadiness } from './delivery/merge-readiness';
+import { readCodexQuotaLocal } from './delivery/codex-quota-reader';
 import { createGoQuotaObserver } from './delivery/go-quota-reader';
 import { previewQuotaObservation } from './delivery/quota-observation';
 import { observeRegisteredWorktrees } from './delivery/git-manifest';
@@ -27,6 +28,7 @@ const help = {
     fixture: 'fixture --profile frontend|backend (synthetic JSON to stdout)',
     'ci-timing': 'ci-timing < job-metadata.json (offline, caller-declared)',
     'merge-readiness': 'merge-readiness --checkout ABS < integration-observations.json (read-only, caller-declared)',
+    'quota-codex-read': 'quota-codex-read --account ACCOUNT-ID --pool POOL-ID --codex-bin ABS --sha256 DIGEST --execute (one local App Server read, operator only)',
     'quota-go-read': 'quota-go-read --account ACCOUNT-ID --pool POOL-ID --execute < explicit-key-stdin (one HTTPS GET, local operator only)',
     'quota-preview': 'quota-preview < quota-observations.json (offline Go/Codex, caller-declared)',
     'worktree-inventory': 'worktree-inventory --checkout ABS (read-only local Git registration counts)',
@@ -60,7 +62,7 @@ const help = {
     'relay-fixture': 'relay-fixture (synthetic private-mailbox conversation, no connection or process)',
     'task-link-rebuild': 'task-link-rebuild --source ABS --destination ABS --confirm rebuild-task-usage-link-offline --execute (offline copy; source untouched, stop writers first)',
   },
-  note: 'No command launches a process, contacts a model, approves QA/audit, publishes or merges. Reserve and settle only local observations.',
+  note: 'No command requests model inference, approves QA/audit, publishes or merges. Only explicit quota-codex-read starts an owned local App Server for one read; quota-go-read uses the documented usage endpoint. Reserve and settle only local observations.',
 };
 const fail = (): never => { throw new Error('Invalid delivery command arguments'); };
 type Flags = Map<string, string>;
@@ -71,6 +73,7 @@ const commands: Record<string, { required: string[]; optional?: string[]; write?
   'ci-timing': { required: [] },
   'merge-readiness': { required: ['checkout'] },
   'quota-preview': { required: [] },
+  'quota-codex-read': { required: ['account','pool','codex-bin','sha256'], write: true },
   'quota-go-read': { required: ['account','pool'], write: true },
   'worktree-inventory': { required: ['checkout'] },
   'validate-plan': { required: [] },
@@ -228,6 +231,7 @@ async function main() {
   if (command === 'help') return preview(help);
   if (command === 'ci-timing') return preview(summarizeCiTiming(decodeDeliveryJson(stdin())));
   if (command === 'merge-readiness') return preview(assessMergeReadiness(get(flags,'checkout'),decodeDeliveryJson(stdin())));
+  if (command === 'quota-codex-read') return preview(await readCodexQuotaLocal({accountId:get(flags,'account'),poolId:get(flags,'pool')},get(flags,'codex-bin'),get(flags,'sha256')));
   if (command === 'quota-go-read') {
     const observer=createGoQuotaObserver({accountId:get(flags,'account'),poolId:get(flags,'pool')},()=>{
       if(process.stdin.isTTY)throw new Error();
