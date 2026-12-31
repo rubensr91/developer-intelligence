@@ -1,0 +1,48 @@
+{
+  "schemaVersion": 1,
+  "taskId": "TASK-DI-321",
+  "base": {
+    "algorithm": "sha1",
+    "hash": "bfddeeb05fae96cab4a23a50a5a623d5dd127153"
+  },
+  "allowedPrefixes": [
+    ".github/di-scopes/TASK-DI-321/DEL-NODE-TAP-SUMMARY.json",
+    "apps/api/src/delivery/context-gateway-output.ts",
+    "apps/api/src/delivery-context-gateway-output.test.ts",
+    "docs/context-gateway-output.md"
+  ],
+  "sensitivePrefixes": [
+    ".github",
+    "apps/api/src/delivery/context-gateway-output.ts",
+    "apps/api/src/delivery-context-gateway-output.test.ts"
+  ],
+  "trace": {
+    "revision": 1,
+    "objective": "Interpretar salida real Node TAP plana con evidencia completa sin inventar éxito ni duplicar el compactador.",
+    "requirements": [
+      {
+        "id": "REQ-NODE-TAP",
+        "statement": "Admitir sólo capture test exit0 completa, stderr vacío, TAP13 plano con bloques y numeración exacta y trailer contable cruzado todo pass, preservar captura/digest/structuredBytes y trust sin autoridad. Si no verifica, no derivar y usar fallback previo; nunca ejecutar herramientas.",
+        "criteria": [
+          {
+            "id": "AC-NODE-TAP",
+            "expected": "Prueba Node TAP real, conteo/verdict correcto y digest original, salida parcial por vista explícita; negativos footer falso/duplicados/nested/truncación/fallo/cancelación y regressiones. Dogfood real DI, bytes/latencia/completitud sin equiparar tokens.",
+            "checks": [
+              "scope",
+              "test",
+              "lint",
+              "build",
+              "secrets"
+            ],
+            "paths": [
+              ".github/di-scopes/TASK-DI-321/DEL-NODE-TAP-SUMMARY.json",
+              "apps/api/src/delivery/context-gateway-output.ts",
+              "apps/api/src/delivery-context-gateway-output.test.ts",
+              "docs/context-gateway-output.md"
+            ]
+          }
+        ]
+      }
+    ]
+  }
+}
