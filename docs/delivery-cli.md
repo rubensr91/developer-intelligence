@@ -430,3 +430,46 @@ La caché es evidencia **reportada, no autenticada**: no verifica identidad de
 cuenta, capacidad real ni autoriza ejecución/consumo. El siguiente paso es el
 observador continuo supervisado, con una única instancia por pool, y lectura
 MCP/UI sin credenciales ni nuevas llamadas al proveedor.
+
+### Go: observador supervisado por pool (#301 A.6)
+
+`quota-go-watch` es un proceso **local explícito en primer plano**. Requiere
+una caché privada autorizada y la clave Go del operador por stdin; sólo realiza
+GET de cuota. Dejarlo en una consola propia, y terminarlo con Ctrl+C. La clave
+se conserva en memoria únicamente durante el proceso (sin garantía de borrado
+físico de memoria de JavaScript); nunca se guarda en la caché, argumentos, MCP
+ni relay. La interfaz y MCP leen la caché, no ejecutan el watcher.
+
+```bash
+read -rs -p 'Clave Go: ' DI_GO_READ_KEY; printf '\n'
+printf '%s' "$DI_GO_READ_KEY" | pnpm --silent delivery quota-go-watch --account ACCOUNT-LOCAL --pool POOL-GO --cache "$(realpath "$HOME/.local/state/di-quota-cache")" --execute
+unset DI_GO_READ_KEY
+```
+
+La caché migra transaccionalmente su esquema v1 a v2 al escribir; los lectores
+v2 leen v1 y v2 sin migración. Cada GET coordinado reserva el pool en SQLite
+(15 s máximo, frente a los 5 s totales de transporte), vuelve a comprobar la
+reserva antes de enviar y asienta resultado y próxima espera en una transacción.
+La cadencia mínima de 60 s se conserva incluso tras una caída o reinicio; un
+resultado tardío/ajeno no reemplaza el registro. Si otra instancia tiene la
+reserva activa, el watcher termina sin competir; si hay cooldown espera.
+El límite de pools sigue acotado y no se acumula un diario de solicitudes.
+`quota-go-read --cache` usa la misma coordinación. Una lectura manual sin caché
+es una prueba puntual fuera de esta coordinación: no programarla en bucle.
+
+401/403 o credencial no disponible requieren operador. Tras corregir la clave,
+`--confirm resume-authentication` autoriza sólo reanudar ese bloqueo local de
+autenticación, preservando la espera restante; no permite saltar una espera de
+proveedor ni un Retry-After excedido. No se repite automáticamente una lectura
+con almacenamiento, reserva o cierre de transacción inciertos; Ctrl+C cancela
+la espera y deja resolver el GET acotado si ya estaba en curso. Los límites de
+lectura y los aliases son locales: no se afirma exclusión global entre PCs o
+aliases distintos ni protección ante saltos del reloj/suspensión del proceso.
+El GET es idempotente y nunca ejecuta inferencia ni aumenta saldo o consume reset.
+
+La consola emite JSONL compacto al iniciar una espera o al cambiar el estado
+observado (no en cada polling); el estado final confirma parada o bloqueo. La
+caché muestra una espera/reserva propia sin revelar el identificador de su dueño.
+
+No se arranca el watcher por defecto al instalar DI; pruebas de concurrencia,
+reinicio y espera con datos sintéticos, sin claves ni acceso a proveedores.
