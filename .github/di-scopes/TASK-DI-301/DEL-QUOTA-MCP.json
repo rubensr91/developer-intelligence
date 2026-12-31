@@ -1,0 +1,52 @@
+{
+  "schemaVersion": 1,
+  "taskId": "TASK-DI-301",
+  "base": {
+    "algorithm": "sha1",
+    "hash": "4e9ebbed3199db3f1b4143cf3fbefbb5a0d47354"
+  },
+  "allowedPrefixes": [
+    ".github/di-scopes/TASK-DI-301/DEL-QUOTA-MCP.json",
+    "apps/api/src/mcp/quota-cache.ts",
+    "apps/api/src/mcp-quota-cache.test.ts",
+    "apps/api/src/mcp/server.ts",
+    "docs/mcp.md"
+  ],
+  "sensitivePrefixes": [
+    ".github",
+    ".github/di-scopes/TASK-DI-301/DEL-QUOTA-MCP.json",
+    "apps/api/src/mcp/quota-cache.ts",
+    "apps/api/src/mcp-quota-cache.test.ts",
+    "apps/api/src/mcp/server.ts"
+  ],
+  "trace": {
+    "revision": 1,
+    "objective": "MCP cuota local compacta, sin red ni autoridad, solamente caché concedida.",
+    "requirements": [
+      {
+        "id": "REQ-QUOTA-MCP",
+        "statement": "Herramienta opt-in y read-only con concesión privada, proyección compacta y abstención ante stale/unknown.",
+        "criteria": [
+          {
+            "id": "AC-QUOTA-MCP",
+            "expected": "MCP stdio real con cache sintética, una respuesta compacta, limite 8, sin alias/cuenta/rutas, rechazo cambio identidad, dato ausente no crea archivo, sin red ni ejecución.",
+            "checks": [
+              "scope",
+              "test",
+              "lint",
+              "build",
+              "secrets"
+            ],
+            "paths": [
+              ".github/di-scopes/TASK-DI-301/DEL-QUOTA-MCP.json",
+              "apps/api/src/mcp/quota-cache.ts",
+              "apps/api/src/mcp-quota-cache.test.ts",
+              "apps/api/src/mcp/server.ts",
+              "docs/mcp.md"
+            ]
+          }
+        ]
+      }
+    ]
+  }
+}
