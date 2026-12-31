@@ -1,0 +1,48 @@
+{
+  "schemaVersion": 1,
+  "taskId": "TASK-DI-320",
+  "base": {
+    "algorithm": "sha1",
+    "hash": "51159d8f46b05da67d0e3407f128d100cf85e0cd"
+  },
+  "allowedPrefixes": [
+    ".github/di-scopes/TASK-DI-320/DEL-CLI-GRANTED-CONTEXT.json",
+    "apps/api/src/context-gateway-cli.ts",
+    "apps/api/src/mcp-context-gateway.test.ts",
+    "docs/context-gateway.md"
+  ],
+  "sensitivePrefixes": [
+    ".github",
+    "apps/api/src/context-gateway-cli.ts",
+    "apps/api/src/mcp-context-gateway.test.ts"
+  ],
+  "trace": {
+    "revision": 1,
+    "objective": "Ejecutar lectura selectiva de una concesión verificada desde consola del runtime DI sin duplicar Context Gateway.",
+    "requirements": [
+      {
+        "id": "REQ-GRANTED-CLI",
+        "statement": "Modo explícito de una solicitud, reutilizar concesión digest/identidad y validación existente de MCP, stdin sólo solicitud, no cursores de otro proceso, no ruta/configuración/exec ni modelo, salida canónica sin copia.",
+        "criteria": [
+          {
+            "id": "AC-GRANTED-CLI",
+            "expected": "Pruebas positivas de salida y fuente sellada, cobertura revocación/permisos/configuración/cursor/scope y error saneado, distinguir entorno no soportado sin relajar controles; fixtures previos intactos.",
+            "checks": [
+              "scope",
+              "test",
+              "lint",
+              "build",
+              "secrets"
+            ],
+            "paths": [
+              ".github/di-scopes/TASK-DI-320/DEL-CLI-GRANTED-CONTEXT.json",
+              "apps/api/src/context-gateway-cli.ts",
+              "apps/api/src/mcp-context-gateway.test.ts",
+              "docs/context-gateway.md"
+            ]
+          }
+        ]
+      }
+    ]
+  }
+}
