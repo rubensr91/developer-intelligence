@@ -577,3 +577,28 @@ actual.
 
 Referencia: [OpenAI rate limits](https://developers.openai.com/api/docs/guides/rate-limits)
 y [API overview](https://developers.openai.com/api/reference/overview).
+
+#### A.9b: adaptador pasivo para clientes HTTP existentes
+
+`createOpenAiApiPassiveObserver` recibe una vinculación local explícita de
+OpenAI API (`ACCOUNT-…`, `POOL-…`) y puede observar una `Response` que el
+consumidor **ya ha recibido**. Sólo consulta `status` y doce cabeceras
+permitidas por nombre, sin enumerarlas, leer body, copiar otros datos ni
+retener la respuesta. Mantiene una única observación acotada en memoria;
+`capture`, `invalidate` y `snapshot` no hacen red ni inferencia. Errores HTTP
+sin causa conocida (incluido 429) siguen siendo desconocidos, sin reintento.
+La estimación se vuelve desconocida al vencer reset/TTL, ante evidencia
+contradictoria, fallo de lectura o reloj regresivo. El consumidor debe
+invalidar al perder conexión/cambiar cuenta o transporte y crear otra
+instancia para otra vinculación. Los aliases no autentican cuenta ni gasto.
+
+No se instala ni se registra un hook de OpenCode. Su documentación de
+[proveedores](https://opencode.ai/docs/providers/) indica que los hooks
+HTTP mantienen los providers afectados en HTTP; esto puede perder las
+ventajas de reutilizar contexto mediante WebSocket. Un flujo WS no ofrece
+observaciones HTTP por turno. No cambiar transporte para obtener métricas:
+verificar primero la versión instalada y el efecto real sobre el coste.
+El adaptador reutilizable carece de activación en OpenCode, caché persistente,
+API de panel o prueba con cuenta real; no sustituye el observador de
+suscripciones Go/Codex ni el control de gasto. Sus tests usan Response local
+sin llamadas de modelo, y no demuestran ahorro real de tokens.
