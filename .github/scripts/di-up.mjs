@@ -12,7 +12,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { compatibleNode, loopbackProbe } from './di-doctor.mjs';
 import { readReleaseConfig, releaseFailureCodes } from './di-release-attestation.mjs';
 import { verifyStagePnpm } from './di-release-stage.mjs';
-import { archivePreviousBootLock, releaseSha, verifyReleaseDirectory } from './di-release-state.mjs';
+import { archivePreviousBootLock, releaseSha, verifyReleaseDirectory, within } from './di-release-state.mjs';
 import { linuxBootTime, portsFree, validateObservationDirs } from './di-release-supervisor.mjs';
 import { isOpenCodeVersion, openCodeInfoContract, readSharedOpenCodeService, sameSharedOpenCodeIdentity } from './di-opencode-service.mjs';
 import { agentObservationGrantId, openAgentObservationState, revokeStoppedAgentObservation } from './di-agent-observation-grant.mjs';
@@ -507,7 +507,7 @@ export function settings(paths) {
   const value = JSON.parse(privateFile(join(paths.control, 'settings.json'), 8192, true) ?? '{}');
   const validRef = ref => typeof ref === 'string' && /^[A-Za-z0-9][A-Za-z0-9._/-]{0,127}$/.test(ref);
   if (!value || Array.isArray(value) || typeof value !== 'object' ||
-      Object.keys(value).some(key => !['historyBaseRef', 'historyHeadRef', 'taskMetricsDir', 'quotaCacheDir', 'allowJournalRotation', 'observerSource', 'agentObservation', 'releaseMode', 'pnpmPath'].includes(key)) ||
+      Object.keys(value).some(key => !['historyBaseRef', 'historyHeadRef', 'taskMetricsDir', 'quotaCacheDir', 'gatewayObservationDir', 'allowJournalRotation', 'observerSource', 'agentObservation', 'releaseMode', 'pnpmPath'].includes(key)) ||
       ('releaseMode' in value && !['attested', 'local-head'].includes(value.releaseMode)) ||
       ('pnpmPath' in value && (typeof value.pnpmPath !== 'string' || !isAbsolute(value.pnpmPath) || resolve(value.pnpmPath) !== value.pnpmPath)) ||
       ('agentObservation' in value && !validAgentObservation(value.agentObservation)) ||
@@ -515,6 +515,7 @@ export function settings(paths) {
       ('observerSource' in value && !['dedicated', 'shared'].includes(value.observerSource)) ||
       ('taskMetricsDir' in value && (typeof value.taskMetricsDir !== 'string' || !isAbsolute(value.taskMetricsDir))) ||
       ('quotaCacheDir' in value && (typeof value.quotaCacheDir !== 'string' || !isAbsolute(value.quotaCacheDir) || resolve(value.quotaCacheDir)!==value.quotaCacheDir)) ||
+      ('gatewayObservationDir' in value && (typeof value.gatewayObservationDir !== 'string' || !isAbsolute(value.gatewayObservationDir) || resolve(value.gatewayObservationDir) !== value.gatewayObservationDir)) ||
       (('historyBaseRef' in value || 'historyHeadRef' in value) &&
         (!validRef(value.historyBaseRef) || !validRef(value.historyHeadRef) || value.historyBaseRef === value.historyHeadRef))) {
     blocked('settings-invalid');
@@ -534,6 +535,22 @@ export function optionalQuotaCacheDir(config, paths, releaseDir, projectRoot=roo
       controlDir:paths.control,relayConfig:paths.relayConfig,rotationAnchor:paths.anchor,epochPointer:paths.epochPointer,
       historyDir:paths.history,agentRegistryDir:paths.registry,taskMetricsDir:config.taskMetricsDir,quotaCacheDir},projectRoot);
     return quotaCacheDir;
+  } catch { return null; }
+}
+
+export function optionalGatewayObservationDir(config, paths, releaseDir, projectRoot=root) {
+  if (!config.gatewayObservationDir) return null;
+  try {
+    const gatewayObservationDir = privateDirectory(config.gatewayObservationDir);
+    const otherStates = [paths.release, paths.localRelease, paths.opencode, dirname(paths.releaseConfig),
+      join(paths.base, 'opencode')];
+    if (otherStates.some(other => within(other, gatewayObservationDir) || within(gatewayObservationDir, other))) return null;
+    validateObservationDirs({ stateDir: releaseDir, diagnosticDir: paths.doctorState ?? paths.diagnostics,
+      journalDir: paths.diagnostics, configPath: paths.releaseConfig, controlDir: paths.control,
+      relayConfig: paths.relayConfig, rotationAnchor: paths.anchor, epochPointer: paths.epochPointer,
+      historyDir: paths.history, agentRegistryDir: paths.registry, taskMetricsDir: config.taskMetricsDir,
+      quotaCacheDir: optionalQuotaCacheDir(config, paths, releaseDir, projectRoot), gatewayObservationDir }, projectRoot);
+    return gatewayObservationDir;
   } catch { return null; }
 }
 
@@ -1287,6 +1304,7 @@ function startController(paths) {
     for (const dir of [releaseDir, ...(handoffMode ? [] : [paths.diagnostics]), paths.doctorState, paths.history, paths.registry, paths.relay]) privateDirectory(dir, true);
     if (config.taskMetricsDir) verifyReleaseDirectory(privateDirectory(config.taskMetricsDir), root);
     const quotaCacheDir=optionalQuotaCacheDir(config,paths,releaseDir,root);
+    const gatewayObservationDir=optionalGatewayObservationDir(config,paths,releaseDir,root);
     const args = [...(localMode ? ['--local-head-repo', root, '--state-dir', releaseDir]
       : ['--config', paths.releaseConfig, '--state-dir', releaseDir]), '--diagnostic-dir', paths.doctorState ?? paths.diagnostics,
       '--journal-dir', paths.diagnostics,
@@ -1297,6 +1315,7 @@ function startController(paths) {
       '--pnpm', pnpm, '--allow-network-install', '--allow-start', '--recover-after-boot', '--coordinate-diagnostics', '--execute'];
     if (config.taskMetricsDir) args.push('--task-metrics-dir', config.taskMetricsDir);
     if (quotaCacheDir) args.push('--quota-cache-dir', quotaCacheDir);
+    if (gatewayObservationDir) args.push('--gateway-observation-dir', gatewayObservationDir);
     if (config.allowJournalRotation !== false) args.push('--allow-journal-rotation');
     if (!rotationLaunchAllowed(diUpRotationGuard(paths,config))) {
       return status('blocked', 'rotation-startup-guard');
