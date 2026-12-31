@@ -14,7 +14,7 @@ test('portable entrypoint reports its own package version; JSON is versioned and
   const r=cli('version','--json');assert.equal(r.status,0);assert.equal(r.stderr,'');
   assert.deepEqual(JSON.parse(r.stdout),{schemaVersion:1,command:'version',ok:true,result:{name:'Developer Intelligence CLI',version},executionAuthorized:false,modelCalls:0});
   assert.equal(cli('--help').status,0);assert.match(cli().stdout,/di \[help\|version\|paths\|status\|quota\|metrics\|agents list\|project info\|project map\]/);
-  assert.equal(JSON.parse(cli('help','--json').stdout).result.commands.length,14);
+  assert.equal(JSON.parse(cli('help','--json').stdout).result.commands.length,15);
 });
 test('strict bounded arguments do not echo user input, errors are controllable',async()=>{
   for(const args of [['--json','version'],['version','--json','--json'],['unknown'],['--version','extra'],['paths','--execute'],['project'],['project','info','--execute'],['project','search','--json'],['project','map','--execute'],['secret-looking-argument','--json']]){
@@ -64,4 +64,34 @@ test('task plan projects only bounded inspection, never executes claims or echoe
  for(const body of [JSON.stringify({...report,dispatchAuthorized:true}),JSON.stringify({...report,candidateCount:1}),JSON.stringify({...report,private:'marker-private'}),JSON.stringify({...report,decisions:[{...report.decisions[0],issueStatus:'marker-private'}]}),JSON.stringify(report).replace('{','{"schemaVersion":1,'),'x'.repeat(65537),'{invalid','']){const result=invoke(body);assert.equal(result.status,1);assert.equal(result.stdout,'');assert.doesNotMatch(result.stderr,/marker-private/);}
  assert.equal(invoke('', ['tasks','plan','--execute']).status,2);
  const injected=await runCli(['tasks','plan','--stdin','--json'],version,{taskPlanInput:()=>Buffer.from(JSON.stringify({...report,registry:{status:'ok',extra:'marker-private'}}))});assert.equal(injected.code,1);assert.equal(injected.stdout,'');assert.doesNotMatch(injected.stderr,/marker-private/);
+});
+
+test('diagnose projects supervisor report without authorizing or leaking unknown input',()=>{
+ const healthy=reason=>({state:'healthy',reason});
+ const report={enabled:true,updatePending:false,
+   release:{...healthy('up-to-date'),sha:'a'.repeat(40)},
+   ui:healthy('api-ui-proxy-agents-health'),opencode:healthy('authenticated-shared-loopback'),
+   observer:healthy('registry-observed'),history:healthy('history-fresh'),inbox:healthy('private-inbox-observed'),
+   diagnostics:{...healthy('diagnostic-mailbox-checked'),running:true,ready:true,supervisorLinked:true},agentObservation:healthy('agent-observation-grant-authenticated'),
+   relay:{...healthy('correlated-round-trip'),remaining:26},metrics:healthy('local-task-snapshot-readable'),
+   logs:healthy('redacted-event-log'),diagnosticsEpoch:{state:'not-configured'}};
+ const invoke=(input,args=['diagnose','--stdin','--json'])=>spawnSync(process.execPath,[bin,...args],{encoding:'utf8',input,timeout:5000});
+ const ok=invoke(JSON.stringify(report)+'\n');assert.equal(ok.status,0,ok.stderr);
+ const view=JSON.parse(ok.stdout).result;assert.equal(view.status,'reported-components-healthy');assert.equal(view.reportedHealthy.length,11);
+ assert.equal(view.gateway,'not-observed');assert.equal(view.quota,'not-observed');assert.equal(view.freshness,'not-observed');assert.equal(view.executionAuthorized,false);assert.equal(view.relayRemaining,26);
+ const disabled=invoke(JSON.stringify({...report,enabled:false}));assert.equal(disabled.status,1);
+ const unknown=invoke(JSON.stringify({...report,diagnostics:{...report.diagnostics,ready:false}}));assert.equal(unknown.status,1);assert.equal(JSON.parse(unknown.stdout).result.attention[0].reason,'unverified-diagnostic-lifecycle');
+ const bad={...report,release:{state:'degraded',reason:'journal-capacity'},diagnostics:{state:'blocked',reason:'rotation-startup-guard'},
+  observer:{state:'healthy',reason:'marker-private'},metrics:{state:'not-configured',reason:'optional-task-metrics'},relay:{state:'degraded',reason:'no-current-round-trip',remaining:2,ignored:'marker-private'}};
+ const result=invoke(JSON.stringify(bad));assert.equal(result.status,1);assert.doesNotMatch(result.stdout,/marker-private/);
+ const projected=JSON.parse(result.stdout).result;assert.equal(projected.status,'reported-attention');
+ assert.equal(projected.attention.find(x=>x.component==='observer').state,'unknown');
+ assert.equal(projected.attention.find(x=>x.component==='diagnostics').nextCheck,'verify-owned-process-and-guard');
+ assert.equal(projected.attention.find(x=>x.component==='release').nextCheck,'verify-capacity-and-preserve-history');
+ assert.match(invoke(JSON.stringify(bad),['diagnose','--stdin']).stdout,/conservar histórico/);
+ const stopped=invoke(JSON.stringify({state:'degraded',reason:'di-not-running',diagnosticsEpoch:{state:'not-configured'}}));assert.equal(stopped.status,1);assert.equal(JSON.parse(stopped.stdout).result.status,'supervisor-not-observed');
+ for(const input of ['', 'x'.repeat(65537), JSON.stringify({...report,extra:'marker-private'}),JSON.stringify(report).replace('{','{"enabled":true,'),JSON.stringify({...report,observer:null}),JSON.stringify(report)+'\n{}']){
+   const x=invoke(input);assert.equal(x.status,1);assert.equal(x.stdout,'');assert.doesNotMatch(x.stderr,/marker-private/);
+ }
+ assert.equal(invoke('', ['diagnose','--execute']).status,2);
 });

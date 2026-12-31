@@ -156,3 +156,18 @@ scope. Nunca convierte `idle` en disponible. Informes de más de 120 segundos
 se marcan stale (código 1); no se renueva ni se vuelve a consultar. No crea
 reservas, worktrees, tareas ni hace inferencia. #281/#250 siguen pendientes
 para una operación de planificación/dispatch verificada de extremo a extremo.
+
+### Diagnóstico resumido del supervisor (sin acciones)
+
+`di diagnose --stdin [--json]` recibe exclusivamente un informe compacto JSON
+de `di-up status` ya obtenido por el operador. Por ejemplo, en Linux con DI
+configurado: `bash .github/scripts/di-up.sh status | di diagnose --stdin`.
+En otras plataformas puede leer un informe guardado por el operador mediante
+stdin; el CLI no exige Bash ni ejecuta el supervisor. Máximo 64 KiB, sin
+credenciales, rutas de configuración, logs crudos ni comandos en la salida.
+Distingue componentes reportados sanos, bloqueados, degradados y no configurados;
+motivos desconocidos no se muestran como sanos. Un resultado sin supervisor
+reportado o con atención pendiente sale con código 1. No evidencia la frescura,
+identidad, presupuesto ni autorización de ejecución. El estado del Gateway y
+cuotas no se observa en este informe (requiere consultas independientes).
+No realiza reparaciones, reinicios, borrados, llamadas al proveedor ni inferencia.
