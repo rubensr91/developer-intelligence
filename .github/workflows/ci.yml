@@ -53,7 +53,7 @@ jobs:
         run: |
           set -euo pipefail
           mode="$(node .github/scripts/di-ci-profile.mjs)"
-          case "$mode" in full|compatibility|context|quota|cli) ;; *) exit 1 ;; esac
+          case "$mode" in full|compatibility|context|quota|cli|application) ;; *) exit 1 ;; esac
           echo "mode=$mode" >> "$GITHUB_OUTPUT"
           echo "CI validation profile: $mode"
       - name: CI profile contract tests
@@ -192,6 +192,21 @@ jobs:
         run: |
           npm --prefix packages/di-cli test
           npm --prefix packages/di-cli run test:pack
+      - name: Application compatibility tests
+        if: steps.profile.outputs.mode == 'application'
+        env:
+          DI_CI_EVENT: ${{ github.event_name }}
+          DI_CI_SAME_REPO: ${{ github.event.pull_request.head.repo.full_name == github.repository }}
+          DI_CI_BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+          DI_CI_CANDIDATE: ${{ github.sha }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          targets="$(node .github/scripts/di-ci-profile.mjs --application-targets)"
+          case "$targets" in api|cli|web|'api cli'|'api web'|'cli web'|'api cli web') ;; *) exit 1 ;; esac
+          case " $targets " in *' api '*) pnpm --filter @di/api test ;; esac
+          case " $targets " in *' cli '*) npm --prefix packages/di-cli test; npm --prefix packages/di-cli run test:pack ;; esac
+          case " $targets " in *' web '*) pnpm --filter @di/web test ;; esac
       - name: Build
         id: build
         run: pnpm build
