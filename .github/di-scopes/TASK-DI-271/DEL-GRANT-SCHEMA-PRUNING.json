@@ -3,7 +3,7 @@
   "taskId": "TASK-DI-271",
   "base": {
     "algorithm": "sha1",
-    "hash": "adc6e868452447976114d4eb8ea498b4f5945735"
+    "hash": "5e6660eda9c029144e73d682f7c2ce0f052867d8"
   },
   "allowedPrefixes": [
     ".github/di-scopes/TASK-DI-271/DEL-GRANT-SCHEMA-PRUNING.json",

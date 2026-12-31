@@ -53,13 +53,13 @@ jobs:
         run: |
           set -euo pipefail
           mode="$(node .github/scripts/di-ci-profile.mjs)"
-          case "$mode" in full|compatibility|context) ;; *) exit 1 ;; esac
+          case "$mode" in full|compatibility|context|quota) ;; *) exit 1 ;; esac
           echo "mode=$mode" >> "$GITHUB_OUTPUT"
           echo "CI validation profile: $mode"
       - name: CI profile contract tests
         run: node --test .github/scripts/di-ci-profile.test.mjs
       - name: Install pinned secret detector
-        if: steps.profile.outputs.mode == 'full'
+        if: steps.profile.outputs.mode == 'full' || steps.profile.outputs.mode == 'quota'
         shell: bash
         run: |
           set -euo pipefail
@@ -106,12 +106,12 @@ jobs:
         if: steps.profile.outputs.mode == 'full'
         run: node --test .github/scripts/di-issue-workflow.test.mjs
       - name: Secret scanner synthetic tests
-        if: steps.profile.outputs.mode == 'full'
+        if: steps.profile.outputs.mode == 'full' || steps.profile.outputs.mode == 'quota'
         env:
           GITLEAKS_BIN: ${{ runner.temp }}/di-gitleaks/gitleaks
         run: node --test .github/scripts/check-secrets.test.mjs
       - name: Secret scan tree and commit range
-        if: steps.profile.outputs.mode == 'full'
+        if: steps.profile.outputs.mode == 'full' || steps.profile.outputs.mode == 'quota'
         id: secrets
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
@@ -134,10 +134,10 @@ jobs:
         if: steps.profile.outputs.mode == 'full'
         run: pnpm --filter @di/api exec node --import tsx --test ../../.github/scripts/di-diagnostic-rotation-operator.test.mjs
       - name: DI dogfood evidence tests
-        if: steps.profile.outputs.mode == 'full'
+        if: steps.profile.outputs.mode == 'full' || steps.profile.outputs.mode == 'quota'
         run: node --test .github/scripts/dogfood-evidence.test.mjs
       - name: DI self-check on exact materialized revision
-        if: steps.profile.outputs.mode == 'full'
+        if: steps.profile.outputs.mode == 'full' || steps.profile.outputs.mode == 'quota'
         id: scope
         env:
           DI_BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
@@ -157,7 +157,7 @@ jobs:
           pnpm --silent delivery self-check --checkout "$checkout/repo" --base "$DI_BASE_SHA" --candidate "$DI_CANDIDATE_SHA" --head "$DI_HEAD_SHA" > "$checkout/manifest.json"
           mv "$checkout/manifest.json" "$RUNNER_TEMP/di-dogfood-observed/manifest.json"
       - name: Lint
-        if: steps.profile.outputs.mode == 'full'
+        if: steps.profile.outputs.mode == 'full' || steps.profile.outputs.mode == 'quota'
         id: lint
         run: pnpm lint
       - name: Test
@@ -175,6 +175,18 @@ jobs:
           src/delivery-context-gateway-output.test.ts
           src/delivery-context-gateway-cache.test.ts
           src/mcp-context-gateway.test.ts
+      - name: Quota compatibility tests
+        if: steps.profile.outputs.mode == 'quota'
+        run: >-
+          pnpm --filter @di/api exec node --import tsx --test
+          src/delivery-quota-observation.test.ts
+          src/delivery-go-quota-reader.test.ts
+          src/delivery-go-quota-watch.test.ts
+          src/delivery-codex-quota-reader.test.ts
+          src/delivery-codex-quota-watch.test.ts
+          src/delivery-quota-cache.test.ts
+          src/delivery-quota-dashboard.test.ts
+          src/mcp-quota-cache.test.ts
       - name: Build
         id: build
         run: pnpm build
