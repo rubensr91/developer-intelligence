@@ -58,3 +58,14 @@ de acceso, ni prueba de identidad del servidor o del agente.
 
 Este corte no implementa mapa AST, búsqueda ni lectura de código. Esas
 operaciones usarán el Context Gateway existente y sus concesiones explícitas.
+
+`di project map [--json]` muestra únicamente la estructura inmediata del cwd:
+nombres de directorios visibles admitidos y recuentos de archivos por clase
+(code, markup, data-config, docs, other), sin nombres de archivo. No abre
+archivos ni recorre hijos. Excluye enlaces, hardlinks, nombres ocultos,
+generados y sensibles; identidad y cambios de directorio comprobados antes
+y después. Máximo 512 entradas/64 directorios: si excede un límite, devuelve
+estado bounded-partial y omite el subconjunto no determinista; si cambia o
+no es verificable, unavailable. El resultado nunca prueba cobertura del
+repo, AST, dependencias ni permisos. Es sólo una primera vista barata;
+para acceder al código se mantienen las concesiones del Context Gateway.
