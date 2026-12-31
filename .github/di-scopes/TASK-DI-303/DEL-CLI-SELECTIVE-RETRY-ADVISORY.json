@@ -3,7 +3,7 @@
   "taskId": "TASK-DI-303",
   "base": {
     "algorithm": "sha1",
-    "hash": "8623a1d0c588277b7a169cbf0cca7cd4c14acd3a"
+    "hash": "8dc3c2d5eca2c6b8ad09d1af9f3da1892bc38bf3"
   },
   "allowedPrefixes": [
     ".github/di-scopes/TASK-DI-303/DEL-CLI-SELECTIVE-RETRY-ADVISORY.json",

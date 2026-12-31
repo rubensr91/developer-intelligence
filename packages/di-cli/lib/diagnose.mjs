@@ -1,11 +1,13 @@
 // A report view, not a local supervisor or capability check. No subprocess,
 // filesystem reads, network, credential access, or repairs.
 const invalid=()=>new Error('Invalid supervisor report');
+const maxReportBytes=64*1024;
 const object=x=>x!==null&&typeof x==='object'&&!Array.isArray(x);
 const components=['release','ui','opencode','observer','history','inbox','diagnostics','agentObservation','relay','metrics','logs'];
 const states=['healthy','degraded','blocked','not-configured'];
 const knownReasons=new Set([
   'up-to-date','github-rate-limited','candidate-blocked','journal-capacity','disk-limit',
+  'ci-pending','ci-not-found','ci-not-successful','release-evidence-unverified','github-unavailable',
   'rotation-startup-guard','foreign-or-unknown-port','stop-unconfirmed','diagnostic-stop-unconfirmed',
   'observer-stop-unconfirmed','control-state-unavailable','relay-configuration-invalid',
   'diagnostic-mailbox-capacity','diagnostic-mailbox-near-capacity','diagnostic-mailbox-unverified','mailbox-capacity',
@@ -29,19 +31,31 @@ const nextCheck=reason=>{
   if(['set-up-private-relay','set-up-history-refs','relay-configuration-invalid','set-up-release-config','set-up-opencode-password','select-opencode-sessions','optional-task-metrics','optional-agent-observation','api-registry-not-configured'].includes(reason))return 'verify-optional-local-configuration';
   if(reason==='github-rate-limited')return 'respect-provider-backoff';
   if(reason==='no-current-round-trip')return 'verify-authorized-round-trip';
-  if(reason==='candidate-blocked')return 'verify-release-attestation';
+  if(['candidate-blocked','ci-pending','ci-not-found','ci-not-successful','release-evidence-unverified','github-unavailable'].includes(reason))return 'verify-release-attestation';
   return 'inspect-managed-diagnostics';
 };
-function readObservation(o){
+function readObservation(o,component){
   if(!object(o)||typeof o.state!=='string'||typeof o.reason!=='string')throw invalid();
   const state=states.includes(o.state)?o.state:'unknown';
-  const reason=knownReasons.has(o.reason)||healthyReasons.has(o.reason)?o.reason:'unrecognized';
+  const knownHealthy=healthyReasons.has(o.reason)||(component==='release'&&o.reason==='running');
+  const reason=knownReasons.has(o.reason)||knownHealthy?o.reason:'unrecognized';
   // A new/unknown reason, even paired with "healthy", is not green.
-  const reportedHealthy=state==='healthy'&&healthyReasons.has(reason);
+  const reportedHealthy=state==='healthy'&&knownHealthy;
   return {state:state==='healthy'&&!reportedHealthy?'unknown':state,reason,reportedHealthy};
 }
+export async function readDiagnosisStdin(){
+  if(process.stdin.isTTY)throw invalid();
+  const chunks=[];
+  let bytes=0;
+  for await(const chunk of process.stdin){
+    bytes+=chunk.length;
+    if(bytes>maxReportBytes)throw invalid();
+    chunks.push(chunk);
+  }
+  return Buffer.concat(chunks,bytes);
+}
 export function projectDiagnosis(input){
-  if(!Buffer.isBuffer(input)||input.length>65536)throw invalid();
+  if(!Buffer.isBuffer(input)||input.length>maxReportBytes)throw invalid();
   const raw=new TextDecoder('utf-8',{fatal:true,ignoreBOM:true}).decode(input).replace(/\r?\n$/,'');
   const r=JSON.parse(raw);
   if(!object(r)||JSON.stringify(r)!==raw)throw invalid();
@@ -49,7 +63,7 @@ export function projectDiagnosis(input){
   const base={mode:'read-only-supervisor-diagnosis',trust:'caller-declared-unverified',freshness:'not-observed',
     gateway:'not-observed',quota:'not-observed',identityVerified:false,executionAuthorized:false,networkUsed:false,modelCalls:0};
   const add=(component,value)=>{
-    const x=readObservation(value);
+    const x=readObservation(value,component);
     if(component==='diagnostics'&&x.reportedHealthy&&
       [value.running,value.ready,value.supervisorLinked].some(v=>v!==true)){
       attention.push({component,state:'unknown',reason:'unverified-diagnostic-lifecycle',nextCheck:'inspect-managed-diagnostics'});return;
