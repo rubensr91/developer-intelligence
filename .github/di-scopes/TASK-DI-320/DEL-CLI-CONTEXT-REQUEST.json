@@ -1,0 +1,57 @@
+{
+  "schemaVersion": 1,
+  "taskId": "TASK-DI-320",
+  "base": {
+    "algorithm": "sha1",
+    "hash": "85bb9e66d4384c8db8ee01d1258bd97bec1b3277"
+  },
+  "allowedPrefixes": [
+    ".github/di-scopes/TASK-DI-320/DEL-CLI-CONTEXT-REQUEST.json",
+    "packages/di-cli/lib/request.mjs",
+    "packages/di-cli/lib/cli.mjs",
+    "packages/di-cli/test/cli.test.mjs",
+    "packages/di-cli/test/pack.mjs",
+    "packages/di-cli/README.md",
+    "apps/api/src/mcp-context-gateway.test.ts"
+  ],
+  "sensitivePrefixes": [
+    ".github",
+    "packages/di-cli/lib/request.mjs",
+    "packages/di-cli/lib/cli.mjs",
+    "packages/di-cli/test",
+    "packages/di-cli/test/cli.test.mjs",
+    "apps/api/src/mcp-context-gateway.test.ts"
+  ],
+  "trace": {
+    "revision": 1,
+    "objective": "Construir peticiones del Context Gateway desde CLI portable para entrega explícita al runtime local ya verificado.",
+    "requirements": [
+      {
+        "id": "REQ-CLI-REQUEST",
+        "statement": "Comandos search/skeleton/slice/test summarize con --request explícito y contexto+presupuesto obligatorios, JSON v1 directo, sintaxis acotada; no abrir fuentes, configuración, cursor, shell, red, ejecución o autoridad. Validación final única en Gateway, paridad de contratos.",
+        "criteria": [
+          {
+            "id": "AC-CLI-REQUEST",
+            "expected": "Pruebas CLI positivas/negativas, presupuesto/rango/path/control/duplicado, paquete nativo y contrato real de Gateway parsea las peticiones; dogfood real solicitud compacta+output grant si disponible, sin token/coste ni resultado falso.",
+            "checks": [
+              "scope",
+              "test",
+              "lint",
+              "build",
+              "secrets"
+            ],
+            "paths": [
+              ".github/di-scopes/TASK-DI-320/DEL-CLI-CONTEXT-REQUEST.json",
+              "packages/di-cli/lib/request.mjs",
+              "packages/di-cli/lib/cli.mjs",
+              "packages/di-cli/test/cli.test.mjs",
+              "packages/di-cli/test/pack.mjs",
+              "packages/di-cli/README.md",
+              "apps/api/src/mcp-context-gateway.test.ts"
+            ]
+          }
+        ]
+      }
+    ]
+  }
+}

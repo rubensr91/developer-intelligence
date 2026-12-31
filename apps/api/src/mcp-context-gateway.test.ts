@@ -7,7 +7,7 @@ import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
-import { ContextGatewayResponseV1Schema, serializeContextGatewayResponse, splitContextGatewayLines } from './delivery/context-gateway';
+import { ContextGatewayRequestV1Schema, ContextGatewayResponseV1Schema, serializeContextGatewayResponse, splitContextGatewayLines } from './delivery/context-gateway';
 import { ContextGatewayOutputCompactionResponseV1Schema, serializeContextGatewayOutputResponse } from './delivery/context-gateway-output';
 import { snapshotMountTopologyAllowed, supportsAnchoredNofollowRead } from './delivery/context-gateway-reader';
 import { openContextGatewayGrant, gatewayToolForGrant } from './mcp/context-gateway';
@@ -58,6 +58,30 @@ function oneText(result: Awaited<ReturnType<typeof call>>): string {
   assert.equal(typeof block.text, 'string');
   return block.text as string;
 }
+
+test('portable request compiler produces the real Gateway domain request and never grants access', async t => {
+  const p = join(__dirname, '../../../packages/di-cli/bin/di.mjs');
+  const common = ['--request','--context',contextRef,'--budget','4096'];
+  const cases = [
+    ['project','search',...common,'--query','café','--path-filter','src'],
+    ['context','skeleton',...common,'--path','src/example.ts'],
+    ['context','slice',...common,'--path','src/example.ts','--start','1','--end','1'],
+    ['tests','summarize',...common,'--output','OUT-TEST'],
+  ];
+  const f = await fixture(t), env = await f.set({schemaVersion:1,output});
+  const grant = await openContextGatewayGrant(env);
+  for(const [index,args] of cases.entries()){
+    const result = spawnSync(process.execPath,[p,...args],{encoding:'utf8',timeout:10000});
+    assert.equal(result.status,0,result.stderr);assert.equal(result.stderr,'');
+    const request = ContextGatewayRequestV1Schema.parse(JSON.parse(result.stdout));
+    assert.equal(request.operation,['search','skeleton','slice','output'][index]);
+    if(index===3)assert.equal(await grant.execute(request),await grant.execute(outputRequest));
+    else await assert.rejects(grant.execute(request)); // output-only grant never widens scope.
+  }
+  const denied=spawnSync(process.execPath,[p,'context','skeleton',...common,'--path','.env'],{encoding:'utf8',timeout:10000});
+  assert.equal(denied.status,0); // compiler checks syntax only, not the grant's policy.
+  assert.equal(ContextGatewayRequestV1Schema.safeParse(JSON.parse(denied.stdout)).success,false);
+});
 
 test('grant-specific advertisement uses exact domain schema subsets, no broader request',()=>{
   const all=gatewayToolForGrant(true,true),source=gatewayToolForGrant(true,false),out=gatewayToolForGrant(false,true);

@@ -5,6 +5,7 @@ import { collectLocalQuota } from './quota.mjs';
 import { collectLocalMetrics } from './metrics.mjs';
 import { collectLocalAgents } from './agents.mjs';
 import { projectInfo, projectMap } from './project.mjs';
+import { requestCommands, isRequestCommand, compileGatewayRequest } from './request.mjs';
 
 export const VERSION_SCHEMA=1;
 const commands=Object.freeze([
@@ -17,6 +18,7 @@ const commands=Object.freeze([
   {name:'metrics',description:'Consulta tokens y coste observados por tarea y fuente.'},
   {name:'project info',description:'Muestra metadatos directos del proyecto actual.'},
   {name:'project map',description:'Muestra estructura inmediata sin leer contenido.'},
+  ...requestCommands,
 ]);
 /** @typedef {{command:'help'|'version'|'paths'|'status'|'quota'|'metrics'|'agents-list'|'project-info'|'project-map',json:boolean}} Command */
 const usageError=()=>new Error('Argumentos no admitidos.');
@@ -68,7 +70,7 @@ export function stateLocation(platform=process.platform,env=process.env,home=hom
   return {...unavailable,stateDirectory:directory,source};
 }
 const envelope=(command,result)=>({schemaVersion:VERSION_SCHEMA,command,ok:true,result,executionAuthorized:false,modelCalls:0});
-const helpText=()=>['Developer Intelligence CLI','Uso: di [help|version|paths|status|quota|metrics|agents list|project info|project map] [--json]','',...commands.map(c=>`  ${c.name.padEnd(10)} ${c.description}`),'','--help y --version funcionan también. Ningún comando usa un modelo.'].join('\n');
+const helpText=()=>['Developer Intelligence CLI','Uso: di [help|version|paths|status|quota|metrics|agents list|project info|project map] [--json]','',...commands.map(c=>`  ${c.name.padEnd(10)} ${c.description}`),'','--request requiere --context CTX-ID y --budget BYTES (1024–16384); emite JSON, no consulta ni autoriza. Consulta README para opciones.','--help y --version funcionan también. Ningún comando usa un modelo.'].join('\n');
 /** @param {string[]} args @param {unknown} version
  * @param {{platform?:string,env?:NodeJS.ProcessEnv,home?:string,statusProbe?:typeof collectLocalStatus,quotaProbe?:typeof collectLocalQuota,metricsProbe?:typeof collectLocalMetrics,agentsProbe?:typeof collectLocalAgents}} system
  * @returns {Promise<{code:number,stdout:string,stderr:string}>} */
@@ -77,11 +79,16 @@ export async function runCli(args,version,system={}){
   const error=(code,message)=>({code,stdout:'',stderr:json?JSON.stringify({schemaVersion:VERSION_SCHEMA,ok:false,error:{code,message},executionAuthorized:false,modelCalls:0})+'\n':message+'\n'});
   try{
     if(typeof version!=='string'||!/^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/.test(version)||version.length>80)return error(1,'Versión instalada no verificable.');
+    // Explicit request output is a raw single JSON document, not a query result.
+    if(isRequestCommand(args)){
+      try{return {code:0,stdout:JSON.stringify(compileGatewayRequest(args))+'\n',stderr:''};}
+      catch{return error(2,'Petición de contexto no admitida. Ejecuta di help.');}
+    }
     let parsed;
     try{parsed=parseArgs(args);}catch{return error(2,'Argumentos no admitidos. Ejecuta di help.');}
     let result,text,code=0;
     switch(parsed.command){
-      case 'help':result={commands,usage:'di [help|version|paths|status|quota|metrics|agents list|project info|project map] [--json]'};text=helpText();break;
+      case 'help':result={commands,usage:'di [help|version|paths|status|quota|metrics|agents list|project info|project map] [--json]',requestUsage:'di <project search|context skeleton|context slice|tests summarize> --request --context CTX-ID --budget BYTES [opciones]'};text=helpText();break;
       case 'version':result={name:'Developer Intelligence CLI',version};text=version;break;
       case 'status':
         result=await (system.statusProbe??collectLocalStatus)();
