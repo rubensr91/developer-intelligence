@@ -329,7 +329,8 @@ El paquete CLI no forma parte del código de ejecución de los servicios
 pnpm. Se admite un conjunto cerrado de módulos, tests y README existentes
 del paquete, exclusivamente cambios M en PR propia en Node 22/24. Un
 archivo nuevo, borrado, cambio de tipo, manifest/dependencia, workflow,
-integración con otro paquete o mezcla mantiene full. Los secundarios
+integración con otro paquete o mezcla no usa el perfil `cli` (puede optar al
+perfil transversal de aplicación si satisface su política). Los secundarios
 ejecutan toda la suite CLI y pack/instalación temporal offline
 (`CLI compatibility tests`), más secretos, scope, lint, build, smoke,
 traza y artefacto. El primary Node26 y todas las validaciones de push
@@ -342,6 +343,39 @@ explícitamente las tres gates de contrato/pack, mismo candidato, intento
 y PR; incluso si la CI principal es full. No es autorización de merge.
 Medir PR elegible real por separado, sin usar la suma de tiempos como cargo.
 
+### Perfil CI transversal de aplicación (PR propia, #303)
+
+Para cambios de producto nuevos o combinados se admite `application` en Node
+22/24 de una PR propia. La decisión se basa en los límites estructurales del
+checkout materializado: código raíz TypeScript de API, dominio `metrics` y
+proyecciones CLI de consulta (`*-cli-overview` y pruebas de salud de consola),
+presentación web admitida, familias de contexto ya autorizadas, módulos/tests `.mjs` dentro de
+`packages/di-cli/{bin,lib,test}` y documentación admisible. No se amplía una
+lista por cada módulo nuevo. Los borrados/cambios de tipo en esas rutas,
+configuración, dependencias, CI, runtime/bootstrap, relé, credenciales,
+seguridad/autorización, persistencia DB, MCP compartido, directorios de
+entrega no admitidos y paths desconocidos mantienen full. Los cambios de
+cuota pura conservan su política cerrada. La prueba primaria Node26 ejecuta
+siempre **todos** los gates, incluido lint, secretos/rango, scope, Test,
+PostgreSQL y Playwright.
+
+En los secundarios `Runtime compatibility tests` recalcula la clasificación
+a partir del Git exacto y elige exclusivamente módulos de un conjunto fijo:
+API (suite de pruebas API completa si cambia superficie API), CLI (test y
+pack si cambia CLI), web (typecheck si cambia web). Instalan, construyen y
+comprueban smoke, además del contrato de selección y artefacto exacto. No
+repiten Docker/Postgres, Playwright, lint, escaneo de secretos o traza completa
+porque son gates obligatorios en la suite primaria de este mismo candidato.
+El workflow CLI independiente conserva los tres sistemas operativos cuando
+corresponde, sin importar el perfil. El advisory exige la nueva gate
+`application: pass`, no considera los tests omitidos como pasados. Un fallo
+real, evidencia parcial, rama ajena, diff inseguro o gate faltante bloquea.
+
+La aplicación de este perfil se restringe a PR. **Todo push permanece full
+v1**, incluso tras #365, hasta que el lector v2 esté instalado y probado en
+los supervisores de los equipos y se implemente deliberadamente el contrato
+de release de v2. Esta PR de CI ejecuta ella misma full. Medir una PR de
+producto real admitida antes de afirmar ahorro de tiempo o coste.
 
 ### Preflight de almacenamiento temporal privado (#368)
 

@@ -3,7 +3,7 @@
   "taskId": "TASK-DI-368",
   "base": {
     "algorithm": "sha1",
-    "hash": "3a6501da2787e68515703d7e83d7da2d5ce5b450"
+    "hash": "4594ca8ada1a1c6c62d90d2cb155a61bb8827bef"
   },
   "allowedPrefixes": [
     ".github/di-scopes/TASK-DI-368/DEL-PRIVATE-RELEASE-TEMP.json",
