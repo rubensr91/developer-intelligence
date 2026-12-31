@@ -1,0 +1,48 @@
+{
+  "schemaVersion": 1,
+  "taskId": "TASK-DI-301",
+  "base": {
+    "algorithm": "sha1",
+    "hash": "85bb9e66d4384c8db8ee01d1258bd97bec1b3277"
+  },
+  "allowedPrefixes": [
+    ".github/di-scopes/TASK-DI-301/DEL-OPENAI-API-PASSIVE-EVIDENCE.json",
+    "apps/api/src/delivery/openai-api-passive.ts",
+    "apps/api/src/delivery-openai-api-passive.test.ts",
+    "docs/delivery-cli.md"
+  ],
+  "sensitivePrefixes": [
+    ".github",
+    "apps/api/src/delivery/openai-api-passive.ts",
+    "apps/api/src/delivery-openai-api-passive.test.ts"
+  ],
+  "trace": {
+    "revision": 1,
+    "objective": "A.9b: observar una respuesta HTTP existente sin modificar transporte ni hacer inferencia.",
+    "requirements": [
+      {
+        "id": "REQ-PASSIVE-HTTP",
+        "statement": "Vinculación explícita API, leer status y allowlist de cabeceras, cuerpo intacto, una evidencia acotada, invalidación/conflicto/reloj/reset/TTL, sin hooks ni red ni permisos.",
+        "criteria": [
+          {
+            "id": "AC-PASSIVE-HTTP",
+            "expected": "Response nativa sin leer cuerpo, no leer otros campos, malformado y fallo de getter no revelan datos, 429 desconocido, duplicados/invalidación/caducidad, binding API único, sin llamadas ni selección de modelo. Pruebas del normalizador previo conservadas.",
+            "checks": [
+              "scope",
+              "test",
+              "lint",
+              "build",
+              "secrets"
+            ],
+            "paths": [
+              ".github/di-scopes/TASK-DI-301/DEL-OPENAI-API-PASSIVE-EVIDENCE.json",
+              "apps/api/src/delivery/openai-api-passive.ts",
+              "apps/api/src/delivery-openai-api-passive.test.ts",
+              "docs/delivery-cli.md"
+            ]
+          }
+        ]
+      }
+    ]
+  }
+}
