@@ -1,0 +1,59 @@
+{
+  "schemaVersion": 1,
+  "taskId": "TASK-DI-303",
+  "base": {
+    "algorithm": "sha1",
+    "hash": "9f2c287f9c4a64c0b5372eab4cc22531936745ae"
+  },
+  "allowedPrefixes": [
+    ".github/di-scopes/TASK-DI-303/DEL-CLI-CI-PROFILE.json",
+    ".github/scripts/di-ci-profile.mjs",
+    ".github/scripts/di-ci-profile.test.mjs",
+    ".github/workflows/ci.yml",
+    "apps/api/src/delivery/merge-readiness.ts",
+    "apps/api/src/delivery-merge-readiness.test.ts",
+    "docs/delivery-cli.md",
+    "docs/reconcile.md"
+  ],
+  "sensitivePrefixes": [
+    ".github",
+    ".github/scripts/di-ci-profile.mjs",
+    ".github/scripts/di-ci-profile.test.mjs",
+    ".github/workflows/ci.yml",
+    "apps/api/src/delivery/merge-readiness.ts",
+    "apps/api/src/delivery-merge-readiness.test.ts"
+  ],
+  "trace": {
+    "revision": 1,
+    "objective": "Perfil acotado CLI independiente con evidencia multiplataforma exacta, sin relajar CI full de release.",
+    "requirements": [
+      {
+        "id": "REQ-CLI-CI",
+        "statement": "Sólo PR propia, M en lista cerrada de módulos/tests CLI existentes; nuevos/borrados/manifiestos/deps/workflow/mezcla full. Secundarios suite CLI+pack y gates seguridad/scope/lint/build/smoke/trace/artifacts, primary y push full.",
+        "criteria": [
+          {
+            "id": "AC-CLI-CI",
+            "expected": "Selector materializado y advisory coherentes, gates enfocadas separadas; para toda PR que activa CLI compatibility exige 3 SO exactos con contract+pack, sin omitir fallos o evidencias stale; v1 anterior fuera de CLI válida. No autoridad de merge ni ahorro sin medición.",
+            "checks": [
+              "scope",
+              "test",
+              "lint",
+              "build",
+              "secrets"
+            ],
+            "paths": [
+              ".github/di-scopes/TASK-DI-303/DEL-CLI-CI-PROFILE.json",
+              ".github/scripts/di-ci-profile.mjs",
+              ".github/scripts/di-ci-profile.test.mjs",
+              ".github/workflows/ci.yml",
+              "apps/api/src/delivery/merge-readiness.ts",
+              "apps/api/src/delivery-merge-readiness.test.ts",
+              "docs/delivery-cli.md",
+              "docs/reconcile.md"
+            ]
+          }
+        ]
+      }
+    ]
+  }
+}
