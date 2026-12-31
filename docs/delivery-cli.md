@@ -403,3 +403,30 @@ binario ficticio sin ejecutarlo; no se acredita un piloto de cuenta real.
 El cierre confirmado corresponde al proceso hijo directo, no certifica el resto
 del sistema. Con `stop-unconfirmed` se devuelve sólo el PID propio si conocido,
 para revisión manual; no se reintenta ni se elimina el directorio de trabajo.
+
+### Caché de cuotas compartida por los lectores (#301 A.4)
+
+Los lectores locales explícitos Go y Codex aceptan `--cache ABS`. La caché SQLite
+es privada por instalación y guarda sólo la proyección local normalizada (alias
+opacos, ventanas, observación, estado y espera), **una fila por proveedor/cuenta/pool**.
+No almacena claves, errores crudos, IDs reales de cuenta, rutas ni créditos.
+Acepta hasta 32 pools; las actualizaciones reemplazan la fila en una transacción,
+incluso un fallo, sin histórico ilimitado. Una observación antigua no puede
+sobreponer una nueva; dos valores incompatibles del mismo instante se convierten
+en conflicto. Una cuota cuyo reinicio ya pasó, futura o de más de 120 segundos
+se marca obsoleta; desconocido no equivale a disponible.
+
+```bash
+mkdir -m 700 -p "$HOME/.local/state/di-quota-cache"
+# Añadir --cache "$HOME/.local/state/di-quota-cache" al lector local autorizado.
+pnpm --silent delivery quota-status --cache "$(realpath "$HOME/.local/state/di-quota-cache")"
+```
+
+La lectura es sólo local, no crea una base inexistente ni contacta proveedores.
+En esta fase el almacén exige ruta canónica, propietario y modos privados POSIX;
+Windows devuelve no disponible hasta validar una política ACL equivalente. No
+se inicia sondeo automático ni se suman cuotas entre PCs/proveedores/modelos.
+La caché es evidencia **reportada, no autenticada**: no verifica identidad de
+cuenta, capacidad real ni autoriza ejecución/consumo. El siguiente paso es el
+observador continuo supervisado, con una única instancia por pool, y lectura
+MCP/UI sin credenciales ni nuevas llamadas al proveedor.
