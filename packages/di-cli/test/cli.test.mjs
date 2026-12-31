@@ -14,7 +14,7 @@ test('portable entrypoint reports its own package version; JSON is versioned and
   const r=cli('version','--json');assert.equal(r.status,0);assert.equal(r.stderr,'');
   assert.deepEqual(JSON.parse(r.stdout),{schemaVersion:1,command:'version',ok:true,result:{name:'Developer Intelligence CLI',version},executionAuthorized:false,modelCalls:0});
   assert.equal(cli('--help').status,0);assert.match(cli().stdout,/di \[help\|version\|paths\|status\|quota\|metrics\|agents list\|project info\|project map\]/);
-  assert.equal(JSON.parse(cli('help','--json').stdout).result.commands.length,13);
+  assert.equal(JSON.parse(cli('help','--json').stdout).result.commands.length,14);
 });
 test('strict bounded arguments do not echo user input, errors are controllable',async()=>{
   for(const args of [['--json','version'],['version','--json','--json'],['unknown'],['--version','extra'],['paths','--execute'],['project'],['project','info','--execute'],['project','search','--json'],['project','map','--execute'],['secret-looking-argument','--json']]){
@@ -52,4 +52,16 @@ test('portable context request emits only a bounded v1 request, never starts a m
   ['context','skeleton',...base,'--path','.git/config'],['context','skeleton',...base,'--path','src/file.ts','--include-docs','maybe'],['tests','summarize',...base,'--output','invalid'],
   ['tests','summarize','--request','--context','CTX-TEST','--budget','16385','--output','OUT-TEST'],['tests','summarize','--request','--context','CTX-TEST','--budget','1023','--output','OUT-TEST'],
  ]){const r=cli(...args);assert.equal(r.status,2);assert.equal(r.stdout,'');assert.doesNotMatch(r.stderr,/private-marker|CUR-FOREIGN|\/private/);}
+});
+
+
+test('task plan projects only bounded inspection, never executes claims or echoes malformed data',async()=>{
+ const report={schemaVersion:1,mode:'read-only-issue-readiness-inspection',trust:'local-observations-and-caller-declarations-unverified',checkedAt:new Date().toISOString(),inventory:{fresh:true,coverage:'partial',issues:1,linkedOpenPrIssues:0,issuePagesDeclaredComplete:true,pullRequestPagesDeclaredComplete:true},checkout:{baseStatus:'unavailable',worktrees:null,repositoryIdentityVerified:false},registry:{status:'not-configured'},quota:{status:'not-configured'},shadow:{status:'not-configured',held:null,expiredUnreconciled:null,generation:null},decisions:[{issueNumber:281,status:'excluded',reason:'inventory-incomplete',issueStatus:'backlog',priority:'P1',linkedOpenPr:false,shadowClaim:false}],candidateCount:0,missingEvidence:['provider-identity','global-worktree-coverage','execution-ownership','dependencies-and-acceptance','functional-scopes','verified-agent-permission-budget','checkout-base-unverified','local-registry-unverified','local-quota-unverified','shadow-reservations-unverified'],capacityVerified:false,executionAuthorized:false,dispatchAuthorized:false,claimsCreated:false,networkUsed:false,modelCalls:0};
+ const invoke=(input,args=['tasks','plan','--stdin','--json'])=>spawnSync(process.execPath,[bin,...args],{encoding:'utf8',input,timeout:5000});
+ const r=invoke(JSON.stringify(report)+'\n');assert.equal(r.status,0,r.stderr);const view=JSON.parse(r.stdout).result;assert.equal(view.candidateCount,0);assert.equal(view.decisions[0].reason,'inventory-incomplete');assert.equal(view.capacityVerified,false);assert.equal(view.registry,'not-configured');assert.equal(view.modelCalls,0);
+ const t=invoke(JSON.stringify(report),['tasks','plan','--stdin']);assert.match(t.stdout,/#281 P1 backlog: inventory-incomplete/);
+ const stale=invoke(JSON.stringify({...report,checkedAt:'2000-01-01T00:00:00.000Z'}));assert.equal(stale.status,1);assert.equal(JSON.parse(stale.stdout).result.status,'stale');
+ for(const body of [JSON.stringify({...report,dispatchAuthorized:true}),JSON.stringify({...report,candidateCount:1}),JSON.stringify({...report,private:'marker-private'}),JSON.stringify({...report,decisions:[{...report.decisions[0],issueStatus:'marker-private'}]}),JSON.stringify(report).replace('{','{"schemaVersion":1,'),'x'.repeat(65537),'{invalid','']){const result=invoke(body);assert.equal(result.status,1);assert.equal(result.stdout,'');assert.doesNotMatch(result.stderr,/marker-private/);}
+ assert.equal(invoke('', ['tasks','plan','--execute']).status,2);
+ const injected=await runCli(['tasks','plan','--stdin','--json'],version,{taskPlanInput:()=>Buffer.from(JSON.stringify({...report,registry:{status:'ok',extra:'marker-private'}}))});assert.equal(injected.code,1);assert.equal(injected.stdout,'');assert.doesNotMatch(injected.stderr,/marker-private/);
 });

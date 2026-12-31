@@ -1,0 +1,53 @@
+{
+  "schemaVersion": 1,
+  "taskId": "TASK-DI-322",
+  "base": {
+    "algorithm": "sha1",
+    "hash": "2b052b012b0575e2e5bf77a56f1dea848c6fa1fe"
+  },
+  "allowedPrefixes": [
+    ".github/di-scopes/TASK-DI-322/DEL-CLI-TASK-PLAN-VIEW.json",
+    "apps/api/src/delivery-issue-readiness.test.ts",
+    "packages/di-cli/lib/task-plan.mjs",
+    "packages/di-cli/lib/cli.mjs",
+    "packages/di-cli/test/cli.test.mjs",
+    "packages/di-cli/test/pack.mjs",
+    "packages/di-cli/README.md"
+  ],
+  "sensitivePrefixes": [
+    ".github",
+    "apps/api/src/delivery-issue-readiness.test.ts"
+  ],
+  "trace": {
+    "revision": 1,
+    "objective": "Vista CLI portátil del informe de inspección de planificador existente, sin despacho ni autoridad.",
+    "requirements": [
+      {
+        "id": "REQ-PLAN-VIEW",
+        "statement": "Leer informe JSON v1 explícito por stdin, acotado y sin acceso a rutas, validar esquema y proyección, distinguir bloqueo/frescura, preservar abstención y no ejecutar.",
+        "criteria": [
+          {
+            "id": "AC-PLAN-VIEW",
+            "expected": "Pipeline real runtime y CLI, resultado de inventario parcial conserva exclusiones y ninguna capacidad; entrada malformada, duplicada, vieja o con autoridad/extra se rechaza o marca stale; paquete portátil y cero red/modelos.",
+            "checks": [
+              "scope",
+              "test",
+              "lint",
+              "build",
+              "secrets"
+            ],
+            "paths": [
+              ".github/di-scopes/TASK-DI-322/DEL-CLI-TASK-PLAN-VIEW.json",
+              "apps/api/src/delivery-issue-readiness.test.ts",
+              "packages/di-cli/lib/task-plan.mjs",
+              "packages/di-cli/lib/cli.mjs",
+              "packages/di-cli/test/cli.test.mjs",
+              "packages/di-cli/test/pack.mjs",
+              "packages/di-cli/README.md"
+            ]
+          }
+        ]
+      }
+    ]
+  }
+}

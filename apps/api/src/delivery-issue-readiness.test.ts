@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { execFileSync,spawnSync } from 'node:child_process';
 import { mkdtempSync,mkdirSync,writeFileSync,rmSync,realpathSync,symlinkSync,readdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join,resolve } from 'node:path';
 import { inspectIssuePlanning } from './delivery/issue-planner-readiness';
 import { ShadowIssueReservationStore } from './delivery/private-store';
 import { createGoQuotaObserver } from './delivery/go-quota-reader';
@@ -86,5 +86,17 @@ test('private disjoint grants, symlink rejection and CLI fail closed without ech
    assert.equal(a.status,0,a.stderr);const r=JSON.parse(a.stdout);assert.equal(r.candidateCount,0);assert.equal(r.checkout.baseStatus,'matches');assert.equal(r.executionAuthorized,false);
    const b=spawnSync(process.execPath,['--import','tsx',cli,'--inspect','--checkout',f.checkout,'--execute','private-argument'],{input,encoding:'utf8'});
    assert.notEqual(b.status,0);assert.doesNotMatch(b.stderr,/private-argument|private-checkout/);
+ }finally{f.clean();}
+});
+
+
+test('portable tasks plan consumes actual runtime inspection, never grants capacity',{skip},()=>{
+ const f=setup();try{
+   const fresh={...f.inventory,observedAt:new Date().toISOString()};
+   const runtime=spawnSync(process.execPath,['--import','tsx',resolve(__dirname,'issue-planner-cli.ts'),'--inspect','--checkout',f.checkout],{encoding:'utf8',input:JSON.stringify(fresh),timeout:10000});
+   assert.equal(runtime.status,0,runtime.stderr);
+   const cli=spawnSync(process.execPath,[resolve(__dirname,'../../../packages/di-cli/bin/di.mjs'),'tasks','plan','--stdin','--json'],{encoding:'utf8',input:runtime.stdout,timeout:10000});
+   assert.equal(cli.status,0,cli.stderr);const r=JSON.parse(cli.stdout).result;
+   assert.equal(r.checkout,'matches');assert.equal(r.registeredWorktrees,1);assert.equal(r.issueCount,1);assert.equal(r.inventoryCoverage,'partial');assert.equal(r.decisions[0].reason,'inventory-incomplete');assert.equal(r.candidateCount,0);assert.equal(r.executionAuthorized,false);assert.equal(r.capacityVerified,false);assert.equal(r.modelCalls,0);
  }finally{f.clean();}
 });
