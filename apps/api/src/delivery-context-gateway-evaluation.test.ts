@@ -166,7 +166,39 @@ test('#186 attempt snapshots retain partial coverage and never combine independe
   assert.equal(result.provider.comparison.dimensions[1].baseline?.knownLowerTotal, '123');
   assert.equal(result.provider.comparison.dimensions[2].baseline?.knownLowerTotal, '21');
   assert.equal(result.provider.comparison.dimensions[2].baselinePerAcceptedTask, null);
+  assert.equal(result.sourceAttributionVerified, false);
+  assert.equal(result.independentAcceptanceVerified, false);
+  assert.equal(result.tasks[0].baseline.attempts[0].usageEvidence?.basis, 'metrics-186-partial');
   assert.doesNotMatch(JSON.stringify(result), /fixture-adapter|"history"/);
+  for (const [field, value] of [
+    ['taskId', 'TASK-OTHER'], ['specDigest', digest(70)], ['policyDigest', digest(71)],
+  ] as const) {
+    const baselineBefore = pair.baseline.binding[field];
+    const candidateBefore = pair.candidate.binding[field];
+    // Keep the paired arms consistent so the receipt binding, not merely
+    // dissimilar comparison arms, is what causes rejection.
+    Object.assign(pair.baseline.binding, { [field]: value });
+    Object.assign(pair.candidate.binding, { [field]: value });
+    assert.throws(() => evaluateGatewayAttempts(input), /Invalid gateway evaluation input/);
+    Object.assign(pair.baseline.binding, { [field]: baselineBefore });
+    Object.assign(pair.candidate.binding, { [field]: candidateBefore });
+  }
+  const startedAt = attempt.startedAt;
+  attempt.startedAt = time(9);
+  assert.throws(() => evaluateGatewayAttempts(input));
+  attempt.startedAt = startedAt;
+  declaration.planDigest = digest(72);
+  assert.throws(() => evaluateGatewayAttempts(input));
+  declaration.planDigest = b.planDigest;
+  input.attempts[0].usageEvidence.evidence.reference = 'REF-OTHER';
+  assert.throws(() => evaluateGatewayAttempts(input));
+  input.attempts[0].usageEvidence.evidence.reference = 'REF-SNAPSHOT';
+  input.attempts[0].usageEvidence.evidence.digest = digest(73);
+  assert.throws(() => evaluateGatewayAttempts(input));
+  input.attempts[0].usageEvidence.evidence.digest = snapshot.snapshotDigest;
+  pair.baseline.streamId = 'go';
+  assert.equal(evaluateGatewayAttempts(input).provider.comparison.status, 'not-comparable');
+  pair.baseline.streamId = 'native';
   declaration.attemptNumber = 2;
   assert.throws(() => evaluateGatewayAttempts(input));
   declaration.attemptNumber = 1;
@@ -178,6 +210,24 @@ test('#186 attempt snapshots retain partial coverage and never combine independe
   declaration.history = [aggregate];
   input.attempts[0].usageEvidence.evidence.digest = aggregate.snapshotDigest;
   assert.throws(() => evaluateGatewayAttempts(input));
+});
+
+test('host bytes and elapsed time never create provider token or cost attribution', () => {
+  const input = fixture();
+  input.kind = 'host-observation';
+  const result = evaluateGatewayAttempts(input);
+  for (const arm of [result.tasks[0].baseline, result.tasks[0].candidate]) {
+    for (const attempt of arm.attempts) {
+      assert.equal(attempt.usageEvidence, null);
+      assert.equal(attempt.measurements.find(m => m.id === 'total-tokens')?.observedLower, null);
+      assert.equal(attempt.measurements.find(m => m.id === 'total-tokens')?.coverage, 'unknown');
+      assert.ok(attempt.estimatedInputTokens !== null);
+    }
+  }
+  assert.equal(result.sourceAttributionVerified, false);
+  assert.equal(result.independentAcceptanceVerified, false);
+  assert.equal(result.provider.comparison.dimensions.find(d => d.id === 'total-tokens')?.perAcceptedTaskDelta, null);
+  assert.equal(result.executionAuthorized, false);
 });
 
 test('unused mode tracks idle overhead but rejects invocation and incompatible comparisons', () => {

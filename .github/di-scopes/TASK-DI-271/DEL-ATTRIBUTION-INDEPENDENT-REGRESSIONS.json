@@ -1,0 +1,62 @@
+{
+  "schemaVersion": 1,
+  "taskId": "TASK-DI-271",
+  "base": {
+    "algorithm": "sha1",
+    "hash": "3787d15900277c1613af1a6f973c46ebc3ba82d6"
+  },
+  "allowedPrefixes": [
+    ".github/di-scopes/TASK-DI-271/DEL-ATTRIBUTION-INDEPENDENT-REGRESSIONS.json",
+    "apps/api/src/delivery-context-gateway-evaluation.test.ts",
+    "docs/context-gateway-benchmark.md"
+  ],
+  "sensitivePrefixes": [
+    ".github",
+    "apps/api/src/delivery-context-gateway-evaluation.test.ts"
+  ],
+  "trace": {
+    "revision": 1,
+    "objective": "Revisión independiente sin inferencia de límites de atribución por intento y guía del piloto OAuth",
+    "requirements": [
+      {
+        "id": "REQ-ATTRIBUTION",
+        "statement": "Asegurar que cambios de binding, recibos duplicados y telemetría incompleta no se presenten como consumo comparable verificado.",
+        "criteria": [
+          {
+            "id": "AC-ATTRIBUTION",
+            "expected": "Regresiones deterministas rechazan snapshots sin correspondencia y conservan cobertura parcial, costes y tokens desconocidos sin atribución independiente.",
+            "checks": [
+              "scope",
+              "test",
+              "lint",
+              "build",
+              "secrets"
+            ],
+            "paths": [
+              ".github/di-scopes/TASK-DI-271/DEL-ATTRIBUTION-INDEPENDENT-REGRESSIONS.json",
+              "apps/api/src/delivery-context-gateway-evaluation.test.ts"
+            ]
+          }
+        ]
+      },
+      {
+        "id": "REQ-OAUTH-BOUNDARY",
+        "statement": "Documentar diferencias entre OAuth, identidad activa, cuota, guard y autorización de piloto sin cambiar cuentas o credenciales.",
+        "criteria": [
+          {
+            "id": "AC-OAUTH-BOUNDARY",
+            "expected": "La guía cita fuentes oficiales y documenta abstención ante cuenta, cuota, costes o guard no verificados, sin instrucciones para mutar cuentas activas.",
+            "checks": [
+              "scope",
+              "test",
+              "secrets"
+            ],
+            "paths": [
+              "docs/context-gateway-benchmark.md"
+            ]
+          }
+        ]
+      }
+    ]
+  }
+}

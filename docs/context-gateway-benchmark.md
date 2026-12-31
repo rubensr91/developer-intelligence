@@ -222,6 +222,39 @@ En la comprobación de PC1 del corte, la API habitual devolvió
 `quotaObservation.status: "not-configured"`; es una observación puntual,
 no una prueba de qué herramientas anuncia el cliente.
 
+### Piloto de suscripción y atribución por intento
+
+[OpenCode documenta](https://opencode.ai/docs/providers/#chatgpt) el acceso
+mediante una suscripción ChatGPT y distingue esa conexión de una clave API.
+La salida local `opencode auth list --format json` puede mostrar una conexión
+OAuth sin exponerla aquí, pero su presencia no acredita que la sesión piloto
+esté vinculada a esa conexión, que pertenezca a la cuenta autorizada ni que
+una petición vaya a consumir exclusivamente la suscripción. El catálogo de
+modelos tampoco confirma esa vinculación. El selector `auth switch` cambia
+la cuenta activa: no usarlo como consulta ni modificar la sesión de otro agente.
+No publicar etiquetas, identificadores, credenciales ni datos de cuenta.
+
+Para observar límites de la suscripción mediante el lector existente, DI
+requiere el ejecutable **nativo** Codex oficial instalado y confiado por el
+operador, su ruta absoluta canónica y SHA-256, además de autenticación local
+previamente establecida. La [documentación oficial de Codex](https://developers.openai.com/codex/cli/)
+describe instalación e inicio de sesión; el operador decide si instalarlo.
+El procedimiento concreto de lectura aislada, sus límites y el tratamiento de
+errores están en [quota-codex-read](delivery-cli.md).
+No instalar ni seleccionar credenciales automáticamente. El lector devuelve
+una proyección declarada y no confirma por sí solo que un turno de OpenCode
+se vincule a esa cuenta, ni constituye un guard de gasto o de ejecución.
+La ausencia del binario bloquea ese lector, no las pruebas independientes.
+
+La autorización de una única prueba sin gasto adicional no es una prueba de
+cuota ni de un guard efectivo. Antes de inferencia se requiere evidencia
+compatible y actual de identidad, ruta real, límite y guard aplicable, junto
+con los requisitos pendientes de #250 y #241. En ausencia de cualquiera,
+no lanzar la prueba ni cambiar transporte o facturación. Registrar cada
+intento y el estado de tests y QA; tokens, coste y aceptación no verificados
+permanecen desconocidos. La heurística de bytes no es facturación y una
+comparación offline no demuestra ahorro en una tarea real.
+
 ### Catálogo MCP ajustado a la concesión
 
 No se anuncian las operaciones que el operador no ha concedido: source-only
