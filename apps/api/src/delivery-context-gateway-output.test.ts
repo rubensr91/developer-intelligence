@@ -11,7 +11,7 @@ import {
   ContextGatewayOutputCompactionResponseV1Schema, contextGatewayOutputCaptureDigest,
   createContextGatewayOutputReader, executeContextGatewayOutputFixture,
   parseContextGatewayOutputRequestFromJson, sealContextGatewayOutputResponse,
-  serializeContextGatewayOutputResponse,
+  serializeContextGatewayOutputResponse, nativeTapSummary,
   type ContextGatewayOutputCaptureV1, type ContextGatewayOutputItem,
   type ContextGatewayOutputCompactionResponseV1,
 } from './delivery/context-gateway-output';
@@ -912,5 +912,53 @@ test('native failed TAP preserves the exact bounded cause before optional fragme
     assert.ok(byteLength(serializeContextGatewayOutputResponse(low)) <= 2048);
     assert.notEqual(low.status, 'ok');
     if (low.status === 'partial') assert.equal(low.completeness.reason, 'budget');
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('native stdin TAP synopsis checks the complete numbered plan and keeps failed diagnostics', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'di-native-tap-'));
+  try {
+    const path = join(dir, 'fixture.test.mjs'), env = { ...process.env }; delete env.NODE_TEST_CONTEXT;
+    const setup = "import {test} from 'node:test';\nimport assert from 'node:assert/strict';\n";
+    const run = (withFailure: boolean) => {
+      writeFileSync(path, setup + "for(let n=1;n<=12;n++)test('fixture '+n,()=>assert.equal(n,n));\n" +
+        (withFailure ? "test('native regression',()=>assert.equal('observed','expected','native exact cause'));\n" : ''));
+      const ran = spawnSync(process.execPath, ['--test', '--test-reporter=tap', path], { env, encoding: 'utf8', timeout: 10000 });
+      assert.equal(ran.status, withFailure ? 1 : 0, ran.stderr); assert.equal(ran.stderr, ''); return ran.stdout;
+    };
+    const pass = run(false), failure = run(true);
+    const ok = nativeTapSummary(Buffer.from(pass)); assert.equal(ok.status, 'reported-pass');
+    assert.deepEqual(ok.summary, { total: 12, passed: 12, failed: 0 });
+    const result = nativeTapSummary(Buffer.from(failure)); assert.equal(result.status, 'reported-fail');
+    assert.deepEqual(result.summary, { total: 13, passed: 12, failed: 1 });
+    assert.equal(result.processExitCode, null); assert.equal(result.taskAcceptance, null);
+    assert.equal(result.modelCalls, 0); assert.equal(result.executionAuthorized, false);
+    assert.equal(result.failures[0]?.name, 'native regression');
+    if (result.status !== 'reported-fail') throw Error('required result');
+    assert.ok(result.failures[0].diagnostic.some(([, text]) => text.includes('native exact cause')));
+    assert.ok(result.failures[0].diagnostic.some(([, text]) => text.includes("expected: 'expected'")));
+    for (const [line, text] of result.failures[0].diagnostic) assert.equal(failure.split('\n')[line - 1], text);
+    assert.ok(byteLength(JSON.stringify(result)) < byteLength(failure));
+    for (const bad of [
+      failure.replace('# fail 1', '# fail 0'), failure.replace('ok 2 - fixture 2', 'ok 1 - fixture 2'),
+      failure.replace('1..13', '1..14'), failure.replace('# suites 0', '# suites 1'),
+      failure.replace('  failureType:', '  unrecognized:'), failure.replace('# Subtest: native regression', '# other'),
+      failure.replace('# cancelled 0', '# cancelled 1'), failure.slice(0, -30),
+      failure.replace('native exact cause', 'x'.repeat(300)),
+    ]) {
+      const no = nativeTapSummary(Buffer.from(bad)); assert.equal(no.status, 'unavailable');
+      assert.equal(no.summary, null); assert.deepEqual(no.failures, []);
+      assert.doesNotMatch(JSON.stringify(no), /native exact cause/);
+    }
+    const unsafe = nativeTapSummary(Buffer.from(failure.replace('native exact cause', ['pass', 'word', '=', 'not-for-display'].join(''))));
+    assert.equal(unsafe.status, 'unavailable'); assert.doesNotMatch(JSON.stringify(unsafe), /not-for-display/);
+    const invalid = nativeTapSummary(Buffer.from([0xff, 0xfe])); assert.equal(invalid.status, 'unavailable');
+    const oversized = nativeTapSummary(Buffer.alloc(CONTEXT_GATEWAY_OUTPUT_LIMITS.maxCaptureStreamBytes + 1));
+    assert.equal(oversized.status, 'unavailable');
+    const cli = join(__dirname, 'context-gateway-output-cli.ts');
+    const cmd = spawnSync(process.execPath, ['--import', 'tsx', cli, '--tap-stdin'], { encoding: 'utf8', input: failure, timeout: 10000 });
+    assert.equal(cmd.status, 0, cmd.stderr); assert.deepEqual(JSON.parse(cmd.stdout), result);
+    const rejected = spawnSync(process.execPath, ['--import', 'tsx', cli, '--tap-stdin'], { encoding: 'utf8', input: 'not TAP', timeout: 10000 });
+    assert.equal(rejected.status, 1); assert.equal(JSON.parse(rejected.stdout).status, 'unavailable');
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });

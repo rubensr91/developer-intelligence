@@ -1,0 +1,49 @@
+{
+  "schemaVersion": 1,
+  "taskId": "TASK-DI-385",
+  "base": {
+    "algorithm": "sha1",
+    "hash": "448925ba8917b90c599417afc272f3a8065cf8da"
+  },
+  "allowedPrefixes": [
+    ".github/di-scopes/TASK-DI-385/DEL-NATIVE-TAP-STDIN.json",
+    "apps/api/src/delivery/context-gateway-output.ts",
+    "apps/api/src/context-gateway-output-cli.ts",
+    "apps/api/src/delivery-context-gateway-output.test.ts",
+    "docs/context-gateway-output.md"
+  ],
+  "sensitivePrefixes": [
+    ".github",
+    "apps/api/src/delivery-context-gateway-output.test.ts"
+  ],
+  "trace": {
+    "revision": 1,
+    "objective": "Ruta nativa con evidencia TAP reportada y acotada sin exponer catálogo del MCP.",
+    "requirements": [
+      {
+        "id": "REQ-NATIVE-TAP",
+        "statement": "Leer stdin explícito y verificar estructura plana completa, reutilizar diagnóstico y escáner, sin ejecución.",
+        "criteria": [
+          {
+            "id": "AC-NATIVE-TAP",
+            "expected": "Recuento/nombres/causas y referencias exactas de TAP real, casos ambiguos y contenido inseguro sin eco, bytes acotados, sin aceptación/exit code/modelo afirmado.",
+            "checks": [
+              "scope",
+              "test",
+              "lint",
+              "build",
+              "secrets"
+            ],
+            "paths": [
+              ".github/di-scopes/TASK-DI-385/DEL-NATIVE-TAP-STDIN.json",
+              "apps/api/src/delivery/context-gateway-output.ts",
+              "apps/api/src/context-gateway-output-cli.ts",
+              "apps/api/src/delivery-context-gateway-output.test.ts",
+              "docs/context-gateway-output.md"
+            ]
+          }
+        ]
+      }
+    ]
+  }
+}
