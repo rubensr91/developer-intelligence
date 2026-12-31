@@ -73,6 +73,26 @@ aparte.
 
 ## Siguiente fase: pares de tareas aceptadas
 
+### Política adaptativa para la prueba local
+
+| Evidencia buscada | Primera opción | Cuándo ampliar |
+| --- | --- | --- |
+| Archivo pequeño o ruta/rango conocido | Lectura nativa exacta | Si falta el símbolo o se desconoce dónde buscar, localizarlo antes de leer más. |
+| Consulta amplia o pocos símbolos en archivos grandes | Búsqueda nativa acotada como baseline; Gateway selectivo si el alcance está sellado y evita más transferencias o relecturas que su sobrecoste | Pedir `slice` exacto sólo para la evidencia necesaria; `partial` no prueba ausencia. Si el catálogo y las llamadas adicionales cuestan más, volver a la lectura nativa exacta. |
+| Salida grande ya capturada | Probar `output` con concesión output-only si no se necesita código | Si se omiten fallos obligatorios o el veredicto no es concluyente, revisar el original acotado y autorizado. No relanzar el comando desde Gateway. Para salidas pequeñas, leer directamente. |
+
+No usar un modelo para compactar ni Repomix para desarrollo ordinario. Antes de
+lanzar el primer par, comprobar el modelo y cuenta autorizados, cuota fresca
+atribuible, límite aplicable sin facturación adicional y vínculo de la tarea
+con los eventos reales del cliente. Si no se pueden asegurar, abstenerse del
+piloto con modelo: las pruebas locales de protocolo y UI siguen siendo útiles,
+pero no miden tokens por tarea aceptada. Incluir el coste del catálogo incluso
+si la herramienta no se usa y anotar qué sobrecoste no puede separarse de los
+tokens totales del proveedor. Un piloto exclusivamente local no valida #250
+ni una ejecución solicitada por Dot.
+
+### Diseño de la comparación
+
 Tras #241/#250 y un piloto expresamente autorizado de modelo, presupuesto y
 cliente, comparar en la **misma versión/configuración del IDE** y modelo:
 nativo habitual, DI selectivo y Gateway (habilitado sin uso, uso único y
