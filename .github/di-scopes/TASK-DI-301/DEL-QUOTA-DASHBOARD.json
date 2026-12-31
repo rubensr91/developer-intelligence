@@ -3,7 +3,7 @@
   "taskId": "TASK-DI-301",
   "base": {
     "algorithm": "sha1",
-    "hash": "e736072811c5a7f96e4b6da63d1ddea03bbf22d1"
+    "hash": "adc6e868452447976114d4eb8ea498b4f5945735"
   },
   "allowedPrefixes": [
     ".github/di-scopes/TASK-DI-301/DEL-QUOTA-DASHBOARD.json",

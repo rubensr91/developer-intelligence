@@ -3,7 +3,7 @@
   "taskId": "TASK-DI-301",
   "base": {
     "algorithm": "sha1",
-    "hash": "794cf7258d130e24fa24e4b40ac8a60c8643a27c"
+    "hash": "83714fb562fa113e11fc0f8eebe8fb035f4f62f4"
   },
   "allowedPrefixes": [
     ".github/di-scopes/TASK-DI-301/DEL-CODEX-QUOTA-WATCH.json",
