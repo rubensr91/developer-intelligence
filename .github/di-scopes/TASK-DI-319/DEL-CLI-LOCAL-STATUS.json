@@ -3,7 +3,7 @@
   "taskId": "TASK-DI-319",
   "base": {
     "algorithm": "sha1",
-    "hash": "83cbda6127ae75ae5d31dfb1c2d1dc01c418db0f"
+    "hash": "7fa72edee052d3f879ab187ef8492c7439912198"
   },
   "allowedPrefixes": [
     ".github/di-scopes/TASK-DI-319/DEL-CLI-LOCAL-STATUS.json",

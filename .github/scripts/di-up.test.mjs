@@ -20,7 +20,7 @@ import {
   diUpWatcherRotationGuard, grantMutationRequiresConfirmedStop, openCodeSourceVersionConfigured,
   openCodeVersionFromToolOutput, ownsLoopbackListener,
   probeDiUpRotationGuard, observerRecoveryDecision, registryEvidence, relayEvidence, releaseStatusFromEvent, verifiedOpenCodeHealth,
-  settleProvisionalOpenCode, settings, supervisorReadinessConfirmed, waitForAuthenticatedOpenCode,
+  settleProvisionalOpenCode, settings, optionalQuotaCacheDir, supervisorReadinessConfirmed, waitForAuthenticatedOpenCode,
   withDiUpRotationGate
 } from './di-up.mjs';
 import { openAgentObservationState, revokeStoppedAgentObservation } from './di-agent-observation-grant.mjs';
@@ -807,7 +807,7 @@ const fakeSupervisorSource = `import { appendFileSync, existsSync, readFileSync,
 import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { pathToFileURL } from 'node:url';
-export { linuxBootTime, portsFree } from './di-release-supervisor-real.mjs';
+export { linuxBootTime, portsFree, validateObservationDirs } from './di-release-supervisor-real.mjs';
 import { requestDiagnosticsDrain } from './di-release-supervisor-real.mjs';
 import { bootstrapEntryFromEnv } from './di-rotation-startup-bootstrap.mjs';
 if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) {
@@ -1032,6 +1032,19 @@ async function controllerFixture(t, { dedicated = false } = {}) {
   });
   return fixture;
 }
+
+test('copied controller fixture imports the real optional quota observation validator', async t => {
+  const f=await controllerFixture(t);
+  const scripts=join(f.repo,'.github','scripts');
+  const real=await import(pathToFileURL(join(scripts,'di-release-supervisor-real.mjs')).href);
+  const fixture=await import(pathToFileURL(join(scripts,'di-release-supervisor.mjs')).href);
+  assert.equal(fixture.validateObservationDirs,real.validateObservationDirs);
+  const copied=await import(pathToFileURL(join(scripts,'di-up.mjs')).href);
+  const quota=join(f.base,'private-quota-cache');await mkdir(quota,{mode:0o700});
+  assert.equal(copied.optionalQuotaCacheDir({},f.paths,f.paths.release,f.repo),null);
+  assert.equal(copied.optionalQuotaCacheDir({quotaCacheDir:quota},f.paths,f.paths.release,f.repo),quota);
+  assert.equal(copied.optionalQuotaCacheDir({quotaCacheDir:f.paths.history},f.paths,f.paths.release,f.repo),null);
+});
 
 for (const version of [2, 3]) test(`di-up owns a lease-bound V${version} worker through HTTP readiness, drain, update and restart`, { timeout: 75000 }, async t => {
   const f = await controllerFixture(t);
@@ -2021,4 +2034,20 @@ test('di-up status exposes sanitized read-only diagnosticsEpoch without inferrin
   assertUnverified(statusLegacy.diagnosticsEpoch);
   await controlPost(f.base, 'stop').catch(() => {});
   await waitChildExit(child);
+});
+
+test('quota cache directory is an optional canonical local setting',async t=>{
+ const dir=await stateDir(t),paths={control:dir},file=join(dir,'settings.json'),target=join(dir,'quota-cache');
+ await writeFile(file,JSON.stringify({quotaCacheDir:target,observerSource:'shared'}),{mode:0o600});assert.equal(settings(paths).quotaCacheDir,target);
+ for(const invalid of ['relative',target+'/../quota-cache',7,null]){await writeFile(file,JSON.stringify({quotaCacheDir:invalid}));assert.throws(()=>settings(paths),/settings-invalid/);}
+ await writeFile(file,JSON.stringify({observerSource:'shared'}));assert.equal(settings(paths).quotaCacheDir,undefined);
+});
+
+test('unsafe optional quota cache is omitted instead of blocking the release',async t=>{
+ const base=await stateDir(t),project=join(base,'project'),release=join(base,'release'),control=join(base,'control'),history=join(base,'history'),registry=join(base,'registry'),diagnostics=join(base,'diagnostics'),quota=join(base,'quota');
+ for(const path of [project,release,control,history,registry,diagnostics,quota])await mkdir(path,{mode:0o700});
+ const paths={control,history,registry,diagnostics,doctorState:diagnostics,releaseConfig:join(control,'release.json'),relayConfig:join(control,'relay.json'),anchor:join(control,'anchor'),epochPointer:join(control,'epoch')};
+ assert.equal(optionalQuotaCacheDir({},paths,release,project),null);assert.equal(optionalQuotaCacheDir({quotaCacheDir:quota},paths,release,project),quota);
+ for(const path of [join(base,'absent'),control,history,registry,release,project])assert.equal(optionalQuotaCacheDir({quotaCacheDir:path},paths,release,project),null);
+ await chmod(quota,0o755);assert.equal(optionalQuotaCacheDir({quotaCacheDir:quota},paths,release,project),null);
 });

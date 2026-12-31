@@ -1,0 +1,55 @@
+{
+  "schemaVersion": 1,
+  "taskId": "TASK-DI-301",
+  "base": {
+    "algorithm": "sha1",
+    "hash": "512e2156464643f9d12eea246400a940ab918d5b"
+  },
+  "allowedPrefixes": [
+    ".github/di-scopes/TASK-DI-301/DEL-GO-QUOTA-WATCH.json",
+    "apps/api/src/delivery/quota-cache.ts",
+    "apps/api/src/delivery/go-quota-watch.ts",
+    "apps/api/src/delivery-go-quota-watch.test.ts",
+    "apps/api/src/delivery-cli.ts",
+    "docs/delivery-cli.md"
+  ],
+  "sensitivePrefixes": [
+    ".github",
+    ".github/di-scopes/TASK-DI-301/DEL-GO-QUOTA-WATCH.json",
+    "apps/api/src/delivery/quota-cache.ts",
+    "apps/api/src/delivery/go-quota-watch.ts",
+    "apps/api/src/delivery-go-quota-watch.test.ts",
+    "apps/api/src/delivery-cli.ts"
+  ],
+  "trace": {
+    "revision": 1,
+    "objective": "Observador Go local explícito y reserva de GET por pool con cooldown durable sin inferencia.",
+    "requirements": [
+      {
+        "id": "REQ-GO-POLL",
+        "statement": "Reserva transaccional de sondeo por pool, cooldown reinicio y fallo, no duplicación ni rebaja de espera, clave local y sólo lecturas.",
+        "criteria": [
+          {
+            "id": "AC-GO-POLL",
+            "expected": "Migración compatible v1/v2, exclusión dos procesos, resultado correlacionado, caducidad/reauth/429 respetados, bucle cancelable explícito sin red real en tests.",
+            "checks": [
+              "scope",
+              "test",
+              "lint",
+              "build",
+              "secrets"
+            ],
+            "paths": [
+              ".github/di-scopes/TASK-DI-301/DEL-GO-QUOTA-WATCH.json",
+              "apps/api/src/delivery/quota-cache.ts",
+              "apps/api/src/delivery/go-quota-watch.ts",
+              "apps/api/src/delivery-go-quota-watch.test.ts",
+              "apps/api/src/delivery-cli.ts",
+              "docs/delivery-cli.md"
+            ]
+          }
+        ]
+      }
+    ]
+  }
+}

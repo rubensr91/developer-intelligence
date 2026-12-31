@@ -1,0 +1,54 @@
+{
+  "schemaVersion": 1,
+  "taskId": "TASK-DI-281",
+  "base": {
+    "algorithm": "sha1",
+    "hash": "b562c710c8eda0e9ef649c55bee1eca47f5f91d2"
+  },
+  "allowedPrefixes": [
+    ".github/di-scopes/TASK-DI-281/DEL-READINESS-INSPECTION.json",
+    "apps/api/src/delivery/git-manifest.ts",
+    "apps/api/src/delivery/issue-planner-readiness.ts",
+    "apps/api/src/issue-planner-cli.ts",
+    "apps/api/src/delivery-issue-readiness.test.ts",
+    "docs/issue-planner-inventory.md"
+  ],
+  "sensitivePrefixes": [
+    ".github",
+    "apps/api/src/delivery/git-manifest.ts",
+    "apps/api/src/delivery/issue-planner-readiness.ts",
+    "apps/api/src/issue-planner-cli.ts",
+    "apps/api/src/delivery-issue-readiness.test.ts"
+  ],
+  "trace": {
+    "revision": 1,
+    "objective": "Inspección local de evidencias del planificador sin convertir observaciones parciales en autoridad.",
+    "requirements": [
+      {
+        "id": "REQ-INSPECTION",
+        "statement": "Componer inventario normalizado, base/worktrees, agentes, cuota y shadow existentes; grants locales privados disjuntos y abstención si incompleto.",
+        "criteria": [
+          {
+            "id": "AC-INSPECTION",
+            "expected": "Reporte sin datos privados brutos, base exacta o desconocida, pruebas de raíces privadas, quota/idle no conceden capacidad, expiración no libera claim, cero llamadas de modelo/dispatch, CLI sólo lectura.",
+            "checks": [
+              "scope",
+              "test",
+              "lint",
+              "build",
+              "secrets"
+            ],
+            "paths": [
+              ".github/di-scopes/TASK-DI-281/DEL-READINESS-INSPECTION.json",
+              "apps/api/src/delivery/git-manifest.ts",
+              "apps/api/src/delivery/issue-planner-readiness.ts",
+              "apps/api/src/issue-planner-cli.ts",
+              "apps/api/src/delivery-issue-readiness.test.ts",
+              "docs/issue-planner-inventory.md"
+            ]
+          }
+        ]
+      }
+    ]
+  }
+}

@@ -1,0 +1,59 @@
+{
+  "schemaVersion": 1,
+  "taskId": "TASK-DI-303",
+  "base": {
+    "algorithm": "sha1",
+    "hash": "55e99a150f114fc2530c02da4a529056bdaa9dbb"
+  },
+  "allowedPrefixes": [
+    ".github/di-scopes/TASK-DI-303/DEL-QUOTA-CI-PROFILE.json",
+    ".github/scripts/di-ci-profile.mjs",
+    ".github/scripts/di-ci-profile.test.mjs",
+    ".github/workflows/ci.yml",
+    "apps/api/src/delivery/merge-readiness.ts",
+    "apps/api/src/delivery-merge-readiness.test.ts",
+    "docs/delivery-cli.md",
+    "docs/reconcile.md"
+  ],
+  "sensitivePrefixes": [
+    ".github",
+    ".github/scripts/di-ci-profile.mjs",
+    ".github/scripts/di-ci-profile.test.mjs",
+    ".github/workflows/ci.yml",
+    "apps/api/src/delivery/merge-readiness.ts",
+    "apps/api/src/delivery-merge-readiness.test.ts"
+  ],
+  "trace": {
+    "revision": 1,
+    "objective": "Reducir repetición CI de normalización pura de cuotas estrictamente admitida sin saltar seguridad ni gates full de releases.",
+    "requirements": [
+      {
+        "id": "REQ-QUOTA-CI",
+        "statement": "Perfil de cuota solo PR propia secundaria con normalización pura existente; IO, credenciales, SQLite y MCP mantienen full; mantener seguridad/scope/lint/build/smoke y focused tests, toda push completa.",
+        "criteria": [
+          {
+            "id": "AC-QUOTA-PROFILE",
+            "expected": "Selector y advisory usan misma regla y pruebas fijas; cambio desconocido, compartido, IO/seguridad/interoperabilidad, nuevo/borrado o mezcla full; no confundir focused con Test completo; evidencia histórica v1 compatible y falsa aprobación bloqueada.",
+            "checks": [
+              "scope",
+              "test",
+              "lint",
+              "build",
+              "secrets"
+            ],
+            "paths": [
+              ".github/di-scopes/TASK-DI-303/DEL-QUOTA-CI-PROFILE.json",
+              ".github/scripts/di-ci-profile.mjs",
+              ".github/scripts/di-ci-profile.test.mjs",
+              ".github/workflows/ci.yml",
+              "apps/api/src/delivery/merge-readiness.ts",
+              "apps/api/src/delivery-merge-readiness.test.ts",
+              "docs/delivery-cli.md",
+              "docs/reconcile.md"
+            ]
+          }
+        ]
+      }
+    ]
+  }
+}

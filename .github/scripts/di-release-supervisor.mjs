@@ -32,11 +32,11 @@ const status=(state,sha=null,error=null,provenance=null,reason=null)=>{
 };
 export function parseSupervisorArgs(args){
   if(!args.length||(args.length===1&&args[0]==='--help'))return null;
-  const values=new Map(),val=['--config','--state-dir','--diagnostic-dir','--pnpm','--relay-config','--control-dir','--rotation-anchor'],optional=['--history-dir','--agent-registry-dir','--task-metrics-dir','--journal-dir','--local-head-repo','--epoch-pointer'],flags=['--allow-network-install','--allow-start','--execute'],optionalFlags=['--allow-journal-rotation','--recover-after-boot','--coordinate-diagnostics'];
+  const values=new Map(),val=['--config','--state-dir','--diagnostic-dir','--pnpm','--relay-config','--control-dir','--rotation-anchor'],optional=['--history-dir','--agent-registry-dir','--task-metrics-dir','--quota-cache-dir','--journal-dir','--local-head-repo','--epoch-pointer'],flags=['--allow-network-install','--allow-start','--execute'],optionalFlags=['--allow-journal-rotation','--recover-after-boot','--coordinate-diagnostics'];
   for(let i=0;i<args.length;i++){const k=args[i];cliNeed(!values.has(k));if(flags.includes(k)||optionalFlags.includes(k)){values.set(k,true);continue;}cliNeed(val.includes(k)||optional.includes(k));cliNeed(args[i+1]&&!args[i+1].startsWith('--'),'missing-opt-in-or-argument');values.set(k,args[++i]);}
   cliNeed(values.has('--config')!==values.has('--local-head-repo'),'missing-opt-in-or-argument');
   cliNeed([...val.filter(k=>k!=='--config'),...flags].every(k=>values.has(k)),'missing-opt-in-or-argument');
-  return {...(values.has('--local-head-repo')?{localHeadRepo:values.get('--local-head-repo')}:{configPath:values.get('--config')}),stateDir:values.get('--state-dir'),diagnosticDir:values.get('--diagnostic-dir'),pnpmPath:values.get('--pnpm'),rotationAnchor:values.get('--rotation-anchor'),relayConfig:values.get('--relay-config'),controlDir:values.get('--control-dir'),...(values.has('--journal-dir')?{journalDir:values.get('--journal-dir')}:{}),...(values.has('--allow-journal-rotation')?{allowJournalRotation:true}:{}),...(values.has('--recover-after-boot')?{recoverAfterBoot:true}:{}),...(values.has('--history-dir')?{historyDir:values.get('--history-dir')}:{}),...(values.has('--agent-registry-dir')?{agentRegistryDir:values.get('--agent-registry-dir')}:{}),...(values.has('--task-metrics-dir')?{taskMetricsDir:values.get('--task-metrics-dir')}:{}),...(values.has('--epoch-pointer')?{epochPointer:values.get('--epoch-pointer')}:{}),...(values.has('--coordinate-diagnostics')?{coordinateDiagnostics:true}:{})};
+  return {...(values.has('--local-head-repo')?{localHeadRepo:values.get('--local-head-repo')}:{configPath:values.get('--config')}),stateDir:values.get('--state-dir'),diagnosticDir:values.get('--diagnostic-dir'),pnpmPath:values.get('--pnpm'),rotationAnchor:values.get('--rotation-anchor'),relayConfig:values.get('--relay-config'),controlDir:values.get('--control-dir'),...(values.has('--journal-dir')?{journalDir:values.get('--journal-dir')}:{}),...(values.has('--allow-journal-rotation')?{allowJournalRotation:true}:{}),...(values.has('--recover-after-boot')?{recoverAfterBoot:true}:{}),...(values.has('--history-dir')?{historyDir:values.get('--history-dir')}:{}),...(values.has('--agent-registry-dir')?{agentRegistryDir:values.get('--agent-registry-dir')}:{}),...(values.has('--task-metrics-dir')?{taskMetricsDir:values.get('--task-metrics-dir')}:{}),...(values.has('--quota-cache-dir')?{quotaCacheDir:values.get('--quota-cache-dir')}:{}),...(values.has('--epoch-pointer')?{epochPointer:values.get('--epoch-pointer')}:{}),...(values.has('--coordinate-diagnostics')?{coordinateDiagnostics:true}:{})};
 }
 export function supervisorRotationGuard(opts){
   return rotationStartupGuard({stateDir:opts.stateDir,diagnosticDir:opts.journalDir??opts.diagnosticDir,controlDir:opts.controlDir,relayConfig:opts.relayConfig,rotationAnchor:opts.rotationAnchor,root:ROOT,...(opts.epochPointer?{epochPointer:opts.epochPointer}:{})});
@@ -102,18 +102,19 @@ export async function guardedReleaseSpawn(opts,signal,portsFreeFn,spawnFn,lease)
 // The first pilot deliberately uses no user application data, providers or credentials.
 // This isn't an OS sandbox, and the chosen release's own code still runs as the operator.
 export function validateObservationDirs(opts,root){
-  const selected=[opts.historyDir,opts.agentRegistryDir,opts.taskMetricsDir].filter(p=>p!==undefined);
+  const selected=[opts.historyDir,opts.agentRegistryDir,opts.taskMetricsDir,opts.quotaCacheDir].filter(p=>p!==undefined);
   const reserved=[opts.stateDir,opts.diagnosticDir,opts.journalDir,opts.configPath,opts.localHeadRepo].filter(Boolean);
   for(const path of selected){
     verifyReleaseDirectory(path,root);
     need(!reserved.some(other=>within(other,path)||within(path,other)));
+    if(path===opts.quotaCacheDir){const controls=[opts.controlDir,opts.relayConfig,opts.rotationAnchor,opts.epochPointer].filter(Boolean);need(!controls.some(other=>within(other,path)||within(path,other)));}
     reserved.push(path);
   }
 }
 export function ownedCommand(release,service,dir,observations={}){
   need(SERVICES.includes(service)&&release.stageVerified===true);
   const home=join(dirname(release.repo),'home');
-  return {args:[join(release.repo,'.github/scripts/di-doctor.mjs'),'run','--service',service,'--state-dir',dir,'--execute'],cwd:release.repo,env:{PATH:dirname(process.execPath)+':/usr/bin:/bin',HOME:home,XDG_CONFIG_HOME:join(home,'config'),XDG_CACHE_HOME:join(home,'cache'),LC_ALL:'C',NG_CLI_ANALYTICS:'false',NG_BUILD_MAX_WORKERS:'2',DI_AUTH_MODE:'local',AI_PROVIDER:'none',RADAR_SOURCES:'none',JOBS_LEVER_SOURCES:'none',JOBS_PUBLIC_SOURCES:'none',REPORT_SCHEDULER_ENABLED:'false',DATABASE_URL:'',...(service==='api'&&observations.historyDir?{DI_RELAY_HISTORY_DIR:observations.historyDir}:{}),...(service==='api'&&observations.agentRegistryDir?{DI_AGENT_REGISTRY_DIR:observations.agentRegistryDir}:{}),...(service==='api'&&observations.taskMetricsDir?{DI_TASK_METRICS_DIR:observations.taskMetricsDir}:{})}};
+  return {args:[join(release.repo,'.github/scripts/di-doctor.mjs'),'run','--service',service,'--state-dir',dir,'--execute'],cwd:release.repo,env:{PATH:dirname(process.execPath)+':/usr/bin:/bin',HOME:home,XDG_CONFIG_HOME:join(home,'config'),XDG_CACHE_HOME:join(home,'cache'),LC_ALL:'C',NG_CLI_ANALYTICS:'false',NG_BUILD_MAX_WORKERS:'2',DI_AUTH_MODE:'local',AI_PROVIDER:'none',RADAR_SOURCES:'none',JOBS_LEVER_SOURCES:'none',JOBS_PUBLIC_SOURCES:'none',REPORT_SCHEDULER_ENABLED:'false',DATABASE_URL:'',...(service==='api'&&observations.historyDir?{DI_RELAY_HISTORY_DIR:observations.historyDir}:{}),...(service==='api'&&observations.agentRegistryDir?{DI_AGENT_REGISTRY_DIR:observations.agentRegistryDir}:{}),...(service==='api'&&observations.taskMetricsDir?{DI_TASK_METRICS_DIR:observations.taskMetricsDir}:{}),...(service==='api'&&observations.quotaCacheDir?{DI_QUOTA_CACHE_DIR:observations.quotaCacheDir}:{})}};
 }
 export function recordMatches(value,sha,startedAt,priorAttempt,attempt=null,phase='running'){
   const r=value?.record;
@@ -504,7 +505,7 @@ async function supervise(opts,signal,requested,rotationLease){
 if(process.argv[1]&&pathToFileURL(process.argv[1]).href===import.meta.url){
   try{
     const opts=parseSupervisorArgs(process.argv.slice(2));
-    if(!opts)console.log(JSON.stringify({mode:'preview',usage:'(--config PATH | --local-head-repo PATH) --state-dir PATH --diagnostic-dir PATH [--journal-dir PATH] --pnpm PATH --relay-config PATH --control-dir PATH --rotation-anchor PATH [--epoch-pointer PATH] [--history-dir PATH] [--agent-registry-dir PATH] [--task-metrics-dir PATH] [--allow-journal-rotation] [--recover-after-boot] --allow-network-install --allow-start --execute',executionAuthorized:false}));
+    if(!opts)console.log(JSON.stringify({mode:'preview',usage:'(--config PATH | --local-head-repo PATH) --state-dir PATH --diagnostic-dir PATH [--journal-dir PATH] --pnpm PATH --relay-config PATH --control-dir PATH --rotation-anchor PATH [--epoch-pointer PATH] [--history-dir PATH] [--agent-registry-dir PATH] [--task-metrics-dir PATH] [--quota-cache-dir PATH] [--allow-journal-rotation] [--recover-after-boot] --allow-network-install --allow-start --execute',executionAuthorized:false}));
     else{
       let boot;
       try{
