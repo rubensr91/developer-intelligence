@@ -13,15 +13,15 @@ test('portable entrypoint reports its own package version; JSON is versioned and
   assert.equal(cli('--version').stdout.trim(),version);
   const r=cli('version','--json');assert.equal(r.status,0);assert.equal(r.stderr,'');
   assert.deepEqual(JSON.parse(r.stdout),{schemaVersion:1,command:'version',ok:true,result:{name:'Developer Intelligence CLI',version},executionAuthorized:false,modelCalls:0});
-  assert.equal(cli('--help').status,0);assert.match(cli().stdout,/di \[help\|version\|paths\]/);
-  assert.equal(JSON.parse(cli('help','--json').stdout).result.commands.length,3);
+  assert.equal(cli('--help').status,0);assert.match(cli().stdout,/di \[help\|version\|paths\|status\]/);
+  assert.equal(JSON.parse(cli('help','--json').stdout).result.commands.length,4);
 });
-test('strict bounded arguments do not echo user input, errors are controllable',()=>{
+test('strict bounded arguments do not echo user input, errors are controllable',async()=>{
   for(const args of [['--json','version'],['version','--json','--json'],['unknown'],['--version','extra'],['paths','--execute'],['secret-looking-argument','--json']]){
     const r=cli(...args);assert.equal(r.status,2);assert.equal(r.stdout,'');assert.doesNotMatch(r.stderr,/secret-looking-argument/);
   }
   assert.equal(JSON.parse(cli('not-a-command','--json').stderr).error.code,2);
-  assert.throws(()=>parseArgs(['x'.repeat(81)]));assert.equal(runCli(['version'],'invalid').code,1);
+  assert.throws(()=>parseArgs(['x'.repeat(81)]));assert.equal((await runCli(['version'],'invalid')).code,1);
 });
 test('native private state location proposals are lexical, reject relative paths and UNC',()=>{
   assert.equal(stateLocation('linux',{XDG_STATE_HOME:'/home/u/state'},'/home/u').stateDirectory,'/home/u/state/developer-intelligence/cli');

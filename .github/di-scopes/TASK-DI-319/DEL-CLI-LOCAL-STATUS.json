@@ -1,0 +1,63 @@
+{
+  "schemaVersion": 1,
+  "taskId": "TASK-DI-319",
+  "base": {
+    "algorithm": "sha1",
+    "hash": "7fa72edee052d3f879ab187ef8492c7439912198"
+  },
+  "allowedPrefixes": [
+    ".github/di-scopes/TASK-DI-319/DEL-CLI-LOCAL-STATUS.json",
+    "packages/di-cli/bin/di.mjs",
+    "packages/di-cli/lib/cli.mjs",
+    "packages/di-cli/lib/status.mjs",
+    "packages/di-cli/package.json",
+    "packages/di-cli/test/cli.test.mjs",
+    "packages/di-cli/test/status.test.mjs",
+    "packages/di-cli/test/pack.mjs",
+    "packages/di-cli/README.md"
+  ],
+  "sensitivePrefixes": [
+    ".github",
+    "packages/di-cli/bin/di.mjs",
+    "packages/di-cli/lib/cli.mjs",
+    "packages/di-cli/lib/status.mjs",
+    "packages/di-cli/package.json",
+    "packages/di-cli/test",
+    "packages/di-cli/test/cli.test.mjs",
+    "packages/di-cli/test/status.test.mjs"
+  ],
+  "trace": {
+    "revision": 1,
+    "objective": "CLI portable di status: leer contrato de salud DI existente por loopback, sin autoridad.",
+    "requirements": [
+      {
+        "id": "REQ-LOCAL-STATUS",
+        "statement": "Consulta fija API/proxy, timeout/body bounded, estado local v1 validado, no credencial/redirect/URL arbitraria ni ejecución.",
+        "criteria": [
+          {
+            "id": "AC-LOCAL-STATUS",
+            "expected": "Pruebas HTTP normal/auth/redirect/oversize/duplicate/timeout/stale, status parcial o desconocido, salida JSON compacta y códigos de salida, artefacto portable, dogfood real local con API/proxy, no lifecycle ni proveedor.",
+            "checks": [
+              "scope",
+              "test",
+              "lint",
+              "build",
+              "secrets"
+            ],
+            "paths": [
+              ".github/di-scopes/TASK-DI-319/DEL-CLI-LOCAL-STATUS.json",
+              "packages/di-cli/bin/di.mjs",
+              "packages/di-cli/lib/cli.mjs",
+              "packages/di-cli/lib/status.mjs",
+              "packages/di-cli/package.json",
+              "packages/di-cli/test/cli.test.mjs",
+              "packages/di-cli/test/status.test.mjs",
+              "packages/di-cli/test/pack.mjs",
+              "packages/di-cli/README.md"
+            ]
+          }
+        ]
+      }
+    ]
+  }
+}

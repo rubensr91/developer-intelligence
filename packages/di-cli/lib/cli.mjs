@@ -1,13 +1,15 @@
 import { homedir } from 'node:os';
 import { posix, win32 } from 'node:path';
+import { collectLocalStatus } from './status.mjs';
 
 export const VERSION_SCHEMA=1;
 const commands=Object.freeze([
   {name:'help',description:'Muestra los comandos disponibles.'},
   {name:'version',description:'Muestra la versión instalada de DI CLI.'},
   {name:'paths',description:'Muestra la ubicación propuesta de estado local, sin crearla.'},
+  {name:'status',description:'Consulta salud local de API/proxy, sin ejecutar tareas.'},
 ]);
-/** @typedef {{command:'help'|'version'|'paths',json:boolean}} Command */
+/** @typedef {{command:'help'|'version'|'paths'|'status',json:boolean}} Command */
 const usageError=()=>new Error('Argumentos no admitidos.');
 /** @param {string} v */
 const hasControl=v=>Array.from(v).some(c=>{const code=c.charCodeAt(0);return code<32||code===127;});
@@ -20,7 +22,7 @@ export function parseArgs(args){
   const copy=[...args],json=copy.at(-1)==='--json';if(json)copy.pop();
   if(copy.length>1)throw usageError();
   const verb=copy[0];
-  const command=verb===undefined||verb==='--help'||verb==='help'?'help':verb==='--version'||verb==='version'?'version':verb==='paths'?'paths':null;
+  const command=verb===undefined||verb==='--help'||verb==='help'?'help':verb==='--version'||verb==='version'?'version':verb==='paths'?'paths':verb==='status'?'status':null;
   if(command===null)throw usageError();
   return {command,json};
 }
@@ -54,25 +56,33 @@ export function stateLocation(platform=process.platform,env=process.env,home=hom
   return {...unavailable,stateDirectory:directory,source};
 }
 const envelope=(command,result)=>({schemaVersion:VERSION_SCHEMA,command,ok:true,result,executionAuthorized:false,modelCalls:0});
-const helpText=()=>['Developer Intelligence CLI','Uso: di [help|version|paths] [--json]','',...commands.map(c=>`  ${c.name.padEnd(10)} ${c.description}`),'','--help y --version funcionan también. Ningún comando usa un modelo.'].join('\n');
+const helpText=()=>['Developer Intelligence CLI','Uso: di [help|version|paths|status] [--json]','',...commands.map(c=>`  ${c.name.padEnd(10)} ${c.description}`),'','--help y --version funcionan también. Ningún comando usa un modelo.'].join('\n');
 /** @param {string[]} args @param {unknown} version
- * @param {{platform?:string,env?:NodeJS.ProcessEnv,home?:string}} system
- * @returns {{code:number,stdout:string,stderr:string}} */
-export function runCli(args,version,system={}){
+ * @param {{platform?:string,env?:NodeJS.ProcessEnv,home?:string,statusProbe?:typeof collectLocalStatus}} system
+ * @returns {Promise<{code:number,stdout:string,stderr:string}>} */
+export async function runCli(args,version,system={}){
   const json=Array.isArray(args)&&args.includes('--json');
   const error=(code,message)=>({code,stdout:'',stderr:json?JSON.stringify({schemaVersion:VERSION_SCHEMA,ok:false,error:{code,message},executionAuthorized:false,modelCalls:0})+'\n':message+'\n'});
   try{
     if(typeof version!=='string'||!/^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/.test(version)||version.length>80)return error(1,'Versión instalada no verificable.');
     let parsed;
     try{parsed=parseArgs(args);}catch{return error(2,'Argumentos no admitidos. Ejecuta di help.');}
-    let result,text;
+    let result,text,code=0;
     switch(parsed.command){
-      case 'help':result={commands,usage:'di [help|version|paths] [--json]'};text=helpText();break;
+      case 'help':result={commands,usage:'di [help|version|paths|status] [--json]'};text=helpText();break;
       case 'version':result={name:'Developer Intelligence CLI',version};text=version;break;
+      case 'status':
+        result=await (system.statusProbe??collectLocalStatus)();
+        code=result.status==='unavailable'?1:0;
+        {const line=(name,v)=>v.status==='reported-local'?
+          `${name}: ${v.status}; registro ${v.registry.status}; agentes externos activos ${v.registry.external.byState.active}, idle ${v.registry.external.byState.idle}, esperando ${v.registry.external.byState['waiting-for-human']}; histórico ${v.history.status}`:`${name}: ${v.status}`;
+          text=[line('API',result.api),line('Proxy',result.proxy),`Estado observado: ${result.status}; identidad y capacidad no verificadas.`].join('\n');}
+
+        break;
       case 'paths':
         result=stateLocation(system.platform,system.env,system.home);
         text=result.stateDirectory?`Estado CLI propuesto: ${result.stateDirectory}\nSin verificar ni crear archivos.`:'No se pudo determinar una ubicación local compatible.';break;
     }
-    return {code:0,stdout:(parsed.json?JSON.stringify(envelope(parsed.command,result)):text)+'\n',stderr:''};
+    return {code,stdout:(parsed.json?JSON.stringify(envelope(parsed.command,result)):text)+'\n',stderr:''};
   }catch{return error(1,'CLI local no disponible.');}
 }
