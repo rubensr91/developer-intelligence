@@ -254,6 +254,13 @@ const outputRequestSchema = z.strictObject({
 export const ContextGatewayRequestV1Schema = z.discriminatedUnion('operation', [
   skeletonRequestSchema, sliceRequestSchema, searchRequestSchema, outputRequestSchema,
 ]);
+// Subsets of the SAME domain schemas for narrower MCP advertisement. Keep the
+// complete request validator for execution; a tool schema is not authority.
+export const ContextGatewaySourceRequestV1Schema = z.discriminatedUnion('operation', [
+  skeletonRequestSchema, sliceRequestSchema, searchRequestSchema,
+]);
+export const ContextGatewayOutputRequestV1Schema = outputRequestSchema;
+
 export type ContextGatewayRequestV1 = z.infer<typeof ContextGatewayRequestV1Schema>;
 
 export const GATEWAY_OPERATIONS = ['skeleton', 'slice', 'search', 'output'] as const;
