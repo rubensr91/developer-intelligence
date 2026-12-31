@@ -1,0 +1,34 @@
+{
+  "schemaVersion": 1,
+  "taskId": "TASK-DI-338",
+  "base": {"algorithm": "sha1", "hash": "782f30a6f3f5314a1c9ce1b65e1d7cdb16c123d8"},
+  "allowedPrefixes": [
+    ".github/di-scopes/TASK-DI-338/DEL-PRODUCT-VERSION-20261231.json",
+    "package.json",
+    "docs/reconcile.md",
+    "README.md"
+  ],
+  "sensitivePrefixes": [
+    ".github",
+    ".github/di-scopes/TASK-DI-338/DEL-PRODUCT-VERSION-20261231.json"
+  ],
+  "trace": {
+    "revision": 1,
+    "objective": "Declarar la primera versión de producto y documentar su publicación sin cambiar la promoción por SHA.",
+    "requirements": [{
+      "id": "REQ-VERSION",
+      "statement": "Usar SemVer en el manifiesto raíz y publicar tags y notas tras aprobación.",
+      "criteria": [{
+        "id": "AC-VERSION",
+        "expected": "El manifiesto declara 0.1.0; la documentación distingue versión declarada, etiqueta y SHA desplegado.",
+        "checks": ["scope", "test", "lint", "build", "secrets"],
+        "paths": [
+          ".github/di-scopes/TASK-DI-338/DEL-PRODUCT-VERSION-20261231.json",
+          "package.json",
+          "docs/reconcile.md",
+          "README.md"
+        ]
+      }]
+    }]
+  }
+}
