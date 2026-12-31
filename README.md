@@ -2,6 +2,9 @@
 
 Plataforma modular de inteligencia profesional para desarrolladores. MVP: radar tecnológico, análisis de ofertas y brechas de habilidades.
 
+La versión de producto se declara en el [`package.json` raíz](package.json).
+Consulta la [política de versionado y publicación](docs/reconcile.md#versionado-del-producto).
+
 ## Centro de control y eficiencia de IA
 
 [Guía rápida en español](docs/efficiency-quickstart.md): presupuesto y atención observados, caché, métricas privadas por tarea y prueba sintética completa de contexto compacto con evidencia obligatoria, checkpoint y MCP de metadatos. Sin inferencia, ahorro de tokens demostrado ni control automático.

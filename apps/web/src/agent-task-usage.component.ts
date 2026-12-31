@@ -1,11 +1,16 @@
 import { ChangeDetectionStrategy, Component, DestroyRef, computed, inject, signal } from '@angular/core';
 import { HttpClient } from '@angular/common/http';
 import { timeout, type Subscription } from 'rxjs';
-import { budgetKey, dimensions, isDimension, parseLimit, selectedMetric, taskThreshold, type BudgetKey } from './task-usage';
+import { budgetKey, dimensions, isDimension, parseLimit, selectedMetric, taskThreshold, type BudgetKey, type TaskFeed } from './task-usage';
 import { TaskBudgetState } from './task-budget-state';
 import { compactTaskDigest,formatBudgetLimit } from './budget-display';
 import type { BudgetDimension } from '../../api/src/delivery/budget-thresholds';
 import { panelStyles } from './panel-ui';
+
+type HistoryTask=NonNullable<TaskFeed['snapshot']>['tasks'][number];
+const dates=new Intl.DateTimeFormat('es',{dateStyle:'medium',timeStyle:'short'});
+const numbers=new Intl.NumberFormat('es');
+const outcomes={completed:'Terminada',failed:'Fallida',blocked:'Bloqueada',cancelled:'Cancelada',unknown:'Resultado pendiente'};
 
 @Component({
   selector:'app-agent-task-usage',changeDetection:ChangeDetectionStrategy.OnPush,
@@ -20,13 +25,50 @@ import { panelStyles } from './panel-ui';
     .metrics{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,12rem),1fr));gap:.6rem;margin-block:1rem}
     .metrics div{min-width:0;border:1px solid var(--line);border-radius:.5rem;padding:.6rem;overflow-wrap:anywhere}
     dt{font-weight:600} dd{margin:0} .meta{font-size:.875rem}
+    .history{list-style:none;padding:0;margin:1rem 0}
+    .history li{border-top:1px solid var(--line);padding:.8rem 0;overflow-wrap:anywhere}
+    .history h3,.history p{margin:0 0 .35rem}
+    .usage-line{display:flex;flex-wrap:wrap;gap:.25rem 1rem;font-variant-numeric:tabular-nums}
+    summary{cursor:pointer;font-weight:600;padding:.5rem 0}
+    form{max-width:28rem;margin-top:.7rem}
     .sr-only{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap;border:0;}
   `],template:`
   <section aria-labelledby="task-usage-heading">
-    <header><div><h2 id="task-usage-heading">Consumo por tarea importada</h2>
-      <p>Datos de tareas del adaptador, sin vincular a agentes o sesiones. Las fuentes pueden solaparse y nunca se suman.</p></div>
+    <header><div><h2 id="task-usage-heading">Historial de consumo por tarea</h2>
+      <p>Consulta los tokens registrados para cada tarea. Puedes ponerle un nombre para reconocerla después.</p></div>
       <button type="button" class="secondary" [disabled]="loading()" (click)="refresh()">Actualizar consumo</button></header>
-    <p role="status" aria-label="Estado de la fuente de consumo">{{ connection() }}</p>
+    <p role="status" aria-label="Estado de importación">{{ connection() }}</p>
+    @if (feed()?.snapshot; as snapshot) {
+      @if (snapshot.tasks.length) {
+        <p class="meta">{{ snapshot.returnedTasks }} de {{ snapshot.totalTasks }} tareas. Los valores pueden estar incompletos; las fuentes se muestran por separado.</p>
+        <ul class="history" aria-label="Tareas recientes">
+          @for (t of snapshot.tasks; track t.taskId) {
+            <li>
+              <h3>{{ names()[t.taskId] || 'Tarea sin nombre' }}</h3>
+              <p class="meta">{{ taskDate(t) }} · {{ taskOutcome(t) }}</p>
+              <p class="usage-line">
+                @for (source of t.streams; track source.id) {
+                  <span>{{ sourceName(source.id) }}: {{ observedTokens(source) }}</span>
+                } @empty { <span>Sin datos de consumo</span> }
+              </p>
+              <details>
+                <summary [attr.aria-label]="'Cambiar nombre: ' + (names()[t.taskId] || 'tarea sin nombre') + ', ' + taskDate(t)">Cambiar nombre</summary>
+                <form (submit)="$event.preventDefault(); saveName(t.taskId, name.value)">
+                  <label [for]="'task-name-' + $index">Nombre de la tarea</label>
+                  <input [id]="'task-name-' + $index" #name maxlength="80" [value]="names()[t.taskId] || ''" />
+                  <p class="meta">Se guarda en este navegador. Déjalo vacío para quitar el nombre.</p>
+                  <button type="submit" class="secondary">Guardar nombre</button>
+                </form>
+              </details>
+            </li>
+          }
+        </ul>
+        <p role="status">{{ nameFeedback() }}</p>
+      } @else { <p>Aún no hay tareas registradas.</p> }
+    }
+    <details>
+      <summary>Costes, presupuestos y datos técnicos</summary>
+      <p>Consumo sin vincular a agentes o sesiones. Las fuentes pueden solaparse y nunca se suman.</p>
     @if (feed()?.snapshot; as snapshot) {
       <p class="meta">Adaptador: {{ snapshot.adapter.id }} · {{ snapshot.adapter.version }}. {{ snapshot.returnedTasks }} de {{ snapshot.totalTasks }} tareas; {{ snapshot.omittedEvents }} eventos omitidos.
         Última lectura: {{ feed()?.readAt }}. {{ feed()?.cached ? 'Lectura en caché.' : '' }} Frescura de ejecución no observada; no es consumo en directo.</p>
@@ -39,12 +81,12 @@ import { panelStyles } from './panel-ui';
           <div><label for="import-task">Tarea de origen</label>
             <select id="import-task" #task [value]="taskId()" (change)="chooseTask(task.value)">
               <option value="">Seleccionar tarea</option>
-              @for (t of snapshot.tasks; track t.taskId) { <option [value]="t.taskId" [attr.title]="t.taskId">{{ compactTask(t.taskId) }}</option> }
+              @for (t of snapshot.tasks; track t.taskId) { <option [value]="t.taskId">{{ names()[t.taskId] || taskDate(t) }} · {{ compactTask(t.taskId) }}</option> }
             </select></div>
-          <div><label for="import-stream">Stream de consumo</label>
+           <div><label for="import-stream">Fuente de consumo</label>
             <select id="import-stream" #stream [disabled]="!selectedTask()" [value]="streamId()" (change)="chooseStream(stream.value)">
               <option value="">Seleccionar stream</option>
-              @for (s of selectedTask()?.streams??[]; track s.id) { <option [value]="s.id">{{ s.id }}</option> }
+               @for (s of selectedTask()?.streams??[]; track s.id) { <option [value]="s.id">{{ sourceName(s.id) }}</option> }
             </select></div>
           <div><label for="import-dimension">Dimensión del presupuesto</label>
             <select id="import-dimension" #dimension [disabled]="!selectedStream()" [value]="dimensionId()" (change)="chooseDimension(dimension.value)">
@@ -80,6 +122,7 @@ import { panelStyles } from './panel-ui';
     <p class="meta">Los límites guardados permanecen solo en este navegador (hasta 32 selecciones). No se envían a la API, al agente ni al modelo.</p>
     @if (preferences().length || storageError()) { <button type="button" class="secondary" (click)="clear()">Borrar todos los presupuestos locales</button> }
     @if (storageError()) { <p role="alert">{{ storageError() }}</p> }
+    </details>
   </section>
   `
 })
@@ -97,6 +140,8 @@ export class AgentTaskUsage {
   readonly streamId=signal('');
   readonly dimensionId=signal<BudgetDimension|''>('');
   readonly draft=signal('');
+  readonly names=signal<Record<string,string>>({});
+  readonly nameFeedback=signal('');
   readonly preferences=this.state.preferences;
   readonly storageError=this.state.storageError;
   readonly labels=dimensions;
@@ -157,7 +202,8 @@ export class AgentTaskUsage {
     this.request=this.http.get<unknown>('/api/agents/task-usage').pipe(timeout(10_000)).subscribe({
       next:v=>{
         const old=this.feed()?.snapshot?.adapter;
-        if(!this.state.publish(v)){this.chooseTask('');this.schedule();return;}
+         if(!this.state.publish(v)){this.chooseTask('');this.schedule();return;}
+         this.readNames();
         const next=this.feed()?.snapshot?.adapter;
         if(!this.selectedTask()||!old||old.id!==next?.id||old.version!==next?.version)this.chooseTask('');
         else if(!this.selectedStream())this.chooseStream('');
@@ -167,6 +213,40 @@ export class AgentTaskUsage {
   }
   private failure(){this.state.fail();this.chooseTask('');this.schedule();}
   private schedule(){this.loading.set(false);if(!this.closed)this.timer=setTimeout(()=>this.refresh(),60_000);}
+  taskDate(task:HistoryTask){
+    const date=task.startedAt??task.finishedAt;
+    return date?dates.format(new Date(date)):'Fecha desconocida';
+  }
+  taskOutcome(task:HistoryTask){return outcomes[task.outcome??'unknown'];}
+  sourceName(id:string){return id==='native'?'OpenCode':id==='go'?'OpenCode Go':id;}
+  observedTokens(stream:HistoryTask['streams'][number]){
+    const total=selectedMetric(stream,'totalTokens').knownSubtotal;
+    return total===null?'sin tokens registrados':`${numbers.format(total)} tokens`;
+  }
+  private nameKey(taskId:string){
+    const adapter=this.feed()?.snapshot?.adapter;
+    return JSON.stringify(['di.task-name.v1',adapter?.id,adapter?.version,taskId]);
+  }
+  private readNames(){
+    const names:Record<string,string>={};
+    try {
+      for(const task of this.feed()?.snapshot?.tasks??[]){
+        const name=localStorage.getItem(this.nameKey(task.taskId));
+        if(name&&name.length<=80)names[task.taskId]=name;
+      }
+    } catch { this.nameFeedback.set('No se pudieron leer los nombres guardados en este navegador.'); }
+    this.names.set(names);
+  }
+  saveName(taskId:string,value:string){
+    const name=value.trim();
+    if(name.length>80||!this.feed()?.snapshot?.tasks.some(t=>t.taskId===taskId))return;
+    try {
+      if(name)localStorage.setItem(this.nameKey(taskId),name);
+      else localStorage.removeItem(this.nameKey(taskId));
+      this.names.update(names=>({...names,[taskId]:name}));
+      this.nameFeedback.set(name?'Nombre guardado.':'Nombre quitado.');
+    } catch { this.nameFeedback.set('No se pudo guardar el nombre en este navegador.'); }
+  }
   chooseTask(v:string){this.taskId.set(v);this.chooseStream('');}
   chooseStream(v:string){this.streamId.set(v);this.chooseDimension('');}
   chooseDimension(v:string){this.dimensionId.set(isDimension(v)?v:'');this.draft.set(String(this.currentBudget()?.limit??''));}

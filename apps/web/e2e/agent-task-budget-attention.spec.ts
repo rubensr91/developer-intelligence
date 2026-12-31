@@ -34,10 +34,12 @@ test('task-budget attention shares actual configuration and exactly one existing
   let reads=0;const writes:string[]=[];
   page.on('request',req=>{if(new URL(req.url()).pathname==='/api/agents/task-usage')reads++;if(req.url().includes('/api/')&&req.method()!=='GET')writes.push(req.method());});
   await page.setViewportSize({width:320,height:844});await page.goto('/#agentes');
-  const panel=page.getByRole('region',{name:'Consumo por tarea importada'});
+  const panel=page.getByRole('region',{name:'Historial de consumo por tarea'});
+  const advanced=panel.getByText('Costes, presupuestos y datos técnicos',{exact:true});
+  await advanced.click();
   const queue=page.getByRole('region',{name:'Presupuestos locales de tareas importadas · sin vincular'});
   await expect(panel.getByText('Datos de consumo importados')).toBeVisible();expect(reads).toBe(1);await expect(queue).toHaveCount(0);
-  const task=panel.getByLabel('Tarea de origen'),streamField=panel.getByLabel('Stream de consumo'),dimension=panel.getByLabel('Dimensión del presupuesto'),limit=panel.getByLabel('Límite local');
+  const task=panel.getByLabel('Tarea de origen'),streamField=panel.getByLabel('Fuente de consumo'),dimension=panel.getByLabel('Dimensión del presupuesto'),limit=panel.getByLabel('Límite local');
   const save=panel.getByRole('button',{name:'Guardar presupuesto local'});
   await task.selectOption(id);await streamField.selectOption('native');await dimension.selectOption('totalTokens');await limit.fill('100');await save.click();
   await expect(queue.getByText('Subtotal importado alcanzó o superó el 100 % del límite')).toBeVisible();
@@ -48,8 +50,7 @@ test('task-budget attention shares actual configuration and exactly one existing
   await expect(queue.locator('.sr-only')).toHaveText(id);
   await expect(queue.locator(`[title="${other}"]`)).toHaveCount(0);
   await expect(task).toHaveValue(id);
-  await expect(task.locator(`option[value="${id}"]`)).toHaveAttribute('title',id);
-  await expect(task.locator(`option[value="${id}"]`)).toHaveText('a'.repeat(12)+'…'+'a'.repeat(8));
+  await expect(task.locator(`option[value="${id}"]`)).toContainText('a'.repeat(12)+'…'+'a'.repeat(8));
   await expect(queue.getByText('SESSION-DEMO',{exact:false})).toHaveCount(0);
   await streamField.selectOption('go');await dimension.selectOption('totalTokens');await limit.fill('100');await save.click();
   await expect(queue.getByText('Umbral de tarea indeterminado')).toBeVisible();
@@ -72,6 +73,7 @@ test('task-budget attention shares actual configuration and exactly one existing
   await page.setViewportSize({width:320,height:844});
   const stored=await page.evaluate(k=>localStorage.getItem(k),storageKey);
   await page.reload();await expect(panel.getByText('Datos de consumo importados')).toBeVisible();
+  await advanced.click();
   await expect(queue.getByRole('listitem')).toHaveCount(3);expect(reads).toBe(2);
   const refresh=panel.getByRole('button',{name:'Actualizar consumo'});
   const refreshOnce=async(expected:number)=>{await refresh.click();await expect.poll(()=>reads).toBe(expected);await expect(refresh).toBeEnabled();};
@@ -95,9 +97,10 @@ test('malformed task preferences stay unavailable until explicit clear, never re
   const invalid='{"schemaVersion":1,"entries":[{"limit":0}]}';
   await page.addInitScript(({key,raw})=>localStorage.setItem(key,raw),{key:storageKey,raw:invalid});
   await installApiMocks(page,{taskUsage:feed()});await page.goto('/#agentes');
-  const panel=page.getByRole('region',{name:'Consumo por tarea importada'}),queue=page.getByRole('region',{name:'Presupuestos locales de tareas importadas · sin vincular'});
+  const panel=page.getByRole('region',{name:'Historial de consumo por tarea'}),queue=page.getByRole('region',{name:'Presupuestos locales de tareas importadas · sin vincular'});
+  await panel.getByText('Costes, presupuestos y datos técnicos',{exact:true}).click();
   await expect(queue.getByText('Preferencias de tareas locales no disponibles; no hay evaluación de presupuesto.')).toBeVisible();
-  await panel.getByLabel('Tarea de origen').selectOption(id);await panel.getByLabel('Stream de consumo').selectOption('native');
+  await panel.getByLabel('Tarea de origen').selectOption(id);await panel.getByLabel('Fuente de consumo').selectOption('native');
   await panel.getByLabel('Dimensión del presupuesto').selectOption('totalTokens');await panel.getByLabel('Límite local').fill('100');
   await panel.getByRole('button',{name:'Guardar presupuesto local'}).click();
   expect(await page.evaluate(k=>localStorage.getItem(k),storageKey)).toBe(invalid);

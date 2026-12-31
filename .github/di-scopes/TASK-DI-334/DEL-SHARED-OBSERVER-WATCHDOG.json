@@ -3,7 +3,7 @@
   "taskId": "TASK-DI-334",
   "base": {
     "algorithm": "sha1",
-    "hash": "782f30a6f3f5314a1c9ce1b65e1d7cdb16c123d8"
+    "hash": "564adaa1fd734c39dd2d24cfb415a8df379a2d26"
   },
   "allowedPrefixes": [
     ".github/di-scopes/TASK-DI-334/DEL-SHARED-OBSERVER-WATCHDOG.json",
