@@ -549,7 +549,7 @@ export function optionalGatewayObservationDir(config, paths, releaseDir, project
       journalDir: paths.diagnostics, configPath: paths.releaseConfig, controlDir: paths.control,
       relayConfig: paths.relayConfig, rotationAnchor: paths.anchor, epochPointer: paths.epochPointer,
       historyDir: paths.history, agentRegistryDir: paths.registry, taskMetricsDir: config.taskMetricsDir,
-      quotaCacheDir: optionalQuotaCacheDir(config, paths, releaseDir, projectRoot), gatewayObservationDir }, projectRoot);
+      quotaCacheDir: optionalQuotaCacheDir(config, paths, releaseDir, projectRoot) ?? undefined, gatewayObservationDir }, projectRoot);
     return gatewayObservationDir;
   } catch { return null; }
 }

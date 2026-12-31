@@ -2062,6 +2062,8 @@ test('gateway observation is an explicit canonical setting and omits unsafe dire
   await symlink(target, alias);
   const select = config => optionalGatewayObservationDir(config, paths, paths.release, project);
   assert.equal(select({}), null);
+  assert.equal(select({gatewayObservationDir: target}), target);
+  assert.equal(select({gatewayObservationDir: target, quotaCacheDir: join(base, 'absent')}), target);
   for (const value of ['relative', target + '/', target + '/../gateway', 7, null]) {
     await writeFile(file, JSON.stringify({gatewayObservationDir: value}), {mode: 0o600});
     assert.throws(() => settings(paths), /settings-invalid/);
