@@ -254,7 +254,7 @@ y cuotas. `quota` y `cli` exigen también secretos, scope, lint y trace;
 una evidencia v1 sin el campo específico se interpreta como not-run, no aprobado.
 `cli` ejecuta la suite y el empaquetado temporal completos del CLI en los
 runtimes secundarios, sólo para los paths M existentes admitidos por el selector. El perfil
-`application` exige la gate `Runtime compatibility tests` (campo `application`),
+`application` exige la gate `Application compatibility tests` (campo `application`),
 que ejecuta toda la suite API, CLI test/pack o web typecheck según los límites
 de código afectados, además de build/smoke y evidencia; el primario sigue full.
 Los pushes no cambian.

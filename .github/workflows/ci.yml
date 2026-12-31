@@ -192,7 +192,7 @@ jobs:
         run: |
           npm --prefix packages/di-cli test
           npm --prefix packages/di-cli run test:pack
-      - name: Runtime compatibility tests
+      - name: Application compatibility tests
         if: steps.profile.outputs.mode == 'application'
         env:
           DI_CI_EVENT: ${{ github.event_name }}

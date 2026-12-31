@@ -13,7 +13,12 @@
     ".github/scripts/di-release-supervisor.test.mjs",
     ".github/scripts/di-up.mjs",
     ".github/scripts/di-up.test.mjs",
-    "docs/reconcile.md"
+    "docs/reconcile.md",
+    ".github/scripts/di-release-attestation.mjs",
+    ".github/scripts/di-release-attestation.test.mjs",
+    ".github/workflows/ci.yml",
+    "docs/delivery-cli.md",
+    ".github/scripts/di-ci-profile.test.mjs"
   ],
   "sensitivePrefixes": [
     ".github",
@@ -22,11 +27,15 @@
     ".github/scripts/di-release-supervisor.mjs",
     ".github/scripts/di-release-supervisor.test.mjs",
     ".github/scripts/di-up.mjs",
-    ".github/scripts/di-up.test.mjs"
+    ".github/scripts/di-up.test.mjs",
+    ".github/scripts/di-release-attestation.mjs",
+    ".github/scripts/di-release-attestation.test.mjs",
+    ".github/workflows/ci.yml",
+    ".github/scripts/di-ci-profile.test.mjs"
   ],
   "trace": {
     "revision": 1,
-    "objective": "Evitar dependencia de temporales globales para staging gestionado y reportar agotamiento de inodos sin afectar procesos ajenos.",
+    "objective": "Evitar dependencia de temporales globales para staging gestionado y reportar agotamiento de inodos sin afectar procesos ajenos. Resolver colisión de nombres CI PR/release que bloqueaba piloto base.",
     "requirements": [
       {
         "id": "REQ-PRIVATE-TEMP",
@@ -51,6 +60,32 @@
               ".github/scripts/di-up.mjs",
               ".github/scripts/di-up.test.mjs",
               "docs/reconcile.md"
+            ]
+          }
+        ]
+      },
+      {
+        "id": "REQ-ATTESTATION-BOUNDARY",
+        "statement": "Separar gate PR de marcadores v2 de release, permitir base histórica full únicamente con gate PR omitida explícita en 3 jobs; no relajar gates ni activar v2.",
+        "criteria": [
+          {
+            "id": "AC-ATTESTATION-BOUNDARY",
+            "expected": "Reproduce base #369 full con Runtime compatibility tests omitida, confirma v1; bloquea gate PR ejecutada/parcial/duplicada y mezcla con v2 o gate full ausente. Usa nombres distintos para futura v2 y aplicación; CI piloto real sobre base, sin autoridad adicional.",
+            "checks": [
+              "scope",
+              "test",
+              "lint",
+              "build",
+              "secrets"
+            ],
+            "paths": [
+              ".github/scripts/di-release-attestation.mjs",
+              ".github/scripts/di-release-attestation.test.mjs",
+              ".github/workflows/ci.yml",
+              "docs/delivery-cli.md",
+              "docs/reconcile.md",
+              ".github/di-scopes/TASK-DI-368/DEL-PRIVATE-RELEASE-TEMP.json",
+              ".github/scripts/di-ci-profile.test.mjs"
             ]
           }
         ]

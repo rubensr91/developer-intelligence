@@ -54,7 +54,7 @@ Solo repositorio público, origen HTTPS derivado exactamente del repo, ID establ
 
 El lector admite de forma retrocompatible la evidencia histórica v1 (las tres suites completas) y prepara un contrato v2 **aún no emitido por el workflow actual**. No cambia la configuración privada ni su binding de repositorio, ni autoriza a ejecutar un candidato por el nombre de un job. La revisión de GitHub, el intento exacto, la ref y el SHA siguen siendo obligatorios.
 
-El futuro workflow v2 debe declarar explícitamente, en cada job, los pasos `DI release policy v2 full` y `DI release policy v2 compatibility` (exactamente uno exitoso, el otro omitido de forma explícita). Node 26.15.1 siempre ejecuta todos los gates. En cambios que admitan compatibilidad, ambos secundarios ejecutan verificación de runtime, instalación congelada, `Runtime compatibility tests`, build y smoke; los seis gates comunes o completos omitidos deben constar como `skipped`, no como ausentes ni exitosos. Todos ejecutan selección/contrato de perfil, registro y guardado de evidencia; el trace completo se conserva en las suites full. Cambios no admitidos ejecutan v2 full en los tres runtimes. No se admite una matriz mezclada de un único secundario reducido. Si algún indicador reservado v2 existe, un intento parcial no vuelve a interpretarse como evidencia histórica. La salida v2 distingue `checks: pass | not-run`, `profile` y `compatibilityTests`, sin fabricar gates exitosos. El modo `synthetic-only` sigue sin poder autorizar staging.
+El futuro workflow v2 debe declarar explícitamente, en cada job, los pasos `DI release policy v2 full` y `DI release policy v2 compatibility` (exactamente uno exitoso, el otro omitido de forma explícita). Node 26.15.1 siempre ejecuta todos los gates. En cambios que admitan compatibilidad, ambos secundarios ejecutan verificación de runtime, instalación congelada, `DI release policy v2 runtime compatibility tests`, build y smoke; los seis gates comunes o completos omitidos deben constar como `skipped`, no como ausentes ni exitosos. Todos ejecutan selección/contrato de perfil, registro y guardado de evidencia; el trace completo se conserva en las suites full. Cambios no admitidos ejecutan v2 full en los tres runtimes. No se admite una matriz mezclada de un único secundario reducido. Si algún indicador reservado v2 existe, un intento parcial no vuelve a interpretarse como evidencia histórica. La salida v2 distingue `checks: pass | not-run`, `profile` y `compatibilityTests`, sin fabricar gates exitosos. El modo `synthetic-only` sigue sin poder autorizar staging.
 
 **Rollout obligatorio:** fusionar e instalar este lector mientras CI sigue full v1, comprobar la revisión efectiva del supervisor (incluidos PC1 y PC2) y su capacidad de leer el release completo. Después, en otra revisión, implementar y comprobar la política de riesgo y la suite de compatibilidad real, el advisory PR y el workflow v2. Los clientes anteriores deben seguir fallando cerrado ante evidencia parcial: no activar v2 en los pushes hasta verificar la actualización de los clientes; dejar fallback a full para cambios sensibles y migración. No se afirma reducción de tiempos todavía. No alterar procesos, configuración ni guardas de rotación por este contrato.
 
@@ -359,7 +359,7 @@ cuota pura conservan su política cerrada. La prueba primaria Node26 ejecuta
 siempre **todos** los gates, incluido lint, secretos/rango, scope, Test,
 PostgreSQL y Playwright.
 
-En los secundarios `Runtime compatibility tests` recalcula la clasificación
+En los secundarios `Application compatibility tests` recalcula la clasificación
 a partir del Git exacto y elige exclusivamente módulos de un conjunto fijo:
 API (suite de pruebas API completa si cambia superficie API), CLI (test y
 pack si cambia CLI), web (typecheck si cambia web). Instalan, construyen y
@@ -398,3 +398,16 @@ sustituido. Los diagnósticos muestran `disk-limit` y un detalle cerrado
 libera inodos del host ni garantiza que procesos ajenos u observadores que
 todavía usen el temporal global funcionen; el operador debe resolver esa
 capacidad por separado y verificar el reinicio real.
+
+
+**Separación de gates PR/release (#303, incidencia del piloto #370):**
+`Application compatibility tests` es exclusivamente de PR; el lector
+de releases no la considera evidencia v2. La etiqueta histórica
+`Runtime compatibility tests` de #369 se acepta en un push v1 únicamente
+si aparece exactamente una vez, completada como omitida, en los tres jobs
+y todos los gates full requeridos conservan éxito. Cualquier ejecución,
+duplicado, aparición parcial, mezcla con etiquetas v2 o con la etiqueta
+nueva bloquea. La gate v2 reservada es
+`DI release policy v2 runtime compatibility tests`. No se activa v2:
+desplegar y comprobar el lector corregido en ambos supervisores antes de
+plantear ese cambio de política.
