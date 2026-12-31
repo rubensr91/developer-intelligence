@@ -9,6 +9,7 @@ import { agentRegistryView, openAgentRegistryGrant } from './agent-registry';
 import { McpUsageWriter } from '../delivery/mcp-usage-evidence';
 import { createPinNodeStatusReader, hasPinNodeConfig, PinNodeStatusError } from './pin-node';
 import { commitModelInstructions } from './commit-model';
+import { openQuotaCacheGrant,quotaOverviewInput } from './quota-cache';
 import { gatewayToolInputSchema, hasContextGatewayConfig, openContextGatewayGrant } from './context-gateway';
 
 const annotations = { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false };
@@ -20,7 +21,7 @@ export async function createReadOnlyMcp(env: NodeJS.ProcessEnv) {
   // No implicit defaults, no API credentials or calls. Process spawn and private Unix user are the authorization boundary.
   const pinNodeConfigured = hasPinNodeConfig(env);
   const gatewayConfigured = hasContextGatewayConfig(env);
-  if (env.DI_MCP_ENABLED !== 'true' || (!env.DI_MCP_REPORT_DIR && !env.DI_MCP_PLAN_DIR && !env.DI_MCP_CONTEXT_DIR && !env.DI_MCP_AGENT_REGISTRY_DIR && !pinNodeConfigured && !gatewayConfigured)) throw new Error('MCP disabled or not configured');
+  if (env.DI_MCP_ENABLED !== 'true' || (!env.DI_MCP_REPORT_DIR && !env.DI_MCP_PLAN_DIR && !env.DI_MCP_CONTEXT_DIR && !env.DI_MCP_AGENT_REGISTRY_DIR && !env.DI_MCP_QUOTA_CACHE_DIR && !pinNodeConfigured && !gatewayConfigured)) throw new Error('MCP disabled or not configured');
   const contextDigest = env.DI_MCP_CONTEXT_SHA256;
   if ((env.DI_MCP_CONTEXT_DIR || contextDigest) && (!env.DI_MCP_CONTEXT_DIR || !ContextSelectionDigest.safeParse(contextDigest).success)) throw new Error('MCP context grant invalid');
   const contextDir = env.DI_MCP_CONTEXT_DIR ? await privateDirectory(env.DI_MCP_CONTEXT_DIR) : null;
@@ -29,6 +30,7 @@ export async function createReadOnlyMcp(env: NodeJS.ProcessEnv) {
   const planDir = env.DI_MCP_PLAN_DIR ? await privateDirectory(env.DI_MCP_PLAN_DIR) : null;
   const agentDir = env.DI_MCP_AGENT_REGISTRY_DIR ? await privateDirectory(env.DI_MCP_AGENT_REGISTRY_DIR) : null;
   const agentRegistry = agentDir ? openAgentRegistryGrant(agentDir) : null;
+  const quotaCache = env.DI_MCP_QUOTA_CACHE_DIR ? await openQuotaCacheGrant(env.DI_MCP_QUOTA_CACHE_DIR) : null;
   const pinNode = pinNodeConfigured ? await createPinNodeStatusReader(env) : null;
   const gateway = gatewayConfigured ? await openContextGatewayGrant(env) : null;
   const usage = McpUsageWriter.open(env.DI_MCP_USAGE_EVIDENCE_DIR, env.DI_MCP_AGENT_REGISTRY_DIR);
@@ -59,6 +61,13 @@ export async function createReadOnlyMcp(env: NodeJS.ProcessEnv) {
   }, async (args, extra) => {
     capture(extra);
     try { return response(agentRegistryView(agentRegistry,args.limit)); } catch { return failure(); }
+  });
+  if (quotaCache) server.registerTool('quota_overview', {
+    description: 'Read a compact, explicitly shared local quota cache (Go/Codex). Use once before new work if needed, not once per model or token. Stale/unknown quota is not available; never authorizes inference, spend, switching or dispatch. No provider request, raw aliases, credentials or automatic refresh.',
+    inputSchema: quotaOverviewInput, annotations: {...annotations,idempotentHint:false},
+  }, async (args,extra)=>{
+    capture(extra);
+    try { return {content:[{type:'text' as const,text:JSON.stringify(await quotaCache.read(args))}]}; } catch { return failure(); }
   });
   if (pinNode) server.registerTool('pin_node_status', {
     description: 'Read the verified status and sequence of the operator-configured local SQLite pin node over its loopback HTTP endpoint with the private reader credential. No arguments, no writes, no cached snapshot, no identifiers, URLs, paths, digests or credentials returned. Not an anti-rollback proof or activation authority.',

@@ -3,7 +3,7 @@
   "taskId": "TASK-DI-301",
   "base": {
     "algorithm": "sha1",
-    "hash": "588557325eab24bb16d31fa314383f15a92c53f2"
+    "hash": "512e2156464643f9d12eea246400a940ab918d5b"
   },
   "allowedPrefixes": [
     ".github/di-scopes/TASK-DI-301/DEL-GO-QUOTA-WATCH.json",
