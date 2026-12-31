@@ -1,0 +1,36 @@
+name: CLI compatibility
+on:
+  pull_request:
+    paths:
+      - 'packages/di-cli/**'
+      - '.github/workflows/cli-compatibility.yml'
+      - 'package.json'
+  push:
+    branches: [develop]
+    paths:
+      - 'packages/di-cli/**'
+      - '.github/workflows/cli-compatibility.yml'
+      - 'package.json'
+permissions:
+  contents: read
+concurrency:
+  group: cli-compatibility-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  portable:
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: '26.15.1'
+      - name: Portable CLI contract
+        run: npm --prefix packages/di-cli test
+      - name: Install and verify temporary package
+        run: npm --prefix packages/di-cli run test:pack

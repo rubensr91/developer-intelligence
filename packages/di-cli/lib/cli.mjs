@@ -1,0 +1,78 @@
+import { homedir } from 'node:os';
+import { posix, win32 } from 'node:path';
+
+export const VERSION_SCHEMA=1;
+const commands=Object.freeze([
+  {name:'help',description:'Muestra los comandos disponibles.'},
+  {name:'version',description:'Muestra la versión instalada de DI CLI.'},
+  {name:'paths',description:'Muestra la ubicación propuesta de estado local, sin crearla.'},
+]);
+/** @typedef {{command:'help'|'version'|'paths',json:boolean}} Command */
+const usageError=()=>new Error('Argumentos no admitidos.');
+/** @param {string} v */
+const hasControl=v=>Array.from(v).some(c=>{const code=c.charCodeAt(0);return code<32||code===127;});
+/** Strict, bounded and non-executing; never echo an unrecognized argument.
+ * @param {unknown[]} args
+ * @returns {Command}
+ */
+export function parseArgs(args){
+  if(!Array.isArray(args)||args.length>2||args.some(a=>typeof a!=='string'||a.length>80||hasControl(a)))throw usageError();
+  const copy=[...args],json=copy.at(-1)==='--json';if(json)copy.pop();
+  if(copy.length>1)throw usageError();
+  const verb=copy[0];
+  const command=verb===undefined||verb==='--help'||verb==='help'?'help':verb==='--version'||verb==='version'?'version':verb==='paths'?'paths':null;
+  if(command===null)throw usageError();
+  return {command,json};
+}
+/** @param {unknown} value */
+const clean=(value)=>typeof value==='string'&&value.length<=2048&&!hasControl(value);
+/** @param {string|undefined} value @param {string} platform */
+function nativeAbsolute(value,platform){
+  if(!clean(value))return false;
+  const path=platform==='win32'?win32:posix;
+  // Do not propose a remote UNC or device path for private state.
+  if(platform==='win32'&&!/^[A-Za-z]:[\\/]/.test(value))return false;
+  if(!path.isAbsolute(value))return false;
+  return path.normalize(value)!==path.parse(value).root;
+}
+/** Only proposes a location. Does not mkdir, stat, read credentials, trust
+ * existing permissions or relocate any existing DI supervisor state.
+ * @param {string} platform @param {NodeJS.ProcessEnv} env @param {string} home
+ */
+export function stateLocation(platform=process.platform,env=process.env,home=homedir()){
+  const unavailable={platform,stateDirectory:null,configured:false,privateVerified:false,filesCreated:false};
+  if(!['linux','darwin','win32'].includes(platform))return {...unavailable,source:'unsupported-platform'};
+  const path=platform==='win32'?win32:posix;
+  let root=null,source='home';
+  if(platform==='win32'&&nativeAbsolute(env.LOCALAPPDATA,platform)){root=env.LOCALAPPDATA;source='local-app-data';}
+  else if(platform==='linux'&&nativeAbsolute(env.XDG_STATE_HOME,platform)){root=env.XDG_STATE_HOME;source='xdg-state-home';}
+  else if(nativeAbsolute(home,platform)){
+    root=platform==='win32'?path.join(home,'AppData','Local'):platform==='darwin'?path.join(home,'Library','Application Support'):path.join(home,'.local','state');
+  }
+  if(root===null)return {...unavailable,source:'home-unavailable'};
+  const directory=path.join(path.normalize(root),'developer-intelligence','cli');
+  return {...unavailable,stateDirectory:directory,source};
+}
+const envelope=(command,result)=>({schemaVersion:VERSION_SCHEMA,command,ok:true,result,executionAuthorized:false,modelCalls:0});
+const helpText=()=>['Developer Intelligence CLI','Uso: di [help|version|paths] [--json]','',...commands.map(c=>`  ${c.name.padEnd(10)} ${c.description}`),'','--help y --version funcionan también. Ningún comando usa un modelo.'].join('\n');
+/** @param {string[]} args @param {unknown} version
+ * @param {{platform?:string,env?:NodeJS.ProcessEnv,home?:string}} system
+ * @returns {{code:number,stdout:string,stderr:string}} */
+export function runCli(args,version,system={}){
+  const json=Array.isArray(args)&&args.includes('--json');
+  const error=(code,message)=>({code,stdout:'',stderr:json?JSON.stringify({schemaVersion:VERSION_SCHEMA,ok:false,error:{code,message},executionAuthorized:false,modelCalls:0})+'\n':message+'\n'});
+  try{
+    if(typeof version!=='string'||!/^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/.test(version)||version.length>80)return error(1,'Versión instalada no verificable.');
+    let parsed;
+    try{parsed=parseArgs(args);}catch{return error(2,'Argumentos no admitidos. Ejecuta di help.');}
+    let result,text;
+    switch(parsed.command){
+      case 'help':result={commands,usage:'di [help|version|paths] [--json]'};text=helpText();break;
+      case 'version':result={name:'Developer Intelligence CLI',version};text=version;break;
+      case 'paths':
+        result=stateLocation(system.platform,system.env,system.home);
+        text=result.stateDirectory?`Estado CLI propuesto: ${result.stateDirectory}\nSin verificar ni crear archivos.`:'No se pudo determinar una ubicación local compatible.';break;
+    }
+    return {code:0,stdout:(parsed.json?JSON.stringify(envelope(parsed.command,result)):text)+'\n',stderr:''};
+  }catch{return error(1,'CLI local no disponible.');}
+}
