@@ -3,7 +3,7 @@
   "taskId": "TASK-DI-322",
   "base": {
     "algorithm": "sha1",
-    "hash": "2b052b012b0575e2e5bf77a56f1dea848c6fa1fe"
+    "hash": "bd9036d71a78430e9f5525fee75a17f89c894b3b"
   },
   "allowedPrefixes": [
     ".github/di-scopes/TASK-DI-322/DEL-CLI-TASK-PLAN-VIEW.json",
