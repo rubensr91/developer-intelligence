@@ -3,7 +3,7 @@
   "taskId": "TASK-DI-320",
   "base": {
     "algorithm": "sha1",
-    "hash": "30e1eab1edfc305b97ded0c7ac6ea91be30133fd"
+    "hash": "0aa5725e45f93dca0b71c5c6d903099b3fe0efde"
   },
   "allowedPrefixes": [
     ".github/di-scopes/TASK-DI-320/DEL-CLI-PROJECT-INFO.json",
@@ -34,7 +34,7 @@
         "criteria": [
           {
             "id": "AC-PROJECT-INFO",
-            "expected": "di project info y JSON en CLI; ausencia/invalid/unavailable honestos; carpeta Unicode/espacios, symlink/junction/hardlink, no ascender ni exponer datos arbitrarios; instalación temporal y dogfood DI, OS no verificados hasta CI.",
+            "expected": "di project info y JSON en CLI; ausencia/invalid/unavailable honestos; carpeta Unicode/espacios, symlink/junction/hardlink, no ascender ni exponer datos arbitrarios; instalación temporal y dogfood DI, OS no verificados hasta CI.; Windows PowerShell help/version además del shim CMD.",
             "checks": [
               "scope",
               "test",

@@ -31,7 +31,9 @@ try{
     execute=(args)=>call(cmd,['/d','/s','/c',`""${shim}" ${args.join(' ')}"`],{windowsVerbatimArguments:true});
     checks.push('cmd');
     const ps=call('pwsh',['-NoProfile','-NonInteractive','-Command','& $env:DI_TEST_SHIM --version'],{env:{...env,DI_TEST_SHIM:shim}});
-    assert.equal(ps.trim(),metadata.version);checks.push('powershell-cmd-shim');
+    assert.equal(ps.trim(),metadata.version);
+    const psHelp=call('pwsh',['-NoProfile','-NonInteractive','-Command','& $env:DI_TEST_SHIM --help'],{env:{...env,DI_TEST_SHIM:shim}});
+    assert.match(psHelp,/Developer Intelligence/);checks.push('powershell-cmd-shim','powershell-help');
   }else{execute=(args)=>call(installed,args);checks.push('native-npm-shim');}
   const own=JSON.parse(execute(['project','info','--json']));assert.equal(own.command,'project-info');assert.equal(own.executionAuthorized,false);assert.equal(own.result.name,metadata.name);assert.equal(own.result.version,metadata.version);checks.push('project-info');
   assert.equal(execute(['--version']).trim(),metadata.version);assert.match(execute(['--help']),/Developer Intelligence/);
