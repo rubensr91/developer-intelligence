@@ -58,7 +58,7 @@ export function createCodexQuotaSession(binding:CodexQuotaBinding,source:Readabl
       if(typeof msg.method==='string'){
         if(Object.hasOwn(msg,'id')){terminate('server-request');return;}
         if(Object.hasOwn(msg,'result')||Object.hasOwn(msg,'error')){terminate('protocol-error');return;}
-        if(hadRead&&msg.method==='account/updated'){
+        if((hadRead||active?.phase==='account-ready')&&msg.method==='account/updated'){
           emitChange('account-changed');terminate('refresh-required',false);return;
         }
         if(hadRead&&msg.method==='account/rateLimits/updated'){

@@ -556,7 +556,7 @@ la carga inicial de la cuenta y confirmar que es de tipo ChatGPT; no copia
 correo, workspace, ID de usuario ni tokens al resultado o caché. Si la cuenta
 no es ChatGPT o la confirmación falla, se abstiene. Una notificación inicial
 antes de la confirmación no anula una cuota que aún no se ha consultado;
-después de enviar una lectura, un cambio de cuenta sigue invalidando y
+después de confirmar el tipo, un cambio de cuenta sigue invalidando y
 deteniendo el observador. Confirmar el tipo no prueba que OpenCode y la app
 usen la misma identidad.
 

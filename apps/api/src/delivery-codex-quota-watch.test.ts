@@ -17,11 +17,12 @@ const line=(o:unknown)=>JSON.stringify(o)+'\n';
 const chatgptAccount={account:{type:'chatgpt',email:'never-copy@example.invalid'},userId:'never-copy-user'};
 const startupMethods=['initialize','initialized','account/read'];
 const quotaRead='account/rateLimits/read';
-function fake(respond?:(m:Msg,from:PassThrough)=>void,accountResponse:unknown=chatgptAccount){
+function fake(respond?:(m:Msg,from:PassThrough)=>void,accountResponse:unknown=chatgptAccount,changeAfterAccount=false){
  const from=new PassThrough(),to=new PassThrough(),sent:Msg[]=[];
  to.on('data',(b:Buffer)=>{const m=JSON.parse(b.toString()) as Msg;sent.push(m);queueMicrotask(()=>{
     if(m.method==='initialize')from.write(line({id:m.id,result:{userAgent:'test/1'}}));
-    if(m.method==='account/read')from.write(line({method:'account/updated'})+line({id:m.id,result:accountResponse}));
+    if(m.method==='account/read')from.write(line({method:'account/updated'})+line({id:m.id,result:accountResponse})+
+      (changeAfterAccount?line({method:'account/updated'}):''));
    if(m.method==='account/rateLimits/read'){if(respond)respond(m,from);else from.write(line({id:m.id,result:payload}));}
  });});
  return{from,to,sent};
@@ -47,6 +48,13 @@ test('long lived connection initializes once, distinct reads and no reflected no
     assert.deepEqual(f.sent.map(m=>m.method),startupMethods);
     session.close();
   }
+ });
+ test('an account change after readiness in the same frame batch prevents the first quota read',async()=>{
+  const f=fake(undefined,chatgptAccount,true),changes:string[]=[];
+  const session=createCodexQuotaSession(binding,f.from,f.to,reason=>changes.push(reason),()=>base);
+  const result=await session.read();
+  assert.equal(result.reason,'refresh-required');assert.equal(result.readRequestSent,false);
+  assert.deepEqual(changes,['account-changed']);assert.deepEqual(f.sent.map(m=>m.method),startupMethods);
  });
 test('concurrent notifications invalidate response; unexpected requests and expired leases do not get an answer',async()=>{
  const f=fake((m,out)=>out.write(line({id:m.id,result:payload})+line({method:'account/rateLimits/updated'})));
