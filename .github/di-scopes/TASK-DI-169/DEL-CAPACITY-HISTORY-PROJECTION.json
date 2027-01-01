@@ -1,0 +1,51 @@
+{
+  "schemaVersion": 1,
+  "taskId": "TASK-DI-169",
+  "base": {
+    "algorithm": "sha1",
+    "hash": "7112580357a776fde25ce610804450c6705094f2"
+  },
+  "allowedPrefixes": [
+    ".github/di-scopes/TASK-DI-169/DEL-CAPACITY-HISTORY-PROJECTION.json",
+    "apps/api/src/delivery/relay-conversation-history.ts",
+    "apps/api/src/delivery/relay-capacity-history-codec.ts",
+    "apps/api/src/delivery-relay-capacity-projection.test.ts",
+    "docs/diagnostic-capacity-policy.md"
+  ],
+  "sensitivePrefixes": [
+    ".github",
+    "apps/api/src/delivery/relay-conversation-history.ts",
+    "apps/api/src/delivery/relay-capacity-history-codec.ts",
+    "apps/api/src/delivery-relay-capacity-projection.test.ts"
+  ],
+  "trace": {
+    "revision": 1,
+    "objective": "Bound candidate redacted conversation history projection and chunked codec; no runtime activation.",
+    "requirements": [
+      {
+        "id": "REQ-CAPACITY-PROJECTION",
+        "statement": "Preserve latest history correlation and privacy for 1000 physical records, using separate versioned bounded encoding and whole-history validation.",
+        "criteria": [
+          {
+            "id": "AC-CAPACITY-PROJECTION",
+            "expected": "Project 1000 verified candidate records with legacy masking and omission, roundtrip fixed chunks within budget, reject tampering, malformed chronology and links, retain legacy limits and no authority.",
+            "checks": [
+              "scope",
+              "test",
+              "lint",
+              "build",
+              "secrets"
+            ],
+            "paths": [
+              ".github/di-scopes/TASK-DI-169/DEL-CAPACITY-HISTORY-PROJECTION.json",
+              "apps/api/src/delivery/relay-conversation-history.ts",
+              "apps/api/src/delivery/relay-capacity-history-codec.ts",
+              "apps/api/src/delivery-relay-capacity-projection.test.ts",
+              "docs/diagnostic-capacity-policy.md"
+            ]
+          }
+        ]
+      }
+    ]
+  }
+}

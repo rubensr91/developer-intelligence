@@ -432,3 +432,34 @@ atómica y no otorgan autoridad de ejecución. El estado candidato no puede
 usarse como estado de envío del fixture ordinario. La operación no se
 invoca por la UI, agentes o arranque existentes; no activa la capacidad,
 ni guarda datos ni cambia permisos o credenciales de ninguna instalación.
+
+### Proyección histórica candidata y codec separado
+
+`projectCapacityConversationHistory` vuelve a reproducir el ledger candidato
+completo (hasta 1.000 filas físicas, incluidas las ignoradas); exige cero
+rechazos nuevos y coincidencia exacta de orden, ID de comentario, principal,
+fecha y digest de cada registro aceptado. Reutiliza el enmascarado conservador
+de texto, resumen cerrado de diagnóstico y omisión completa de V3/V4 del
+histórico V1. Los registros omitidos cuentan en el límite físico. La
+validación de enlaces utiliza índices lineales y comprueba la caducidad
+también al publicar la respuesta. No interpreta texto ni acredita la
+identidad o frescura del proveedor; la etiqueta TTL se refiere solo a
+`checkedAt` de la observación.
+
+El nuevo contrato v2 `candidate-history-projection` es independiente de los
+consumidores V1. `encodeCapacityConversationHistory` divide en bloques
+canónicos de 64 entradas, máximo 16 bloques, 256 KiB por bloque, manifiesto
+8 KiB y 4 MiB de bytes totales. El manifiesto declara tamaños, recuentos,
+orden e integridad SHA-256 de cada bloque. El lector exige el digest esperado
+del manifiesto, copia los bytes acotados, verifica representación canónica y
+revalida todos los enlaces y omisiones globalmente, también entre bloques.
+No amplía el parser JSON genérico ni el histórico V1 de 1 MiB. El digest
+no es una firma, no evita rollback por sí solo ni acredita una generación
+real: su selección y persistencia privada quedan para el siguiente corte.
+
+Dogfood offline: 500 pares V1 con texto Unicode de 500 caracteres y IDs
+máximos (1.935.265 B de representación en 16 bloques y manifiesto), 500 pares
+V2 con resumen diagnóstico, casos de V3/V4 y texto de alto riesgo, límites
+exactos, repeticiones, cambio de orden y bloques manipulados incluso con hashes
+recalculados. No hay archivos reales, red, almacenamiento operativo, llamadas
+a modelo ni coste atribuible; el límite operativo de los PCs no cambia.
