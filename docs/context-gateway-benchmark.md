@@ -281,3 +281,39 @@ La modalidad combinada conserva las cuatro operaciones. Estos descuentos
 son **bytes serializados de metadatos de herramientas**; no tokens
 observados ni facturados, ni ahorro total de una tarea aceptada. No
 habilitar una segunda concesión o herramienta para eludir límites.
+
+### Visor local de una evaluación vinculada (#387)
+
+Con la versión compatible de DI y el directorio privado opcional
+`nativeTapObservationDir` ya configurado (véase
+[extracción TAP nativa](context-gateway-output.md)), el operador puede publicar
+**solo el resumen derivado** de una evaluación de host con la CLI:
+
+```bash
+DI_NATIVE_TAP_OBSERVATION_DIR=/ruta/privada/preexistente \
+  pnpm --silent --filter @di/api exec node --import tsx src/delivery-cli.ts \
+  gateway-evaluation-observe --execute < gateway-attempts.json
+```
+
+El comando `gateway-evaluation` sin escritura sigue intacto. La nueva variante
+rechaza `offline-fixture`; considera `host-observation` una declaración del
+operador, no una prueba independiente. Valida el mismo contrato de comparación
+(identidad, alcance, evidencia y cobertura), luego descarta todos los
+identificadores, digests, referencias, registros y detalles por intento. Solo
+guarda conteos, modo, estado, regresión y representación global de ambos
+brazos cuando existe una comparación aceptada por el evaluador. Incluye la
+sobrecarga de catálogo, inicio, relecturas y fallos; el recuento de vínculos
+#186 es parcial, no implica que exista un valor de consumo. No copia valores
+de tokens, dinero, prompts ni resultados de QA. No inicia ningún agente.
+
+El archivo `linked-evaluation-observation.json` tiene el mismo límite de
+1024 bytes, UID, modo 0600, directorio dedicado 0700, escritura atómica y
+vigencia de dos minutos que la observación TAP. Los dos nombres fijos
+coexisten sin sobrescribirse; ambos escritores validan el fichero hermano y
+rechazan otros nombres o contenido no válido. Actualizar conjuntamente
+CLI/API a la misma versión verificada antes de activar la nueva salida:
+escritores antiguos de TAP rechazarán el nuevo archivo de forma segura.
+No eliminar historiales ni relajar guardas. El API y #agentes muestran
+únicamente el último resumen local vigente; en remoto, no se expone.
+Sin datos compatibles, cobertura o aceptación declarada no se calcula
+comparación por tarea. No es un histórico, ni acredita ahorro facturado.

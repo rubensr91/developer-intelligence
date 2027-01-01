@@ -31,7 +31,7 @@ export type AgentRow={instanceId:string;sessionId:string;agentId:string;adapter:
   startedAt:string;heartbeatAt:string;lastActivityAt:string;executionStartedAt?:string;executionRef?:string;
   effectiveState:State;revision?:number;usage:Stream[]|null;events:Event[];readOnly:true};
 type Source={instanceId:string;adapter:string;version:string;mode:'external'|'fixture';status:'observed'|'unknown'|'stale';observedAt:string|null;coverage?:{selected:number;unavailable:number};parentCoverage?:{candidates:number;observed:number;unavailable:number;omitted:number}};
-export type AgentFeed={schemaVersion:1;checkedAt:string;status:'ok'|'partial'|'unavailable'|'not-configured';sources:Source[];sessions:AgentRow[];readOnly:true;interruptible?:string[];attention?:unknown;contextGatewayObservation?:unknown;nativeTapObservation?:unknown;quotaObservation?:unknown};
+export type AgentFeed={schemaVersion:1;checkedAt:string;status:'ok'|'partial'|'unavailable'|'not-configured';sources:Source[];sessions:AgentRow[];readOnly:true;interruptible?:string[];attention?:unknown;contextGatewayObservation?:unknown;nativeTapObservation?:unknown;linkedEvaluation?:unknown;quotaObservation?:unknown};
 const obj=(v:unknown):v is Record<string,unknown>=>!!v&&typeof v==='object'&&!Array.isArray(v);
 const text=(v:unknown):v is string=>typeof v==='string'&&/^[A-Za-z0-9][A-Za-z0-9._:/-]{0,129}$/.test(v);
 const roleName=(v:unknown):v is string=>typeof v==='string'&&/^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$/.test(v);

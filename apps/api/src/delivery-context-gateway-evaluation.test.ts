@@ -1,6 +1,10 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { join } from 'node:path';
+import { mkdtempSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { projectLinkedEvaluation, recordLinkedEvaluation, linkedEvaluationView, recordNativeTapObservation, nativeTapObservationView } from './delivery/context-gateway-observation';
+import { nativeTapSummary } from './delivery/context-gateway-output';
 import { test } from 'node:test';
 import { evaluateGatewayAttempts, selectGatewayRoute, type GatewayEvaluationInput } from './delivery/context-gateway-evaluation';
 import { catalogFixture } from './delivery/catalog-fixtures';
@@ -169,6 +173,11 @@ test('#186 attempt snapshots retain partial coverage and never combine independe
   assert.equal(result.sourceAttributionVerified, false);
   assert.equal(result.independentAcceptanceVerified, false);
   assert.equal(result.tasks[0].baseline.attempts[0].usageEvidence?.basis, 'metrics-186-partial');
+  const projected=projectLinkedEvaluation(input,time(100))!;
+  assert.equal(projected.baseline?.linkedPartialAttempts,1);
+  assert.equal(projected.candidate?.linkedPartialAttempts,0);
+  assert.equal(projected.observedTokens,null);
+  assert.equal(projected.actualCost,null);
   assert.doesNotMatch(JSON.stringify(result), /fixture-adapter|"history"/);
   for (const [field, value] of [
     ['taskId', 'TASK-OTHER'], ['specDigest', digest(70)], ['policyDigest', digest(71)],
@@ -267,4 +276,69 @@ test('CLI reports via stdin and does not echo invalid content', () => {
     gatewayTotalBytes: null, mandatoryEvidencePreserved: null });
   assert.equal(policy.status, 0, policy.stderr);
   assert.equal(JSON.parse(policy.stdout).route, 'native');
+});
+
+test('linked projection drops private evidence, refuses fixtures and suppresses incomparable or incomplete representation', () => {
+  const input = fixture();
+  assert.equal(projectLinkedEvaluation(input,time(100)),null);
+  input.kind = 'host-observation';
+  const p = projectLinkedEvaluation(input,time(100))!;
+  assert.equal(p.status,'observed-only');
+  assert.equal(p.baseline?.representation?.totalBytes,550);
+  assert.equal(p.candidate?.representation?.totalBytes,590);
+  assert.equal(p.candidate?.representation?.catalogBytes,200);
+  assert.equal(p.candidate?.representation?.rereads,2);
+  assert.equal(p.baseline?.nonCompleted,1);
+  assert.equal(p.candidate?.accepted,1);
+  assert.equal(p.observedTokens,null); assert.equal(p.actualCost,null);
+  assert.equal(p.independentAcceptanceVerified,false);
+  assert.equal(p.baseline?.linkedPartialAttempts,0);
+  assert.doesNotMatch(JSON.stringify(p),/TASK-ONE|PAIR-ONE|RUN-G|ATTEMPT-|REF-|GOLD-|digest|receipt|native"/);
+  assert.ok(Buffer.byteLength(JSON.stringify(p))<=1024);
+  const incomplete=structuredClone(input); incomplete.attempts[0].transport=null;
+  assert.equal(projectLinkedEvaluation(incomplete,time(100))?.baseline?.representation,null);
+  const mismatch=structuredClone(input); mismatch.comparison.pairs[0].candidate.binding.windowDigest=digest(99);
+  const blocked=projectLinkedEvaluation(mismatch,time(100))!;
+  assert.equal(blocked.status,'not-comparable');assert.equal(blocked.baseline,null);assert.equal(blocked.candidate,null);
+  const regression=structuredClone(input);
+  regression.comparison.pairs[0].candidate.acceptance.outcome='not-accepted';
+  assert.equal(projectLinkedEvaluation(regression,time(100))?.qualityRegression,true);
+  assert.equal(projectLinkedEvaluation(regression,time(100))?.candidate?.representation,null);
+});
+test('linked and native metadata coexist without rewriting each other; explicit CLI refuses fixture, foreign and stale evidence',t=>{
+  const parent=mkdtempSync(join(tmpdir(),'di-linked-evaluation-'));
+  const dir=join(parent,'observations');mkdirSync(dir,{mode:0o700});
+  t.after(()=>rmSync(parent,{recursive:true,force:true}));
+  const cli=(input:unknown,args:string[])=>spawnSync(process.execPath,['--import','tsx',join(__dirname,'delivery-cli.ts'),...args],{
+    env:{...process.env,DI_NATIVE_TAP_OBSERVATION_DIR:dir},encoding:'utf8',input:JSON.stringify(input),timeout:10000});
+  assert.equal(recordLinkedEvaluation(dir,[],fixture()),'fixture-refused');
+  const synthetic=cli(fixture(),['gateway-evaluation-observe','--execute']);
+  assert.equal(synthetic.status,1); assert.match(synthetic.stdout,/"fixture-refused"/);
+  assert.deepEqual(readdirSync(dir),[]);
+  const input=fixture();input.kind='host-observation';
+  assert.notEqual(cli(input,['gateway-evaluation-observe']).status,0);
+  assert.deepEqual(readdirSync(dir),[]);
+  const native=nativeTapSummary(Buffer.from('TAP version 13\nok 1 - case\n1..1\n# tests 1\n# pass 1\n# fail 0\n'));
+  assert.equal(recordNativeTapObservation(dir,[],native),'recorded');
+  const nativeFile=join(dir,'native-tap-observation.json'),first=readFileSync(nativeFile);
+  const result=cli(input,['gateway-evaluation-observe','--execute']);
+  assert.equal(result.status,0); assert.match(result.stdout,/"recorded"/);
+  assert.deepEqual(readFileSync(nativeFile),first);
+  const view=linkedEvaluationView(dir,true,[]);
+  assert.equal(view.status,'observed');assert.equal(view.observation?.baseline?.representation?.totalBytes,550);
+  assert.equal(view.observation?.observedTokens,null);
+  assert.equal(linkedEvaluationView(dir,false,[]).status,'remote-disabled');
+  assert.equal(linkedEvaluationView(dir,true,[dir]).status,'unavailable');
+  assert.equal(linkedEvaluationView(dir,true,[],Date.parse(view.observation!.observedAt)+120001).status,'stale');
+  const file=join(dir,'linked-evaluation-observation.json'),saved=readFileSync(file);
+  assert.equal(recordNativeTapObservation(dir,[],native),'recorded');
+  assert.deepEqual(readFileSync(file),saved);
+  assert.equal(nativeTapObservationView(dir,true,[]).status,'observed');
+  writeFileSync(join(dir,'foreign.json'),'{}',{mode:0o600});
+  assert.equal(recordLinkedEvaluation(dir,[],input),'unavailable');
+  assert.deepEqual(readFileSync(file),saved);
+  rmSync(join(dir,'foreign.json'));
+  writeFileSync(file,'{}',{mode:0o600});
+  assert.equal(recordNativeTapObservation(dir,[],native),'unavailable');
+  assert.equal(linkedEvaluationView(dir,true,[]).status,'unavailable');
 });

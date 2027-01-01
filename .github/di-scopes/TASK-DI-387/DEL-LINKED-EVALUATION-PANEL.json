@@ -1,0 +1,85 @@
+{
+  "schemaVersion": 1,
+  "taskId": "TASK-DI-387",
+  "base": {
+    "algorithm": "sha1",
+    "hash": "dddfd9e65d0e9fd2f15f032c88156158b6e77495"
+  },
+  "allowedPrefixes": [
+    ".github/di-scopes/TASK-DI-387/DEL-LINKED-EVALUATION-PANEL.json",
+    "apps/api/src/delivery/context-gateway-observation.ts",
+    "apps/api/src/delivery-cli.ts",
+    "apps/api/src/delivery-context-gateway-evaluation.test.ts",
+    "apps/api/src/delivery-context-gateway-observation.test.ts",
+    "apps/api/src/app.ts",
+    "apps/web/src/agent-context-observation.component.ts",
+    "apps/web/src/agent-console.component.ts",
+    "apps/web/src/agent-console.component.html",
+    "apps/web/e2e/agent-context-observation.spec.ts",
+    "docs/context-gateway-benchmark.md"
+  ],
+  "sensitivePrefixes": [
+    ".github",
+    "apps/api/src/delivery-context-gateway-evaluation.test.ts",
+    "apps/api/src/delivery-context-gateway-observation.test.ts",
+    "apps/api/src/app.ts",
+    "apps/web/e2e",
+    "apps/web/e2e/agent-context-observation.spec.ts"
+  ],
+  "trace": {
+    "revision": 1,
+    "objective": "Visor local de evaluación vinculada declarada, sin prometer atribución o facturación",
+    "requirements": [
+      {
+        "id": "REQ-EVALUATION",
+        "statement": "Derivar únicamente metadatos de evaluación host validada con cobertura de ambos brazos y abstención explícita.",
+        "criteria": [
+          {
+            "id": "AC-EVALUATION",
+            "expected": "CLI explícita, sin persistir fixture, IDs, evidencia o contenido. Cobertura y comparabilidad correctas; seguridad de escritura y lectura en directorio nativo existente.",
+            "checks": [
+              "scope",
+              "test",
+              "lint",
+              "build",
+              "secrets"
+            ],
+            "paths": [
+              ".github/di-scopes/TASK-DI-387/DEL-LINKED-EVALUATION-PANEL.json",
+              "apps/api/src/delivery/context-gateway-observation.ts",
+              "apps/api/src/delivery-cli.ts",
+              "apps/api/src/delivery-context-gateway-evaluation.test.ts",
+              "apps/api/src/delivery-context-gateway-observation.test.ts",
+              "docs/context-gateway-benchmark.md"
+            ]
+          }
+        ]
+      },
+      {
+        "id": "REQ-DISPLAY",
+        "statement": "Mostrar por separado comparación declarada, bytes, coste de catálogo, relecturas, fallos y cobertura parcial.",
+        "criteria": [
+          {
+            "id": "AC-DISPLAY",
+            "expected": "API local y panel muestran únicamente resumen cerrado vigente; estado ausente, inválido o remoto abstiene cifras.",
+            "checks": [
+              "scope",
+              "test",
+              "lint",
+              "build",
+              "secrets",
+              "browser"
+            ],
+            "paths": [
+              "apps/api/src/app.ts",
+              "apps/web/src/agent-context-observation.component.ts",
+              "apps/web/src/agent-console.component.ts",
+              "apps/web/src/agent-console.component.html",
+              "apps/web/e2e/agent-context-observation.spec.ts"
+            ]
+          }
+        ]
+      }
+    ]
+  }
+}
