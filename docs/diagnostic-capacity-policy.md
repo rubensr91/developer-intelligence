@@ -541,3 +541,32 @@ The operator must provide a separately durable Pin Node and verify the
 server identity via an authenticated private tunnel; loopback alone does not
 prove server identity or independent persistence. No automatic enrollment,
 network discovery, migration, PC activation or provider inference occurs.
+
+### Local source preflight (read-only)
+
+Before preparing a migration, the operator can run
+`cd apps/api && node --import tsx src/diagnostic-capacity-preflight-cli.ts < private-preflight.json`.
+Supply the explicit schema-1 input: absolute canonical `checkoutRoot`,
+`configPath`, `journalDir`, externally selected `expectedConfigSha256`,
+and the exact existing migration `source` commitment; `history` is null for
+a declared initial V1 origin, or an object containing the private evidence
+`directory` and independently selected legacy `pin` for V2. The input file
+belongs outside the repository. Never paste the config or journal contents
+into chat. The existing journal must exist: no empty journal is generated.
+
+The preflight acquires the same kernel directory exclusion as the legacy
+diagnostic writer and relay config send, not a second application lock.
+It verifies the runtime handoff/epoch using the existing validators, rejects
+retirement/pending/legacy locks, exact private file permissions and foreign
+inventory, hashes the selected config and journal, validates the selected
+legacy history including genesis, and reads all evidence twice under the
+exclusion. The output contains only counts, a source manifest digest and the
+specific unified monotonic selection digest needed for future pin enrollment;
+it never reads the PEM and never emits paths, raw records, request IDs or
+credentials. The supplied commitment is caller-declared, not proof of
+historical completeness or authenticity. Source exclusion ends when the
+read-only command exits: it does not prove supervisor stop, retired writer,
+migration permission, external pin independence or rollback protection
+before this baseline. Any migration must reacquire exclusion, revalidate
+the exact same source, and explicitly retire the old writer before starting
+the new one. There is no default activation or write command here.

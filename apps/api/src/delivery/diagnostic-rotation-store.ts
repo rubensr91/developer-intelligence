@@ -142,15 +142,15 @@ function readPinned(store:Store,pinInput:unknown,locked:boolean){
   store.requireNames(expected);
   const rawGenesis=store.read(GENESIS,4096),genesis=genesisSchema.parse(readCanonical(rawGenesis));
   if(pin.storeId!==genesis.storeId||pin.genesisSha256!==bytesDigest(rawGenesis)||!same(genesis.directory,store.id))return invalid();
-  let total=rawGenesis.length;const records:unknown[]=[];
+  let total=rawGenesis.length;const records:unknown[]=[],rawRecords:Buffer[]=[];
   for(let i=1;i<=pin.sequence;i++){
     const raw=store.read(fileName(i),MAX_RECORD_BYTES);
     total+=raw.length;if(total>MAX_STORE_BYTES)return invalid();
-    records.push(readCanonical(raw));
+    records.push(readCanonical(raw));rawRecords.push(raw);
   }
   const recovery=inspectDiagnosticRotationTransaction(records,pin.head);
   store.requireNames(expected);
-  return {pin,records,recovery,total};
+  return {pin,records,recovery,total,rawGenesis,rawRecords};
 }
 function open<T>(dir:string,root:string,fn:(store:Store)=>T):T{
   try{const store=new Store(dir,root);try{return fn(store);}finally{store.close();}}catch{return invalid();}
@@ -179,6 +179,18 @@ export function initializeDiagnosticRotationStore(dir:string,root:string){
 export function inspectDiagnosticRotationStore(dir:string,root:string,pin:unknown){
   return open(dir,root,store=>{
     const checked=readPinned(store,pin,false);return pinResult(checked.pin,checked.recovery);
+  });
+}
+/** Internal migration capture only: preserve the exact canonical record bytes,
+ * not a reconstructed list. Double-read the externally selected inventory and
+ * the genesis, refusing locks, unrecognized names, mutations or stale pins.
+ * No external authentication or freshness/retirement authority is inferred. */
+export function capturePinnedDiagnosticRotationRecords(dir:string,root:string,pin:unknown){
+  return open(dir,root,store=>{
+    const first=readPinned(store,pin,false),last=readPinned(store,first.pin,false);
+    if(!first.rawGenesis.equals(last.rawGenesis)||first.rawRecords.length!==last.rawRecords.length||
+       first.rawRecords.some((raw,i)=>!raw.equals(last.rawRecords[i])))return invalid();
+    return {pin:Object.freeze(last.pin),records:last.rawRecords.map(raw=>Buffer.from(raw))};
   });
 }
 /** One operator-declared B.2 event; retain previous bytes, publish exactly one
