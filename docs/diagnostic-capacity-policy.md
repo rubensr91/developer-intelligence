@@ -197,3 +197,61 @@ equipo de pruebas; no acreditan un despliegue físicamente independiente.
 También se ensayan 500 estados sin reservas, con secuencia siguiente
 exacta. Ningún PC, escritor, transporte, guard, credencial real o modelo
 ha sido utilizado o modificado.
+
+## Corte 5: transacción durable del primer diario vivo (offline)
+
+`commitCapacityLive` opera sólo sobre la primera época (sin sellados), con
+directorio privado 0700 seleccionado previamente y disjunto del checkout.
+El lector anterior mantiene su inventario exacto y no acepta los nuevos
+archivos. No interpreta ni migra diarios V1/V2 ni inicializa un pin existente:
+el ancla requiere directorio vacío, pin seleccionado cero y diario vacío.
+Los posts siguientes exigen el diario vigente exacto y un solo incremento
+mediante el contrato monotónico del corte 4.
+
+El adaptador síncrono in-process debe autenticar la instalación y la
+selección frente a un pin independiente. Se verifica la identidad de la
+respuesta y rol writer (reader sólo permite inspección), la lectura exacta
+previa y posterior al CAS, y se exige `applied:true`, `idempotent:false`
+con el pin siguiente exacto. No se enrola, lee credenciales ni implementa
+transporte aquí; la autenticación real sigue siendo responsabilidad del
+adaptador. Una devolución caller-declared no prueba independencia física.
+
+Secuencia bajo un único lock privado exclusivo:
+
+1. Validar inventario, pin previo y propuesta; no tocar datos ajenos.
+2. Publicar `next-live.json` y `transition.json` (estado prepared, operación,
+   hashes previo/siguiente y único CAS), verificar bytes y fsync de datos y
+   directorio. Releer el pin previo y verificar también el lock propio.
+3. Intentar el CAS una sola vez; comprobar respuesta exacta y releer el pin
+   actualizado. Verificar otra vez archivos preparados. Ante cualquier
+   conflicto, pérdida de respuesta, replay idempotente o discrepancia, bloquear.
+4. Publicar `live.json` sin clobber en génesis o reemplazar sólo el diario
+   exacto anterior por nuestro archivo staged bajo el lock. Fsync del
+   directorio; releer bytes y compromiso. Segunda lectura del pin nuevo,
+   comprobar evidencia exacta y retirar únicamente el intent propio.
+5. Liberar el lock propio verificado. `inspectCapacityLive` sólo acepta
+   inventario committed, dos lecturas del mismo pin y bytes exactos; una
+   lectura no constituye una reserva/lease para otra operación.
+
+Desde cualquier escritura preparada hasta el último desbloqueo, una
+excepción o corte conserva el lock y evidencia restante. Si se interrumpe
+el fsync final del desbloqueo, el estado exacto y el pin ya están confirmados;
+el lock puede reaparecer o no, pero la propuesta anterior ya no es válida.
+No se elimina un intent abandonado, ni se adopta una CAS incierta, ni se
+repite una operación. La transición es
+**offline**: incluso un commit exitoso tiene
+`relayPostAuthorized:false`, `executionAuthorized:false` e
+`automaticReplay:false`. No implica que un mensaje se haya enviado.
+No hay reconciliación automática ni autorización de envío, ni protección
+frente a un proceso malicioso del mismo UID. La rotación durable conjunta
+de época, migración V1/V2, transporte, guard y autorización operacional
+siguen pendientes. Las pruebas usan directorios temporales, SQLite
+autenticado de fixture, interrupción real de procesos antes y después
+del CAS, lectores/escritores contendientes y respuestas inciertas.
+
+La fixture completa de esta entrega ejecutó ancla + 500 CAS de reservas
+de ID máximo, releyó el pin y el diario tras cada publicación y rechazó
+el post 501. Una muestra Node 24.24.0 con SQLite y filesystem temporales
+registró 10 576 ms para las 500 transiciones (incluidas las verificaciones
+y el ancla). No es latencia de transporte, ni ahorro de tokens o coste:
+no se llamó a modelos o servicios remotos.
