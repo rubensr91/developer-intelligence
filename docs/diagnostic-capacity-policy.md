@@ -59,3 +59,51 @@ bloquea el escritor; nunca elimina silenciosamente ancestros, repite
 un POST incierto ni produce inferencia no autorizada. El codec no se
 conecta al runtime en este corte; tampoco prueba que existan 1000
 comentarios utilizables ni que puedan hacerse ocho rotaciones.
+
+## Corte 2: descriptores de artefactos sellados
+
+El nuevo contrato offline no incorpora el diario grande en un evento del
+registro anterior. Cada descriptor conserva la selección (digest de instalación,
+perfil y primer binding), número de secuencia, predecesor, SHA-256 y tamaño
+exactos del artefacto externo, conteos, huella y tiempo de último post,
+binding siguiente y digest del diario inicial de destino. El descriptor
+canónico tiene techo de 2048 bytes. Hasta ocho artefactos separados de
+768 KiB (6 MiB máximo agregado). El pin suministrado coincide con la forma
+`selectionDigest/sequence/head` del nodo de pin; **no** se obtiene ni se
+persiste por este módulo.
+
+La inspección exige el inventario exacto, orden y hashes, sin extra ni
+faltantes, y reconstruye cada paso. El diario siguiente conserva en orden
+cada par ID/digest de ancestros y peticiones del anterior, usa un binding
+nuevo, nace con cero posts/peticiones y hereda tiempo y huella. Una época
+viva con posts nuevos debe tener tiempo estrictamente posterior. Una
+época de sólo estados puede sellarse sin inventar reservas. El noveno
+sellado falla incluso con diarios pequeños que caben en el codec.
+
+`prepareCapacitySeal` calcula sólo un descriptor y una *propuesta* de
+avance de pin después de verificar los bytes del destino inicial.
+`inspectCapacitySeals` compara con el pin que se le ha suministrado y
+con los diarios exactos; un prefijo restaurado falla **si** se conserva
+el último pin independiente. Devuelve explícitamente
+`externalPinAuthenticated:false` y `liveRollbackVerified:false`.
+No prueba que se haya autenticado la cuenta/instalación, que el pin sea
+reciente ni que el diario vivo no se haya restaurado dentro de la misma
+época. Una cadena nueva exige origen sin ancestros; los diarios V1/V2
+preexistentes **no** pueden importarse descartando su historia.
+
+Pendiente de implementar: publicación privada de artefacto y descriptor
+sin sobreescribir, fsync y reconciliación de cortes de energía; CAS
+autenticado en nodo independiente que no se restaure con el PC;
+protección monotónica de **cada reserva viva**, no sólo de la rotación;
+migración explícita de la historia previa y verificación del transport
+y lectores. Ningún código de envío, guard o persistencia se cambia aquí,
+ni se autoriza arrancar el escritor o repetir un POST.
+
+Fixture completa del corte: ocho diarios sellados con 500 reservas por
+época, IDs máximos de 63 caracteres, total 2 685 001 bytes de artefactos
+y 6981 bytes de descriptores (máximo 881 por descriptor). Se verifica
+además el diario vivo con las 4000 reservas anteriores y 500 nuevas.
+En una ejecución local Node 24.24.0, preparar y releer los ocho sellos
+tomó 756 ms y la última inspección 162 ms. Es una medición offline
+de representación y CPU, no una reducción del espacio total, del
+consumo de tokens ni una prueba de persistencia.
