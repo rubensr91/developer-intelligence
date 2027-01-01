@@ -9,7 +9,7 @@ import { spawn, spawnSync } from 'node:child_process';
 import { CAPACITY_JOURNAL_CANDIDATE as limit, encodeCapacityJournal, type CapacityJournal } from './delivery/diagnostic-capacity-journal';
 import { capacityMonotonicSelectionDigest } from './delivery/diagnostic-capacity-pin';
 import { PinNodeStore, type PinCasRequest } from './delivery/pin-node';
-import { commitCapacityLive, inspectCapacityLive, type CapacityLivePinAdapter } from './delivery/diagnostic-capacity-store';
+import { commitCapacityLive, inspectCapacityLive, inspectCapacityStore, type CapacityLivePinAdapter } from './delivery/diagnostic-capacity-store';
 
 const digest = (v: string | Buffer) => createHash('sha256').update(v).digest('hex');
 const selection = { schemaVersion: 1, profile: limit.profile, installationDigest: digest('installation'), firstBindingDigest: digest('binding') };
@@ -19,6 +19,9 @@ const post = (v: CapacityJournal, n: number, reserved = true): CapacityJournal =
   requests: reserved ? [...v.requests, { id: 'MSG-' + n, digest: digest('request-' + n) }] : [...v.requests],
   lastPostAt: new Date(Date.UTC(2026, 0, 1, 0, n)).toISOString(), lastFingerprint: digest('state-' + n) });
 const encoded = encodeCapacityJournal;
+const rotate = (v: CapacityJournal, n: number): CapacityJournal => ({ ...v, bindingDigest: digest('epoch-' + n),
+  posts: 0, requests: [], ancestors: [...v.ancestors, ...v.requests] });
+const snapshotFiles = (f: ReturnType<typeof fixture>) => Object.fromEntries(f.files().map(name => [name, digest(f.read(name))]));
 function fixture(t: TestContext) {
   const parent = realpathSync(mkdtempSync(join(tmpdir(), 'di-live-candidate-')));
   const dir = join(parent, 'local'), root = join(parent, 'checkout'), remote = join(parent, 'pin');
@@ -28,7 +31,7 @@ function fixture(t: TestContext) {
   const e = db.enroll({ installationId: 'live-fixture', role: 'writer', selectionDigest: capacityMonotonicSelectionDigest(selection) });
   const apply = (request: PinCasRequest) => db.casPin(e.credential, e.installationId, request);
   const adapter: CapacityLivePinAdapter = { installationId: e.installationId, readPin: () => db.readPin(e.credential, e.installationId), casPin: apply };
-  const commit = (kind: 'anchor' | 'post', value: CapacityJournal, a = adapter) => commitCapacityLive(dir, root, selection, a, kind, encoded(value));
+  const commit = (kind: 'anchor' | 'post' | 'rotation', value: CapacityJournal, a = adapter) => commitCapacityLive(dir, root, selection, a, kind, encoded(value));
   const inspect = (a = adapter) => inspectCapacityLive(dir, root, selection, a);
   const read = (file: string) => readFileSync(join(dir, file));
   const files = () => readdirSync(dir).sort();
@@ -185,7 +188,17 @@ test('unsafe files, foreign pending marker and unexpected sealed history are rej
 const moduleUrl = (file: string) => pathToFileURL(join(__dirname, 'delivery', file)).href;
 const childScript = `
 import fs from 'node:fs';
+import {syncBuiltinESMExports} from 'node:module';
 const i=JSON.parse(fs.readFileSync(0,'utf8'));
+if(i.fault==='pair-linked') {
+  const link=fs.linkSync;
+  fs.linkSync=(a,b)=>{link(a,b);if(b.endsWith('artifact-0001.json'))process.exit(77);};
+}
+if(i.fault==='epoch-published') {
+  const link=fs.linkSync;
+  fs.linkSync=(a,b)=>{link(a,b);if(b.endsWith('/epoch.json'))process.exit(77);};
+}
+syncBuiltinESMExports();
 const {PinNodeStore}=await import(${JSON.stringify(moduleUrl('pin-node.ts'))});
 const {commitCapacityLive}=await import(${JSON.stringify(moduleUrl('diagnostic-capacity-store.ts'))});
 const db=new PinNodeStore(i.remote);
@@ -195,7 +208,7 @@ try {
     installationId:i.installationId,
     readPin:()=>{if(++reads===2&&i.fault==='prepared')process.exit(77);return db.readPin(i.fixtureIdentity,i.installationId);},
     casPin:r=>{const result=db.casPin(i.fixtureIdentity,i.installationId,r);if(i.fault==='committed-cas')process.exit(77);return result;}
-  },'post',Buffer.from(i.next,'base64'));
+  },i.kind??'post',Buffer.from(i.next,'base64'));
   console.log(result.sequence);
 } catch { process.exitCode=2; }
 finally { db.close(); }
@@ -256,4 +269,163 @@ test('all 500 first-epoch reservations commit durably with exact independent fix
   assert.equal(f.pin().sequence, 501);
   assert.deepEqual(f.files(), ['live.json']);
   t.diagnostic('500 durable candidate posts with fixture SQLite ms: ' + Math.round(performance.now() - started));
+});
+
+test('joint rotation retains exact immutable history and advances only one SQLite CAS per operation', t => {
+  const f = fixture(t);
+  f.commit('anchor', initial);
+  const a = post(initial, 1);
+  f.commit('post', a);
+  const b = rotate(a, 1);
+  const prepared = ['live.json', 'next-artifact.json', 'next-epoch.json', 'next-live.json', 'next-seal.json', 'transition.json', 'writer.lock'];
+  let calls = 0;
+  const adapter = { ...f.adapter, casPin: (r: PinCasRequest) => {
+    calls++;
+    const intent = JSON.parse(f.read('transition.json').toString());
+    assert.equal(intent.transition, 'rotation');
+    assert.equal(intent.artifactSha256, digest(f.read('next-artifact.json')));
+    assert.equal(intent.sealSha256, digest(f.read('next-seal.json')));
+    assert.equal(intent.nextEpochSha256, digest(f.read('next-epoch.json')));
+    assert.equal(intent.nextSha256, digest(f.read('next-live.json')));
+    assert.equal(intent.previousSha256, digest(f.read('live.json')));
+    assert.deepEqual(intent.casRequest, r);
+    if (calls === 1) {
+      assert.equal(intent.previousEpochSha256, null);
+      assert.deepEqual(f.files(), prepared);
+    } else {
+      assert.equal(intent.previousEpochSha256, digest(f.read('epoch.json')));
+      assert.deepEqual(f.files(), [...prepared, 'artifact-0001.json', 'seal-0001.json', 'epoch.json'].sort());
+    }
+    assert.throws(() => f.inspect(), blocked);
+    return f.apply(r);
+  } };
+  const r1 = f.commit('rotation', b, adapter);
+  assert.equal(r1.sequence, 3);
+  assert.equal(r1.sealedEpochs, 1);
+  assert.equal(r1.retainedReservations, 1);
+  assert.equal(r1.relayPostAuthorized, false);
+  assert.deepEqual(f.read('artifact-0001.json'), encoded(a));
+  const firstSeal = f.read('seal-0001.json');
+  const c = post(b, 2);
+  assert.equal(f.commit('post', c).sequence, 4);
+  const d = rotate(c, 2);
+  assert.equal(f.commit('rotation', d, adapter).sequence, 5);
+  assert.equal(calls, 2);
+  assert.equal(f.commit('post', post(d, 3)).sequence, 6);
+  assert.deepEqual(f.read('seal-0001.json'), firstSeal);
+  assert.deepEqual(f.read('artifact-0001.json'), encoded(a));
+  assert.deepEqual(f.read('artifact-0002.json'), encoded(c));
+  assert.deepEqual(f.files(), ['artifact-0001.json', 'artifact-0002.json', 'epoch.json', 'live.json', 'seal-0001.json', 'seal-0002.json']);
+  const e = f.inspect();
+  assert.equal(e.sealedEpochs, 2);
+  assert.equal(e.retainedReservations, 2);
+  assert.equal(e.currentReservedRequests, 1);
+  assert.equal(e.externalPinAuthenticated, false);
+  assert.throws(() => inspectCapacityStore(f.dir, f.root, selection, JSON.parse(f.read('epoch.json').toString()), f.read('live.json')), blocked);
+});
+
+test('missing or altered epoch/history, replay of inherited request and joint local rollback are refused', t => {
+  const f = fixture(t);
+  f.commit('anchor', initial);
+  const a = post(initial, 1);
+  f.commit('post', a);
+  const old = f.read('live.json'), b = rotate(a, 1);
+  f.commit('rotation', b);
+  const all = new Map(f.files().map(name => [name, f.read(name)]));
+  const pin = f.pin();
+  let rejectedCasCalls = 0;
+  const reject = { ...f.adapter, casPin: (): never => { rejectedCasCalls++; assert.fail('unexpected CAS'); } };
+  for (const name of ['epoch.json', 'seal-0001.json', 'artifact-0001.json']) {
+    rmSync(join(f.dir, name));
+    assert.throws(() => f.inspect(), blocked);
+    assert.throws(() => f.commit('post', post(b, 2), reject), blocked);
+    writeFileSync(join(f.dir, name), all.get(name)!, { mode: 0o600 });
+  }
+  writeFileSync(join(f.dir, 'artifact-0001.json'), encoded(post(initial, 9)));
+  assert.throws(() => f.inspect(), blocked);
+  writeFileSync(join(f.dir, 'artifact-0001.json'), all.get('artifact-0001.json')!);
+  const replay = Buffer.from(encoded(post(b, 2)).toString().replace('MSG-2', 'MSG-1'));
+  assert.throws(() => commitCapacityLive(f.dir, f.root, selection, reject, 'post', replay), blocked);
+  assert.equal(f.inspect().sequence, 3);
+  for (const name of f.files()) rmSync(join(f.dir, name));
+  writeFileSync(join(f.dir, 'live.json'), old, { mode: 0o600 });
+  assert.throws(() => f.inspect(), blocked);
+  assert.throws(() => f.commit('rotation', b, reject), blocked);
+  assert.deepEqual(f.pin(), pin);
+  assert.equal(rejectedCasCalls, 0);
+  assert.deepEqual(f.files(), ['live.json']);
+});
+
+for (const fault of ['prepared', 'committed-cas', 'pair-linked', 'epoch-published']) {
+  test('joint rotation child exit at ' + fault + ' preserves evidence, prevents automatic replay', t => {
+    const f = fixture(t);
+    f.commit('anchor', initial);
+    const a = post(initial, 1);
+    f.commit('post', a);
+    const b = rotate(a, 1);
+    const child = spawnSync(process.execPath, ['--import', 'tsx', '--input-type=module', '-e', childScript], {
+      input: JSON.stringify({ ...JSON.parse(childInput(f, fault)), kind: 'rotation', next: encoded(b).toString('base64') }),
+      encoding: 'utf8', timeout: 10000,
+    });
+    assert.equal(child.status, 77);
+    assert(f.files().includes('writer.lock'));
+    assert(f.files().includes('transition.json'));
+    assert.deepEqual(f.read('next-artifact.json'), encoded(a));
+    assert.deepEqual(f.read('next-live.json'), encoded(b));
+    const before = snapshotFiles(f);
+    assert.equal(f.pin().sequence, fault === 'prepared' ? 2 : 3);
+    assert.throws(() => f.inspect(), blocked);
+    assert.throws(() => f.commit('rotation', b), blocked);
+    assert.deepEqual(snapshotFiles(f), before);
+  });
+}
+
+test('joint writer rejects invalid rotation and tampered prepared history after CAS', t => {
+  const f = fixture(t);
+  f.commit('anchor', initial);
+  assert.throws(() => f.commit('rotation', rotate(initial, 1)), blocked);
+  assert.deepEqual(f.files(), ['live.json']);
+  const a = post(initial, 1);
+  f.commit('post', a);
+  const b = rotate(a, 1);
+  f.commit('rotation', b);
+  const c = post(b, 2);
+  f.commit('post', c);
+  const d = rotate(c, 2);
+  let calls = 0;
+  const adapter = { ...f.adapter, casPin: (r: PinCasRequest) => {
+    calls++;
+    const result = f.apply(r);
+    writeFileSync(join(f.dir, 'artifact-0001.json'), encoded(post(initial, 9)));
+    return result;
+  } };
+  assert.throws(() => f.commit('rotation', d, adapter), blocked);
+  assert.equal(calls, 1);
+  assert.equal(f.pin().sequence, 5);
+  assert.deepEqual(f.read('live.json'), encoded(c));
+  assert(f.files().includes('writer.lock'));
+  assert(!f.files().includes('seal-0002.json'));
+  assert.throws(() => f.inspect(), blocked);
+  assert.throws(() => f.commit('rotation', d), blocked);
+});
+
+test('eight durable epochs with one reservation each retain all exact pairs and reject the ninth', t => {
+  const f = fixture(t);
+  f.commit('anchor', initial);
+  let live = initial;
+  for (let n = 1; n <= limit.retainedEpochs; n++) {
+    const previous = post(live, n);
+    f.commit('post', previous);
+    live = rotate(previous, n);
+    assert.equal(f.commit('rotation', live).sequence, 1 + 2 * n);
+    assert.deepEqual(f.read('artifact-' + String(n).padStart(4, '0') + '.json'), encoded(previous));
+  }
+  live = post(live, 9);
+  f.commit('post', live);
+  const old = snapshotFiles(f), pin = f.pin();
+  assert.throws(() => f.commit('rotation', rotate(live, 9)), blocked);
+  assert.deepEqual(snapshotFiles(f), old);
+  assert.deepEqual(f.pin(), pin);
+  assert.equal(f.inspect().retainedReservations, 8);
+  assert.equal(f.inspect().currentReservedRequests, 1);
 });
