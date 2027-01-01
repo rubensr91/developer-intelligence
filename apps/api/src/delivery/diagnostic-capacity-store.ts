@@ -1,11 +1,13 @@
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { closeSync, constants, fstatSync, fsyncSync, linkSync, lstatSync, openSync, opendirSync,
-  readSync, realpathSync, unlinkSync, writeFileSync, type BigIntStats } from 'node:fs';
+  readSync, realpathSync, renameSync, unlinkSync, writeFileSync, type BigIntStats } from 'node:fs';
 import { isAbsolute, join, relative, resolve } from 'node:path';
 import { z } from 'zod';
 import { CAPACITY_JOURNAL_CANDIDATE as limit } from './diagnostic-capacity-journal';
-import { inspectCapacitySeals, prepareCapacitySeal, type CapacityPin } from './diagnostic-capacity-seal';
+import { capacitySelectionDigest, inspectCapacitySeals, prepareCapacitySeal, type CapacityPin } from './diagnostic-capacity-seal';
 import { canonicalDeliveryJson, decodeDeliveryJson } from './snapshots';
+import { inspectPinnedCapacityState, prepareCapacityAnchor, prepareCapacityPost, type CapacityStateInput } from './diagnostic-capacity-pin';
+import type { PinCasRequest, PinCasResult, PinRecord, PinState } from './pin-node';
 
 const LOCK = 'writer.lock';
 const descriptorMax = 2048;
@@ -70,7 +72,7 @@ class Store {
     try {
       for (let item = d.readSync(); item !== null; item = d.readSync()) {
         names.push(item.name);
-        if (names.length > limit.retainedEpochs * 2 + 1) return invalid();
+        if (names.length > expected.length) return invalid();
       }
     } finally { d.closeSync(); }
     this.check();
@@ -115,7 +117,28 @@ class Store {
       if (!privateFile(fstatSync(fd, { bigint: true }), max) || !this.read(name, max).equals(bytes)) return invalid();
     } finally { closeSync(fd); }
   }
-  writer<T>(fn: (publishing: () => void) => T): T {
+  removeOwned(name: string, expected: Buffer, max: number) {
+    const path = join(this.dir, name), prior = lstatSync(path, { bigint: true });
+    if (!this.read(name, max).equals(expected) || !sameFile(prior, lstatSync(path, { bigint: true }))) invalid();
+    this.check(); unlinkSync(path); this.sync();
+  }
+  replaceOwnedLive(previous: Buffer | null, next: Buffer) {
+    if (previous === null) {
+      this.publish(LIVE, next, limit.maxBytes); // Genesis must not clobber any existing file.
+      this.removeOwned(STAGED, next, limit.maxBytes);
+      return;
+    }
+    const source = join(this.dir, STAGED), target = join(this.dir, LIVE);
+    const staged = lstatSync(source, { bigint: true }), old = lstatSync(target, { bigint: true });
+    if (!this.read(STAGED, limit.maxBytes).equals(next) || !this.read(LIVE, limit.maxBytes).equals(previous) ||
+      !sameFile(staged, lstatSync(source, { bigint: true })) || !sameFile(old, lstatSync(target, { bigint: true }))) invalid();
+    this.check();
+    renameSync(source, target); // Only our staged file over the exact verified live file, under the exclusive lock.
+    this.sync();
+    if (!same(identity(staged), identity(lstatSync(target, { bigint: true }))) ||
+      !this.read(LIVE, limit.maxBytes).equals(next)) invalid();
+  }
+  writer<T>(fn: (publishing: () => void, verifyOwnLock: () => void) => T): T {
     this.check();
     const path = join(this.dir, LOCK), fd = openSync(path, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW, 0o600);
     let lock: BigIntStats | undefined, dirty = false, success = false;
@@ -124,7 +147,11 @@ class Store {
       const s = fstatSync(fd, { bigint: true });
       if (!privateFile(s, 128) || !sameFile(s, lstatSync(path, { bigint: true }))) return invalid();
       lock = s; this.sync();
-      const result = fn(() => { dirty = true; });
+      const verifyOwnLock = () => {
+        this.check();
+        if (!sameFile(s, fstatSync(fd, { bigint: true })) || !sameFile(s, lstatSync(path, { bigint: true }))) invalid();
+      };
+      const result = fn(() => { dirty = true; }, verifyOwnLock);
       success = true;
       return result;
     } finally {
@@ -203,6 +230,129 @@ export function appendCapacityStore(dir: string, root: string, selectionInput: u
       store.requireNames(expectedNames(nextPin, true));
       return Object.freeze({ ...proposal, nextPinProposal: Object.freeze(nextPin), evidence,
         storage: 'private-offline-evidence' as const, localPublicationVerified: true as const });
+    });
+  });
+}
+
+// First-epoch-only offline transition. Exact inventories intentionally do
+// not accept legacy journals, a sealed chain, or any pending evidence.
+const LIVE = 'live.json', STAGED = 'next-live.json', INTENT = 'transition.json';
+const livePinSchema = z.strictObject({ selectionDigest: hash, sequence: z.number().int().min(0).max(1 + limit.maxPosts), head: hash.nullable() })
+  .refine(p => (p.sequence === 0) === (p.head === null));
+const idSchema = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/);
+const recordSchema = z.strictObject({ installationId: idSchema, role: z.enum(['reader', 'writer']), pin: livePinSchema });
+const casSchema = z.strictObject({ applied: z.literal(true), idempotent: z.literal(false), pin: livePinSchema });
+const sha256 = (b: Buffer) => createHash('sha256').update(b).digest('hex');
+
+/** Trusted in-process adapter boundary; implementation must authenticate
+ * against an independently retained pin for the selected installation.
+ * No transport, enrollment, credentials, retry or provider requests here.
+ * A caller-declared adapter is not proof of external authentication. */
+export type CapacityLivePinAdapter = {
+  readonly installationId: string;
+  readPin(): PinRecord;
+  casPin(request: PinCasRequest): PinCasResult;
+};
+function pinAccess(adapter: CapacityLivePinAdapter, writer: boolean) {
+  const installationId = idSchema.parse(adapter.installationId);
+  const read = adapter.readPin.bind(adapter), cas = adapter.casPin.bind(adapter);
+  return {
+    installationId,
+    read(): PinState {
+      const row = recordSchema.parse(copy(read()));
+      if (row.installationId !== installationId || (writer && row.role !== 'writer')) return invalid();
+      return row.pin;
+    },
+    cas(request: PinCasRequest, next: PinState) {
+      const response = casSchema.parse(copy(cas(request)));
+      if (!same(response.pin, next)) return invalid();
+    },
+  };
+}
+
+function liveState(selection: unknown, live: Buffer): CapacityStateInput {
+  return { epochPin: { selectionDigest: capacitySelectionDigest(selection), sequence: 0, head: null },
+    records: [], artifacts: [], live };
+}
+function inspectLive(store: Store, selection: unknown, pin: PinState, names: string[], expected?: Buffer) {
+  store.requireNames(names);
+  const live = store.read(LIVE, limit.maxBytes);
+  if (expected && !live.equals(expected)) return invalid();
+  const evidence = inspectPinnedCapacityState(selection, pin, liveState(selection, live));
+  store.requireNames(names);
+  return { live, evidence };
+}
+
+/** No automatic bootstrap or reconciliation: only an exact committed first
+ * epoch with no lock or intent. Verify two adapter reads and exact local
+ * bytes. A concurrent change can only yield a refusal or a past observation;
+ * a read result is not a lease for subsequent writes. */
+export function inspectCapacityLive(dir: string, root: string, selectionInput: unknown, adapter: CapacityLivePinAdapter) {
+  return open(dir, root, store => {
+    const selection = copy(selectionInput), pin = pinAccess(adapter, false);
+    store.requireNames([LIVE]);
+    const before = pin.read(), first = inspectLive(store, selection, before, [LIVE]);
+    if (!same(before, pin.read())) return invalid();
+    const verified = inspectLive(store, selection, before, [LIVE], first.live);
+    return Object.freeze({ ...verified.evidence, storage: 'private-offline-live' as const,
+      localPublicationVerified: true, externalPinAuthenticated: false, pinPersistenceVerified: false });
+  });
+}
+
+/** Commit one offline anchor or post. No relay send is part of this operation.
+ * Intent + next bytes are durable before the one CAS. Any uncertainty after
+ * staging retains the lock and whatever evidence exists; even an exact
+ * idempotent response is rejected. No cleanup/adoption/replay of old intent.
+ * Successful candidate publication is not an operational send grant. */
+export function commitCapacityLive(dir: string, root: string, selectionInput: unknown, adapter: CapacityLivePinAdapter,
+  kind: 'anchor' | 'post', nextInput: Uint8Array) {
+  return open(dir, root, store => {
+    if (kind !== 'anchor' && kind !== 'post') return invalid();
+    const selection = copy(selectionInput), next = bytes(nextInput), pin = pinAccess(adapter, true);
+    return store.writer((publishing, verifyOwnLock) => {
+      const names = kind === 'anchor' ? [LOCK] : [LIVE, LOCK];
+      store.requireNames(names);
+      const before = pin.read();
+      const previous = kind === 'anchor' ? null : inspectLive(store, selection, before, names).live;
+      const proposal = previous === null
+        ? prepareCapacityAnchor(selection, before, liveState(selection, next))
+        : prepareCapacityPost(selection, before, liveState(selection, previous), next);
+      const intent = Buffer.from(canonicalDeliveryJson({
+        schemaVersion: 1, mode: 'offline-capacity-live-intent', state: 'prepared', transition: kind,
+        installationId: pin.installationId, previousSha256: previous === null ? null : sha256(previous),
+        nextSha256: sha256(next), casRequest: proposal.casRequest,
+        relayPostAuthorized: false, automaticReplay: false,
+      }), 'utf8');
+      verifyOwnLock(); store.requireNames(names);
+      publishing();
+      store.publish(STAGED, next, limit.maxBytes);
+      store.publish(INTENT, intent, descriptorMax);
+      const prepared = [...names, STAGED, INTENT];
+      const checkPrepared = () => {
+        verifyOwnLock(); store.requireNames(prepared);
+        if (!store.read(STAGED, limit.maxBytes).equals(next) || !store.read(INTENT, descriptorMax).equals(intent) ||
+          (previous !== null && !store.read(LIVE, limit.maxBytes).equals(previous))) return invalid();
+        verifyOwnLock();
+      };
+      // The independent adapter must still see the exact old pin immediately
+      // before CAS. Preserve staged evidence even when CAS was not attempted.
+      if (!same(before, pin.read())) return invalid();
+      checkPrepared();
+      pin.cas(proposal.casRequest, proposal.nextPinProposal);
+      if (!same(proposal.nextPinProposal, pin.read())) return invalid();
+      checkPrepared();
+      store.replaceOwnedLive(previous, next);
+      const committedNames = [LIVE, INTENT, LOCK];
+      inspectLive(store, selection, proposal.nextPinProposal, committedNames, next);
+      if (!same(proposal.nextPinProposal, pin.read())) return invalid();
+      verifyOwnLock();
+      const verified = inspectLive(store, selection, proposal.nextPinProposal, committedNames, next);
+      store.removeOwned(INTENT, intent, descriptorMax);
+      store.requireNames([LIVE, LOCK]); verifyOwnLock();
+      return Object.freeze({ ...verified.evidence, storage: 'private-offline-live' as const, transition: kind,
+        localPublicationVerified: true, adapterCasReadbackVerified: true, externalPinAuthenticated: false,
+        pinPersistenceVerified: false, relayPostAuthorized: false, executionAuthorized: false,
+        automaticReplay: false, automaticActivation: false });
     });
   });
 }

@@ -1,0 +1,48 @@
+{
+  "schemaVersion": 1,
+  "taskId": "TASK-DI-169",
+  "base": {
+    "algorithm": "sha1",
+    "hash": "1dba941ae3395e76af534ee401bdac7b46df4240"
+  },
+  "allowedPrefixes": [
+    ".github/di-scopes/TASK-DI-169/DEL-CAPACITY-DURABLE-LIVE.json",
+    "apps/api/src/delivery/diagnostic-capacity-store.ts",
+    "apps/api/src/delivery-diagnostic-capacity-live.test.ts",
+    "docs/diagnostic-capacity-policy.md"
+  ],
+  "sensitivePrefixes": [
+    ".github",
+    "apps/api/src/delivery/diagnostic-capacity-store.ts",
+    "apps/api/src/delivery-diagnostic-capacity-live.test.ts"
+  ],
+  "trace": {
+    "revision": 1,
+    "objective": "Persist offline candidate genesis and single post transitions with durable intent, exclusive ownership and exact monotonic CAS.",
+    "requirements": [
+      {
+        "id": "REQ-CAPACITY-DURABLE-LIVE",
+        "statement": "Commit only exact empty genesis or one post with staged bytes and prepared intent persisted before CAS, fail closed on uncertainty.",
+        "criteria": [
+          {
+            "id": "AC-CAPACITY-DURABLE-LIVE",
+            "expected": "Reread durable intent, staged bytes and exact CAS; reject stale pin, malformed state, lost response, idempotent replay, concurrent writer and unsafe files. Authenticate SQLite fixture; no runtime, send or recovery authority.",
+            "checks": [
+              "scope",
+              "test",
+              "lint",
+              "build",
+              "secrets"
+            ],
+            "paths": [
+              ".github/di-scopes/TASK-DI-169/DEL-CAPACITY-DURABLE-LIVE.json",
+              "apps/api/src/delivery/diagnostic-capacity-store.ts",
+              "apps/api/src/delivery-diagnostic-capacity-live.test.ts",
+              "docs/diagnostic-capacity-policy.md"
+            ]
+          }
+        ]
+      }
+    ]
+  }
+}
