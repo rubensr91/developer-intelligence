@@ -565,6 +565,45 @@ con `--confirm resume-authentication` tras respetar la espera almacenada
 advisory: un cambio o desconexión deja el estado desconocido, nunca permite
 asignar un trabajo por sí mismo.
 
+### Vista previa de continuidad por pool (#301 B.1)
+
+`pnpm --silent delivery quota-continuity-preview < continuity.json` reutiliza
+las observaciones de suscripción de `quota-preview`. La entrada privada tiene
+`schemaVersion: 1`, `binding: {provider, accountId, poolId}`, `expected:
+{taskId, revision}`, `observations` y, opcionalmente, `hold` y `checkpoint`.
+`revision` tiene `algorithm` y `hash` Git completos. `checkpoint` es el
+documento del [compactador determinista](context-checkpoint.md), no un prompt.
+No se aceptan nombres de modelo: varios modelos ligados al mismo pool deben
+conservar la misma pausa, nunca probar otro automáticamente.
+
+- Entre 70% y 89%, avisa. Entre 90% y 99%, pide checkpoint antes de trabajo
+  nuevo. Al 100% o con bloqueo explícito, propone pausa. Usa la peor ventana,
+  no promedia. Datos sin cobertura suficiente no implican capacidad.
+- Guarda el `hold` con acceso privado y pásalo sin modificar a cada
+  reevaluación; la CLI sólo lee stdin y escribe stdout. El digest detecta
+  cambios accidentales y liga el registro a tarea, Git y pool, pero no es
+  una firma. El checkpoint puede adjuntarse después de la pausa. Una vez
+  ligado, no se sustituye en ese hold. Si hay un bloqueo no atribuible a una
+  ventana con renovación conocida, el hold exige revisión del operador.
+- `recheckNotBefore` es la última renovación indicada por las ventanas que
+  causaron el hold, no una alarma o permiso. Si el proveedor impone su propia
+  espera, también hay que respetarla. Sólo una observación nueva, fresca y
+  completa del mismo pool, tomada después de las renovaciones (o justo en el
+  límite indicado), con resets adelantados y todas las ventanas por debajo
+  del umbral de checkpoint, permite considerar reanudación. No puede omitir
+  ventanas previamente cubiertas.
+- `resume-review` requiere además el checkpoint íntegro de esa misma tarea y
+  revisión; devuelve una referencia estable, sin repetir el contenido del
+  checkpoint. Conserva el hold: no reejecuta intentos ni consume la referencia.
+  El planificador aún debe verificar identidad, presupuesto, permisos y
+  exclusión de intentos antes de actuar. Esta CLI no escribe estado, no
+  despacha, no programa sondeos, no llama a modelos ni verifica facturación.
+
+OpenAI Responses API no es la suscripción ChatGPT/Codex: los resets de
+requests/tokens de la API no sirven para liberar estos holds. Falta integrar
+un consumidor real y una señal autorizada para cada producto; una prueba
+sintética no valida la cuota del operador.
+
 ### Evidencia pasiva de límites OpenAI API (A.9)
 
 El normalizador puro `previewOpenAiApiRateLimits` admite una observación
