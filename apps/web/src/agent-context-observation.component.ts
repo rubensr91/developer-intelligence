@@ -99,6 +99,56 @@ function nativeObservationDisplay(value: unknown, failure: boolean): {label:stri
   if(typeof value.status!=='string'||!Object.hasOwn(labels,value.status))return unknown;
   return {label:labels[value.status as keyof typeof labels],sample:null};
 }
+type EvaluationArm = { attempts:number; nonCompleted:number; accepted:number|null; linkedPartialAttempts:number;
+  representation:{totalBytes:number;catalogBytes:number;initializationBytes:number;toolCalls:number;rereads:number;toolFailures:number}|null };
+type EvaluationSample = { observedAt:string; mode:'gateway-enabled-unused'|'gateway-used'; status:'compared'|'observed-only'|'not-comparable';
+  pairs:number; qualityRegression:boolean|null; baseline:EvaluationArm|null; candidate:EvaluationArm|null };
+function evaluationArm(v:unknown,pairs:number):EvaluationArm|null {
+  if(!obj(v)||!keys(v,['attempts','nonCompleted','accepted','linkedPartialAttempts','representation'])||
+    !count(v.attempts)||v.attempts<pairs||v.attempts>1024||!count(v.nonCompleted)||v.nonCompleted>v.attempts||
+    (v.accepted!==null&&(!count(v.accepted)||v.accepted>pairs||v.accepted>v.attempts-v.nonCompleted))||
+    !count(v.linkedPartialAttempts)||v.linkedPartialAttempts>v.attempts)return null;
+  let representation:EvaluationArm['representation']=null;
+  if(v.representation!==null){
+    const r=v.representation;
+    if(!obj(r)||!keys(r,['totalBytes','catalogBytes','initializationBytes','toolCalls','rereads','toolFailures'])||
+      !count(r.totalBytes)||!count(r.catalogBytes)||!count(r.initializationBytes)||!count(r.toolCalls)||!count(r.rereads)||
+      !count(r.toolFailures)||!Number.isSafeInteger(r.catalogBytes+r.initializationBytes)||r.catalogBytes+r.initializationBytes>r.totalBytes||
+      r.rereads>r.toolCalls||r.toolFailures>r.toolCalls)return null;
+    representation={totalBytes:r.totalBytes,catalogBytes:r.catalogBytes,initializationBytes:r.initializationBytes,
+      toolCalls:r.toolCalls,rereads:r.rereads,toolFailures:r.toolFailures};
+  }
+  return {attempts:v.attempts,nonCompleted:v.nonCompleted,accepted:v.accepted,linkedPartialAttempts:v.linkedPartialAttempts,representation};
+}
+function linkedEvaluationDisplay(value:unknown,failure:boolean):{label:string;sample:EvaluationSample|null}{
+  const unknown={label:'Evaluación vinculada no disponible',sample:null};
+  if(failure)return {label:'Conexión no verificada',sample:null};
+  if(value===undefined)return {label:'Sin evaluación vinculada',sample:null};
+  if(!obj(value)||!keys(value,['schemaVersion','readOnly','executionAuthorized','coverage','status','observation'])||
+    value.schemaVersion!==1||value.readOnly!==true||value.executionAuthorized!==false||value.coverage!=='last-record-only')return unknown;
+  if(value.status!=='observed'){
+    const labels={'not-configured':'Evaluación sin configurar','remote-disabled':'Evaluación local no disponible en remoto',
+      missing:'Sin evaluación vinculada',stale:'Evaluación caducada',unavailable:'Evaluación vinculada no disponible'} as const;
+    return value.observation===null&&typeof value.status==='string'&&Object.hasOwn(labels,value.status)?
+      {label:labels[value.status as keyof typeof labels],sample:null}:unknown;
+  }
+  const v=value.observation;
+  if(!obj(v)||!keys(v,['schemaVersion','observedAt','source','trust','mode','status','pairs','qualityRegression','baseline','candidate',
+    'observedTokens','actualCost','independentAcceptanceVerified','executionAuthorized'])||
+    v.schemaVersion!==1||v.source!=='linked-gateway-evaluation'||v.trust!=='caller-declared-unverified'||
+    v.observedTokens!==null||v.actualCost!==null||v.independentAcceptanceVerified!==false||v.executionAuthorized!==false||
+    !date(v.observedAt)||!count(v.pairs)||v.pairs>32||(v.mode!=='gateway-enabled-unused'&&v.mode!=='gateway-used')||
+    (v.status!=='compared'&&v.status!=='observed-only'&&v.status!=='not-comparable'))return unknown;
+  if(v.status==='not-comparable'){
+    if(v.baseline!==null||v.candidate!==null||v.qualityRegression!==null)return unknown;
+    return {label:'Evaluación no comparable',sample:{observedAt:v.observedAt,mode:v.mode,status:v.status,pairs:v.pairs,qualityRegression:null,baseline:null,candidate:null}};
+  }
+  const b=evaluationArm(v.baseline,v.pairs),c=evaluationArm(v.candidate,v.pairs);
+  if(!b||!c||!v.pairs||typeof v.qualityRegression!=='boolean'||(b.representation===null)!==(c.representation===null)||
+    (b.representation!==null&&(v.qualityRegression||!b.accepted||!c.accepted)))return unknown;
+  return {label:'Evaluación declarada · no verificada',sample:{observedAt:v.observedAt,mode:v.mode,status:v.status,pairs:v.pairs,
+    qualityRegression:v.qualityRegression,baseline:b,candidate:c}};
+}
 @Component({
   selector: 'app-agent-context-observation', changeDetection: ChangeDetectionStrategy.OnPush,
   styles: [panelStyles, `
@@ -164,7 +214,7 @@ function nativeObservationDisplay(value: unknown, failure: boolean): {label:stri
             <div><dt>Bytes de respuesta</dt><dd>{{ number(s.responseBytes) }}</dd></div>
             <div><dt>Caché AST de esta llamada</dt><dd>{{ s.computeCache ? cacheLabels[s.computeCache] : 'No registrado en esta versión' }}</dd></div>
             <div><dt>Tokens reales</dt><dd>No observados</dd></div>
-            <div><dt>Ruta nativa y recomendación</dt><dd>Sin evaluación vinculada</dd></div>
+            <div><dt>Ruta nativa y recomendación</dt><dd>Sin vínculo con esta respuesta individual</dd></div>
             <div><dt>Catálogo, llamadas y relecturas</dt><dd>No registrados</dd></div>
           </dl>
           <p class="meta">Fuente local: última respuesta de una concesión Gateway, sin atribución a una sesión, tarea o cliente. No es un histórico ni una medición de facturación.</p>
@@ -197,14 +247,43 @@ function nativeObservationDisplay(value: unknown, failure: boolean): {label:stri
           <p class="meta">No se muestra ahorro ni se elige ruta a partir de una observación ausente.</p>
         }
       </section>
+      <section class="native" aria-label="Evaluación vinculada del compactador">
+        <div class="heading"><h3>Comparación por tarea</h3><p class="status" role="status">{{ evaluationView().label }}</p></div>
+        @if (evaluationView().sample; as e) {
+          <p class="route">{{ e.mode === 'gateway-used' ? 'Nativo frente a Gateway utilizado' : 'Nativo frente a Gateway habilitado sin uso' }}
+            · {{ number(e.pairs) }} pares declarados · <time [attr.datetime]="e.observedAt">{{ time(e.observedAt) }}</time></p>
+          @if (e.qualityRegression) { <p class="meta">Regresión de aceptación declarada. No se calcula ahorro.</p> }
+          @if (e.baseline && e.candidate) {
+            <div class="cards">
+              @for (arm of [{name:'Base nativa',data:e.baseline},{name:'Candidato Gateway',data:e.candidate}]; track arm.name) {
+                <article class="card" [attr.aria-label]="arm.name">
+                  <h3>{{ arm.name }}</h3>
+                  <p class="large">{{ number(arm.data.accepted) }}/{{ number(e.pairs) }} aceptadas</p>
+                  <p class="meta">{{ number(arm.data.attempts) }} intentos · {{ number(arm.data.nonCompleted) }} no completados</p>
+                  @if (arm.data.representation; as r) {
+                    <p class="large">{{ number(r.totalBytes) }} B</p>
+                    <p class="meta">{{ rate(r.totalBytes,arm.data.accepted) }} B/tarea aceptada · incluye todos los intentos</p>
+                    <p class="meta">Catálogo {{ number(r.catalogBytes) }} B · inicio {{ number(r.initializationBytes) }} B</p>
+                    <p class="meta">{{ number(r.toolCalls) }} llamadas · {{ number(r.rereads) }} relecturas · {{ number(r.toolFailures) }} fallos de herramienta</p>
+                  } @else { <p class="meta">Sin comparación completa de representación.</p> }
+                  <p class="meta">{{ number(arm.data.linkedPartialAttempts) }}/{{ number(arm.data.attempts) }} intentos con vínculo de métricas parcial</p>
+                </article>
+              }
+            </div>
+          } @else { <p class="meta">Los criterios de comparación no coinciden. No se muestran totales.</p> }
+          <p class="meta">Atribución y aceptación independientes no verificadas. Tokens y coste reales no observados; sin recomendación automática.</p>
+        } @else { <p class="meta">No se comparan las muestras individuales ni se infiere ahorro por tarea.</p> }
+      </section>
     </section>
   `
 })
 export class AgentContextObservation {
   readonly value = input<unknown>();
   readonly nativeValue = input<unknown>();
+  readonly evaluationValue = input<unknown>();
   readonly connectionFailed = input(false);
   readonly view = computed(() => gatewayObservationDisplay(this.value(), this.connectionFailed()));
+  readonly evaluationView = computed(() => linkedEvaluationDisplay(this.evaluationValue(),this.connectionFailed()));
   readonly nativeView = computed(() => nativeObservationDisplay(this.nativeValue(),this.connectionFailed()));
   readonly nativeStatusLabels = nativeStatuses;
   readonly nativeReasonLabels = nativeReasons;
@@ -222,5 +301,6 @@ export class AgentContextObservation {
 
   private readonly format = new Intl.NumberFormat('es-ES');
   number(v: number | null) { return v === null ? 'Desconocido' : this.format.format(v); }
+  rate(bytes:number,accepted:number|null) { return !accepted ? 'Desconocido' : this.format.format(bytes/accepted); }
   time(v: string) { return new Date(v).toLocaleString('es-ES'); }
 }

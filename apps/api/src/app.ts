@@ -23,10 +23,11 @@ import { TaskUsageLinkModule } from './metrics/task-usage-link-http';
 import { CvStore } from './cv-store';
 import { agentCliOverview } from './delivery/agent-cli-overview';
 import { quotaDashboardView } from './delivery/quota-dashboard';
-import { gatewayObservationView, nativeTapObservationExclusions, nativeTapObservationView } from './delivery/context-gateway-observation';
+import { gatewayObservationView, linkedEvaluationView, nativeTapObservationExclusions, nativeTapObservationView } from './delivery/context-gateway-observation';
 const PUBLIC_CONFIG = Symbol('public-config');
 const AGENT_TITLE_LOCAL = Symbol('agent-title-local');
 const GATEWAY_OBSERVATION = Symbol('gateway-observation');
+const LINKED_EVALUATION = Symbol('linked-evaluation-observation');
 const NATIVE_TAP_OBSERVATION = Symbol('native-tap-observation');
 const QUOTA_OBSERVATION = Symbol('quota-observation');
 
@@ -47,6 +48,7 @@ export class IntelligenceController {
     @Inject(McpUsageEvidence) private readonly mcpUsageEvidence: McpUsageEvidence,
     @Inject(GATEWAY_OBSERVATION) private readonly gatewayObservation: () => ReturnType<typeof gatewayObservationView>,
     @Inject(NATIVE_TAP_OBSERVATION) private readonly nativeTapObservation: () => ReturnType<typeof nativeTapObservationView>,
+    @Inject(LINKED_EVALUATION) private readonly linkedEvaluation: () => ReturnType<typeof linkedEvaluationView>,
     @Inject(QUOTA_OBSERVATION) private readonly quotaObservation: () => ReturnType<typeof quotaDashboardView>,
   ) {}
   @Get('health') health() { return { status: 'ok' }; }
@@ -70,7 +72,7 @@ export class IntelligenceController {
       return copy;
     });
     return {...snapshot, sessions, attention:projectAgentAttention(snapshot),
-      contextGatewayObservation:this.gatewayObservation(),nativeTapObservation:this.nativeTapObservation(),quotaObservation:await this.quotaObservation(),
+      contextGatewayObservation:this.gatewayObservation(),nativeTapObservation:this.nativeTapObservation(),linkedEvaluation:this.linkedEvaluation(),quotaObservation:await this.quotaObservation(),
       interruptible:this.openCodeInterrupt.available(snapshot.sessions)};
   }
   @Get('agents/health')
@@ -174,6 +176,7 @@ export class AppModule {
         { provide: AGENT_TITLE_LOCAL, useValue: agentLocal },
         { provide: QUOTA_OBSERVATION, useValue: () => quotaDashboardView(env.DI_QUOTA_CACHE_DIR, agentLocal) },
         { provide: GATEWAY_OBSERVATION, useValue: () => gatewayObservationView(env.DI_MCP_GATEWAY_OBSERVATION_DIR, agentLocal) },
+        { provide: LINKED_EVALUATION, useValue: () => linkedEvaluationView(env.DI_NATIVE_TAP_OBSERVATION_DIR, agentLocal, nativeTapObservationExclusions(env)) },
         { provide: NATIVE_TAP_OBSERVATION, useValue: () => nativeTapObservationView(env.DI_NATIVE_TAP_OBSERVATION_DIR, agentLocal, nativeTapObservationExclusions(env)) },
         { provide: McpUsageEvidence, useFactory: () => new McpUsageEvidence(
           agentLocal ? env.DI_MCP_USAGE_EVIDENCE_DIR : undefined, Date.now, agentLocal ? env.DI_AGENT_REGISTRY_DIR : undefined) },

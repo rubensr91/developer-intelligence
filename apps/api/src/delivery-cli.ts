@@ -1,6 +1,7 @@
 import { dogfoodReview, prepareDogfoodTrustedDraft } from './delivery/dogfood-review';
 import { dogfoodTraceReport } from './delivery/dogfood-trace';
 import { dogfoodComparison } from './delivery/dogfood-comparison';
+import { nativeTapObservationExclusions, recordLinkedEvaluation } from './delivery/context-gateway-observation';
 import { evaluateGatewayAttempts, selectGatewayRoute } from './delivery/context-gateway-evaluation';
 import { buildDogfoodDraft, dogfoodCheck } from './delivery/dogfood';
 import { relayFixture } from './delivery/relay';
@@ -62,6 +63,7 @@ const help = {
     'trace-report': 'trace-report < report-input.json (observed only)',
     'dogfood-comparison': 'dogfood-comparison < paired-comparison-input.json (read-only, caller-declared)',
     'gateway-evaluation': 'gateway-evaluation < gateway-attempts.json (read-only, caller-declared)',
+    'gateway-evaluation-observe': 'gateway-evaluation-observe --execute < gateway-attempts.json (local metadata only, explicit opt-in)',
     'gateway-route': 'gateway-route < gateway-route-input.json (advisory, no grant or execution)',
     'trace-review': 'trace-review --task TASK --checkout ABS [--confirm DIGEST] < review-input.json (protected local authority; preview without confirm)',
     'self-check': 'self-check --checkout ABS --base SHA --candidate SHA --head SHA (read-only real DI materialized Git)',
@@ -112,6 +114,7 @@ const commands: Record<string, { required: string[]; optional?: string[]; write?
   'trace-report': { required: [] },
   'dogfood-comparison': { required: [] },
   'gateway-evaluation': { required: [] },
+  'gateway-evaluation-observe': { required: [], write: true },
   'gateway-route': { required: [] },
   'trace-review': { required: ['task','checkout'], optional: ['confirm'] },
   'self-check': { required: ['checkout','base','candidate','head'] },
@@ -280,6 +283,11 @@ async function main() {
   if (command === 'trace-plan') { const {scope,bundle}=buildDogfoodDraft(decodeDeliveryJson(stdin())); return preview({status:'read-only-draft',scope,bundle,approved:false,executionAuthorized:false}); }
   if (command === 'dogfood-comparison') return preview(dogfoodComparison(decodeDeliveryJson(stdin())));
   if (command === 'gateway-evaluation') return preview(evaluateGatewayAttempts(decodeDeliveryJson(stdin())));
+  if (command === 'gateway-evaluation-observe') {
+    const status = recordLinkedEvaluation(process.env.DI_NATIVE_TAP_OBSERVATION_DIR, nativeTapObservationExclusions(process.env), decodeDeliveryJson(stdin()));
+    if (status !== 'recorded') process.exitCode = 1;
+    return preview({ status, executionAuthorized: false });
+  }
   if (command === 'gateway-route') return preview(selectGatewayRoute(decodeDeliveryJson(stdin())));
   if (command === 'trace-report') return preview(dogfoodTraceReport(decodeDeliveryJson(stdin())));
   if (command === 'self-check') return preview(dogfoodCheck(get(flags,'checkout'),get(flags,'base'),get(flags,'candidate'),get(flags,'head')));

@@ -138,6 +138,15 @@ test('AppModule exposes the last metadata only through existing guarded local ag
     assert.equal(body.contextGatewayObservation.status, 'observed');
     assert.equal(body.contextGatewayObservation.observation.observedTokens, null);
     assert.equal(body.nativeTapObservation.status,'observed');
+    assert.equal(body.linkedEvaluation.status,'missing');
+    const linked={schemaVersion:1,observedAt:new Date().toISOString(),source:'linked-gateway-evaluation',trust:'caller-declared-unverified',
+      mode:'gateway-used',status:'not-comparable',pairs:1,qualityRegression:null,baseline:null,candidate:null,
+      observedTokens:null,actualCost:null,independentAcceptanceVerified:false,executionAuthorized:false};
+    writeFileSync(join(nativeDir,'linked-evaluation-observation.json'),canonicalDeliveryJson(linked),{mode:0o600});
+    const next=await fetch(url).then(r=>r.json());
+    assert.equal(next.linkedEvaluation.status,'observed');
+    assert.deepEqual(next.linkedEvaluation.observation,linked);
+    assert.equal(next.nativeTapObservation.status,'observed');
     assert.equal(body.nativeTapObservation.observation.status,'unavailable');
     assert.equal(body.nativeTapObservation.observation.reason,'unsupported-tap');
     assert.doesNotMatch(JSON.stringify(body.contextGatewayObservation), /PRIVATE-FIXTURE|private fixture text/);
@@ -154,6 +163,7 @@ test('AppModule exposes the last metadata only through existing guarded local ag
     assert.equal(body.contextGatewayObservation.status, 'remote-disabled');
     assert.equal(body.contextGatewayObservation.observation, null);
     assert.equal(body.nativeTapObservation.status,'remote-disabled');
+    assert.equal(body.linkedEvaluation.status,'remote-disabled');
     assert.equal(body.nativeTapObservation.observation,null);
   } finally { await remote.close(); }
 });

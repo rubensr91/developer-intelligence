@@ -4,10 +4,12 @@ import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { z } from 'zod/v4';
 import { canonicalDeliveryJson, decodeDeliveryJson } from './snapshots';
 import { CONTEXT_GATEWAY_LIMITS, type ContextGatewayResponseV1 } from './context-gateway';
+import { evaluateGatewayAttempts } from './context-gateway-evaluation';
 import type { ContextGatewayOutputCompactionResponseV1, nativeTapSummary } from './context-gateway-output';
 
 const filename = 'gateway-observation.json';
 const nativeFilename = 'native-tap-observation.json';
+const evaluationFilename = 'linked-evaluation-observation.json';
 const maxBytes = 1024;
 const ttl = 120_000;
 const repo = resolve(__dirname, '../../../..');
@@ -133,13 +135,14 @@ function read<T>(r: Root, name: string, schema: Codec<T>): T | null {
 }
 // The dedicated directory is operator-selected; a same-UID owner can replace
 // evidence, so this is not authenticated usage/billing or a security ledger.
-function write<T>(r: Root, name: string, schema: Codec<T>, observation: T) {
+function write<T>(r: Root, name: string, schema: Codec<T>, observation: T, sibling?: { name: string; schema: Codec<unknown> }) {
   read(r, name, schema); // refuse to overwrite a malformed or foreign file.
+  if (sibling) read(r, sibling.name, sibling.schema);
   const entries = opendirSync(anchor(r));
   try {
     let n = 0;
     for (let entry = entries.readSync(); entry; entry = entries.readSync()) {
-      if (++n >= 16 || (entry.name !== name && !/^\.tmp-[0-9a-f-]{36}$/.test(entry.name))) throw invalid();
+      if (++n >= 16 || (entry.name !== name && entry.name !== sibling?.name && !/^\.tmp-[0-9a-f-]{36}$/.test(entry.name))) throw invalid();
     }
   } finally { entries.closeSync(); }
   const bytes = canonicalDeliveryJson(schema.parse(observation));
@@ -247,7 +250,7 @@ export function recordNativeTapObservation(dir: string | undefined, exclusions: 
   if (!dir) return 'not-configured' as const;
   try {
     nativeRoot(dir, exclusions, r => write(r, nativeFilename, nativeObservationSchema,
-      projectNativeTapObservation(result, new Date().toISOString())));
+      projectNativeTapObservation(result, new Date().toISOString()), { name: evaluationFilename, schema: evaluationObservationSchema }));
     return 'recorded' as const;
   } catch { return 'unavailable' as const; }
 }
@@ -257,6 +260,86 @@ export function nativeTapObservationView(dir: string | undefined, local: boolean
   if (dir === undefined) return empty('not-configured');
   try {
     const observation = nativeRoot(dir, exclusions, r => read(r, nativeFilename, nativeObservationSchema));
+    if (!observation) return empty('missing');
+    const age = now - Date.parse(observation.observedAt);
+    if (age < 0 || age > ttl) return empty('stale');
+    return { ...common, status: 'observed' as const, observation };
+  } catch { return empty('unavailable'); }
+}
+
+// The evaluator validates exact pairing, quality gates and coverage before this
+// deliberately lossy local projection. Never persist its IDs or receipts.
+const representation = z.strictObject({
+  totalBytes: count, catalogBytes: count, initializationBytes: count,
+  toolCalls: count, rereads: count, toolFailures: count,
+}).refine(v => v.catalogBytes + v.initializationBytes <= v.totalBytes &&
+  Number.isSafeInteger(v.catalogBytes + v.initializationBytes) && v.rereads <= v.toolCalls && v.toolFailures <= v.toolCalls);
+const armProjection = z.strictObject({
+  attempts: count.min(1).max(1024), nonCompleted: count.max(1024), accepted: count.max(32).nullable(),
+  linkedPartialAttempts: count.max(1024), representation: representation.nullable(),
+}).refine(v => v.nonCompleted <= v.attempts && v.linkedPartialAttempts <= v.attempts &&
+  (v.accepted === null || v.accepted <= v.attempts - v.nonCompleted));
+const evaluationObservationSchema = z.strictObject({
+  schemaVersion: z.literal(1), observedAt: utc, source: z.literal('linked-gateway-evaluation'),
+  trust: z.literal('caller-declared-unverified'), mode: z.enum(['gateway-enabled-unused','gateway-used']),
+  status: z.enum(['compared','observed-only','not-comparable']),
+  pairs: count.max(32), qualityRegression: z.boolean().nullable(),
+  baseline: armProjection.nullable(), candidate: armProjection.nullable(),
+  observedTokens: z.null(), actualCost: z.null(), independentAcceptanceVerified: z.literal(false),
+  executionAuthorized: z.literal(false),
+}).refine(v => {
+  if (v.status === 'not-comparable') return v.baseline === null && v.candidate === null && v.qualityRegression === null;
+  if (!v.baseline || !v.candidate || v.qualityRegression === null || !v.pairs) return false;
+  const b = v.baseline, c = v.candidate;
+  return b.attempts >= v.pairs && c.attempts >= v.pairs &&
+    (b.accepted === null || b.accepted <= v.pairs) && (c.accepted === null || c.accepted <= v.pairs) &&
+    (b.representation === null) === (c.representation === null) &&
+    (b.representation === null || (!v.qualityRegression && !!b.accepted && !!c.accepted));
+});
+export function projectLinkedEvaluation(input: unknown, observedAt: string) {
+  const evaluation = evaluateGatewayAttempts(input);
+  if (evaluation.kind !== 'host-observation') return null;
+  const c = evaluation.provider.comparison;
+  const projectArm = (side: 'baseline' | 'candidate') => {
+    const arm = c[side];
+    if (!arm || c.status === 'not-comparable') return null;
+    const runs = evaluation.tasks.map(t => t[side]);
+    const sum = (field: keyof NonNullable<typeof runs[number]['totals']>) =>
+      runs.reduce((n, r) => n + (r.totals?.[field] ?? 0), 0);
+    return {
+      attempts: arm.attempts, nonCompleted: arm.attempts - arm.completed,
+      accepted: arm.acceptedTaskObservations,
+      linkedPartialAttempts: runs.flatMap(r => r.attempts).filter(a => a.usageEvidence?.basis === 'metrics-186-partial').length,
+      representation: evaluation.byteComparison ? {
+        totalBytes: sum('totalBytes'), catalogBytes: sum('catalogBytes'), initializationBytes: sum('initializationBytes'),
+        toolCalls: sum('toolCalls'), rereads: sum('rereads'), toolFailures: sum('toolFailures'),
+      } : null,
+    };
+  };
+  return evaluationObservationSchema.parse({
+    schemaVersion: 1, observedAt, source: 'linked-gateway-evaluation', trust: 'caller-declared-unverified',
+    mode: evaluation.mode, status: c.status, pairs: c.suppliedPairs,
+    qualityRegression: c.status === 'not-comparable' ? null : evaluation.qualityRegression,
+    baseline: projectArm('baseline'), candidate: projectArm('candidate'),
+    observedTokens: null, actualCost: null, independentAcceptanceVerified: false, executionAuthorized: false,
+  });
+}
+export function recordLinkedEvaluation(dir: string | undefined, exclusions: readonly string[], input: unknown) {
+  const observation = projectLinkedEvaluation(input, new Date().toISOString());
+  if (!observation) return 'fixture-refused' as const;
+  if (!dir) return 'not-configured' as const;
+  try {
+    nativeRoot(dir, exclusions, r => write(r, evaluationFilename, evaluationObservationSchema, observation,
+      { name: nativeFilename, schema: nativeObservationSchema }));
+    return 'recorded' as const;
+  } catch { return 'unavailable' as const; }
+}
+export function linkedEvaluationView(dir: string | undefined, local: boolean, exclusions: readonly string[], now = Date.now()) {
+  const empty = (status: 'not-configured' | 'remote-disabled' | 'missing' | 'stale' | 'unavailable') => ({ ...common, status, observation: null });
+  if (!local) return empty('remote-disabled');
+  if (dir === undefined) return empty('not-configured');
+  try {
+    const observation = nativeRoot(dir, exclusions, r => read(r, evaluationFilename, evaluationObservationSchema));
     if (!observation) return empty('missing');
     const age = now - Date.parse(observation.observedAt);
     if (age < 0 || age > ttl) return empty('stale');
