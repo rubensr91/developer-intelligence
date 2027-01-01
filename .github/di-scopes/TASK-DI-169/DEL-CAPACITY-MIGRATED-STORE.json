@@ -1,0 +1,48 @@
+{
+  "schemaVersion": 1,
+  "taskId": "TASK-DI-169",
+  "base": {
+    "algorithm": "sha1",
+    "hash": "ed2ef4b68a789b300675f4ab2f2c6416ee0c9a2f"
+  },
+  "allowedPrefixes": [
+    ".github/di-scopes/TASK-DI-169/DEL-CAPACITY-MIGRATED-STORE.json",
+    "apps/api/src/delivery/diagnostic-capacity-store.ts",
+    "apps/api/src/delivery-diagnostic-rotation-transaction.test.ts",
+    "docs/diagnostic-capacity-policy.md"
+  ],
+  "sensitivePrefixes": [
+    ".github",
+    "apps/api/src/delivery/diagnostic-capacity-store.ts",
+    "apps/api/src/delivery-diagnostic-rotation-transaction.test.ts"
+  ],
+  "trace": {
+    "revision": 1,
+    "objective": "Persist exact migrated evidence before one joint anchor CAS and carry forward the immutable source on every transaction.",
+    "requirements": [
+      {
+        "id": "REQ-CAPACITY-MIGRATED-STORE",
+        "statement": "Separate explicit migrated APIs from ordinary store, preserve exact legacy bytes, verify source and externally supplied pin under exclusive durable intent.",
+        "criteria": [
+          {
+            "id": "AC-CAPACITY-MIGRATED-STORE",
+            "expected": "Durable V1/V2 import preserves raw history and permits valid new posts/rotation. Reject changed or missing evidence, stale pin and crash/retry. No legacy deletion, authority or operational activation.",
+            "checks": [
+              "scope",
+              "test",
+              "lint",
+              "build",
+              "secrets"
+            ],
+            "paths": [
+              ".github/di-scopes/TASK-DI-169/DEL-CAPACITY-MIGRATED-STORE.json",
+              "apps/api/src/delivery/diagnostic-capacity-store.ts",
+              "apps/api/src/delivery-diagnostic-rotation-transaction.test.ts",
+              "docs/diagnostic-capacity-policy.md"
+            ]
+          }
+        ]
+      }
+    ]
+  }
+}

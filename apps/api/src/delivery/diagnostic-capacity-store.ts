@@ -4,9 +4,10 @@ import { closeSync, constants, fstatSync, fsyncSync, linkSync, lstatSync, openSy
 import { isAbsolute, join, relative, resolve } from 'node:path';
 import { z } from 'zod';
 import { CAPACITY_JOURNAL_CANDIDATE as limit } from './diagnostic-capacity-journal';
-import { capacitySelectionDigest, inspectCapacitySeals, prepareCapacitySeal, type CapacityPin } from './diagnostic-capacity-seal';
+import { capacitySelectionDigest, inspectCapacitySeals, prepareCapacitySeal, type CapacityPin, type CapacityMigrationEvidence } from './diagnostic-capacity-seal';
 import { canonicalDeliveryJson, decodeDeliveryJson } from './snapshots';
-import { inspectPinnedCapacityState, prepareCapacityAnchor, prepareCapacityPost, prepareCapacityRotation, type CapacityStateInput } from './diagnostic-capacity-pin';
+import { inspectPinnedCapacityState, prepareCapacityAnchor, prepareCapacityMigrationAnchor, prepareCapacityPost, prepareCapacityRotation, type CapacityStateInput } from './diagnostic-capacity-pin';
+import { prepareDiagnosticCapacityMigration } from './diagnostic-rotation-transaction';
 import type { PinCasRequest, PinCasResult, PinRecord, PinState } from './pin-node';
 
 const LOCK = 'writer.lock';
@@ -271,11 +272,73 @@ function pinAccess(adapter: CapacityLivePinAdapter, writer: boolean) {
   };
 }
 
-function liveState(selection: unknown, live: Buffer): CapacityStateInput {
-  return { epochPin: { selectionDigest: capacitySelectionDigest(selection), sequence: 0, head: null },
-    records: [], artifacts: [], live };
+function liveState(selection: unknown, live: Buffer, migration?: CapacityMigrationEvidence): CapacityStateInput {
+  return { epochPin: { selectionDigest: capacitySelectionDigest(selection, migration), sequence: 0, head: null },
+    records: [], artifacts: [], live, ...(migration === undefined ? {} : { migration }) };
 }
 const jsonBytes = (v: unknown) => Buffer.from(canonicalDeliveryJson(v), 'utf8');
+// Keep the exact legacy storage format and bounds: canonical record plus
+// newline, up to 32 records / 64 KiB each / 256 KiB combined. The original
+// store (including genesis) is not modified or authenticated by this copy.
+const MIGRATION_SOURCE = 'migration-source.json', LEGACY_LIVE = 'legacy-live.json';
+const migrationDescriptorMax = 8192, legacyRecordMax = 65536, legacyRecordsMax = 256 * 1024, legacyLiveMax = 16384;
+const legacyRecordName = (n: number) => 'legacy-record-' + String(n).padStart(4, '0') + '.json';
+const migrationDescriptorSchema = z.strictObject({
+  schemaVersion: z.literal(1), mode: z.literal('offline-capacity-migration-source-copy'),
+  binding: z.unknown(), source: z.unknown(), liveSha256: hash, recordSha256: z.array(hash).max(32),
+});
+type MigrationFile = { name: string; bytes: Buffer; max: number };
+export type CapacityMigrationSourceBytes = {
+  readonly records: readonly Uint8Array[];
+  readonly binding: unknown;
+  readonly live: Uint8Array;
+  readonly source: unknown;
+};
+function sourceBytes(input: Uint8Array, max: number) {
+  if (!(input instanceof Uint8Array) || input.length === 0 || input.length > max) return invalid();
+  return Buffer.from(input);
+}
+function captureMigration(input: CapacityMigrationSourceBytes) {
+  if (!Array.isArray(input.records) || input.records.length > 32) return invalid();
+  const live = sourceBytes(input.live, legacyLiveMax), records: unknown[] = [], files: MigrationFile[] = [];
+  let total = 0;
+  for (const raw of input.records) {
+    const bytes = sourceBytes(raw, legacyRecordMax); total += bytes.length;
+    if (total > legacyRecordsMax) return invalid();
+    const record = decodeDeliveryJson(bytes);
+    if (!Buffer.from(canonicalDeliveryJson(record) + '\n', 'utf8').equals(bytes)) return invalid();
+    records.push(record); files.push({ name: legacyRecordName(records.length), bytes, max: legacyRecordMax });
+  }
+  const binding = copy(input.binding), source = copy(input.source);
+  const projection = prepareDiagnosticCapacityMigration(records, binding, live, source);
+  const descriptor = jsonBytes(migrationDescriptorSchema.parse({ schemaVersion: 1, mode: 'offline-capacity-migration-source-copy',
+    binding, source, liveSha256: sha256(live), recordSha256: files.map(f => sha256(f.bytes)) }));
+  if (descriptor.length > migrationDescriptorMax) return invalid();
+  const evidence: CapacityMigrationEvidence = { records, binding, live, source };
+  return { evidence, projection, descriptor, files: [
+    { name: MIGRATION_SOURCE, bytes: descriptor, max: migrationDescriptorMax },
+    { name: LEGACY_LIVE, bytes: live, max: legacyLiveMax }, ...files,
+  ] };
+}
+function readMigration(store: Store) {
+  const descriptor = store.read(MIGRATION_SOURCE, migrationDescriptorMax);
+  const parsed = migrationDescriptorSchema.parse(decodeDeliveryJson(descriptor));
+  if (!jsonBytes(parsed).equals(descriptor)) return invalid();
+  let total = 0;
+  const records = parsed.recordSha256.map((digest, i) => {
+    const raw = store.read(legacyRecordName(i + 1), legacyRecordMax); total += raw.length;
+    if (total > legacyRecordsMax || sha256(raw) !== digest) return invalid();
+    return raw;
+  });
+  const live = store.read(LEGACY_LIVE, legacyLiveMax);
+  if (sha256(live) !== parsed.liveSha256) return invalid();
+  const archive = captureMigration({ records, binding: parsed.binding, live, source: parsed.source });
+  if (!archive.descriptor.equals(descriptor)) return invalid();
+  return archive;
+}
+function verifyMigrationFiles(store: Store, archive: ReturnType<typeof captureMigration>) {
+  for (const file of archive.files) if (!store.read(file.name, file.max).equals(file.bytes)) return invalid();
+}
 function epochBytes(store: Store): Buffer | null {
   store.check();
   try { lstatSync(join(store.dir, EPOCH)); } catch (error) {
@@ -284,36 +347,45 @@ function epochBytes(store: Store): Buffer | null {
   }
   return store.read(EPOCH, descriptorMax);
 }
-function inspectLive(store: Store, selection: unknown, pin: PinState, extras: string[], expected?: Buffer) {
+function inspectLive(store: Store, selection: unknown, pin: PinState, extras: string[], expected?: Buffer, migrated = false) {
+  const archive = migrated ? readMigration(store) : null, migration = archive?.evidence;
   const ref = epochBytes(store);
-  const epoch = ref === null ? { selectionDigest: capacitySelectionDigest(selection), sequence: 0, head: null }
+  const epoch = ref === null ? { selectionDigest: capacitySelectionDigest(selection, migration), sequence: 0, head: null }
     : pinSchema.parse(decodeDeliveryJson(ref));
   if (ref !== null && (epoch.sequence === 0 || !jsonBytes(epoch).equals(ref))) return invalid();
-  const names = [LIVE, ...(ref === null ? [] : [EPOCH]), ...extras];
+  const names = [LIVE, ...(ref === null ? [] : [EPOCH]), ...(archive?.files.map(f => f.name) ?? []), ...extras];
   const chain = readPinned(store, epoch, false, names);
   const live = store.read(LIVE, limit.maxBytes);
   if (expected && !live.equals(expected)) return invalid();
-  const state: CapacityStateInput = { epochPin: chain.pin, records: chain.records, artifacts: chain.artifacts, live };
+  const state: CapacityStateInput = { epochPin: chain.pin, records: chain.records, artifacts: chain.artifacts, live, ...(migration === undefined ? {} : { migration }) };
   const evidence = inspectPinnedCapacityState(selection, pin, state);
   const currentRef = epochBytes(store);
   if (ref === null ? currentRef !== null : currentRef === null || !ref.equals(currentRef)) return invalid();
+  if (archive !== null) verifyMigrationFiles(store, archive);
   store.requireNames([...expectedNames(chain.pin, false), ...names]);
-  return { live, ref, evidence, state, names: [...expectedNames(chain.pin, false), ...names] };
+  return { live, ref, evidence, state, archive, names: [...expectedNames(chain.pin, false), ...names] };
 }
 
 /** No automatic bootstrap or reconciliation: only an exact committed
  * state with no lock or intent. Verify two adapter reads and exact local
  * bytes. A concurrent change can only yield a refusal or a past observation;
  * a read result is not a lease for subsequent writes. */
-export function inspectCapacityLive(dir: string, root: string, selectionInput: unknown, adapter: CapacityLivePinAdapter) {
+function inspectJointLive(dir: string, root: string, selectionInput: unknown, adapter: CapacityLivePinAdapter, migrated: boolean) {
   return open(dir, root, store => {
     const selection = copy(selectionInput), pin = pinAccess(adapter, false);
-    const before = pin.read(), first = inspectLive(store, selection, before, []);
+    const before = pin.read(), first = inspectLive(store, selection, before, [], undefined, migrated);
     if (!same(before, pin.read())) return invalid();
-    const verified = inspectLive(store, selection, before, [], first.live);
+    const verified = inspectLive(store, selection, before, [], first.live, migrated);
     return Object.freeze({ ...verified.evidence, storage: 'private-offline-live' as const,
       localPublicationVerified: true, externalPinAuthenticated: false, pinPersistenceVerified: false });
   });
+}
+
+export function inspectCapacityLive(dir: string, root: string, selectionInput: unknown, adapter: CapacityLivePinAdapter) {
+  return inspectJointLive(dir, root, selectionInput, adapter, false);
+}
+export function inspectCapacityMigratedLive(dir: string, root: string, selectionInput: unknown, adapter: CapacityLivePinAdapter) {
+  return inspectJointLive(dir, root, selectionInput, adapter, true);
 }
 
 /** Commit one offline anchor, post or rotation. No relay send is part of this operation.
@@ -321,20 +393,28 @@ export function inspectCapacityLive(dir: string, root: string, selectionInput: u
  * staging retains the lock and whatever evidence exists; even an exact
  * idempotent response is rejected. No cleanup/adoption/replay of old intent.
  * Successful candidate publication is not an operational send grant. */
-export function commitCapacityLive(dir: string, root: string, selectionInput: unknown, adapter: CapacityLivePinAdapter,
-  kind: 'anchor' | 'post' | 'rotation', nextInput: Uint8Array) {
+function commitJointLive(dir: string, root: string, selectionInput: unknown, adapter: CapacityLivePinAdapter,
+  kind: 'anchor' | 'migration-anchor' | 'post' | 'rotation', nextInput: Uint8Array | null, migrated: boolean,
+  migrationInput?: CapacityMigrationSourceBytes) {
   return open(dir, root, store => {
-    if (kind !== 'anchor' && kind !== 'post' && kind !== 'rotation') return invalid();
-    const selection = copy(selectionInput), next = bytes(nextInput), pin = pinAccess(adapter, true);
+    const importing = kind === 'migration-anchor', genesis = kind === 'anchor' || importing;
+    if ((!genesis && kind !== 'post' && kind !== 'rotation') ||
+      (importing !== (migrationInput !== undefined)) || (importing && (!migrated || nextInput !== null)) ||
+      (kind === 'anchor' && migrated) || (!importing && nextInput === null)) return invalid();
+    const selection = copy(selectionInput), pin = pinAccess(adapter, true);
+    const imported = importing ? captureMigration(migrationInput!) : null;
+    const next = imported === null ? bytes(nextInput!) : imported.projection.candidate;
     return store.writer((publishing, verifyOwnLock) => {
-      if (kind === 'anchor') store.requireNames([LOCK]);
+      if (genesis) store.requireNames([LOCK]);
       const before = pin.read();
-      const current = kind === 'anchor' ? null : inspectLive(store, selection, before, [LOCK]);
+      const current = genesis ? null : inspectLive(store, selection, before, [LOCK], undefined, migrated);
+      const archive = imported ?? current?.archive ?? null;
       const names = current?.names ?? [LOCK], previous = current?.live ?? null;
       const rotation = kind === 'rotation' && current !== null
         ? prepareCapacityRotation(selection, before, current.state, next) : null;
       const proposal = rotation ?? (current === null
-        ? prepareCapacityAnchor(selection, before, liveState(selection, next))
+        ? (imported === null ? prepareCapacityAnchor(selection, before, liveState(selection, next))
+          : prepareCapacityMigrationAnchor(selection, before, liveState(selection, next, imported.evidence)))
         : prepareCapacityPost(selection, before, current.state, next));
       const stagedRotation = rotation === null ? [] : [
         { name: NEXT_ARTIFACT, bytes: previous!, max: limit.maxBytes },
@@ -345,6 +425,7 @@ export function commitCapacityLive(dir: string, root: string, selectionInput: un
         schemaVersion: 1, mode: 'offline-capacity-live-intent', state: 'prepared', transition: kind,
         installationId: pin.installationId, previousSha256: previous === null ? null : sha256(previous),
         nextSha256: sha256(next), casRequest: proposal.casRequest,
+        ...(archive === null ? {} : { migrationSourceSha256: sha256(archive.descriptor) }),
         ...(rotation === null ? {} : { previousEpochSha256: current!.ref === null ? null : sha256(current!.ref),
           nextEpochSha256: sha256(stagedRotation[2].bytes), artifactSha256: sha256(stagedRotation[0].bytes),
           sealSha256: sha256(stagedRotation[1].bytes) }),
@@ -352,6 +433,13 @@ export function commitCapacityLive(dir: string, root: string, selectionInput: un
       });
       verifyOwnLock(); store.requireNames(names);
       publishing();
+      // Publish the original source copies before staging or attempting any
+      // external CAS. A failure from this point preserves the lock/evidence.
+      if (imported !== null) {
+        for (const file of imported.files) store.publish(file.name, file.bytes, file.max);
+        names.push(...imported.files.map(file => file.name));
+        verifyMigrationFiles(store, imported);
+      }
       store.publish(STAGED, next, limit.maxBytes);
       for (const stage of stagedRotation) store.publish(stage.name, stage.bytes, stage.max);
       store.publish(INTENT, intent, descriptorMax);
@@ -360,6 +448,7 @@ export function commitCapacityLive(dir: string, root: string, selectionInput: un
         verifyOwnLock(); store.requireNames([...names, ...pending]);
         if (!store.read(STAGED, limit.maxBytes).equals(next) || !store.read(INTENT, descriptorMax).equals(intent) ||
           stagedRotation.some(stage => !store.read(stage.name, stage.max).equals(stage.bytes))) return invalid();
+        if (archive !== null) verifyMigrationFiles(store, archive);
         // Reverify every byte of the already validated joint commitment,
         // without reparsing the entire historical chain on each readback.
         if (current !== null) {
@@ -389,10 +478,10 @@ export function commitCapacityLive(dir: string, root: string, selectionInput: un
         store.removeOwned(NEXT_SEAL, stagedRotation[1].bytes, descriptorMax);
       }
       store.replaceOwned(LIVE, STAGED, previous, next, limit.maxBytes);
-      inspectLive(store, selection, proposal.nextPinProposal, [INTENT, LOCK], next);
+      inspectLive(store, selection, proposal.nextPinProposal, [INTENT, LOCK], next, migrated);
       if (!same(proposal.nextPinProposal, pin.read())) return invalid();
       verifyOwnLock();
-      const verified = inspectLive(store, selection, proposal.nextPinProposal, [INTENT, LOCK], next);
+      const verified = inspectLive(store, selection, proposal.nextPinProposal, [INTENT, LOCK], next, migrated);
       store.removeOwned(INTENT, intent, descriptorMax);
       store.requireNames(verified.names.filter(name => name !== INTENT)); verifyOwnLock();
       return Object.freeze({ ...verified.evidence, storage: 'private-offline-live' as const, transition: kind,
@@ -401,4 +490,25 @@ export function commitCapacityLive(dir: string, root: string, selectionInput: un
         automaticReplay: false, automaticActivation: false });
     });
   });
+}
+
+export function commitCapacityLive(dir: string, root: string, selectionInput: unknown, adapter: CapacityLivePinAdapter,
+  kind: 'anchor' | 'post' | 'rotation', nextInput: Uint8Array) {
+  if (kind !== 'anchor' && kind !== 'post' && kind !== 'rotation') return invalid();
+  return commitJointLive(dir, root, selectionInput, adapter, kind, nextInput, false);
+}
+
+/** Import to a new private destination only; never modify the original
+ * directory or derive a trusted pin. No recovery, replay or activation. */
+export function commitCapacityMigrationAnchor(dir: string, root: string, selectionInput: unknown,
+  adapter: CapacityLivePinAdapter, source: CapacityMigrationSourceBytes) {
+  return commitJointLive(dir, root, selectionInput, adapter, 'migration-anchor', null, true, source);
+}
+
+/** A migrated writer must load the retained archive from disk on every
+ * transaction. Callers cannot override it with a new source. */
+export function commitCapacityMigratedLive(dir: string, root: string, selectionInput: unknown, adapter: CapacityLivePinAdapter,
+  kind: 'post' | 'rotation', nextInput: Uint8Array) {
+  if (kind !== 'post' && kind !== 'rotation') return invalid();
+  return commitJointLive(dir, root, selectionInput, adapter, kind, nextInput, true);
 }
