@@ -13,6 +13,13 @@ import { readSharedOpenCodeService, sharedOpenCodeAgent, sameSharedOpenCodeIdent
 
 const ROOT=resolve(dirname(fileURLToPath(import.meta.url)),'../..');
 const GRANT='di-remote-agent-pilot-grant.json';
+// Exact audited upstream source, not a claim about an installed binary.
+// A v2 grant is opt-in and remains restricted to creation + admit-only queue.
+const QUEUE_270_REVISION='0bca64a044e2313bc4120aabb9b7eef995dcee1c';
+const legacyVersion='2.6.7',queueVersion='2.7.0';
+const grantVersion=g=>g.schemaVersion===1?legacyVersion:g.engineVersion;
+const serverPin=(target,grantSchemaVersion)=>digest(grantSchemaVersion===1?
+ {identity:target.identity,id:target.id}:{identity:target.identity,id:target.id,version:target.public.version});
 const fixture={'README.md':'# DI remote pilot\nIsolated development fixture. No dependencies or network.\n','sum.test.mjs':"import {test} from 'node:test';\nimport assert from 'node:assert/strict';\nimport {sum} from './sum.mjs';\ntest('adds signed integers and zero',()=>{assert.equal(sum(2,3),5);assert.equal(sum(-3,1),-2);assert.equal(sum(0,0),0);});\n"};
 export const PILOT_TASK='In this isolated fixture, propose the complete contents of sum.mjs exporting a pure sum(a,b) function that passes sum.test.mjs. Return only the proposed source as text. Do not use tools, read other files, execute commands, install packages, access the network, or edit other projects. This message is queued without starting the model; a separate locally approved bounded run is required.';
 const permissions=[{action:'*',resource:'*',effect:'deny'}];
@@ -55,7 +62,12 @@ const grantPath=dir=>join(dir,GRANT);
 const marker=(dir,id)=>join(dir,'di-remote-agent-pilot-consumed-'+pilotGrantIdSchema.parse(id));
 function isConsumed(dir,id){try{const s=lstatSync(marker(dir,id));if(!s.isFile()||s.uid!==process.getuid()||(s.mode&0o7777)!==0o600||s.nlink!==1||s.size!==0)throw invalid();return true;}catch(error){if(error.code==='ENOENT')return false;throw error;}}
 function parseGrant(value){
- if(!value||typeof value!=='object'||Array.isArray(value)||Object.keys(value).sort().join(',')!=='armedAt,binary,binaryDigest,descriptor,expiresAt,grantId,mailboxDigest,refs,requestId,schemaVersion,serverDigest,stateDigest,workspace,workspaceDigest'||value.schemaVersion!==1||
+ if(!value||typeof value!=='object'||Array.isArray(value))throw invalid();
+ const keys=Object.keys(value).sort().join(',');
+ const versionOk=value.schemaVersion===1?keys==='armedAt,binary,binaryDigest,descriptor,expiresAt,grantId,mailboxDigest,refs,requestId,schemaVersion,serverDigest,stateDigest,workspace,workspaceDigest':
+  value.schemaVersion===2&&keys==='armedAt,binary,binaryDigest,contractRevision,descriptor,engineVersion,expiresAt,grantId,mailboxDigest,refs,requestId,schemaVersion,serverDigest,stateDigest,workspace,workspaceDigest'&&
+  value.engineVersion===queueVersion&&value.contractRevision===QUEUE_270_REVISION;
+ if(!versionOk||
     ![value.binary,value.descriptor,value.workspace].every(p=>typeof p==='string'&&isAbsolute(p)&&resolve(p)===p)||
     ![value.binaryDigest,value.mailboxDigest,value.serverDigest,value.stateDigest,value.workspaceDigest].every(isHex)||
     !iso(value.armedAt)||!iso(value.expiresAt)||Date.parse(value.expiresAt)<=Date.parse(value.armedAt)||Date.parse(value.expiresAt)-Date.parse(value.armedAt)>30*60_000||value.requestId!==pilotRequestId(value.grantId))throw invalid();
@@ -67,22 +79,24 @@ async function verifyTarget(grant,root,dir,config,readService){
  if(openAgentObservationState(dir).stateDigest!==grant.stateDigest||mailboxPin(config)!==grant.mailboxDigest||
     digest(fixtureIdentity(grant.workspace))!==grant.workspaceDigest||digest(safeBinary(grant.binary))!==grant.binaryDigest)throw invalid();
  const target=await readService(grant.descriptor,grant.binary);
- if(target.public.version!=='2.6.7'||digest({identity:target.identity,id:target.id})!==grant.serverDigest)throw invalid();
+ if(target.public.version!==grantVersion(grant)||serverPin(target,grant.schemaVersion)!==grant.serverDigest)throw invalid();
  return target;
 }
 /** Local operator explicit one-use arming. No model or GitHub network call. */
-export async function armPilot({root=ROOT,dir,config,workspace,descriptor,binary,refs,clock=()=>new Date(),readService=readSharedOpenCodeService}){
+export async function armPilot({root=ROOT,dir,config,workspace,descriptor,binary,refs,engineVersion=legacyVersion,clock=()=>new Date(),readService=readSharedOpenCodeService}){
+ if(engineVersion!==legacyVersion&&engineVersion!==queueVersion)throw invalid();
+ const schemaVersion=engineVersion===legacyVersion?1:2;
  const state=openAgentObservationState(dir);scopePaths(root,dir,config,workspace,descriptor);
  if(!distinct(workspace,dirname(localRelayConfig(config).privateKeyPath)))throw invalid();
  try{lstatSync(grantPath(dir));throw invalid();}catch(error){if(error.code!=='ENOENT')throw error;}
- const target=await readService(descriptor,binary);if(target.public.version!=='2.6.7')throw invalid();
+ const target=await readService(descriptor,binary);if(target.public.version!==engineVersion)throw invalid();
  const binaryDigest=digest(safeBinary(binary)),mailboxDigest=mailboxPin(config),safeRefs=relayAgentObservationRefsSchema.parse(refs);
  // Caller must choose a new directory, never overwrite files in another project.
  privateDir(dirname(workspace));if(!isAbsolute(workspace)||resolve(workspace)!==workspace)throw invalid();
  mkdirSync(workspace,{mode:0o700});for(const [name,body] of Object.entries(fixture))durableCreate(join(workspace,name),body);
  const armed=clock(),grantId=randomUUID();
- const grant=parseGrant({schemaVersion:1,grantId,requestId:pilotRequestId(grantId),armedAt:armed.toISOString(),expiresAt:new Date(+armed+30*60_000).toISOString(),
-  binary,binaryDigest,descriptor,workspace,workspaceDigest:digest(fixtureIdentity(workspace)),mailboxDigest,refs:safeRefs,serverDigest:digest({identity:target.identity,id:target.id}),stateDigest:state.stateDigest});
+ const grant=parseGrant({schemaVersion,...(schemaVersion===2?{engineVersion,contractRevision:QUEUE_270_REVISION}:{}),grantId,requestId:pilotRequestId(grantId),armedAt:armed.toISOString(),expiresAt:new Date(+armed+30*60_000).toISOString(),
+  binary,binaryDigest,descriptor,workspace,workspaceDigest:digest(fixtureIdentity(workspace)),mailboxDigest,refs:safeRefs,serverDigest:serverPin(target,schemaVersion),stateDigest:state.stateDigest});
  state.assertCurrent();durableCreate(grantPath(dir),canonicalDeliveryJson(grant));
  return {mode:'local-agent-pilot-armed',requestId:grant.requestId,grantId,expiresAt:grant.expiresAt,modelStartAuthorized:false};
 }
@@ -104,8 +118,10 @@ export function revokePilot(dir){const state=openAgentObservationState(dir),gran
 
 /** A bounded loopback request whose accepted socket is verified before auth. */
 export async function pilotHttp(target,method,path,body,signal){
- if(!['GET','POST'].includes(method)||!/^\/api\/session(?:\/ses_[A-Za-z0-9]{1,96}(?:\/prompt)?)?$/.test(path)||
-    method==='GET'&&(path==='/api/session'||path.endsWith('/prompt')||body!==undefined)||method==='POST'&&path!=='/api/session'&&!path.endsWith('/prompt'))throw invalid();
+ if(!['GET','POST'].includes(method)||!/^\/api\/session(?:\/ses_[A-Za-z0-9]{1,96}(?:\/(?:prompt|inbox))?)?$/.test(path)||
+    method==='GET'&&(path==='/api/session'||path.endsWith('/prompt')||body!==undefined)||
+    method==='GET'&&path.endsWith('/inbox')&&target.public.version!==queueVersion||
+    method==='POST'&&path!=='/api/session'&&!path.endsWith('/prompt'))throw invalid();
  const agent=sharedOpenCodeAgent(target.identity),payload=body===undefined?undefined:JSON.stringify(body);
  if(payload&&Buffer.byteLength(payload)>4096){agent.destroy();throw invalid();}
  try{return await new Promise((resolve,reject)=>{
@@ -144,6 +160,28 @@ export async function executePilot({armed,target,clock=()=>new Date(),wire=pilot
   if(signal?.aborted||+clock()>=Date.parse(grant.expiresAt))throw invalid();
   queueStarted=true;const queued=await wire(finalTarget,'POST',`/api/session/${sessionId}/prompt`,{id:messageId,text:PILOT_TASK,delivery:'queue',resume:false},signal);
   const d=queued?.data;if(!d||d.id!==messageId||d.sessionID!==sessionId||d.type!=='user'||d.delivery!=='queue'||d.payload?.text!==PILOT_TASK||!Number.isFinite(d.time?.created)||d.time.created<Date.parse(grant.armedAt)||d.time.created>+clock())throw invalid();
+  if(grant.schemaVersion===2){
+   // The exact upstream queued-user shape allows optional attachments and
+   // metadata, but the fixed DI task supplied none. Refuse even a matching
+   // readback if it includes unexpected content or an unknown field.
+   if(Object.keys(d).sort().join(',')!=='delivery,id,payload,sessionID,time,type'||Object.keys(d.time).join(',')!=='created'||
+      Object.entries(d.payload).some(([key,value])=>key!=='text'&&
+       !(['files','agents','skills'].includes(key)&&Array.isArray(value)&&value.length===0)&&
+       !(key==='metadata'&&value&&typeof value==='object'&&!Array.isArray(value)&&Object.keys(value).length===0)))throw invalid();
+   // 2.7.0's admission receipt is not evidence that the item is still
+   // pending; a delivered item disappears from /inbox. Read only the
+   // new session, demand exactly our unchanged item, then recheck idle
+   // identity. Never inspect another session, steer, resume or retry.
+   const readBackTarget=async()=>{
+    assertCurrent();if(signal?.aborted||+clock()>=Date.parse(grant.expiresAt))throw invalid();
+    await verifyMailbox();const current=await readSharedOpenCodeServiceForExecution(armed,target);
+    assertCurrent();if(signal?.aborted||+clock()>=Date.parse(grant.expiresAt))throw invalid();return current;
+   };
+   const pending=await wire(await readBackTarget(),'GET',`/api/session/${sessionId}/inbox`,undefined,signal);
+   if(!Array.isArray(pending?.data)||pending.data.length!==1||!same(pending.data[0],d))throw invalid();
+   if(!matches(await wire(await readBackTarget(),'GET',`/api/session/${sessionId}`,undefined,signal)))throw invalid();
+   assertCurrent();if(signal?.aborted||+clock()>=Date.parse(grant.expiresAt))throw invalid();
+  }
   return report('queued',ref,clock);
  }catch{return report(created?(queueStarted?'created-queue-unknown':'created-not-queued'):began?'creation-unknown':'blocked',created?ref:null,clock);}
 }
@@ -177,13 +215,14 @@ function args(values){
  if(!values.length||values.length===1&&values[0]==='--help')return null;const out={};
  for(let i=0;i<values.length;i++){
   const key=values[i];if(Object.hasOwn(out,key))throw invalid();if(['--arm','--revoke'].includes(key)){out[key]=true;continue;}
-  if(!['--config','--state-dir','--workspace','--descriptor','--binary','--base-ref','--head-ref'].includes(key)||!values[i+1]||values[i+1].startsWith('--'))throw invalid();out[key]=values[++i];
+  if(!['--config','--state-dir','--workspace','--descriptor','--binary','--base-ref','--head-ref','--engine-version'].includes(key)||!values[i+1]||values[i+1].startsWith('--'))throw invalid();out[key]=values[++i];
  }
  if(out['--revoke']&&Object.keys(out).length===2&&out['--state-dir'])return {revoke:true,dir:out['--state-dir']};
- if(!out['--arm']||Object.keys(out).length!==8)throw invalid();
- return {dir:out['--state-dir'],config:out['--config'],workspace:out['--workspace'],descriptor:out['--descriptor'],binary:out['--binary'],refs:{baseRef:out['--base-ref'],headRef:out['--head-ref']}};
+ if(!out['--arm']||out['--revoke']||Object.keys(out).length!==(out['--engine-version']?9:8)||
+  !['--config','--state-dir','--workspace','--descriptor','--binary','--base-ref','--head-ref'].every(k=>typeof out[k]==='string'))throw invalid();
+ return {dir:out['--state-dir'],config:out['--config'],workspace:out['--workspace'],descriptor:out['--descriptor'],binary:out['--binary'],engineVersion:out['--engine-version']??legacyVersion,refs:{baseRef:out['--base-ref'],headRef:out['--head-ref']}};
 }
 if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href){
- try{const o=args(process.argv.slice(2));if(!o)console.log(JSON.stringify({mode:'preview',usage:'--arm --config ABS --state-dir ABS --workspace NEW_ABS --descriptor ABS --binary ABS --base-ref BASE --head-ref HEAD | --revoke --state-dir ABS',executionAuthorized:false}));else console.log(JSON.stringify(o.revoke?revokePilot(o.dir):await armPilot(o)));}
+ try{const o=args(process.argv.slice(2));if(!o)console.log(JSON.stringify({mode:'preview',usage:'--arm --config ABS --state-dir ABS --workspace NEW_ABS --descriptor ABS --binary ABS --base-ref BASE --head-ref HEAD [--engine-version 2.7.0] | --revoke --state-dir ABS',executionAuthorized:false}));else console.log(JSON.stringify(o.revoke?revokePilot(o.dir):await armPilot(o)));}
  catch{console.error('DI remote pilot blocked; no model start authorized.');process.exitCode=1;}
 }

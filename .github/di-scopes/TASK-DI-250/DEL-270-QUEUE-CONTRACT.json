@@ -1,0 +1,50 @@
+{
+  "schemaVersion": 1,
+  "taskId": "TASK-DI-250",
+  "base": {
+    "algorithm": "sha1",
+    "hash": "9136e95a94ee7bdc9da30769e7a4127f48d26d36"
+  },
+  "allowedPrefixes": [
+    ".github/di-scopes/TASK-DI-250/DEL-270-QUEUE-CONTRACT.json",
+    ".github/scripts/di-remote-agent-pilot.mjs",
+    ".github/scripts/di-remote-agent-pilot.test.mjs",
+    "docs/remote-agent-pilot.md",
+    "docs/diagnostics.md"
+  ],
+  "sensitivePrefixes": [
+    ".github",
+    ".github/scripts/di-remote-agent-pilot.mjs",
+    ".github/scripts/di-remote-agent-pilot.test.mjs"
+  ],
+  "trace": {
+    "revision": 1,
+    "objective": "Compatibilidad exacta 2.7.0 sólo en concesión local explícita versionada; confirmar la cola sin pedir ejecución de modelo.",
+    "requirements": [
+      {
+        "id": "REQ-PILOT-VERSION",
+        "statement": "Mantener grant v1 exclusivamente 2.6.7; 2.7.0 requiere selección local explícita y grant v2 ligado al contrato upstream revisado. No autorizar cambios de versión, modelo ni proceso.",
+        "criteria": [
+          {
+            "id": "AC-QUEUE-V270",
+            "expected": "Fixture 2.7.0 rechaza arming implícito, versiones desconocidas y grant alterado. Concesión exacta sólo nuevo root, deny, dos POST fijos resume:false; GET propia cola e identidad después, falla terminal si cola/estado no coincide. V1 no cambia. Sin red, inferencia ni PC.",
+            "checks": [
+              "scope",
+              "test",
+              "lint",
+              "build",
+              "secrets"
+            ],
+            "paths": [
+              ".github/di-scopes/TASK-DI-250/DEL-270-QUEUE-CONTRACT.json",
+              ".github/scripts/di-remote-agent-pilot.mjs",
+              ".github/scripts/di-remote-agent-pilot.test.mjs",
+              "docs/remote-agent-pilot.md",
+              "docs/diagnostics.md"
+            ]
+          }
+        ]
+      }
+    ]
+  }
+}

@@ -10,12 +10,30 @@ diagnóstico existente sigue siendo el único consumidor V2–V4.
 
 ## Contrato y alcance
 
-El adaptador se fija a OpenCode **2.6.7**; el contrato se revisó en el
-[OpenAPI del tag exacto](https://github.com/anomalyco/opencode/blob/e78283a2217c8c7501c5b45a4687ab1781f8e8c2/packages/protocol/openapi.json)
+El adaptador por defecto se fija a OpenCode **2.6.7**; el contrato se revisó
+en el [OpenAPI del tag exacto](https://github.com/anomalyco/opencode/blob/e78283a2217c8c7501c5b45a4687ab1781f8e8c2/packages/protocol/openapi.json)
 y los [handlers del servidor](https://github.com/anomalyco/opencode/blob/e78283a2217c8c7501c5b45a4687ab1781f8e8c2/packages/server/src/handlers/session.ts).
 La API admite ID de sesión y mensaje elegidos por el cliente, ubicación
 explícita, metadata y reglas de permiso, y `resume: false` para encolar sin
-arrancar el agente. No se presupone compatibilidad de otro release.
+arrancar el agente.
+
+**2.7.0** se admite sólo al seleccionar explícitamente esa versión en una
+concesión nueva v2. Revisión offline del [tag exacto 0bca64a](https://github.com/anomalyco/opencode/tree/0bca64a044e2313bc4120aabb9b7eef995dcee1c):
+contratos de [sesión](https://github.com/anomalyco/opencode/blob/0bca64a044e2313bc4120aabb9b7eef995dcee1c/packages/core/src/plugin/skill/opencode/api/session/index.md),
+[prompt](https://github.com/anomalyco/opencode/blob/0bca64a044e2313bc4120aabb9b7eef995dcee1c/packages/core/src/plugin/skill/opencode/api/session/prompt.md)
+e [inbox](https://github.com/anomalyco/opencode/blob/0bca64a044e2313bc4120aabb9b7eef995dcee1c/packages/core/src/plugin/skill/opencode/api/session/inbox.md).
+La [implementación](https://github.com/anomalyco/opencode/blob/0bca64a044e2313bc4120aabb9b7eef995dcee1c/packages/core/src/session/session.ts#L173-L213)
+omite el wake/poke al admitir con `resume:false` y la
+[prueba upstream](https://github.com/anomalyco/opencode/blob/0bca64a044e2313bc4120aabb9b7eef995dcee1c/packages/core/test/session-prompt.test.ts#L1297-L1310)
+comprueba ese comportamiento. La concesión v2 liga la revisión del contrato
+y versión exacta a la identidad del servicio y a sus demás pins. Una
+concesión v1 de 2.6.7 no puede reutilizarse en 2.7.0 ni viceversa; no se
+migra automáticamente. No se admite otro release ni un sufijo de versión.
+Esto es compatibilidad de código revisado y fixtures de DI, no prueba del
+binario instalado ni de una ejecución real. Antes de armar un piloto real
+2.7.0 hay que verificar el binario confiado y la semántica real en un
+entorno aislado (sin credenciales de proveedor ni inferencia), y obtener
+consentimiento local específico.
 
 - Se requiere una concesión **local, explícita, de un solo uso** y una
   carpeta nueva, separada del checkout y de los directorios de secretos. Se
@@ -41,8 +59,14 @@ arrancar el agente. No se presupone compatibilidad de otro release.
   herramientas denegadas. Se relee y verifica la identidad, ubicación,
   permisos, marca y ausencia de trabajo activo antes del segundo POST.
   Solo se encola el texto fijo con `resume:false`; se comprueba recibo con
-  ID de mensaje y sesión exactos. No se llama a `/generate`, ejecución ni
-  reanudación. Los permisos de sesión no se declaran sandbox del SO.
+  ID de mensaje y sesión exactos. En 2.7.0, se lee además el inbox de
+  esa misma sesión y se exige un único item igual al recibo, y se verifica
+  otra vez la identidad y ausencia de trabajo activo de la sesión. Si
+  desaparece, cambia, hay otro item o se pierde la comprobación,
+  `created-queue-unknown`, sin un nuevo POST. La lectura no garantiza que
+  otro actor local no ejecute la sesión más tarde. No se llama a
+  `/generate`, ejecución ni reanudación. Los permisos de sesión no se
+  declaran sandbox del SO.
 - El resultado V4 correlacionado distingue `queued`,
   `created-not-queued`, `created-queue-unknown`, `creation-unknown`, y
   `blocked`. No se repite una operación cuyo efecto sea incierto. Solo una
@@ -55,8 +79,10 @@ arrancar el agente. No se presupone compatibilidad de otro release.
 ## Activación local voluntaria
 
 Necesita una release de DI que incluya este corte, el worker de diagnóstico
-supervisado sano, un servicio OpenCode 2.6.7 compartido comprobado y un
-buzón **privado borrador con más de 20 plazas**. Si la reserva está agotada,
+supervisado sano, un servicio OpenCode 2.6.7 (por defecto) o 2.7.0
+(explicitado tras la verificación descrita) compartido comprobado y un
+buzón **privado borrador con más de 20 plazas efectivas y menos de 80
+comentarios observados** (los límites de V4 no cambian con este corte). Si la reserva está agotada,
 resolver antes la rotación explícita de #169; no eliminar comentarios,
 marcadores o journals para eludirla. No arrancar un segundo worker.
 
@@ -80,6 +106,11 @@ WORKSPACE="$STATE/di-pilot-workspaces/pilot-$(date +%s)"
     --base-ref BASE_REF --head-ref HEAD_REF
 )
 ```
+
+Para la variante 2.7.0 ya verificada por el operador, añadir al mismo
+comando `--engine-version 2.7.0`. La omisión sólo admite 2.6.7. No
+usar la opción para saltar el requisito de binario/scope/identidad o
+capacidad; un journal con reserva preventiva sigue bloqueando V4.
 
 La salida `local-agent-pilot-armed` contiene `requestId`, `grantId`,
 `expiresAt`. Estos son identificadores opacos para correlación, no una clave.
