@@ -570,3 +570,31 @@ migration permission, external pin independence or rollback protection
 before this baseline. Any migration must reacquire exclusion, revalidate
 the exact same source, and explicitly retire the old writer before starting
 the new one. There is no default activation or write command here.
+
+## Transición local V1: anclaje por etapas, no arranque
+
+La pieza interna `stageCapacityLocalMigration` reutiliza la selección exacta
+bajo los mismos locks de directorio del escritor anterior. Exige una selección
+explícita V1, consentimiento ligado a la huella exacta, destino privado vacío
+fuera del checkout y de las rutas anteriores, y pin previamente enrolado a
+secuencia cero. V2 con handoff previo no se modifica en este corte.
+
+El flujo relee configuración y diario (no lee el PEM), comprueba el pin a
+través del adaptador HTTP dedicado y, bajo exclusión, escribe de forma
+exclusiva y sincroniza el marcador pendiente de configuración de **origen**
+y el marcador de retiro del diario. El primero bloquea los envíos protegidos
+y el arranque legado incluso si se interrumpe antes del segundo. Sólo entonces
+persiste el archivo literal y el anclaje CAS de destino. Una interrupción o
+respuesta CAS incierta deja todas las marcas y pruebas; no se borra ni se
+reintenta. No hay CLI de activación en este corte ni adopción automática.
+
+La exclusión cooperativa local **no** acredita la parada del supervisor ni
+la independencia/autenticación del host remoto. Una restauración conjunta
+de un PC con un binario y credencial anteriores podría volver a permitir
+el transporte legado aunque el nuevo pin sea monotónico. Antes del piloto
+operativo se debe comprobar parada gestionada, controlar el túnel/host
+independiente y verificar la revocación del permiso de envío anterior o un
+control remoto equivalente que bloquee ese binario incluso tras restauración.
+No se cambia credencial, buzón, perfil de cuotas, arranque ni autorización
+real en este corte. Hasta acreditar esas condiciones y el worker de destino,
+la ampliación permanece no operativa.
