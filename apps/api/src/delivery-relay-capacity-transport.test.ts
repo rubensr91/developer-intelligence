@@ -1,12 +1,17 @@
-import { test } from 'node:test';
+import { test, type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
-import { generateKeyPairSync } from 'node:crypto';
+import { createHash, generateKeyPairSync } from 'node:crypto';
 import { mkdtempSync, mkdirSync, chmodSync, readdirSync, readFileSync, writeFileSync, rmSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { inspectCapacityHistoryGeneration, observeCapacityHistoryGeneration } from './delivery/diagnostic-capacity-store';
+import { inspectCapacityHistoryGeneration, observeCapacityHistoryGeneration, runCapacityDiagnosticFixture, commitCapacityLive, commitCapacityMigrationAnchor, type CapacityLivePinAdapter } from './delivery/diagnostic-capacity-store';
 import { observeGitHubRelayCapacityHistory, fetchGitHubRelayJson, type GitHubRelayWire } from './delivery/relay-github';
-import { receiveRelayFixture } from './delivery/relay';
+import { receiveRelayFixture, parseRelayBinding, parseRelayEnvelope } from './delivery/relay';
+import { relayEnvelopeConfirmation } from './delivery/relay-github';
+import { CAPACITY_JOURNAL_CANDIDATE as limit, encodeCapacityJournal, decodeCapacityJournal, type CapacityJournal } from './delivery/diagnostic-capacity-journal';
+import { capacityMigrationSelection } from './delivery/diagnostic-capacity-seal';
+import { capacityMonotonicSelectionDigest } from './delivery/diagnostic-capacity-pin';
+import { PinNodeStore, type PinCasRequest } from './delivery/pin-node';
 
 const {privateKey}=generateKeyPairSync('rsa',{modulusLength:2048});
 const pem=Buffer.from(privateKey.export({format:'pem',type:'pkcs8'}));
@@ -27,7 +32,7 @@ function row(i:number){
 }
 type Request=Parameters<GitHubRelayWire>[0];
 type Response=Awaited<ReturnType<GitHubRelayWire>>;
-type Settings={count?:number;mutate?:(req:Request,response:Response,stats:{pages:number;prReads:number})=>Response;
+type Settings={count?:number;write?:boolean;beforePost?:()=>void;mutate?:(req:Request,response:Response,stats:{pages:number;prReads:number})=>Response;
   at?: (req:Request,stats:{pages:number;prReads:number})=>void};
 function harness(settings:Settings={}){
   const rows=Array.from({length:settings.count??1000},(_,i)=>row(i));
@@ -38,11 +43,19 @@ function harness(settings:Settings={}){
     let body:unknown,hasMore=false;
     if(req.path==='/app'){assert.equal(req.method,'GET');body={id:55,slug:'fixture-agent'};}
     else if(req.path==='/app/installations/77/access_tokens'){
-      assert.equal(req.method,'POST');assert.deepEqual(req.body,{repository_ids:[101],permissions:{pull_requests:'read'}});
-      body={token,expires_at:expires,permissions:{pull_requests:'read',metadata:'read'}};
+      assert.equal(req.method,'POST');const permission=settings.write?'write':'read';assert.deepEqual(req.body,{repository_ids:[101],permissions:{pull_requests:permission}});
+      body={token,expires_at:expires,permissions:{pull_requests:permission,metadata:'read'}};
     }else{
-      assert.equal(req.auth,token);assert.equal(req.method,'GET');
-      if(req.path==='/installation/repositories?per_page=100&page=1')body={total_count:1,repositories:[repo]};
+      assert.equal(req.auth,token);
+      if(req.path===commentsPath&&req.method==='POST'&&settings.write){
+        settings.beforePost?.();
+        const text=(req.body as {body:string}).body;
+        assert.ok(['diagnostic-result','diagnostic-status'].includes(parseRelayEnvelope(text).kind));
+        const posted={id:rows.length+1,user:{id:22,type:'Bot',login:'fixture-agent[bot]'},created_at:new Date(now).toISOString(),
+          updated_at:new Date(now).toISOString(),body:text};
+        rows.push(posted);body=posted;
+      }else if(req.method!=='GET')throw Error('unexpected fixture write');
+      else if(req.path==='/installation/repositories?per_page=100&page=1')body={total_count:1,repositories:[repo]};
       else if(req.path==='/users/fixture-agent%5Bbot%5D')body={id:22,type:'Bot',login:'fixture-agent[bot]'};
       else if(req.path==='/repos/fixture/mailbox')body=repo;
       else if(req.path==='/repos/fixture/mailbox/pulls/2'){
@@ -226,4 +239,122 @@ test('revocation, partial generations and concurrency preserve prior evidence an
     const result=results.find(r=>r.status==='fulfilled')!;
     if(result.status==='fulfilled')assert.equal(inspectCapacityHistoryGeneration(race.dir,race.root,result.value.selection).entries.length,2);
   }finally{race.clean();}
+});
+
+const hash=(v:string)=>createHash('sha256').update(v).digest('hex');
+const report={schemaVersion:1,mode:'di-local-diagnostics',observedAt:stamp,node:'24.24.0',nodeCompatible:true,
+ checkout:{sha:'a'.repeat(40),trackedChanges:'clean'},dependencies:{managerExpected:'10.28.0',managerInstalled:null,lock:'missing',
+ files:{pdfjs:'missing',angular:'outside-scope',angularCli:'unknown',nest:'missing',tsx:'missing'}},
+ configurationPresence:{privateConfigSelected:false,authModeConfigured:false,databaseConfigured:false},loopback:{api:'not-listening',web:'not-listening',proxy:'not-listening'},
+ logs:{api:{status:'not-recorded'},web:{status:'not-recorded'}},executionAuthorized:false,externalNetworkUsed:false,rawLogsIncluded:false};
+const requestBody=JSON.stringify({...common,schemaVersion:2,sender:'dot',receiver:'agent',messageId:'MSG-DIAG-BOUND',
+ kind:'diagnostic-request',request:'di-health',expiresAt:'2026-01-01T10:15:00.000Z'});
+function diagnosticRequest(h:ReturnType<typeof harness>,index=0){
+  h.rows[index]={...h.rows[index],user:{id:11,type:'User',login:'fixture-user'},body:requestBody};
+}
+function senderFixture(t:TestContext,selectedBinding:unknown=binding){
+  const g=generation(),remote=join(g.temp,'pin');mkdirSync(remote,{mode:0o700});
+  const db=new PinNodeStore(remote);t.after(()=>{db.close();g.clean();});
+  const selection={schemaVersion:1,profile:limit.profile,installationDigest:hash('installation'),firstBindingDigest:hash(JSON.stringify(parseRelayBinding(selectedBinding)))};
+  const initial:CapacityJournal={schemaVersion:3,mode:'offline-capacity-journal',profile:limit.profile,bindingDigest:selection.firstBindingDigest,
+    lastFingerprint:null,lastPostAt:null,posts:0,requests:[],ancestors:[]};
+  const e=db.enroll({installationId:'fixture-sender',role:'writer',selectionDigest:capacityMonotonicSelectionDigest(selection)});
+  const adapter:CapacityLivePinAdapter={installationId:e.installationId,readPin:()=>db.readPin(e.credential,e.installationId),
+    casPin:r=>db.casPin(e.credential,e.installationId,r)};
+  const live=()=>decodeCapacityJournal(readFileSync(join(g.dir,'live.json')));
+  const pin=()=>adapter.readPin().pin;
+  commitCapacityLive(g.dir,g.root,selection,adapter,'anchor',encodeCapacityJournal(initial));
+  const run=(h:ReturnType<typeof harness>,id:string|null='MSG-DIAG-BOUND',a=adapter,value:unknown=report)=>
+    runCapacityDiagnosticFixture(g.dir,g.root,selection,a,false,config,pem,{...h.options,requestId:id,report:value,expectedServices:['api','web']});
+  return {...g,selection,adapter,live,pin,run};
+}
+const posts=(h:ReturnType<typeof harness>)=>h.calls.filter(c=>c.method==='POST'&&c.path===commentsPath).length;
+test('candidate fixture commits exact request and pin before a single POST from a 981-comment mailbox',async t=>{
+  const f=senderFixture(t);
+  const h=harness({count:981,write:true,beforePost:()=>{
+    assert.equal(f.pin().sequence,2);
+    assert.deepEqual(f.live().requests,[{id:'MSG-DIAG-BOUND',digest:relayEnvelopeConfirmation(requestBody)}]);
+    assert.equal(f.live().posts,1);assert.deepEqual(readdirSync(f.dir),['live.json']);
+  }});diagnosticRequest(h,980);
+  const result=await f.run(h);assert.equal(result.physicalCount,982);assert.equal(result.fixtureOnly,true);assert.equal(result.relayPostAuthorized,false);
+  assert.equal(posts(h),1);assert.equal(f.pin().sequence,2);
+  assert.equal(readFileSync(f.legacy,'utf8'),'legacy fixture');
+  await assert.rejects(f.run(h));assert.equal(posts(h),1);assert.equal(f.pin().sequence,2);
+});
+test('capacity reserves the last 20 for responses; status cooldown and identical fingerprint apply before CAS',async t=>{
+  const f=senderFixture(t),near=harness({count:980,write:true});
+  await assert.rejects(f.run(near,null));assert.equal(posts(near),0);assert.equal(f.pin().sequence,1);
+  const h=harness({count:979,write:true});
+  await f.run(h,null);assert.equal(posts(h),1);assert.equal(f.live().requests.length,0);
+  // Same fresh status in a smaller mailbox is still a cooldown/dedupe refusal.
+  const second=harness({count:0,write:true});second.advance(60000);
+  await assert.rejects(f.run(second,null,f.adapter,{...report,observedAt:second.options.clock().toISOString()}));assert.equal(posts(second),0);
+  second.advance(300001);
+  await assert.rejects(f.run(second,null,f.adapter,{...report,observedAt:second.options.clock().toISOString()}));assert.equal(posts(second),0);
+  assert.equal(f.pin().sequence,2);
+});
+test('uncertain fixture POST and lost CAS response preserve reservation without replay',async t=>{
+  for(const outcome of ['post','cas','guard'] as const)await t.test(outcome,async t=>{
+    const f=senderFixture(t);
+    const h=harness({count:1,write:true,beforePost:()=>{throw Error('fixture outcome unknown');}});diagnosticRequest(h);
+    let calls=0;
+    const a={...f.adapter,casPin:(r:PinCasRequest)=>{
+      calls++;const result=f.adapter.casPin(r);
+      if(outcome==='cas')throw Error('fixture CAS response lost');
+      if(outcome==='guard')h.revoke();
+      return result;
+    }};
+    await assert.rejects(f.run(h,'MSG-DIAG-BOUND',a));assert.equal(calls,1);assert.equal(f.pin().sequence,2);
+    assert.equal(posts(h),outcome==='post'?1:0);
+    if(outcome==='post')assert.equal(f.live().requests[0].id,'MSG-DIAG-BOUND');
+    else assert.ok(readdirSync(f.dir).includes('writer.lock'));
+    const retry=harness({count:1,write:true});diagnosticRequest(retry);retry.advance(61000);
+    await assert.rejects(f.run(retry,'MSG-DIAG-BOUND',f.adapter,{...report,observedAt:retry.options.clock().toISOString()}));
+    assert.equal(posts(retry),0);assert.equal(f.pin().sequence,2);
+  });
+});
+test('candidate rejects edited bound reply, wrong binding, unknown request and concurrent reservations without duplicate POST',async t=>{
+  const f=senderFixture(t),edited=harness({count:2,write:true});diagnosticRequest(edited);
+  edited.rows[1].body=JSON.stringify({...JSON.parse(requestBody),kind:'diagnostic-result',sender:'agent',receiver:'dot',
+    messageId:'MSG-EDITED-REPLY',replyTo:'MSG-DIAG-BOUND',request:undefined,report,expectedServices:['api','web']});
+  edited.rows[1].updated_at='2026-01-01T10:00:01.000Z';
+  await assert.rejects(f.run(edited));assert.equal(posts(edited),0);
+  const missing=harness({count:1,write:true});await assert.rejects(f.run(missing));assert.equal(posts(missing),0);
+  const wrong=senderFixture(t,{...binding,attempt:2}),h0=harness({count:1,write:true});diagnosticRequest(h0);
+  await assert.rejects(wrong.run(h0));assert.equal(wrong.pin().sequence,1);assert.equal(posts(h0),0);
+  const a=harness({count:1,write:true}),b=harness({count:1,write:true});diagnosticRequest(a);diagnosticRequest(b);
+  const result=await Promise.allSettled([f.run(a),f.run(b)]);
+  assert.equal(result.filter(r=>r.status==='fulfilled').length,1);assert.equal(posts(a)+posts(b),1);assert.equal(f.pin().sequence,2);
+});
+
+test('candidate fixture migrated V1 journal retains original bytes and denies previous reservations',async t=>{
+  const g=generation(),remote=join(g.temp,'pin');mkdirSync(remote,{mode:0o700});
+  const db=new PinNodeStore(remote);t.after(()=>{db.close();g.clean();});
+  const digest=hash(JSON.stringify(parseRelayBinding(binding)));
+  const old={schemaVersion:1,bindingDigest:digest,posts:100,requests:[{id:'MSG-DIAG-BOUND',digest:relayEnvelopeConfirmation(requestBody)}],
+    lastPostAt:'2026-01-01T09:00:00.000Z',lastFingerprint:hash('prior')};
+  const live=Buffer.from(JSON.stringify(old)),source={schemaVersion:1,mode:'offline-capacity-migration-source',lineage:'initial-v1',
+    installationDigest:hash('installation'),rootBindingDigest:digest,currentBindingDigest:digest,historyHead:null,recordCount:0,liveSha256:hash(live.toString())};
+  const migration={records:[],binding,live,source},selection=capacityMigrationSelection(migration);
+  const e=db.enroll({installationId:'fixture-migrated',role:'writer',selectionDigest:capacityMonotonicSelectionDigest(selection,migration)});
+  const a:CapacityLivePinAdapter={installationId:e.installationId,readPin:()=>db.readPin(e.credential,e.installationId),
+    casPin:r=>db.casPin(e.credential,e.installationId,r)};
+  commitCapacityMigrationAnchor(g.dir,g.root,selection,a,migration);
+  const oldReq=harness({count:1,write:true});diagnosticRequest(oldReq);
+  const run=(h:ReturnType<typeof harness>,id:string)=>runCapacityDiagnosticFixture(g.dir,g.root,selection,a,true,config,pem,
+    {...h.options,requestId:id,report,expectedServices:['api','web']});
+  await assert.rejects(run(oldReq,'MSG-DIAG-BOUND'));assert.equal(posts(oldReq),0);assert.equal(a.readPin().pin.sequence,1);
+  const newReq=harness({count:1,write:true});diagnosticRequest(newReq);newReq.rows[0].body=requestBody.replace('MSG-DIAG-BOUND','MSG-DIAG-NEW');
+  await run(newReq,'MSG-DIAG-NEW');
+  const j=decodeCapacityJournal(readFileSync(join(g.dir,'live.json')));
+  assert.equal(j.posts,101);assert.equal(j.requests.length,2);assert.deepEqual(j.requests[0],old.requests[0]);
+  assert.equal(a.readPin().pin.sequence,2);assert.equal(posts(newReq),1);assert.deepEqual(readFileSync(join(g.dir,'legacy-live.json')),live);
+});
+test('capacity fixture refuses full mailbox and blocks changed count after reservation before any POST',async t=>{
+  const f=senderFixture(t),full=harness({count:1000,write:true});diagnosticRequest(full,998);
+  await assert.rejects(f.run(full));assert.equal(posts(full),0);assert.equal(f.pin().sequence,1);
+  const changed=harness({count:1,write:true,mutate:(req,r,s)=>req.path.endsWith('/pulls/2')&&s.prReads===6?
+    {...r,body:{...r.body as object,comments:2}}:r});diagnosticRequest(changed);
+  await assert.rejects(f.run(changed));assert.equal(posts(changed),0);assert.equal(f.pin().sequence,2);
+  assert.equal(f.live().requests[0].id,'MSG-DIAG-BOUND');
 });
