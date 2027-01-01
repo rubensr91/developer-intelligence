@@ -1,0 +1,42 @@
+{
+  "schemaVersion": 1,
+  "taskId": "TASK-DI-301",
+  "base": { "algorithm": "sha1", "hash": "4239a86d2544ac2f7e3b45664628e336396f82ff" },
+  "allowedPrefixes": [
+    ".github/di-scopes/TASK-DI-301/DEL-QUOTA-CONTINUITY-PREVIEW.json",
+    "apps/api/src/delivery/quota-continuity.ts",
+    "apps/api/src/delivery-quota-continuity.test.ts",
+    "apps/api/src/delivery-cli.ts",
+    "docs/delivery-cli.md"
+  ],
+  "sensitivePrefixes": [
+    ".github",
+    "apps/api/src/delivery-cli.ts",
+    "apps/api/src/delivery/quota-continuity.ts",
+    "apps/api/src/delivery-quota-continuity.test.ts"
+  ],
+  "trace": {
+    "revision": 1,
+    "objective": "B.1: evaluar pausas y posibles reanudaciones de forma determinista sin despachar trabajo.",
+    "requirements": [
+      {
+        "id": "REQ-CONTINUITY-PREVIEW",
+        "statement": "Vincular tarea, revisión y pool; evaluar todas las ventanas y conservar la pausa hasta observar renovación y verificar el checkpoint local. No usar límites API como allowance.",
+        "criteria": [
+          {
+            "id": "AC-CONTINUITY-PREVIEW",
+            "expected": "Umbrales 70/90/100, ventanas simultáneas, datos ausentes/parciales/obsoletos, bloqueo sin reset, no liberar sólo por reloj, renovación de todas las ventanas causantes, checkpoint íntegro y minutas sin datos sensibles, sin red/inferencia/dispatch/switch.",
+            "checks": ["scope", "test", "lint", "build", "secrets"],
+            "paths": [
+              ".github/di-scopes/TASK-DI-301/DEL-QUOTA-CONTINUITY-PREVIEW.json",
+              "apps/api/src/delivery/quota-continuity.ts",
+              "apps/api/src/delivery-quota-continuity.test.ts",
+              "apps/api/src/delivery-cli.ts",
+              "docs/delivery-cli.md"
+            ]
+          }
+        ]
+      }
+    ]
+  }
+}
