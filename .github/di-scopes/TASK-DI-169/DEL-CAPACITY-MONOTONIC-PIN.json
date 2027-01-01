@@ -1,0 +1,48 @@
+{
+  "schemaVersion": 1,
+  "taskId": "TASK-DI-169",
+  "base": {
+    "algorithm": "sha1",
+    "hash": "7f47f5c95b6b9f316246ee62dd28b11bfe16dfb9"
+  },
+  "allowedPrefixes": [
+    ".github/di-scopes/TASK-DI-169/DEL-CAPACITY-MONOTONIC-PIN.json",
+    "apps/api/src/delivery/diagnostic-capacity-pin.ts",
+    "apps/api/src/delivery-diagnostic-capacity-pin.test.ts",
+    "docs/diagnostic-capacity-policy.md"
+  ],
+  "sensitivePrefixes": [
+    ".github",
+    "apps/api/src/delivery/diagnostic-capacity-pin.ts",
+    "apps/api/src/delivery-diagnostic-capacity-pin.test.ts"
+  ],
+  "trace": {
+    "revision": 1,
+    "objective": "Pin every candidate reservation and rotation to one external monotonic commitment, without activating the writer.",
+    "requirements": [
+      {
+        "id": "REQ-CAPACITY-MONOTONIC-PIN",
+        "statement": "Bind exact epoch and live diary to a unique pin; strict one-step post or rotation and authenticated CAS contract fixture.",
+        "criteria": [
+          {
+            "id": "AC-CAPACITY-MONOTONIC-PIN",
+            "expected": "Reject restored live or joint history, changed reservations, stale/forked pin, duplicate and skipped post, invalid genesis, failed or unauthorized CAS. Verify exact post/rotation progression with authenticated isolated SQLite. No execution or replay authority.",
+            "checks": [
+              "scope",
+              "test",
+              "lint",
+              "build",
+              "secrets"
+            ],
+            "paths": [
+              ".github/di-scopes/TASK-DI-169/DEL-CAPACITY-MONOTONIC-PIN.json",
+              "apps/api/src/delivery/diagnostic-capacity-pin.ts",
+              "apps/api/src/delivery-diagnostic-capacity-pin.test.ts",
+              "docs/diagnostic-capacity-policy.md"
+            ]
+          }
+        ]
+      }
+    ]
+  }
+}

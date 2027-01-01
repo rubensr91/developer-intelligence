@@ -145,3 +145,55 @@ completas con 4000 reservas anteriores y 500 vivas, comprobación de bytes
 previos intactos, permisos/links, diario o descriptor truncado, archivos
 extra, lock ajeno, fallos reales de proceso de prueba durante publicación
 y dos procesos contendientes usando el mismo pin. No llamadas a modelos.
+
+## Corte 4: un único compromiso monotónico por cada post
+
+El pin del corte 2 representa únicamente la época sellada y no detecta
+por sí mismo la restauración de un diario **dentro de la misma época**.
+`capacityMonotonicSelectionDigest` define una selección de pin de dominio
+distinto, ligada a la misma instalación/perfil. El nodo independiente
+debe enrolar esa selección expresamente. No se reutiliza el pin de
+rotación ni se crean dos CAS independientes.
+
+El compromiso SHA-256 liga selección, secuencia monotónica, pin completo
+de época y SHA-256 del diario vivo canónico. La secuencia se comprueba
+también contra los datos: 1 de ancla inicial + número de sellados +
+suma de posts de los diarios sellados y del vigente (incluye estados
+sin petición). Techo candidato 4509; el nodo actual admite secuencias
+hasta un millón sin cambios de esquema. Sólo pin externo cero, cadena
+vacía y diario realmente vacío pueden preparar el ancla secuencia 1.
+No se genera pin inicial por inferencia ni se permite reiniciar un pin.
+
+`prepareCapacityPost` exige el compromiso actual exacto y los artefactos
+sellados, un único incremento de post, mismos binding y ancestros,
+prefijo completo e idéntico de peticiones, cero (estado con huella nueva)
+o una reserva nueva no duplicada, y tiempo estrictamente posterior.
+`prepareCapacityRotation` verifica el sellado íntegro anterior, diario
+inicial exacto, binding nuevo, y propone el compromiso único siguiente,
+no un segundo CAS externo. `inspectPinnedCapacityState` rechaza la
+restauración del diario vivo o del histórico junto con el diario si el
+pin independiente suministrado sigue siendo el último.
+
+El contrato genera una solicitud CAS compatible con el nodo actual,
+pero no llama a la red, no lee credenciales ni autoriza el POST. Para
+conectar un escritor real, hay que persistir los datos locales de la
+transición bajo el bloqueo y validar su reread, autenticar y comparar el
+pin independiente, realizar CAS, reread exacto del nuevo pin, verificar
+guard/identidad/capacidad y sólo entonces permitir el POST correspondiente.
+Si la publicación local avanzó y CAS no está acreditado, o CAS se aplicó
+pero el POST no se confirmó, debe bloquearse para reconciliación explícita,
+sin reenviar automáticamente (ni siquiera ante una respuesta CAS
+idempotente). Un pin declarado no acredita su autenticidad ni frescura,
+y una restauración conjunta del nodo y el PC no se detecta con este
+protocolo: el nodo ha de vivir en almacenamiento independiente.
+
+Prueba de integración offline: SQLite real, instalación de prueba
+enrolada, credenciales generadas sólo en memoria, lectura/CAS autenticados
+de cinco transiciones (ancla, dos posts, rotación, post), denegación de
+lector/otra instalación, fork y CAS obsoleto; publicación de par sellado
+en un directorio distinto, reapertura de SQLite, comprobación contra
+histórico/diario restaurados. Ambos directorios son fixtures del mismo
+equipo de pruebas; no acreditan un despliegue físicamente independiente.
+También se ensayan 500 estados sin reservas, con secuencia siguiente
+exacta. Ningún PC, escritor, transporte, guard, credencial real o modelo
+ha sido utilizado o modificado.
