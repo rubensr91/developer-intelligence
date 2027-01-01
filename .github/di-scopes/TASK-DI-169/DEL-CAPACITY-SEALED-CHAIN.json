@@ -1,0 +1,48 @@
+{
+  "schemaVersion": 1,
+  "taskId": "TASK-DI-169",
+  "base": {
+    "algorithm": "sha1",
+    "hash": "9a79f5a831233b7488e0a71a0288e02a082d4d95"
+  },
+  "allowedPrefixes": [
+    ".github/di-scopes/TASK-DI-169/DEL-CAPACITY-SEALED-CHAIN.json",
+    "apps/api/src/delivery/diagnostic-capacity-seal.ts",
+    "apps/api/src/delivery-diagnostic-capacity-seal.test.ts",
+    "docs/diagnostic-capacity-policy.md"
+  ],
+  "sensitivePrefixes": [
+    ".github",
+    "apps/api/src/delivery/diagnostic-capacity-seal.ts",
+    "apps/api/src/delivery-diagnostic-capacity-seal.test.ts"
+  ],
+  "trace": {
+    "revision": 1,
+    "objective": "Bind large sealed candidate diaries to a small independently pinned offline chain without embedding or dropping reservations.",
+    "requirements": [
+      {
+        "id": "REQ-CAPACITY-SEALED-CHAIN",
+        "statement": "Verify exact selection, external pin, descriptor hashes, bounded artifact inventory, replay ancestry, distinct bindings and inherited time/fingerprint.",
+        "criteria": [
+          {
+            "id": "AC-CAPACITY-SEALED-CHAIN",
+            "expected": "Eight sealed epochs with 4000 retained reservations, 500 current; small descriptors. Reject stale or forked pin, missing, reordered or tampered artifacts, lost or reordered ancestors, duplicate binding, time drift and ninth rotation. No execution or persistence authority.",
+            "checks": [
+              "scope",
+              "test",
+              "lint",
+              "build",
+              "secrets"
+            ],
+            "paths": [
+              ".github/di-scopes/TASK-DI-169/DEL-CAPACITY-SEALED-CHAIN.json",
+              "apps/api/src/delivery/diagnostic-capacity-seal.ts",
+              "apps/api/src/delivery-diagnostic-capacity-seal.test.ts",
+              "docs/diagnostic-capacity-policy.md"
+            ]
+          }
+        ]
+      }
+    ]
+  }
+}
