@@ -66,9 +66,28 @@ export function openDiagnosticJournal(dir,root,binding,state){state?.assertCurre
    next.requests.length<current.requests.length||next.requests.length>current.requests.length+1||
     !current.requests.every((r,i)=>r.id===next.requests[i]?.id&&r.digest===next.requests[i]?.digest)||Buffer.byteLength(JSON.stringify(next))>RELAY_DIAGNOSTIC_JOURNAL_BYTES)throw invalid();state?.assertCurrent();directory(dir,root);exists(path);const tmp=join(dir,'.di-telemetry-'+randomUUID()+'.tmp');let fd;try{fd=openSync(tmp,constants.O_WRONLY|constants.O_CREAT|constants.O_EXCL|constants.O_NOFOLLOW,0o600);writeFileSync(fd,JSON.stringify(next));fsyncSync(fd);closeSync(fd);fd=undefined;state?.assertCurrent();exists(path);renameSync(tmp,path);const parent=openSync(dir,constants.O_RDONLY|constants.O_DIRECTORY);try{fsyncSync(parent);}finally{closeSync(parent);}state?.assertCurrent();current=structuredClone(next);}finally{if(fd!==undefined)closeSync(fd);rmSync(tmp,{force:true});}}};}
 function matches(m,b){return ['mailboxId','sessionId','taskId','runId','attempt'].every(k=>m[k]===b[k]);}
+// The writer serializes the whole journal, including inherited reservations.
+// Price the largest legal new reservation and the maximum serialized scalar
+// lengths (post counter, fingerprint and extended-year ISO timestamp). This
+// is a conservative capacity forecast, not an authorization or a reservation.
+// Future IDs may be shorter, but never promise slots that a maximal ID cannot
+// use. No extra storage is allocated and no existing quota is increased.
+const worstReservationBytes=Buffer.byteLength(JSON.stringify({id:'MSG-'+'X'.repeat(59),digest:'0'.repeat(64)}));
+function remainingJournalBytesCapacity(journalState){
+ if(!journalState||typeof journalState.bindingDigest!=='string'||!hex.test(journalState.bindingDigest)||
+   !Array.isArray(journalState.requests)||!validJournal(journalState,journalState.bindingDigest)||
+   Buffer.byteLength(JSON.stringify(journalState))>RELAY_DIAGNOSTIC_JOURNAL_BYTES)throw invalid();
+ const projected={...journalState,posts:journalPostLimit,lastFingerprint:'0'.repeat(64),
+  lastPostAt:new Date(8640000000000000).toISOString()};
+ const available=RELAY_DIAGNOSTIC_JOURNAL_BYTES-Buffer.byteLength(JSON.stringify(projected));
+ // Each appended JSON object requires a comma except the first in an empty
+ // array. All accepted identifiers/digests are ASCII, with no escaping.
+ return Math.max(0,Math.floor((available+(journalState.requests.length===0?1:0))/(worstReservationBytes+1)));
+}
 // The per-pilot lifetime ceiling is retired. The binding is still bounded by
-// the complete, verified mailbox and durable reservations (including uncertain
-// sends). A full or incomplete mailbox requires explicit rotation, not replay.
+// the complete, verified mailbox, durable post count and journal byte budget
+// (including uncertain sends). A full or incomplete mailbox requires explicit
+// rotation, not replay.
 export function diagnosticCapacity(inbox,journalState){
  if(!inbox||inbox.privateMailboxVerified!==true||inbox.executionAuthorized!==false||
    !['github-provider-observation','synthetic-http-fixture'].includes(inbox.mode)||
@@ -76,7 +95,7 @@ export function diagnosticCapacity(inbox,journalState){
    inbox.mailboxCount<0||inbox.mailboxCount>GITHUB_RELAY_MAILBOX_LIMIT||
    !Array.isArray(inbox.messages)||inbox.messages.length>inbox.mailboxCount||
     !Number.isSafeInteger(journalState?.posts)||journalState.posts<0||journalState.posts>journalPostLimit)throw invalid();
-  const remaining=Math.min(GITHUB_RELAY_MAILBOX_LIMIT-inbox.mailboxCount,journalPostLimit-journalState.posts);
+  const remaining=Math.min(GITHUB_RELAY_MAILBOX_LIMIT-inbox.mailboxCount,journalPostLimit-journalState.posts,remainingJournalBytesCapacity(journalState));
  return {remaining,nearCapacity:remaining<=20,full:remaining===0};
 }
 export async function diagnosticTick({binding,expectedServices,journal,inbox,collect,collectAgentObservations,send,withSendGate,clock=()=>new Date(),signal}){

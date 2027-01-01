@@ -1,0 +1,48 @@
+{
+  "schemaVersion": 1,
+  "taskId": "TASK-DI-169",
+  "base": {
+    "algorithm": "sha1",
+    "hash": "e5726281273cbc9b9d7c0554778c169226034dc2"
+  },
+  "allowedPrefixes": [
+    ".github/di-scopes/TASK-DI-169/DEL-BYTE-AWARE-RESERVATIONS.json",
+    ".github/scripts/di-diagnostic-relay.mjs",
+    ".github/scripts/di-diagnostic-relay.test.mjs",
+    "docs/diagnostic-rotation.md"
+  ],
+  "sensitivePrefixes": [
+    ".github",
+    ".github/scripts/di-diagnostic-relay.mjs",
+    ".github/scripts/di-diagnostic-relay.test.mjs"
+  ],
+  "trace": {
+    "revision": 1,
+    "objective": "Calcular capacidad conservadora real del diario incluyendo reservas ancestrales y bytes, sin ampliar límites ni modificar formato.",
+    "requirements": [
+      {
+        "id": "REQ-BYTE-CAPACITY",
+        "statement": "La capacidad anunciada y la reserva preventiva consideran los bytes máximos de nuevas reservas, además de comentarios y posts. No cambia autoridad ni límites ni histórico.",
+        "criteria": [
+          {
+            "id": "AC-BYTE-CAPACITY",
+            "expected": "Fixture V1 con IDs máximos conserva 100 slots; V2 activada con ancestros densos anuncia exactamente el límite conservador y protege últimos slots. Demostrar reserva real hasta frontera, reinicio, replay conservado y rechazo de exceso sin POST. No red ni inferencia.",
+            "checks": [
+              "scope",
+              "test",
+              "lint",
+              "build",
+              "secrets"
+            ],
+            "paths": [
+              ".github/di-scopes/TASK-DI-169/DEL-BYTE-AWARE-RESERVATIONS.json",
+              ".github/scripts/di-diagnostic-relay.mjs",
+              ".github/scripts/di-diagnostic-relay.test.mjs",
+              "docs/diagnostic-rotation.md"
+            ]
+          }
+        ]
+      }
+    ]
+  }
+}
