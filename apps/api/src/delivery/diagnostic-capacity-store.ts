@@ -6,7 +6,7 @@ import { z } from 'zod';
 import { CAPACITY_JOURNAL_CANDIDATE as limit } from './diagnostic-capacity-journal';
 import { capacitySelectionDigest, inspectCapacitySeals, prepareCapacitySeal, type CapacityPin } from './diagnostic-capacity-seal';
 import { canonicalDeliveryJson, decodeDeliveryJson } from './snapshots';
-import { inspectPinnedCapacityState, prepareCapacityAnchor, prepareCapacityPost, type CapacityStateInput } from './diagnostic-capacity-pin';
+import { inspectPinnedCapacityState, prepareCapacityAnchor, prepareCapacityPost, prepareCapacityRotation, type CapacityStateInput } from './diagnostic-capacity-pin';
 import type { PinCasRequest, PinCasResult, PinRecord, PinState } from './pin-node';
 
 const LOCK = 'writer.lock';
@@ -122,21 +122,21 @@ class Store {
     if (!this.read(name, max).equals(expected) || !sameFile(prior, lstatSync(path, { bigint: true }))) invalid();
     this.check(); unlinkSync(path); this.sync();
   }
-  replaceOwnedLive(previous: Buffer | null, next: Buffer) {
+  replaceOwned(name: string, stagedName: string, previous: Buffer | null, next: Buffer, max: number) {
     if (previous === null) {
-      this.publish(LIVE, next, limit.maxBytes); // Genesis must not clobber any existing file.
-      this.removeOwned(STAGED, next, limit.maxBytes);
+      this.publish(name, next, max); // Genesis must not clobber any existing file.
+      this.removeOwned(stagedName, next, max);
       return;
     }
-    const source = join(this.dir, STAGED), target = join(this.dir, LIVE);
+    const source = join(this.dir, stagedName), target = join(this.dir, name);
     const staged = lstatSync(source, { bigint: true }), old = lstatSync(target, { bigint: true });
-    if (!this.read(STAGED, limit.maxBytes).equals(next) || !this.read(LIVE, limit.maxBytes).equals(previous) ||
+    if (!this.read(stagedName, max).equals(next) || !this.read(name, max).equals(previous) ||
       !sameFile(staged, lstatSync(source, { bigint: true })) || !sameFile(old, lstatSync(target, { bigint: true }))) invalid();
     this.check();
     renameSync(source, target); // Only our staged file over the exact verified live file, under the exclusive lock.
     this.sync();
     if (!same(identity(staged), identity(lstatSync(target, { bigint: true }))) ||
-      !this.read(LIVE, limit.maxBytes).equals(next)) invalid();
+      !this.read(name, max).equals(next)) invalid();
   }
   writer<T>(fn: (publishing: () => void, verifyOwnLock: () => void) => T): T {
     this.check();
@@ -168,8 +168,8 @@ class Store {
   }
 }
 
-function readPinned(store: Store, pinInput: unknown, locked: boolean) {
-  const pin = pinSchema.parse(copy(pinInput)), expected = expectedNames(pin, locked);
+function readPinned(store: Store, pinInput: unknown, locked: boolean, extras: string[] = []) {
+  const pin = pinSchema.parse(copy(pinInput)), expected = [...expectedNames(pin, locked), ...extras];
   store.requireNames(expected);
   const records: unknown[] = [], artifacts: Buffer[] = [];
   let total = 0;
@@ -234,10 +234,11 @@ export function appendCapacityStore(dir: string, root: string, selectionInput: u
   });
 }
 
-// First-epoch-only offline transition. Exact inventories intentionally do
-// not accept legacy journals, a sealed chain, or any pending evidence.
+// Offline joint transition. Exact inventories intentionally do not accept
+// legacy journals, rotation-only stores, or abandoned pending evidence.
 const LIVE = 'live.json', STAGED = 'next-live.json', INTENT = 'transition.json';
-const livePinSchema = z.strictObject({ selectionDigest: hash, sequence: z.number().int().min(0).max(1 + limit.maxPosts), head: hash.nullable() })
+const EPOCH = 'epoch.json', NEXT_EPOCH = 'next-epoch.json', NEXT_SEAL = 'next-seal.json', NEXT_ARTIFACT = 'next-artifact.json';
+const livePinSchema = z.strictObject({ selectionDigest: hash, sequence: z.number().int().min(0).max(1 + limit.retainedEpochs * (limit.maxPosts + 1) + limit.maxPosts), head: hash.nullable() })
   .refine(p => (p.sequence === 0) === (p.head === null));
 const idSchema = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/);
 const recordSchema = z.strictObject({ installationId: idSchema, role: z.enum(['reader', 'writer']), pin: livePinSchema });
@@ -274,81 +275,126 @@ function liveState(selection: unknown, live: Buffer): CapacityStateInput {
   return { epochPin: { selectionDigest: capacitySelectionDigest(selection), sequence: 0, head: null },
     records: [], artifacts: [], live };
 }
-function inspectLive(store: Store, selection: unknown, pin: PinState, names: string[], expected?: Buffer) {
-  store.requireNames(names);
+const jsonBytes = (v: unknown) => Buffer.from(canonicalDeliveryJson(v), 'utf8');
+function epochBytes(store: Store): Buffer | null {
+  store.check();
+  try { lstatSync(join(store.dir, EPOCH)); } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null;
+    return invalid();
+  }
+  return store.read(EPOCH, descriptorMax);
+}
+function inspectLive(store: Store, selection: unknown, pin: PinState, extras: string[], expected?: Buffer) {
+  const ref = epochBytes(store);
+  const epoch = ref === null ? { selectionDigest: capacitySelectionDigest(selection), sequence: 0, head: null }
+    : pinSchema.parse(decodeDeliveryJson(ref));
+  if (ref !== null && (epoch.sequence === 0 || !jsonBytes(epoch).equals(ref))) return invalid();
+  const names = [LIVE, ...(ref === null ? [] : [EPOCH]), ...extras];
+  const chain = readPinned(store, epoch, false, names);
   const live = store.read(LIVE, limit.maxBytes);
   if (expected && !live.equals(expected)) return invalid();
-  const evidence = inspectPinnedCapacityState(selection, pin, liveState(selection, live));
-  store.requireNames(names);
-  return { live, evidence };
+  const state: CapacityStateInput = { epochPin: chain.pin, records: chain.records, artifacts: chain.artifacts, live };
+  const evidence = inspectPinnedCapacityState(selection, pin, state);
+  const currentRef = epochBytes(store);
+  if (ref === null ? currentRef !== null : currentRef === null || !ref.equals(currentRef)) return invalid();
+  store.requireNames([...expectedNames(chain.pin, false), ...names]);
+  return { live, ref, evidence, state, names: [...expectedNames(chain.pin, false), ...names] };
 }
 
-/** No automatic bootstrap or reconciliation: only an exact committed first
- * epoch with no lock or intent. Verify two adapter reads and exact local
+/** No automatic bootstrap or reconciliation: only an exact committed
+ * state with no lock or intent. Verify two adapter reads and exact local
  * bytes. A concurrent change can only yield a refusal or a past observation;
  * a read result is not a lease for subsequent writes. */
 export function inspectCapacityLive(dir: string, root: string, selectionInput: unknown, adapter: CapacityLivePinAdapter) {
   return open(dir, root, store => {
     const selection = copy(selectionInput), pin = pinAccess(adapter, false);
-    store.requireNames([LIVE]);
-    const before = pin.read(), first = inspectLive(store, selection, before, [LIVE]);
+    const before = pin.read(), first = inspectLive(store, selection, before, []);
     if (!same(before, pin.read())) return invalid();
-    const verified = inspectLive(store, selection, before, [LIVE], first.live);
+    const verified = inspectLive(store, selection, before, [], first.live);
     return Object.freeze({ ...verified.evidence, storage: 'private-offline-live' as const,
       localPublicationVerified: true, externalPinAuthenticated: false, pinPersistenceVerified: false });
   });
 }
 
-/** Commit one offline anchor or post. No relay send is part of this operation.
+/** Commit one offline anchor, post or rotation. No relay send is part of this operation.
  * Intent + next bytes are durable before the one CAS. Any uncertainty after
  * staging retains the lock and whatever evidence exists; even an exact
  * idempotent response is rejected. No cleanup/adoption/replay of old intent.
  * Successful candidate publication is not an operational send grant. */
 export function commitCapacityLive(dir: string, root: string, selectionInput: unknown, adapter: CapacityLivePinAdapter,
-  kind: 'anchor' | 'post', nextInput: Uint8Array) {
+  kind: 'anchor' | 'post' | 'rotation', nextInput: Uint8Array) {
   return open(dir, root, store => {
-    if (kind !== 'anchor' && kind !== 'post') return invalid();
+    if (kind !== 'anchor' && kind !== 'post' && kind !== 'rotation') return invalid();
     const selection = copy(selectionInput), next = bytes(nextInput), pin = pinAccess(adapter, true);
     return store.writer((publishing, verifyOwnLock) => {
-      const names = kind === 'anchor' ? [LOCK] : [LIVE, LOCK];
-      store.requireNames(names);
+      if (kind === 'anchor') store.requireNames([LOCK]);
       const before = pin.read();
-      const previous = kind === 'anchor' ? null : inspectLive(store, selection, before, names).live;
-      const proposal = previous === null
+      const current = kind === 'anchor' ? null : inspectLive(store, selection, before, [LOCK]);
+      const names = current?.names ?? [LOCK], previous = current?.live ?? null;
+      const rotation = kind === 'rotation' && current !== null
+        ? prepareCapacityRotation(selection, before, current.state, next) : null;
+      const proposal = rotation ?? (current === null
         ? prepareCapacityAnchor(selection, before, liveState(selection, next))
-        : prepareCapacityPost(selection, before, liveState(selection, previous), next);
-      const intent = Buffer.from(canonicalDeliveryJson({
+        : prepareCapacityPost(selection, before, current.state, next));
+      const stagedRotation = rotation === null ? [] : [
+        { name: NEXT_ARTIFACT, bytes: previous!, max: limit.maxBytes },
+        { name: NEXT_SEAL, bytes: jsonBytes(rotation.sealProposal.record), max: descriptorMax },
+        { name: NEXT_EPOCH, bytes: jsonBytes(rotation.nextEpochPin), max: descriptorMax },
+      ];
+      const intent = jsonBytes({
         schemaVersion: 1, mode: 'offline-capacity-live-intent', state: 'prepared', transition: kind,
         installationId: pin.installationId, previousSha256: previous === null ? null : sha256(previous),
         nextSha256: sha256(next), casRequest: proposal.casRequest,
+        ...(rotation === null ? {} : { previousEpochSha256: current!.ref === null ? null : sha256(current!.ref),
+          nextEpochSha256: sha256(stagedRotation[2].bytes), artifactSha256: sha256(stagedRotation[0].bytes),
+          sealSha256: sha256(stagedRotation[1].bytes) }),
         relayPostAuthorized: false, automaticReplay: false,
-      }), 'utf8');
+      });
       verifyOwnLock(); store.requireNames(names);
       publishing();
       store.publish(STAGED, next, limit.maxBytes);
+      for (const stage of stagedRotation) store.publish(stage.name, stage.bytes, stage.max);
       store.publish(INTENT, intent, descriptorMax);
-      const prepared = [...names, STAGED, INTENT];
+      const pending = [STAGED, ...stagedRotation.map(stage => stage.name), INTENT];
       const checkPrepared = () => {
-        verifyOwnLock(); store.requireNames(prepared);
+        verifyOwnLock(); store.requireNames([...names, ...pending]);
         if (!store.read(STAGED, limit.maxBytes).equals(next) || !store.read(INTENT, descriptorMax).equals(intent) ||
-          (previous !== null && !store.read(LIVE, limit.maxBytes).equals(previous))) return invalid();
-        verifyOwnLock();
+          stagedRotation.some(stage => !store.read(stage.name, stage.max).equals(stage.bytes))) return invalid();
+        // Reverify every byte of the already validated joint commitment,
+        // without reparsing the entire historical chain on each readback.
+        if (current !== null) {
+          if (!store.read(LIVE, limit.maxBytes).equals(current.live) ||
+            (current.ref !== null && !store.read(EPOCH, descriptorMax).equals(current.ref))) return invalid();
+          for (let i = 0; i < current.state.records.length; i++) {
+            if (!store.read(sealName(i + 1), descriptorMax).equals(jsonBytes(current.state.records[i])) ||
+              !store.read(artifactName(i + 1), limit.maxBytes).equals(current.state.artifacts[i])) return invalid();
+          }
+        }
+        store.requireNames([...names, ...pending]); verifyOwnLock();
       };
-      // The independent adapter must still see the exact old pin immediately
-      // before CAS. Preserve staged evidence even when CAS was not attempted.
       if (!same(before, pin.read())) return invalid();
       checkPrepared();
       pin.cas(proposal.casRequest, proposal.nextPinProposal);
       if (!same(proposal.nextPinProposal, pin.read())) return invalid();
       checkPrepared();
-      store.replaceOwnedLive(previous, next);
-      const committedNames = [LIVE, INTENT, LOCK];
-      inspectLive(store, selection, proposal.nextPinProposal, committedNames, next);
+      if (rotation !== null) {
+        const n = rotation.nextEpochPin.sequence;
+        // The old live bytes are already durable in NEXT_ARTIFACT. Publish
+        // immutable pairs without clobber, then replace the exact epoch
+        // pointer and live journal. Any interruption leaves the lock/intent.
+        store.publish(artifactName(n), stagedRotation[0].bytes, limit.maxBytes);
+        store.publish(sealName(n), stagedRotation[1].bytes, descriptorMax);
+        store.replaceOwned(EPOCH, NEXT_EPOCH, current!.ref, stagedRotation[2].bytes, descriptorMax);
+        store.removeOwned(NEXT_ARTIFACT, stagedRotation[0].bytes, limit.maxBytes);
+        store.removeOwned(NEXT_SEAL, stagedRotation[1].bytes, descriptorMax);
+      }
+      store.replaceOwned(LIVE, STAGED, previous, next, limit.maxBytes);
+      inspectLive(store, selection, proposal.nextPinProposal, [INTENT, LOCK], next);
       if (!same(proposal.nextPinProposal, pin.read())) return invalid();
       verifyOwnLock();
-      const verified = inspectLive(store, selection, proposal.nextPinProposal, committedNames, next);
+      const verified = inspectLive(store, selection, proposal.nextPinProposal, [INTENT, LOCK], next);
       store.removeOwned(INTENT, intent, descriptorMax);
-      store.requireNames([LIVE, LOCK]); verifyOwnLock();
+      store.requireNames(verified.names.filter(name => name !== INTENT)); verifyOwnLock();
       return Object.freeze({ ...verified.evidence, storage: 'private-offline-live' as const, transition: kind,
         localPublicationVerified: true, adapterCasReadbackVerified: true, externalPinAuthenticated: false,
         pinPersistenceVerified: false, relayPostAuthorized: false, executionAuthorized: false,

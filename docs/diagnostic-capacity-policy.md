@@ -255,3 +255,34 @@ el post 501. Una muestra Node 24.24.0 con SQLite y filesystem temporales
 registró 10 576 ms para las 500 transiciones (incluidas las verificaciones
 y el ancla). No es latencia de transporte, ni ahorro de tokens o coste:
 no se llamó a modelos o servicios remotos.
+
+### Corte 6: rotación conjunta durable (offline)
+
+Amplía el mismo almacén y pin monotónico, sin modificar los lectores
+legados. Una génesis sin sellos conserva únicamente el diario vivo. Tras
+la primera rotación el inventario exige `epoch.json` canónico (referencia
+no cero) y los pares inmutables numerados exactos. La ausencia de referencia
+sólo admite época cero sin pares y con compromiso monotónico coincidente;
+no se deduce el pin de los nombres ni de un contador. Los posts posteriores
+validan toda la cadena y el diario contra el mismo pin.
+
+Bajo el lock exclusivo, una rotación prepara exactamente un sello y un CAS.
+Persiste primero `next-artifact.json` (bytes del diario anterior),
+`next-seal.json`, `next-epoch.json`, `next-live.json` y el intent que
+vincula sus hashes y el pin anterior/siguiente. Relee todos los bytes,
+historia anterior e inventario, antes y después del único CAS. Publica el
+par sin clobber, reemplaza sólo la referencia y el diario exactos bajo
+ese lock, fsync, verifica la cadena y el pin, y retira exclusivamente
+sus archivos preparados e intent. No existe una segunda CAS de época.
+Una interrupción deja la evidencia restante y el lock; no se reintenta
+ni se adopta una transición incierta.
+
+Las pruebas con SQLite y filesystem de fixture cubren dos rotaciones
+seguidas de posts, ocho épocas pequeñas y rechazo de la novena, alteración
+de pares, ausencia de referencia, replay de ID heredado y rollback local.
+Los procesos se interrumpen realmente antes del CAS, después del CAS y
+durante la publicación de par/referencia. No representan 4500 posts
+durables ejecutados ni una instalación real. Sigue pendiente migrar
+V1/V2 sin pérdida, reconciliar estados interrumpidos bajo autorización y
+validar transporte/guard/capacidad operacional. Ninguna transición de
+este corte activa el buzón, autoriza mensajes ni llama a un modelo.

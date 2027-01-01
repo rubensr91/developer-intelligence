@@ -1,0 +1,48 @@
+{
+  "schemaVersion": 1,
+  "taskId": "TASK-DI-169",
+  "base": {
+    "algorithm": "sha1",
+    "hash": "508931f7bb491ef5055fe2abae90576306b286b0"
+  },
+  "allowedPrefixes": [
+    ".github/di-scopes/TASK-DI-169/DEL-CAPACITY-JOINT-ROTATION.json",
+    "apps/api/src/delivery/diagnostic-capacity-store.ts",
+    "apps/api/src/delivery-diagnostic-capacity-live.test.ts",
+    "docs/diagnostic-capacity-policy.md"
+  ],
+  "sensitivePrefixes": [
+    ".github",
+    "apps/api/src/delivery/diagnostic-capacity-store.ts",
+    "apps/api/src/delivery-diagnostic-capacity-live.test.ts"
+  ],
+  "trace": {
+    "revision": 1,
+    "objective": "Persist offline candidate epoch rotation and live diary under one durable intent and monotonic CAS.",
+    "requirements": [
+      {
+        "id": "REQ-CAPACITY-JOINT-ROTATION",
+        "statement": "Retain immutable sealed history, stage exact old/new evidence, commit one unified pin and fail closed on partial publication.",
+        "criteria": [
+          {
+            "id": "AC-CAPACITY-JOINT-ROTATION",
+            "expected": "Two durable rotations and later posts preserve exact history with one CAS each. Reject stale or altered history, failed CAS, interrupted publication and retries. Legacy inspection remains exact; no send or activation authority.",
+            "checks": [
+              "scope",
+              "test",
+              "lint",
+              "build",
+              "secrets"
+            ],
+            "paths": [
+              ".github/di-scopes/TASK-DI-169/DEL-CAPACITY-JOINT-ROTATION.json",
+              "apps/api/src/delivery/diagnostic-capacity-store.ts",
+              "apps/api/src/delivery-diagnostic-capacity-live.test.ts",
+              "docs/diagnostic-capacity-policy.md"
+            ]
+          }
+        ]
+      }
+    ]
+  }
+}
