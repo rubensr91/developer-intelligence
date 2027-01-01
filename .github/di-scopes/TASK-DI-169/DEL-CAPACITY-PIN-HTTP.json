@@ -1,0 +1,51 @@
+{
+  "schemaVersion": 1,
+  "taskId": "TASK-DI-169",
+  "base": {
+    "algorithm": "sha1",
+    "hash": "1afbe96b1bd9689ddeefa66eefcc8ee759eedc8d"
+  },
+  "allowedPrefixes": [
+    ".github/di-scopes/TASK-DI-169/DEL-CAPACITY-PIN-HTTP.json",
+    "apps/api/src/delivery/diagnostic-capacity-pin-http.ts",
+    "apps/api/src/delivery/diagnostic-capacity-pin-http-worker.ts",
+    "apps/api/src/delivery-diagnostic-capacity-pin-http.test.ts",
+    "docs/diagnostic-capacity-policy.md"
+  ],
+  "sensitivePrefixes": [
+    ".github",
+    "apps/api/src/delivery/diagnostic-capacity-pin-http.ts",
+    "apps/api/src/delivery/diagnostic-capacity-pin-http-worker.ts",
+    "apps/api/src/delivery-diagnostic-capacity-pin-http.test.ts"
+  ],
+  "trace": {
+    "revision": 1,
+    "objective": "Connect candidate journal pin adapter to bounded authenticated loopback HTTP; never activate runtime.",
+    "requirements": [
+      {
+        "id": "REQ-CAPACITY-PIN-HTTP",
+        "statement": "Validate private writer credential, exact installation and selection, bounded single read and CAS with no retries, preserving transaction evidence on uncertainty.",
+        "criteria": [
+          {
+            "id": "AC-CAPACITY-PIN-HTTP",
+            "expected": "Real disposable pin HTTP server verifies anchor/post/rotation, rejects wrong role/identity/selection, rollback and lost CAS; bounded no redirects/retries, no secret output or runtime activation.",
+            "checks": [
+              "scope",
+              "test",
+              "lint",
+              "build",
+              "secrets"
+            ],
+            "paths": [
+              ".github/di-scopes/TASK-DI-169/DEL-CAPACITY-PIN-HTTP.json",
+              "apps/api/src/delivery/diagnostic-capacity-pin-http.ts",
+              "apps/api/src/delivery/diagnostic-capacity-pin-http-worker.ts",
+              "apps/api/src/delivery-diagnostic-capacity-pin-http.test.ts",
+              "docs/diagnostic-capacity-policy.md"
+            ]
+          }
+        ]
+      }
+    ]
+  }
+}

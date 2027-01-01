@@ -520,3 +520,24 @@ capacidad reservada, edición, cambio de binding, concurrencia, CAS y POST
 inciertos, revocación, capacidad agotada y migración V1. Los registros
 originales se conservan; no se han usado modelos, credenciales reales,
 red, un PC, ni se ha medido ahorro facturado.
+
+### Candidate HTTP pin adapter
+
+The capacity store now has an explicit adapter for the existing Pin Node
+writer contract. It receives a literal loopback origin, expected installation
+and selection digest, a private credential file disjoint from the checkout
+and journal, and a caller current-state guard. Every read/CAS rechecks the
+credential with the existing private-file reader. The fixed child process
+performs exactly one bounded HTTP request while the parent retains the
+journal lock. It does not inherit provider credentials or proxy/Node loader
+environment, does not follow redirects, rejects ambiguous, oversized or
+unexpected responses, and never retries a CAS. It verifies the exact writer
+identity and selection and accepts only a newly applied CAS matching the
+proposed sequence/head. A timeout/revocation after a possible CAS leaves the
+existing intent/lock for inspection, not replay.
+
+These are candidate interfaces, not an installed writer or execution grant.
+The operator must provide a separately durable Pin Node and verify the
+server identity via an authenticated private tunnel; loopback alone does not
+prove server identity or independent persistence. No automatic enrollment,
+network discovery, migration, PC activation or provider inference occurs.
