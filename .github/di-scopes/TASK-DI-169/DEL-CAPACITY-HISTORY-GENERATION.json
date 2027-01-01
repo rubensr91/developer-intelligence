@@ -1,0 +1,51 @@
+{
+  "schemaVersion": 1,
+  "taskId": "TASK-DI-169",
+  "base": {
+    "algorithm": "sha1",
+    "hash": "303c79f08f6b8a21d34891dd86a107f0294fd461"
+  },
+  "allowedPrefixes": [
+    ".github/di-scopes/TASK-DI-169/DEL-CAPACITY-HISTORY-GENERATION.json",
+    "apps/api/src/delivery/relay-github.ts",
+    "apps/api/src/delivery/diagnostic-capacity-store.ts",
+    "apps/api/src/delivery-relay-capacity-transport.test.ts",
+    "docs/diagnostic-capacity-policy.md"
+  ],
+  "sensitivePrefixes": [
+    ".github",
+    "apps/api/src/delivery/relay-github.ts",
+    "apps/api/src/delivery/diagnostic-capacity-store.ts",
+    "apps/api/src/delivery-relay-capacity-transport.test.ts"
+  ],
+  "trace": {
+    "revision": 1,
+    "objective": "Compose bounded authenticated candidate read with private immutable verified history generation; no activation.",
+    "requirements": [
+      {
+        "id": "REQ-CAPACITY-HISTORY-GENERATION",
+        "statement": "Retain legacy actor and duplicate checks across pages and publish only a privacy-filtered generation under an explicit current guard.",
+        "criteria": [
+          {
+            "id": "AC-CAPACITY-HISTORY-GENERATION",
+            "expected": "Compose 1000 fixture comments into private files; verify exact digest, count and inventory; deny ambiguous actors, duplicate IDs, changed guard, partial and concurrent generations. No POST to mailbox, pointer or execution.",
+            "checks": [
+              "scope",
+              "test",
+              "lint",
+              "build",
+              "secrets"
+            ],
+            "paths": [
+              ".github/di-scopes/TASK-DI-169/DEL-CAPACITY-HISTORY-GENERATION.json",
+              "apps/api/src/delivery/relay-github.ts",
+              "apps/api/src/delivery/diagnostic-capacity-store.ts",
+              "apps/api/src/delivery-relay-capacity-transport.test.ts",
+              "docs/diagnostic-capacity-policy.md"
+            ]
+          }
+        ]
+      }
+    ]
+  }
+}

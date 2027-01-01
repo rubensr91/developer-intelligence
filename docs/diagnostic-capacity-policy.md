@@ -463,3 +463,27 @@ V2 con resumen diagnóstico, casos de V3/V4 y texto de alto riesgo, límites
 exactos, repeticiones, cambio de orden y bloques manipulados incluso con hashes
 recalculados. No hay archivos reales, red, almacenamiento operativo, llamadas
 a modelo ni coste atribuible; el límite operativo de los PCs no cambia.
+
+### Generación privada del histórico candidato
+
+La lectura autenticada aplica también el tipo User/Bot y login exacto del
+bot del observador V1, conserva el recuento físico de filas ajenas y rechaza
+IDs de mensaje duplicados de actores vinculados antes del filtro de edición
+o caducidad, incluidas páginas distintas. El hash de las dos lecturas sigue
+cubriendo todas las filas originales, incluso las descartadas.
+
+`observeCapacityHistoryGeneration` compone una sola observación, proyección
+redactada y codec en un directorio POSIX privado 0700 explícito, nuevo,
+vacío y separado del proyecto y de las rutas activas. Verifica identidad del
+directorio y guard actual durante la lectura y a cada publicación. Usa el
+mismo protocolo de bloqueo exclusivo, fsync y publicación sin sobrescritura
+del almacén candidato. Publica primero bloques 0600 y al final el manifiesto;
+relee y comprueba su digest, inventario exacto y todos los enlaces. El lector
+exige digest y número de bloques seleccionados por el llamante. Una publicación
+parcial conserva evidencias y bloqueo; no descubre ni reemplaza generaciones
+ni crea punteros. Una segunda operación nunca sobrescribe una generación.
+
+Dogfood offline: transporte de prueba de 1000 comentarios, ficheros privados,
+duplicados trans-página, metadatos de actor, revocación en lectura/publicación
+y dos operaciones concurrentes. No acredita proveedor real, frescura estable,
+escritura operativa, migración, autorización, inferencia ni ahorro facturado.

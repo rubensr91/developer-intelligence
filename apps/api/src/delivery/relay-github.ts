@@ -344,22 +344,46 @@ export async function observeGitHubRelayCapacityHistory(input:unknown,pem:Uint8A
   const checkedAt=clock().toISOString();
   const pageDigests:string[]=[];
   let calls=0;
-  const scan=(repeat:boolean)=>readGitHubRelayCapacityHistory(c,count,checkedAt,async path=>{
-    connection.assertCurrent();
-    const response=await wire({path,auth:credential,method:'GET'});
-    connection.assertCurrent();
-    if(typeof response.hasMore!=='boolean')return invalid();
-    // Hash entire bounded decoded page, including ignored rows; a changed
-    // property order can conservatively fail. No raw bytes in the evidence.
-    const encoded=JSON.stringify(response.body);
-    if(typeof encoded!=='string'||Buffer.byteLength(encoded,'utf8')>maxResponse)return invalid();
-    const digest=createHash('sha256').update(response.hasMore?'more:':'end:').update(encoded).digest('hex');
-    if(repeat){if(pageDigests[calls]!==digest)return invalid();}
-    else pageDigests.push(digest);
-    calls++;
-    // Use the very bytes compared, not a mutable object retained by a caller.
-    return {body:JSON.parse(encoded) as unknown,hasMore:response.hasMore};
-  });
+  const actorSchema=commentSchema.extend({user:z.object({id:numericId,type:z.string(),login:z.string()})});
+  const scan=(repeat:boolean)=>{
+    const seen=new Set<string>();
+    return readGitHubRelayCapacityHistory(c,count,checkedAt,async path=>{
+      connection.assertCurrent();
+      const response=await wire({path,auth:credential,method:'GET'});
+      connection.assertCurrent();
+      if(typeof response.hasMore!=='boolean')return invalid();
+      // Hash entire bounded decoded page, including ignored rows; a changed
+      // property order can conservatively fail. No raw bytes in the evidence.
+      const encoded=JSON.stringify(response.body);
+      if(typeof encoded!=='string'||Buffer.byteLength(encoded,'utf8')>maxResponse)return invalid();
+      const digest=createHash('sha256').update(response.hasMore?'more:':'end:').update(encoded).digest('hex');
+      if(repeat){if(pageDigests[calls]!==digest)return invalid();}
+      else pageDigests.push(digest);
+      calls++;
+      // Use the very bytes compared, not a mutable object retained by a caller.
+      const rows=z.array(z.unknown()).max(commentsPageSize).parse(JSON.parse(encoded));
+      const vetted=rows.map(row=>{
+        // Preserve physical position and count even for irrelevant records.
+        // Require the legacy observer's actor metadata on every bound row.
+        const id=z.object({id:numericId}).parse(row).id;
+        let m:ReturnType<typeof parseRelayEnvelope>;
+        try{
+          const x=actorSchema.parse(row);
+          m=parseRelayEnvelope(x.body);
+          const b=c.binding,agent=m.sender==='agent';
+          if(m.mailboxId!==b.mailboxId||m.sessionId!==b.sessionId||m.taskId!==b.taskId||
+            m.runId!==b.runId||m.attempt!==b.attempt||String(x.user.id)!==(agent?b.agentPrincipalId:b.dotPrincipalId)||
+            x.user.type!==(agent?'Bot':'User')||agent&&x.user.login!==c.appSlug+'[bot]')return {id};
+          date(x.created_at);date(x.updated_at);
+        }catch{return {id};}
+        // Detect duplicate bound IDs across pages before TTL/edit filtering.
+        if(seen.has(m.messageId))return invalid();
+        seen.add(m.messageId);
+        return row;
+      });
+      return {body:vetted,hasMore:response.hasMore};
+    });
+  };
   const first=await scan(false);
   await connection.checkMailbox(credential,count);
   calls=0;
