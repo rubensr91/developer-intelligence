@@ -1,0 +1,51 @@
+{
+  "schemaVersion": 1,
+  "taskId": "TASK-DI-169",
+  "base": {
+    "algorithm": "sha1",
+    "hash": "bf354d69de5a2020ffa39ad9471490f9b0629c4a"
+  },
+  "allowedPrefixes": [
+    ".github/di-scopes/TASK-DI-169/DEL-CAPACITY-HISTORY-READER.json",
+    "apps/api/src/delivery/relay.ts",
+    "apps/api/src/delivery/relay-github.ts",
+    "apps/api/src/delivery-relay-capacity-history.test.ts",
+    "docs/diagnostic-capacity-policy.md"
+  ],
+  "sensitivePrefixes": [
+    ".github",
+    "apps/api/src/delivery/relay.ts",
+    "apps/api/src/delivery/relay-github.ts",
+    "apps/api/src/delivery-relay-capacity-history.test.ts"
+  ],
+  "trace": {
+    "revision": 1,
+    "objective": "Bound candidate historical transport replay without modifying operational capacity or grants.",
+    "requirements": [
+      {
+        "id": "REQ-CAPACITY-HISTORY",
+        "statement": "Explicit candidate reader uses exact bounded pagination and shared historical message validation; no operational or execution authority.",
+        "criteria": [
+          {
+            "id": "AC-CAPACITY-HISTORY",
+            "expected": "Read 1000 physical comments in ten pages, preserve valid pairs, reject inconsistent counts, IDs and strict duplicates. Keep ordinary limit and trusted state unchanged; no provider contact or write.",
+            "checks": [
+              "scope",
+              "test",
+              "lint",
+              "build",
+              "secrets"
+            ],
+            "paths": [
+              ".github/di-scopes/TASK-DI-169/DEL-CAPACITY-HISTORY-READER.json",
+              "apps/api/src/delivery/relay.ts",
+              "apps/api/src/delivery/relay-github.ts",
+              "apps/api/src/delivery-relay-capacity-history.test.ts",
+              "docs/diagnostic-capacity-policy.md"
+            ]
+          }
+        ]
+      }
+    ]
+  }
+}

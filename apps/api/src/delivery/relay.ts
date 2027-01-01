@@ -95,44 +95,96 @@ export function parseRelayEnvelope(body: string): RelayEnvelope {
   return allEnvelopes.parse(decodeDeliveryJson(bytes));
 }
 
-// No tool, network, process, persistence, real identity verification or
-// permission grants. A question/response is untrusted data, never a command.
-export function receiveRelayFixture(previous: RelayFixtureStateV1, input: unknown, nowInput: string) {
-  if (!trustedFixtureStates.has(previous)) return invalid();
-  const raw = providerFixtureSchema.parse(input), now = Date.parse(utc.parse(nowInput)), b = previous.binding;
+// Keep the validation identical for the ordinary fixture and the explicitly
+// bounded candidate. Neither creates permission or authenticates a provider.
+function validateRecord(b:Readonly<RelayBindingV1>, raw:RelayProviderFixtureV1, m:RelayEnvelope, now:number):RecordV1 {
   if (raw.visibility !== 'private' || raw.repositoryId !== b.repositoryId ||
     raw.pullRequestNumber !== b.pullRequestNumber || raw.pullRequestState !== 'open' ||
     raw.createdAt !== raw.updatedAt || Date.parse(raw.createdAt) > now) return invalid();
-  const m = parseRelayEnvelope(raw.body);
-  if (m.mailboxId !== b.mailboxId || m.sessionId !== b.sessionId || m.taskId !== b.taskId ||
-    m.runId !== b.runId || m.attempt !== b.attempt) return invalid();
-  const expected = m.sender === 'dot' ? b.dotPrincipalId : b.agentPrincipalId;
-  if (raw.principalId !== expected || Date.parse(m.createdAt) > now ||
+  if (!matchesBinding(b,raw,m) || Date.parse(m.createdAt) > now ||
     Date.parse(m.expiresAt) <= now ||
     Math.abs(Date.parse(m.createdAt) - Date.parse(raw.createdAt)) > maxCreatedSkew ||
     Date.parse(raw.createdAt) >= Date.parse(m.expiresAt)) return invalid();
-  const digest = deliveryDigest('evidence', { relay: m });
-  const result = (ledger: RelayFixtureStateV1, outcome: 'received'|'duplicate') => freeze({
-    source: 'synthetic-only', outcome, deliveryOnly: true, executionAuthorized: false,
-    realPrincipalVerified: false, realProviderContacted: false, state: ledger,
-  });
-  const sameComment = previous.records.find(r => r.commentId === raw.commentId);
-  if (sameComment) {
-    if (sameComment.digest !== digest || sameComment.providerCreatedAt !== raw.createdAt || sameComment.principalId !== raw.principalId) return invalid();
-    return result(previous, 'duplicate');
-  }
-  if (previous.records.some(r => r.envelope.messageId === m.messageId) || previous.records.length >= maxRecords) return invalid();
+  return {commentId:raw.commentId,providerCreatedAt:raw.createdAt,principalId:raw.principalId,
+    digest:deliveryDigest('evidence',{relay:m}),envelope:m};
+}
+function matchesBinding(b:Readonly<RelayBindingV1>,raw:RelayProviderFixtureV1,m:RelayEnvelope) {
+  return m.mailboxId===b.mailboxId && m.sessionId===b.sessionId && m.taskId===b.taskId &&
+    m.runId===b.runId && m.attempt===b.attempt && raw.principalId===(m.sender==='dot'?b.dotPrincipalId:b.agentPrincipalId);
+}
+function replyKey(m:RelayEnvelope):string|undefined {
+  return 'replyTo' in m ? m.kind+':'+m.replyTo : undefined;
+}
+function validateReply(m:RelayEnvelope, now:number, find:(id:string)=>RelayEnvelope|undefined, seen:(key:string)=>boolean) {
   if (m.kind === 'ack' || m.kind === 'response' || m.kind === 'diagnostic-result' || m.kind === 'agent-observation-result' || m.kind === 'agent-pilot-result') {
-    const referenced = previous.records.find(r => r.envelope.messageId === m.replyTo)?.envelope;
+    const referenced = find(m.replyTo);
     if (!referenced || referenced.sender !== m.receiver || referenced.receiver !== m.sender ||
       referenced.kind === 'ack' || (m.kind === 'ack' && referenced.schemaVersion>=3) || (m.kind === 'response' && referenced.kind !== 'question') ||
       (m.kind === 'diagnostic-result' && referenced.kind !== 'diagnostic-request') ||
       (m.kind === 'agent-observation-result' && (referenced.kind !== 'agent-observation-request' || m.expiresAt>referenced.expiresAt || m.report.observedAt<referenced.createdAt)) ||
       (m.kind === 'agent-pilot-result' && (referenced.kind !== 'agent-pilot-request' || m.grantId!==referenced.grantId || m.expiresAt>referenced.expiresAt || m.report.observedAt<referenced.createdAt)) ||
       Date.parse(referenced.createdAt) > Date.parse(m.createdAt) || Date.parse(referenced.expiresAt) <= now ||
-      previous.records.some(r => (r.envelope.kind === m.kind) && r.envelope.replyTo === m.replyTo)) return invalid();
+      seen(m.kind+':'+m.replyTo)) return invalid();
   }
-  return result(makeState(b, [...previous.records, { commentId:raw.commentId, providerCreatedAt:raw.createdAt, principalId:raw.principalId, digest, envelope:m }]), 'received');
+}
+// No tool, network, process, persistence, real identity verification or
+// permission grants. A question/response is untrusted data, never a command.
+export function receiveRelayFixture(previous: RelayFixtureStateV1, input: unknown, nowInput: string) {
+  if (!trustedFixtureStates.has(previous)) return invalid();
+  const raw = providerFixtureSchema.parse(input), now = Date.parse(utc.parse(nowInput)), b = previous.binding;
+  const m=parseRelayEnvelope(raw.body), record=validateRecord(b,raw,m,now);
+  const result = (ledger: RelayFixtureStateV1, outcome: 'received'|'duplicate') => freeze({
+    source: 'synthetic-only', outcome, deliveryOnly: true, executionAuthorized: false,
+    realPrincipalVerified: false, realProviderContacted: false, state: ledger,
+  });
+  const sameComment = previous.records.find(r => r.commentId === raw.commentId);
+  if (sameComment) {
+    if (sameComment.digest !== record.digest || sameComment.providerCreatedAt !== raw.createdAt || sameComment.principalId !== raw.principalId) return invalid();
+    return result(previous, 'duplicate');
+  }
+  if (previous.records.some(r => r.envelope.messageId === m.messageId) || previous.records.length >= maxRecords) return invalid();
+  validateReply(m,now,id=>previous.records.find(r=>r.envelope.messageId===id)?.envelope,
+    key=>previous.records.some(r=>replyKey(r.envelope)===key));
+  return result(makeState(b, [...previous.records, record]), 'received');
+}
+
+// Candidate profile: an indexed historical replay of caller-supplied
+// observations. Output is deliberately NOT a trusted fixture state.
+export const RELAY_CAPACITY_HISTORY_LIMIT=1000;
+export function replayRelayCapacityHistory(bindingInput:unknown, inputs:readonly unknown[], nowInput:string) {
+  const b=parseRelayBinding(bindingInput),now=Date.parse(utc.parse(nowInput));
+  if(!Array.isArray(inputs)||inputs.length>RELAY_CAPACITY_HISTORY_LIMIT)return invalid();
+  const parsed:{raw:RelayProviderFixtureV1;m:RelayEnvelope}[]=[],ids=new Set<string>(),strictIds=new Map<string,number>();
+  for(const input of inputs){
+    let raw:RelayProviderFixtureV1;
+    try{raw=providerFixtureSchema.parse(input);}catch{continue;}
+    if(ids.has(raw.commentId))return invalid();
+    ids.add(raw.commentId);
+    let m:RelayEnvelope;
+    try{m=parseRelayEnvelope(raw.body);}catch{continue;}
+    if(!matchesBinding(b,raw,m)||raw.repositoryId!==b.repositoryId||raw.visibility!=='private'||
+      raw.pullRequestNumber!==b.pullRequestNumber||raw.pullRequestState!=='open')continue;
+    const prior=strictIds.get(m.messageId);
+    if(prior!==undefined&&(prior>=3||m.schemaVersion>=3))return invalid();
+    strictIds.set(m.messageId,m.schemaVersion);
+    parsed.push({raw,m});
+  }
+  parsed.sort((a,b)=>a.raw.createdAt.localeCompare(b.raw.createdAt)||
+    (BigInt(a.raw.commentId)<BigInt(b.raw.commentId)?-1:BigInt(a.raw.commentId)>BigInt(b.raw.commentId)?1:0));
+  const records:RecordV1[]=[],byMessage=new Map<string,RelayEnvelope>(),replies=new Set<string>();
+  for(const {raw,m} of parsed){
+    try{
+      const assessedAt=Math.max(Date.parse(raw.createdAt),Date.parse(m.createdAt));
+      if(assessedAt>now||byMessage.has(m.messageId))return invalid();
+      const record=validateRecord(b,raw,m,assessedAt);
+      validateReply(m,assessedAt,id=>byMessage.get(id),key=>replies.has(key));
+      records.push(record);byMessage.set(m.messageId,m);
+      const key=replyKey(m);if(key!==undefined)replies.add(key);
+    }catch{continue;}
+  }
+  return freeze({mode:'capacity-history-candidate' as const,readOnly:true,executionAuthorized:false,
+    realPrincipalVerified:false,realProviderContacted:false,stableSnapshotVerified:false,
+    physicalCount:inputs.length,ignored:inputs.length-records.length,state:{binding:b,records}});
 }
 
 export function relayFixture() {

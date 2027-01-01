@@ -386,3 +386,24 @@ autenticación externa, retirada del origen, recuperación y activación
 operativa siguen separados. Las pruebas incluyen SQLite fixture, V1/V2,
 rotación posterior, manipulación del descriptor y tres salidas abruptas
 antes/después del CAS. No se toca ninguna instalación real.
+
+### Lectura de histórico candidata (sin transporte operativo)
+
+`readGitHubRelayCapacityHistory` usa configuración válida y un recuento
+declarado explícito 0–1000; construye la ruta de comentarios desde el binding
+y pide páginas de 100 a un lector inyectado. Exige diez páginas como máximo,
+tamaño exacto, indicador de continuación coherente e IDs numéricos seguros
+estrictamente crecientes incluso en la primera página y en filas ignoradas.
+No dispone de credenciales, llamada por defecto al proveedor ni operación de
+envío. El recuento declarado no acredita una instantánea estable o autenticada.
+
+El replay candidato comparte las reglas de identidad, esquema, TTL y
+correlación con el fixture ordinario. Indexa IDs y respuestas, procesa en
+orden histórico y rechaza ambigüedad V3/V4 incluso ante comentarios editados,
+pero cuenta también todas las filas no aceptadas. El resultado congelado no
+pertenece al conjunto de estados de fixture con capacidad de recepción.
+Es evidencia candidata privada, no una bandeja ejecutable ni una autorización.
+El límite operativo de 200 comentarios y el fixture ordinario de 256 registros
+no cambian. Siguen pendientes la comprobación independiente de metadatos
+antes/después de la lectura real, persistencia de histórico acotada y puesta en
+marcha del perfil nuevo. Ninguna petición a GitHub ni inferencia en las pruebas.

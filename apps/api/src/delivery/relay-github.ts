@@ -1,7 +1,7 @@
 import { createPrivateKey, sign } from 'node:crypto';
 import { z } from 'zod';
 import { deliveryDigest } from './snapshots';
-import { parseRelayBinding, parseRelayEnvelope, receiveRelayFixture, startRelayFixture } from './relay';
+import { parseRelayBinding, parseRelayEnvelope, receiveRelayFixture, startRelayFixture, replayRelayCapacityHistory, RELAY_CAPACITY_HISTORY_LIMIT } from './relay';
 import { RELAY_MAILBOX_LIMIT } from './relay-limits';
 
 // The only production origin. No arbitrary URLs, redirects, shell, or retry
@@ -203,6 +203,39 @@ export async function readGitHubRelayComments(path:string, readPage:(path:string
     if(!response.hasMore)return comments;
   }
   return invalid();
+}
+// Explicit candidate scan. The caller supplies an already-bounded decoded
+// page fixture and a declared count. No credential, default wire, POST, or
+// authenticated provider/stable-snapshot claim is provided by this function.
+export async function readGitHubRelayCapacityHistory(configInput:unknown,expectedCount:unknown,nowInput:string,
+  readPage:(path:string)=>Promise<WireResponse>){
+  const c=parseGitHubRelayConfig(configInput),b=c.binding;
+  const count=z.number().int().min(0).max(RELAY_CAPACITY_HISTORY_LIMIT).parse(expectedCount);
+  // Validate time even before requesting page 1.
+  if(!Number.isFinite(Date.parse(nowInput))||new Date(Date.parse(nowInput)).toISOString()!==nowInput)return invalid();
+  const path='/repos/'+c.repository.split('/').map(encodeURIComponent).join('/')+'/issues/'+b.pullRequestNumber+'/comments';
+  const observed:unknown[]=[];
+  let previousId=0;
+  const pageCount=Math.max(1,Math.ceil(count/commentsPageSize));
+  for(let page=1;page<=pageCount;page++){
+    const response=await readPage(path+'?per_page='+commentsPageSize+'&page='+page);
+    const rows=z.array(z.unknown()).max(commentsPageSize).parse(response.body);
+    const remaining=count-observed.length;
+    if(rows.length!==Math.min(commentsPageSize,remaining)||response.hasMore!==(remaining>commentsPageSize))return invalid();
+    for(const row of rows){
+      const {id}=z.object({id:numericId}).parse(row);
+      if(id<=previousId)return invalid();
+      previousId=id;
+      try{
+        const x=commentSchema.parse(row);
+        if(Buffer.byteLength(x.body,'utf8')>4096)return invalid();
+        observed.push({source:'synthetic-fixture',repositoryId:b.repositoryId,visibility:'private',
+          pullRequestNumber:b.pullRequestNumber,pullRequestState:'open',commentId:String(x.id),principalId:String(x.user.id),
+          createdAt:date(x.created_at),updatedAt:date(x.updated_at),body:x.body});
+      }catch{observed.push(null);}
+    }
+  }
+  return replayRelayCapacityHistory(b,observed,nowInput);
 }
 export function signRelayAppJwt(appId:string,pem:Uint8Array,now:Date):string{
   providerId.parse(appId);if(!Number.isFinite(now.getTime())||pem.length>32768)return invalid();
