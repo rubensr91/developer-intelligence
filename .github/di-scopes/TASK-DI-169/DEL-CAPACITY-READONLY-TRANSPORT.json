@@ -1,0 +1,48 @@
+{
+  "schemaVersion": 1,
+  "taskId": "TASK-DI-169",
+  "base": {
+    "algorithm": "sha1",
+    "hash": "1ab6eb16141b99de533a9f3a14ffe62ed31670df"
+  },
+  "allowedPrefixes": [
+    ".github/di-scopes/TASK-DI-169/DEL-CAPACITY-READONLY-TRANSPORT.json",
+    "apps/api/src/delivery/relay-github.ts",
+    "apps/api/src/delivery-relay-capacity-transport.test.ts",
+    "docs/diagnostic-capacity-policy.md"
+  ],
+  "sensitivePrefixes": [
+    ".github",
+    "apps/api/src/delivery/relay-github.ts",
+    "apps/api/src/delivery-relay-capacity-transport.test.ts"
+  ],
+  "trace": {
+    "revision": 1,
+    "objective": "Connect candidate capacity reader to explicit least privilege authenticated observation without enabling operational transport.",
+    "requirements": [
+      {
+        "id": "REQ-CAPACITY-READONLY",
+        "statement": "Use read only scoped token and repeated bounded observations with exact private draft binding, count and content consistency, current grant and no execution.",
+        "criteria": [
+          {
+            "id": "AC-CAPACITY-READONLY",
+            "expected": "Two 1000-comment scans match with exact identity and read permission; reject changed count/content, expiry, revocation and broader permissions. No comment POST or operational activation; legacy regression passes.",
+            "checks": [
+              "scope",
+              "test",
+              "lint",
+              "build",
+              "secrets"
+            ],
+            "paths": [
+              ".github/di-scopes/TASK-DI-169/DEL-CAPACITY-READONLY-TRANSPORT.json",
+              "apps/api/src/delivery/relay-github.ts",
+              "apps/api/src/delivery-relay-capacity-transport.test.ts",
+              "docs/diagnostic-capacity-policy.md"
+            ]
+          }
+        ]
+      }
+    ]
+  }
+}

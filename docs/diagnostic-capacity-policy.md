@@ -407,3 +407,28 @@ El límite operativo de 200 comentarios y el fixture ordinario de 256 registros
 no cambian. Siguen pendientes la comprobación independiente de metadatos
 antes/después de la lectura real, persistencia de histórico acotada y puesta en
 marcha del perfil nuevo. Ninguna petición a GitHub ni inferencia en las pruebas.
+
+### Conexión candidata de solo lectura
+
+`observeGitHubRelayCapacityHistory` es una operación explícita separada, no
+un modo del transporte que envía. Exige los refs privados de una PR draft y
+un guard síncrono del llamador. Comparte las comprobaciones de identidad del
+App/instalación/repositorio/bot con el transporte anterior, pero solicita
+solo `pull_requests: read` para el repositorio seleccionado, denegando
+permisos adicionales. La única petición POST es el intercambio de token
+efímero; no tiene operación para enviar comentarios. Referencias oficiales:
+[permisos de comentarios](https://docs.github.com/en/rest/issues/comments#list-issue-comments)
+y [token de instalación](https://docs.github.com/en/rest/apps/apps#create-an-installation-access-token-for-an-app).
+
+El candidato exige el recuento en metadatos antes, entre y después de dos
+lecturas, cada una de hasta diez páginas. Compara hashes privados del JSON
+decodificado de cada página completa, incluidas las filas ignoradas;
+un cambio de orden de propiedades también puede producir rechazo
+conservador. Se mantienen los máximos de 512 KiB por respuesta, el origen
+fijo y la validación de Link. Comprueba guard, monotonía del reloj y expiración antes y después
+de cada llamada de lectura. Sin renovación, reintento ni escritura
+automática. Dos observaciones concordantes **no** acreditan una instantánea
+atómica y no otorgan autoridad de ejecución. El estado candidato no puede
+usarse como estado de envío del fixture ordinario. La operación no se
+invoca por la UI, agentes o arranque existentes; no activa la capacidad,
+ni guarda datos ni cambia permisos o credenciales de ninguna instalación.

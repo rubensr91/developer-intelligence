@@ -1,4 +1,4 @@
-import { createPrivateKey, sign } from 'node:crypto';
+import { createHash, createPrivateKey, sign } from 'node:crypto';
 import { z } from 'zod';
 import { deliveryDigest } from './snapshots';
 import { parseRelayBinding, parseRelayEnvelope, receiveRelayFixture, startRelayFixture, replayRelayCapacityHistory, RELAY_CAPACITY_HISTORY_LIMIT } from './relay';
@@ -250,20 +250,31 @@ export function relayEnvelopeConfirmation(body:string):string {
   return deliveryDigest('evidence',{relay:parseRelayEnvelope(body)});
 }
 
-export function createGitHubRelayTransport(input:unknown, pem:Uint8Array,
-  options:{wire?:GitHubRelayWire;clock?:()=>Date;assertCurrent?:()=>void;diagnosticsEnabled?:boolean;agentObservationRefs?:z.infer<typeof relayAgentObservationRefsSchema>;agentPilotRefs?:z.infer<typeof relayAgentObservationRefsSchema>}={}){
-  const c=parseGitHubRelayConfig(input),b=c.binding,wire=options.wire??fetchGitHubRelayJson,clock=options.clock??(()=>new Date());
-  const agentRefs=options.agentObservationRefs===undefined?null:relayAgentObservationRefsSchema.parse(options.agentObservationRefs);
-  const pilotRefs=options.agentPilotRefs===undefined?null:relayAgentObservationRefsSchema.parse(options.agentPilotRefs);
-  if((agentRefs||pilotRefs)&&!options.diagnosticsEnabled)return invalid();
-  if(agentRefs&&pilotRefs&&(agentRefs.baseRef!==pilotRefs.baseRef||agentRefs.headRef!==pilotRefs.headRef))return invalid();
-  const strictRefs=agentRefs??pilotRefs;
-  const allowedVersion=(version:number)=>options.diagnosticsEnabled?version===2||version===3&&agentRefs!==null||version===4&&pilotRefs!==null:version===1;
+type RelayRefs=z.infer<typeof relayAgentObservationRefsSchema>;
+// Only internal callers select the permission. Legacy send/inbox still use
+// their original write-scoped connection; candidate observation uses read.
+function relayConnection(c:GitHubRelayConfig,pem:Uint8Array,wire:GitHubRelayWire,clock:()=>Date,
+  guard:(()=>void)|undefined,strictRefs:RelayRefs|null,permission:'read'|'write'){
+  const b=c.binding;
   const paths=c.repository.split('/').map(encodeURIComponent).join('/');
   const root='/repos/'+paths,prPath=root+'/pulls/'+b.pullRequestNumber,commentsPath=root+'/issues/'+b.pullRequestNumber+'/comments';
+  let readExpiry:number|null=null,lastReadTime:number|null=null;
+  const assertCurrent=()=>{
+    guard?.();
+    if(permission==='read'){
+      const now=clock().getTime();
+      if(!Number.isFinite(now)||(lastReadTime!==null&&now<lastReadTime)||(readExpiry!==null&&now>=readExpiry))return invalid();
+      lastReadTime=now;
+    }
+  };
   const ask=async (path:string,auth:string,method:'GET'|'POST'='GET',body?:unknown)=>{
-    options.assertCurrent?.();
-    const r=await wire({path,auth,method,body});if(r.hasMore)return invalid();return r.body;
+    assertCurrent();
+    // In the read profile, only the one scoped installation-token exchange
+    // can use POST. Neither caller nor provider can select a write endpoint.
+    if(permission==='read'&&method==='POST'&&path!=='/app/installations/'+c.installationId+'/access_tokens')return invalid();
+    const r=await wire({path,auth,method,body});
+    if(permission==='read')assertCurrent();
+    if(r.hasMore)return invalid();return r.body;
   };
   const mismatch=():never=>{if(strictRefs)throw new GitHubRelayMailboxMismatchError();return invalid();};
   const expectedRepo=(r:unknown, requireVisibility=false)=>{
@@ -280,11 +291,13 @@ export function createGitHubRelayTransport(input:unknown, pem:Uint8Array,
       if(pr.draft===undefined||pr.base.ref===undefined||pr.head.ref===undefined)return invalid();
     }
     expectedRepo(pr.base.repo);expectedRepo(pr.head.repo);
-    if(commentCount!==undefined&&(commentCount>commentsPageSize||pr.comments!==undefined)&&pr.comments!==commentCount)return invalid();
+    if(commentCount!==undefined&&(permission==='read'||commentCount>commentsPageSize||pr.comments!==undefined)&&pr.comments!==commentCount)return invalid();
+    if(permission==='read'&&(pr.comments===undefined||pr.comments>RELAY_CAPACITY_HISTORY_LIMIT))return invalid();
+    return pr.comments;
   }
   let cached:{credential:string;expiresAt:number}|null=null;
   async function connect(){
-    if(cached&&cached.expiresAt>clock().getTime()+120_000){
+    if(permission==='write'&&cached&&cached.expiresAt>clock().getTime()+120_000){
       try{await checkMailbox(cached.credential);return cached.credential;}catch(e){cached=null;throw e;}
     }
     cached=null;
@@ -295,10 +308,11 @@ export function createGitHubRelayTransport(input:unknown, pem:Uint8Array,
     // PR comment permission. Deny unexpected broader write permissions.
     const issued=z.object({expires_at:z.string(),permissions:z.record(z.string(),z.string())}).passthrough()
       .parse(await ask('/app/installations/'+c.installationId+'/access_tokens',jwt,'POST',
-        {repository_ids:[Number(b.repositoryId)],permissions:{pull_requests:'write'}}));
+        {repository_ids:[Number(b.repositoryId)],permissions:{pull_requests:permission}}));
     const end=Date.parse(issued.expires_at);
-    if(!Number.isFinite(end)||end<=clock().getTime()+60_000||end>clock().getTime()+65*60_000||issued.permissions.pull_requests!=='write'||
+    if(!Number.isFinite(end)||end<=clock().getTime()+60_000||end>clock().getTime()+65*60_000||issued.permissions.pull_requests!==permission||
       Object.entries(issued.permissions).some(([k,v])=>k!=='pull_requests'&&(k==='metadata'?v!=='read'&&v!=='none':v!=='none')))return invalid();
+    if(permission==='read')readExpiry=end;
     const credential=safeAuth(z.string().parse(issued['token']));
     const repositories=z.object({total_count:numericId,repositories:z.array(repoSchema).max(100)})
       .parse(await ask('/installation/repositories?per_page=100&page=1',credential));
@@ -310,6 +324,69 @@ export function createGitHubRelayTransport(input:unknown, pem:Uint8Array,
     cached={credential,expiresAt:end};
     return credential;
   }
+  return {connect,checkMailbox,ask,assertCurrent,commentsPath};
+}
+
+// A separate explicit operation, not a mode on the ordinary send transport.
+// Reference selection and a current operator guard are required. The only
+// POST is the ephemeral read-only installation-token exchange.
+export async function observeGitHubRelayCapacityHistory(input:unknown,pem:Uint8Array,options:{
+  refs:RelayRefs;assertCurrent:()=>void;wire?:GitHubRelayWire;clock?:()=>Date;
+}){
+  if(!options||typeof options.assertCurrent!=='function')return invalid();
+  const c=parseGitHubRelayConfig(input),refs=relayAgentObservationRefsSchema.parse(options.refs);
+  const wire=options.wire??fetchGitHubRelayJson,clock=options.clock??(()=>new Date());
+  const fixture=options.wire!==undefined;
+  const connection=relayConnection(c,pem,wire,clock,options.assertCurrent,refs,'read');
+  const credential=await connection.connect();
+  const count=await connection.checkMailbox(credential);
+  if(count===undefined)return invalid();
+  const checkedAt=clock().toISOString();
+  const pageDigests:string[]=[];
+  let calls=0;
+  const scan=(repeat:boolean)=>readGitHubRelayCapacityHistory(c,count,checkedAt,async path=>{
+    connection.assertCurrent();
+    const response=await wire({path,auth:credential,method:'GET'});
+    connection.assertCurrent();
+    if(typeof response.hasMore!=='boolean')return invalid();
+    // Hash entire bounded decoded page, including ignored rows; a changed
+    // property order can conservatively fail. No raw bytes in the evidence.
+    const encoded=JSON.stringify(response.body);
+    if(typeof encoded!=='string'||Buffer.byteLength(encoded,'utf8')>maxResponse)return invalid();
+    const digest=createHash('sha256').update(response.hasMore?'more:':'end:').update(encoded).digest('hex');
+    if(repeat){if(pageDigests[calls]!==digest)return invalid();}
+    else pageDigests.push(digest);
+    calls++;
+    // Use the very bytes compared, not a mutable object retained by a caller.
+    return {body:JSON.parse(encoded) as unknown,hasMore:response.hasMore};
+  });
+  const first=await scan(false);
+  await connection.checkMailbox(credential,count);
+  calls=0;
+  const second=await scan(true);
+  if(calls!==pageDigests.length||first.physicalCount!==count||second.physicalCount!==count||first.ignored!==second.ignored)return invalid();
+  await connection.checkMailbox(credential,count);
+  const completedAt=clock().toISOString();
+  connection.assertCurrent();
+  if(completedAt<checkedAt)return invalid();
+  return Object.freeze({mode:fixture?'synthetic-capacity-observation' as const:'github-capacity-observation-candidate' as const,
+    readOnly:true,executionAuthorized:false,providerIdentityVerified:!fixture,realProviderContacted:!fixture,
+    consistentObservations:true,stableSnapshotVerified:false,checkedAt,completedAt,
+    physicalCount:count,ignored:second.ignored,pageCount:pageDigests.length,scans:2,
+    // Preserve the untrusted candidate ledger, never a trusted send state.
+    state:second.state});
+}
+
+export function createGitHubRelayTransport(input:unknown, pem:Uint8Array,
+  options:{wire?:GitHubRelayWire;clock?:()=>Date;assertCurrent?:()=>void;diagnosticsEnabled?:boolean;agentObservationRefs?:z.infer<typeof relayAgentObservationRefsSchema>;agentPilotRefs?:z.infer<typeof relayAgentObservationRefsSchema>}={}){
+  const c=parseGitHubRelayConfig(input),b=c.binding,wire=options.wire??fetchGitHubRelayJson,clock=options.clock??(()=>new Date());
+  const agentRefs=options.agentObservationRefs===undefined?null:relayAgentObservationRefsSchema.parse(options.agentObservationRefs);
+  const pilotRefs=options.agentPilotRefs===undefined?null:relayAgentObservationRefsSchema.parse(options.agentPilotRefs);
+  if((agentRefs||pilotRefs)&&!options.diagnosticsEnabled)return invalid();
+  if(agentRefs&&pilotRefs&&(agentRefs.baseRef!==pilotRefs.baseRef||agentRefs.headRef!==pilotRefs.headRef))return invalid();
+  const strictRefs=agentRefs??pilotRefs;
+  const allowedVersion=(version:number)=>options.diagnosticsEnabled?version===2||version===3&&agentRefs!==null||version===4&&pilotRefs!==null:version===1;
+  const {connect,checkMailbox,ask,commentsPath}=relayConnection(c,pem,wire,clock,()=>options.assertCurrent?.(),strictRefs,'write');
   function observation(raw:unknown) {
     const x=commentSchema.parse(raw);return {source:'synthetic-fixture' as const,repositoryId:b.repositoryId,visibility:'private' as const,
       pullRequestNumber:b.pullRequestNumber,pullRequestState:'open' as const,commentId:String(x.id),principalId:String(x.user.id),

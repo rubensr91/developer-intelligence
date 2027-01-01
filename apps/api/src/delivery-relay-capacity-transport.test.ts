@@ -1,0 +1,150 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { generateKeyPairSync } from 'node:crypto';
+import { observeGitHubRelayCapacityHistory, fetchGitHubRelayJson, type GitHubRelayWire } from './delivery/relay-github';
+import { receiveRelayFixture } from './delivery/relay';
+
+const {privateKey}=generateKeyPairSync('rsa',{modulusLength:2048});
+const pem=Buffer.from(privateKey.export({format:'pem',type:'pkcs8'}));
+const binding={schemaVersion:1,mailboxId:'MAILBOX-TEST',sessionId:'SESSION-TEST',taskId:'TASK-TEST',runId:'RUN-TEST',attempt:1,
+  repositoryId:'101',pullRequestNumber:2,dotPrincipalId:'11',agentPrincipalId:'22'};
+const config={schemaVersion:1,repository:'fixture/mailbox',appId:'55',appSlug:'fixture-agent',installationId:'77',binding};
+const refs={baseRef:'relay/base',headRef:'relay/head'};
+const stamp='2026-01-01T10:00:00.000Z', expires='2026-01-01T11:00:00.000Z';
+const common={schemaVersion:1,mailboxId:binding.mailboxId,sessionId:binding.sessionId,taskId:binding.taskId,runId:binding.runId,attempt:1,createdAt:stamp,expiresAt:expires};
+const commentsPath='/repos/fixture/mailbox/issues/2/comments';
+const token=['synthetic','read','credential'].join('-');
+const repo={id:101,private:true,visibility:'private',full_name:'fixture/mailbox'};
+function row(i:number){
+  const n=i>>1,question=i%2===0;
+  const m=question?{...common,kind:'question',sender:'dot',receiver:'agent',messageId:'MSG-Q-'+n,text:'Fixture question'}:
+    {...common,kind:'response',sender:'agent',receiver:'dot',messageId:'MSG-A-'+n,replyTo:'MSG-Q-'+n,text:'Fixture answer'};
+  return {id:i+1,user:{id:question?11:22},created_at:stamp,updated_at:stamp,body:JSON.stringify(m)};
+}
+type Request=Parameters<GitHubRelayWire>[0];
+type Response=Awaited<ReturnType<GitHubRelayWire>>;
+type Settings={count?:number;mutate?:(req:Request,response:Response,stats:{pages:number;prReads:number})=>Response;
+  at?: (req:Request,stats:{pages:number;prReads:number})=>void};
+function harness(settings:Settings={}){
+  const rows=Array.from({length:settings.count??1000},(_,i)=>row(i));
+  const stats={pages:0,prReads:0},calls:{path:string;method:string}[]=[];
+  let now=Date.parse(stamp),revoked=false;
+  const wire:GitHubRelayWire=async req=>{
+    calls.push({path:req.path,method:req.method});
+    let body:unknown,hasMore=false;
+    if(req.path==='/app'){assert.equal(req.method,'GET');body={id:55,slug:'fixture-agent'};}
+    else if(req.path==='/app/installations/77/access_tokens'){
+      assert.equal(req.method,'POST');assert.deepEqual(req.body,{repository_ids:[101],permissions:{pull_requests:'read'}});
+      body={token,expires_at:expires,permissions:{pull_requests:'read',metadata:'read'}};
+    }else{
+      assert.equal(req.auth,token);assert.equal(req.method,'GET');
+      if(req.path==='/installation/repositories?per_page=100&page=1')body={total_count:1,repositories:[repo]};
+      else if(req.path==='/users/fixture-agent%5Bbot%5D')body={id:22,type:'Bot',login:'fixture-agent[bot]'};
+      else if(req.path==='/repos/fixture/mailbox')body=repo;
+      else if(req.path==='/repos/fixture/mailbox/pulls/2'){
+        stats.prReads++;body={number:2,state:'open',merged:false,draft:true,comments:rows.length,base:{repo,ref:refs.baseRef},head:{repo,ref:refs.headRef}};
+      }else if(req.path.startsWith(commentsPath+'?per_page=100&page=')){
+        stats.pages++;const p=Number(req.path.split('page=').at(-1));
+        assert.ok(p>=1&&p<=10);body=structuredClone(rows.slice((p-1)*100,p*100));hasMore=p*100<rows.length;
+      }else throw Error('unexpected fixture path');
+    }
+    settings.at?.(req,stats);
+    const response={body,hasMore};
+    return settings.mutate?.(req,response,stats)??response;
+  };
+  const options={refs,wire,clock:()=>new Date(now),assertCurrent:()=>{if(revoked)throw Error('fixture selection revoked');}};
+  return {calls,stats,rows,options,advance:(ms:number)=>{now+=ms;},revoke:()=>{revoked=true;},
+    read:()=>observeGitHubRelayCapacityHistory(config,pem,options)};
+}
+test('candidate authenticates read scope, compares two complete 1000-comment observations and cannot send',async()=>{
+  const h=harness(),r=await h.read();
+  assert.equal(r.mode,'synthetic-capacity-observation');assert.equal(r.providerIdentityVerified,false);
+  assert.equal(r.realProviderContacted,false);assert.equal(r.executionAuthorized,false);assert.equal(r.stableSnapshotVerified,false);
+  assert.equal(r.consistentObservations,true);assert.equal(r.physicalCount,1000);assert.equal(r.pageCount,10);assert.equal(r.scans,2);
+  assert.equal(r.ignored,0);assert.equal(r.state.records.length,1000);assert.equal(h.stats.pages,20);assert.equal(h.stats.prReads,4);
+  assert.deepEqual(h.calls.filter(c=>c.method==='POST'),[{path:'/app/installations/77/access_tokens',method:'POST'}]);
+  assert.ok(!JSON.stringify(r).includes(token));assert.ok(!('send' in r));
+  assert.throws(()=>receiveRelayFixture(r.state,{},stamp));
+  const empty=harness({count:0}),e=await empty.read();assert.equal(e.physicalCount,0);assert.equal(empty.stats.pages,2);
+});
+test('auth fails closed before pages on broader token, wrong installation inventory, bot, repository or private draft refs',async()=>{
+  const cases:[string,(body:Record<string,unknown>)=>unknown][]=[
+    ['/app',b=>({...b,id:56})],
+    ['/app/installations/77/access_tokens',b=>({...b,permissions:{pull_requests:'write'}})],
+    ['/app/installations/77/access_tokens',b=>({...b,permissions:{pull_requests:'read',contents:'read'}})],
+    ['/app/installations/77/access_tokens',b=>({...b,permissions:{pull_requests:'read',metadata:'write'}})],
+    ['/app/installations/77/access_tokens',b=>({...b,permissions:{metadata:'read'}})],
+    ['/installation/repositories?per_page=100&page=1',b=>({...b,total_count:2})],
+    ['/users/fixture-agent%5Bbot%5D',b=>({...b,id:23})],
+    ['/repos/fixture/mailbox',b=>({...b,private:false})],
+    ['/repos/fixture/mailbox/pulls/2',b=>({...b,draft:false})],
+    ['/repos/fixture/mailbox/pulls/2',b=>({...b,head:{repo,ref:'relay/foreign'}})],
+    ['/repos/fixture/mailbox/pulls/2',b=>({...b,comments:undefined})],
+    ['/repos/fixture/mailbox/pulls/2',b=>({...b,comments:1001})],
+  ];
+  for(const [path,change] of cases){
+    const h=harness({count:1,mutate:(req,r)=>req.path===path?{...r,body:change(r.body as Record<string,unknown>)}:r});
+    await assert.rejects(h.read());assert.equal(h.stats.pages,0,path);
+  }
+  const h=harness({count:1});
+  await assert.rejects(observeGitHubRelayCapacityHistory(config,pem,{...h.options,refs:{baseRef:'relay/base',headRef:'relay/base'}}));
+  await assert.rejects(observeGitHubRelayCapacityHistory(config,pem,{...h.options,assertCurrent:undefined as never}));
+  assert.equal(h.calls.length,0);
+});
+test('changed count, identity and same-count content including ignored rows stop, not retrying scans',async()=>{
+  for(const stage of [3,4]){
+    for(const field of ['count','identity']){
+      const h=harness({count:101,mutate:(req,r,s)=>req.path.endsWith('/pulls/2')&&s.prReads===stage?
+        {...r,body:{...r.body as object,...(field==='count'?{comments:102}:{base:{repo,ref:'relay/foreign'}})}}:r});
+      await assert.rejects(h.read());assert.equal(h.stats.pages,stage===3?2:4);
+    }
+  }
+  for(const ignored of [false,true]){
+    const h=harness({count:101,mutate:(req,r,s)=>{
+      if(!req.path.startsWith(commentsPath+'?')||s.pages%2!==0)return r;
+      const body=r.body as ReturnType<typeof row>[];
+      if(ignored||s.pages===4)body[0]={...body[0],...(ignored?{user:{id:333}}:{}),body:s.pages===2?'ignored fixture A':'changed fixture B'};
+      return {...r,body};
+    }});
+    await assert.rejects(h.read());assert.equal(h.stats.pages,4);
+  }
+});
+test('guard revocation and token expiry during provider call stop immediately with no renewal or further page',async()=>{
+  for(const outcome of ['revoked','expired','clock-regressed']){
+    const h=harness({count:201,at:(req,s)=>{
+      if(req.path.startsWith(commentsPath+'?')&&s.pages===2){if(outcome==='revoked')h.revoke();else h.advance(outcome==='expired'?60*60_000:-1);}
+    }});
+    await assert.rejects(h.read());assert.equal(h.stats.pages,2);assert.equal(h.calls.filter(c=>c.method==='POST').length,1);
+  }
+  const h=harness({count:1});h.revoke();await assert.rejects(h.read());assert.equal(h.calls.length,0);
+});
+test('malformed, incomplete or oversized decoded pages cannot produce matching evidence',async()=>{
+  for(const change of [
+    (r:Response)=>({...r,hasMore:false}),
+    (r:Response)=>({...r,body:(r.body as unknown[]).slice(1)}),
+    (r:Response)=>({...r,body:[{id:1,body:'x'.repeat(513*1024)},...(r.body as unknown[]).slice(1)]}),
+  ]){
+    const h=harness({count:101,mutate:(req,r)=>req.path.startsWith(commentsPath+'?')?change(r):r});
+    await assert.rejects(h.read());assert.equal(h.stats.pages,1);
+  }
+});
+test('candidate composition retains the HTTP parser bounds, denies partial responses and malformed continuation',async()=>{
+  // Authentication still uses the injected fixture. Only comment requests
+  // traverse the actual parser using a local Response; no actual fetch.
+  for(const variant of ['partial','bad-link','oversize']){
+    const h=harness({count:101}),original=globalThis.fetch;
+    try{
+      globalThis.fetch=async (input,init)=>{
+        assert.equal(String(input),'https://api.github.com'+commentsPath+'?per_page=100&page=1');
+        assert.equal(init?.method,'GET');
+        return new globalThis.Response(variant==='oversize'?'x'.repeat(513*1024):JSON.stringify(h.rows.slice(0,100)),{
+          status:variant==='partial'?206:200,
+          headers:variant==='bad-link'?{link:'<https://api.github.com'+commentsPath+'?per_page=100&page=3>; rel="next"'}:{},
+        });
+      };
+      const wire:GitHubRelayWire=req=>req.path.startsWith(commentsPath+'?')?fetchGitHubRelayJson(req):h.options.wire(req);
+      await assert.rejects(observeGitHubRelayCapacityHistory(config,pem,{...h.options,wire}));
+      assert.equal(h.stats.pages,0);
+    }finally{globalThis.fetch=original;}
+  }
+});
