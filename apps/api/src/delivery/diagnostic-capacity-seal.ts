@@ -2,6 +2,8 @@ import { createHash } from 'node:crypto';
 import { z } from 'zod';
 import { CAPACITY_JOURNAL_CANDIDATE as limit, decodeCapacityJournal, encodeCapacityJournal, type CapacityJournal } from './diagnostic-capacity-journal';
 import { canonicalDeliveryJson, decodeDeliveryJson } from './snapshots';
+import { baseCapacitySelectionSchema, baseCapacitySelectionDigest } from './diagnostic-capacity-selection';
+import { prepareDiagnosticCapacityMigration } from './diagnostic-rotation-transaction';
 
 const invalid = (): never => { throw new Error('Offline capacity seal chain invalid; do not reset or replay'); };
 const hash = z.string().regex(/^[a-f0-9]{64}$/);
@@ -9,9 +11,7 @@ const utc = z.string().regex(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/)
   .refine(v => Number.isFinite(Date.parse(v)) && new Date(Date.parse(v)).toISOString() === v);
 const maxDescriptorBytes = 2048;
 const maxArtifactBytes = limit.retainedEpochs * limit.maxBytes;
-const selectionSchema = z.strictObject({
-  schemaVersion: z.literal(1), profile: z.literal(limit.profile), installationDigest: hash, firstBindingDigest: hash,
-});
+const importedSelectionSchema = baseCapacitySelectionSchema.extend({ migrationManifestDigest: hash });
 const pinSchema = z.strictObject({
   selectionDigest: hash, sequence: z.number().int().min(0).max(limit.retainedEpochs), head: hash.nullable(),
 }).refine(p => (p.sequence === 0) === (p.head === null));
@@ -36,10 +36,40 @@ const digest = (domain: string, value: unknown) => sha256(domain + '\n' + canoni
 const same = (a: unknown, b: unknown) => canonicalDeliveryJson(a) === canonicalDeliveryJson(b);
 const copy = (v: unknown) => decodeDeliveryJson(Buffer.from(canonicalDeliveryJson(v), 'utf8'));
 
-// A selection digest can be provisioned by an operator; this helper does not
-// enroll or authenticate an installation or issue a trusted initial pin.
-export function capacitySelectionDigest(input: unknown): string {
-  return digest('di:offline-capacity-selection:v1', selectionSchema.parse(copy(input)));
+export type CapacityMigrationEvidence = {
+  readonly records: readonly unknown[];
+  readonly binding: unknown;
+  readonly live: Uint8Array;
+  readonly source: unknown;
+};
+
+// Recompute the checked projection from the original evidence, not from a
+// caller-supplied manifest or candidate. No enrollment or authentication.
+function projectMigration(input: CapacityMigrationEvidence) {
+  return prepareDiagnosticCapacityMigration(input.records, input.binding, input.live, input.source);
+}
+export function capacityMigrationSelection(migration: CapacityMigrationEvidence) {
+  const projection = projectMigration(migration);
+  return Object.freeze({ ...projection.selection, migrationManifestDigest: projection.manifestDigest });
+}
+function resolveSelection(input: unknown, migration?: CapacityMigrationEvidence) {
+  if (migration === undefined) {
+    const selection = baseCapacitySelectionSchema.parse(copy(input));
+    return { selection, selectionDigest: baseCapacitySelectionDigest(selection), initial: null, importedEpochs: 0,
+      importedPosts: 0, priorBindings: [] as string[], manifestDigest: null };
+  }
+  const selection = importedSelectionSchema.parse(copy(input));
+  const projection = projectMigration(migration);
+  if (!same(selection, { ...projection.selection, migrationManifestDigest: projection.manifestDigest })) return invalid();
+  return { selection, selectionDigest: digest('di:offline-capacity-migrated-selection:v1', selection),
+    initial: decodeCapacityJournal(projection.candidate), importedEpochs: projection.manifest.historicalEpochs.length,
+    importedPosts: projection.manifest.livePosts, priorBindings: projection.manifest.historicalEpochs.map(e => e.bindingDigest),
+    manifestDigest: projection.manifestDigest };
+}
+
+// The two selection domains cannot be interchanged, even for empty imports.
+export function capacitySelectionDigest(input: unknown, migration?: CapacityMigrationEvidence): string {
+  return resolveSelection(input, migration).selectionDigest;
 }
 
 function readJournal(input: Uint8Array) {
@@ -63,10 +93,14 @@ function sameReservations(a: CapacityJournal['ancestors'], b: CapacityJournal['a
 function requireLive(current: CapacityJournal, expectedBinding: string, initial: CapacityJournal | null) {
   if (current.bindingDigest !== expectedBinding || !sameReservations(current.ancestors, initial?.ancestors ?? [])) return invalid();
   if (!initial) return;
-  if (current.posts === 0) {
+  const newPosts = current.posts - initial.posts;
+  const newRequests = current.requests.length - initial.requests.length;
+  if (newPosts < 0 || newRequests < 0 || newRequests > newPosts ||
+    !sameReservations(initial.requests, current.requests.slice(0, initial.requests.length))) return invalid();
+  if (newPosts === 0) {
     if (current.lastPostAt !== initial.lastPostAt || current.lastFingerprint !== initial.lastFingerprint) return invalid();
-  } else if (current.lastPostAt === null || initial.lastPostAt === null ||
-    Date.parse(current.lastPostAt) <= Date.parse(initial.lastPostAt)) return invalid();
+  } else if (current.lastPostAt === null || (initial.lastPostAt !== null &&
+    Date.parse(current.lastPostAt) <= Date.parse(initial.lastPostAt))) return invalid();
 }
 
 function describe(selectionDigest: string, sequence: number, previousHead: string | null, source: ReturnType<typeof readJournal>, nextBindingDigest: string): CapacitySeal {
@@ -84,17 +118,19 @@ function describe(selectionDigest: string, sequence: number, previousHead: strin
   return record;
 }
 
-function verify(selectionInput: unknown, pinInput: unknown, recordsInput: readonly unknown[], artifacts: readonly Uint8Array[]) {
-  const selection = selectionSchema.parse(copy(selectionInput));
-  const selectionDigest = capacitySelectionDigest(selection);
+function verify(selectionInput: unknown, pinInput: unknown, recordsInput: readonly unknown[], artifacts: readonly Uint8Array[],
+  migration?: CapacityMigrationEvidence) {
+  const resolved = resolveSelection(selectionInput, migration);
+  const { selection, selectionDigest } = resolved;
   const pin = pinSchema.parse(copy(pinInput));
   if (pin.selectionDigest !== selectionDigest || !Array.isArray(recordsInput) || !Array.isArray(artifacts) ||
-    recordsInput.length !== pin.sequence || artifacts.length !== pin.sequence) return invalid();
+    recordsInput.length !== pin.sequence || artifacts.length !== pin.sequence ||
+    pin.sequence + resolved.importedEpochs > limit.retainedEpochs) return invalid();
   // Bound descriptor bytes independently before parsing; journal bodies are
   // separate. No larger generic delivery-document allowance is introduced.
   let previousHead: string | null = null, expectedBinding = selection.firstBindingDigest;
-  let initial: CapacityJournal | null = null, artifactBytes = 0;
-  const usedBindings = new Set([expectedBinding]);
+  let initial: CapacityJournal | null = resolved.initial, artifactBytes = 0;
+  const usedBindings = new Set([expectedBinding, ...resolved.priorBindings]);
   for (let i = 0; i < pin.sequence; i++) {
     const raw = canonicalDeliveryJson(recordsInput[i]);
     if (Buffer.byteLength(raw) > maxDescriptorBytes) return invalid();
@@ -111,20 +147,23 @@ function verify(selectionInput: unknown, pinInput: unknown, recordsInput: readon
     usedBindings.add(expectedBinding);
   }
   if (pin.head !== previousHead) return invalid();
-  return { selectionDigest, pin, expectedBinding, initial, usedBindings, artifactBytes };
+  return { selectionDigest, pin, expectedBinding, initial, usedBindings, artifactBytes,
+    importedEpochs: resolved.importedEpochs, importedPosts: resolved.importedPosts, manifestDigest: resolved.manifestDigest };
 }
 
 /** Verify caller-supplied evidence against an exact pin. Authenticity and
  * freshness of that pin, and rollback of the separately mutable live diary,
  * are not proven by this offline function. */
 export function inspectCapacitySeals(selection: unknown, pin: unknown, records: readonly unknown[],
-  artifacts: readonly Uint8Array[], liveBytes: Uint8Array) {
-  const chain = verify(selection, pin, records, artifacts);
+  artifacts: readonly Uint8Array[], liveBytes: Uint8Array, migration?: CapacityMigrationEvidence) {
+  const chain = verify(selection, pin, records, artifacts, migration);
   const { journal: live } = readJournal(liveBytes);
   requireLive(live, chain.expectedBinding, chain.initial);
   return Object.freeze({ schemaVersion: 1, mode: 'offline-capacity-seal-inspection',
     sealedEpochs: chain.pin.sequence, retainedReservations: live.ancestors.length,
     currentReservedRequests: live.requests.length, artifactBytes: chain.artifactBytes,
+    ...(chain.manifestDigest === null ? {} : { migrationManifestDigest: chain.manifestDigest,
+      importedEpochs: chain.importedEpochs, importedPosts: chain.importedPosts }),
     pinMatch: 'caller-declared-only', externalPinAuthenticated: false, liveRollbackVerified: false,
     executionAuthorized: false, automaticReplay: false, automaticActivation: false } as const);
 }
@@ -133,9 +172,9 @@ export function inspectCapacitySeals(selection: unknown, pin: unknown, records: 
  * publish artifact and descriptor, then independently compare-and-swap the
  * pin. This function performs none of those actions. */
 export function prepareCapacitySeal(selection: unknown, pin: unknown, records: readonly unknown[],
-  artifacts: readonly Uint8Array[], sourceBytes: Uint8Array, stagedNextBytes: Uint8Array) {
-  const chain = verify(selection, pin, records, artifacts);
-  if (chain.pin.sequence >= limit.retainedEpochs) return invalid();
+  artifacts: readonly Uint8Array[], sourceBytes: Uint8Array, stagedNextBytes: Uint8Array, migration?: CapacityMigrationEvidence) {
+  const chain = verify(selection, pin, records, artifacts, migration);
+  if (chain.pin.sequence + chain.importedEpochs >= limit.retainedEpochs) return invalid();
   const source = readJournal(sourceBytes), staged = readJournal(stagedNextBytes);
   requireLive(source.journal, chain.expectedBinding, chain.initial);
   const nextBinding = staged.journal.bindingDigest;

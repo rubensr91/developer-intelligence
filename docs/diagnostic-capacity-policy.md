@@ -328,3 +328,32 @@ versionado y guard operativo. Las pruebas offline ejercen V1 inicial,
 V2 con dos épocas y ocho épocas pequeñas (800 posts históricos
 declarados, no 800 envíos reales), variación de estados, y rechazos de
 fuentes manipuladas y prehistoria no acreditada.
+
+### Ancla diferenciada para la importación
+
+`capacityMigrationSelection` recalcula la propuesta a partir de los registros
+históricos originales, binding, diario bruto y compromiso de origen. La
+selección migrada contiene el digest del manifiesto y usa un dominio distinto
+de la selección ordinaria, incluso con un V1 vacío. Para cada inspección,
+post o rotación migrada se exige y verifica otra vez esta evidencia; sin
+ella, con otra fuente o con una selección ordinaria, se bloquea.
+
+`prepareCapacityMigrationAnchor` exige el pin cero previamente seleccionado,
+sin sellos nuevos y la proyección inicial exacta. La secuencia 1 corresponde
+sólo al ancla nueva; los posts importados, incluidos los de estado, no
+pretenden ser nuevas transacciones CAS. La secuencia después del ancla es
+1 + nuevos posts (se restan los posts del diario importado) + nuevas épocas.
+La primera época mantiene el prefijo exacto de IDs y digests activos,
+ancestros exactos y cooldown; los posts nuevos no pueden perder peticiones
+previas ni añadir más de una por nuevo post. Las épocas siguientes mantienen
+la misma verificación de sellos y la rotación no reutiliza bindings legacy.
+Las épocas legacy también consumen el máximo combinado de ocho épocas;
+el histórico no se recorta para conseguir más capacidad.
+
+No se enrolla un pin, persiste evidencia, abandona el diario original, abre
+red ni envía mensajes. La propuesta requiere un origen independiente
+auténtico y retirada verificada del escritor previo para ser operativa; los
+contratos de almacenamiento y arranque existentes todavía rechazan esta
+selección migrada. Pruebas offline desde V1/V2, continuidad tras posts y dos
+rotaciones, selección separada aun vacía, rechazo de fuente alterada,
+pérdida de reservas, replay, rollback, binding anterior y límite de épocas.

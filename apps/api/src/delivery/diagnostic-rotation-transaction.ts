@@ -3,7 +3,7 @@ import { z } from 'zod';
 import { parseRelayBinding, parseRelayEnvelope, type RelayBindingV1 } from './relay';
 import { canonicalDeliveryJson, decodeDeliveryJson, deliveryDigest } from './snapshots';
 import { CAPACITY_JOURNAL_CANDIDATE as capacity, encodeCapacityJournal } from './diagnostic-capacity-journal';
-import { capacitySelectionDigest } from './diagnostic-capacity-seal';
+import { baseCapacitySelectionDigest } from './diagnostic-capacity-selection';
 
 const MAX_EPOCHS=8; // Bounded planning evidence, not a new posting allowance.
 const MAX_RECORDS=MAX_EPOCHS*4;
@@ -290,7 +290,7 @@ export function prepareDiagnosticCapacityMigration(records:readonly unknown[],bi
       lineage:source.lineage,sourceCommitmentDigest:migrationDigest('di:offline-capacity-migration-source:v1',source),
       historyHead:source.historyHead,recordCount:source.recordCount,rootBindingDigest:source.rootBindingDigest,
       currentBindingDigest:source.currentBindingDigest,liveSha256:source.liveSha256,liveBytes:raw.length,
-      selectionDigest:capacitySelectionDigest(selection),historicalEpochs:Object.freeze(history),
+      selectionDigest:baseCapacitySelectionDigest(selection),historicalEpochs:Object.freeze(history),
       historicalPosts:history.reduce((sum,h)=>sum+h.posts,0),historicalReservations:priorReservations.length,
       livePosts:live.posts,liveReservations:live.requests.length,lastPostAt:live.lastPostAt,lastFingerprint:live.lastFingerprint,
       candidateSha256:bytesDigest(candidate.toString('utf8')),candidateBytes:candidate.length});

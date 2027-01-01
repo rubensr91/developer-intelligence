@@ -1,0 +1,57 @@
+{
+  "schemaVersion": 1,
+  "taskId": "TASK-DI-169",
+  "base": {
+    "algorithm": "sha1",
+    "hash": "c743de9c5d2b4da369290907ce9dd564ea5fbedc"
+  },
+  "allowedPrefixes": [
+    ".github/di-scopes/TASK-DI-169/DEL-CAPACITY-MIGRATION-ANCHOR.json",
+    "apps/api/src/delivery/diagnostic-capacity-selection.ts",
+    "apps/api/src/delivery/diagnostic-capacity-seal.ts",
+    "apps/api/src/delivery/diagnostic-capacity-pin.ts",
+    "apps/api/src/delivery/diagnostic-rotation-transaction.ts",
+    "apps/api/src/delivery-diagnostic-rotation-transaction.test.ts",
+    "docs/diagnostic-capacity-policy.md"
+  ],
+  "sensitivePrefixes": [
+    ".github",
+    "apps/api/src/delivery/diagnostic-capacity-selection.ts",
+    "apps/api/src/delivery/diagnostic-capacity-seal.ts",
+    "apps/api/src/delivery/diagnostic-capacity-pin.ts",
+    "apps/api/src/delivery/diagnostic-rotation-transaction.ts",
+    "apps/api/src/delivery-diagnostic-rotation-transaction.test.ts"
+  ],
+  "trace": {
+    "revision": 1,
+    "objective": "Bind an offline migration to exact legacy evidence and continue a distinct monotonic pin without inventing historical transitions.",
+    "requirements": [
+      {
+        "id": "REQ-CAPACITY-MIGRATION-ANCHOR",
+        "statement": "Recompute import from original records and raw diary for every migrated selection and pin operation. Preserve history and separate ordinary genesis.",
+        "criteria": [
+          {
+            "id": "AC-CAPACITY-MIGRATION-ANCHOR",
+            "expected": "Anchor exact V1/V2 bytes, advance only new posts and rotations, retain inherited IDs and cooldown. Reject lost, altered or ambiguous source, old bindings and rollback. No runtime, authority or external pin authentication.",
+            "checks": [
+              "scope",
+              "test",
+              "lint",
+              "build",
+              "secrets"
+            ],
+            "paths": [
+              ".github/di-scopes/TASK-DI-169/DEL-CAPACITY-MIGRATION-ANCHOR.json",
+              "apps/api/src/delivery/diagnostic-capacity-selection.ts",
+              "apps/api/src/delivery/diagnostic-capacity-seal.ts",
+              "apps/api/src/delivery/diagnostic-capacity-pin.ts",
+              "apps/api/src/delivery/diagnostic-rotation-transaction.ts",
+              "apps/api/src/delivery-diagnostic-rotation-transaction.test.ts",
+              "docs/diagnostic-capacity-policy.md"
+            ]
+          }
+        ]
+      }
+    ]
+  }
+}
