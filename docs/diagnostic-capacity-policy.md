@@ -107,3 +107,41 @@ En una ejecución local Node 24.24.0, preparar y releer los ocho sellos
 tomó 756 ms y la última inspección 162 ms. Es una medición offline
 de representación y CPU, no una reducción del espacio total, del
 consumo de tokens ni una prueba de persistencia.
+
+## Corte 3: publicación local inmutable candidata
+
+`appendCapacityStore` recibe un directorio ya seleccionado, privado (0700),
+canónico y disjunto del checkout, la selección, el pin exacto suministrado
+y los bytes del diario origen/destino inicial. No crea o descubre un pin
+inicial, ni crea directorios, ni admite un origen con ancestros descartados.
+Cada secuencia publica dos archivos 0600 separados (diario exacto hasta
+768 KiB, descriptor canónico hasta 2048 bytes). Se exige propietario
+efectivo, archivos regulares sin hardlinks/aliases y un inventario exacto
+máximo de 16 archivos sellados en ocho épocas. La lectura no sigue
+symlinks ni abre tipos especiales para lectura; usa límites antes de reservar
+memoria. El contrato necesita un filesystem POSIX que soporte exclusión,
+hardlink atómico sin reemplazo y fsync de archivos/directorio.
+
+Bajo un único lock exclusivo se relee el pin previo, se calcula la propuesta
+y se publican ambos archivos por temporal exclusivo, fsync, link sin
+clobber, fsync de directorio, retirada de ese temporal propio y nuevo fsync.
+Se releen bytes, inventario y cadena antes de liberar el lock y devolver la
+propuesta. Un error anterior a la publicación puede liberar solamente el
+lock propio verificado. Cualquier fallo posterior conserva la evidencia
+incierta; si se cortó entre ambos archivos, antes de liberar el lock, o
+después de liberar pero antes de persistir el nuevo pin, queda bloqueado
+por el inventario/pin anterior. La inspección no elimina, repara, adopta
+ni vuelve a reproducir nada. Un operador debe decidir reconciliación
+explícita; no existe un mecanismo automático de recuperación en este corte.
+
+El resultado acredita publicación local y reread exacto en ejecución exitosa,
+no que el disco o un usuario malicioso del mismo UID no puedan alterar los
+datos. Tampoco autentica el pin, actualiza el servidor independiente ni
+persiste el siguiente diario vivo. Se requieren todavía CAS autenticado,
+migración y protección monotónica de reservas vivas antes de activar la
+política; no se toca el escritor, transporte, guard, procesos o buzones
+vigentes. Pruebas exclusivamente con directorios sintéticos: ocho épocas
+completas con 4000 reservas anteriores y 500 vivas, comprobación de bytes
+previos intactos, permisos/links, diario o descriptor truncado, archivos
+extra, lock ajeno, fallos reales de proceso de prueba durante publicación
+y dos procesos contendientes usando el mismo pin. No llamadas a modelos.

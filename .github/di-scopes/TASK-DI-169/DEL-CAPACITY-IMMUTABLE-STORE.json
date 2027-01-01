@@ -1,0 +1,48 @@
+{
+  "schemaVersion": 1,
+  "taskId": "TASK-DI-169",
+  "base": {
+    "algorithm": "sha1",
+    "hash": "766710642d24a5137d1b371811b8856459fa57eb"
+  },
+  "allowedPrefixes": [
+    ".github/di-scopes/TASK-DI-169/DEL-CAPACITY-IMMUTABLE-STORE.json",
+    "apps/api/src/delivery/diagnostic-capacity-store.ts",
+    "apps/api/src/delivery-diagnostic-capacity-store.test.ts",
+    "docs/diagnostic-capacity-policy.md"
+  ],
+  "sensitivePrefixes": [
+    ".github",
+    "apps/api/src/delivery/diagnostic-capacity-store.ts",
+    "apps/api/src/delivery-diagnostic-capacity-store.test.ts"
+  ],
+  "trace": {
+    "revision": 1,
+    "objective": "Persist candidate sealed capacity evidence without modifying the operational journal or minting a trusted pin.",
+    "requirements": [
+      {
+        "id": "REQ-CAPACITY-IMMUTABLE-STORE",
+        "statement": "Private durable artifact and descriptor publication using exclusive writer lock and exact pinned inventory.",
+        "criteria": [
+          {
+            "id": "AC-CAPACITY-IMMUTABLE-STORE",
+            "expected": "Persist eight epochs, verify exact bytes and pin, reject stale pin, missing or extra files, unsafe links and permissions, pending write or lock, tampering and competing writers. No automatic replay, repair, activation or pin authentication.",
+            "checks": [
+              "scope",
+              "test",
+              "lint",
+              "build",
+              "secrets"
+            ],
+            "paths": [
+              ".github/di-scopes/TASK-DI-169/DEL-CAPACITY-IMMUTABLE-STORE.json",
+              "apps/api/src/delivery/diagnostic-capacity-store.ts",
+              "apps/api/src/delivery-diagnostic-capacity-store.test.ts",
+              "docs/diagnostic-capacity-policy.md"
+            ]
+          }
+        ]
+      }
+    ]
+  }
+}
