@@ -21,6 +21,7 @@ import { assessMergeReadiness } from './delivery/merge-readiness';
 import { readCodexQuotaLocal } from './delivery/codex-quota-reader';
 import { createGoQuotaObserver } from './delivery/go-quota-reader';
 import { previewQuotaObservation } from './delivery/quota-observation';
+import { previewQuotaContinuity } from './delivery/quota-continuity';
 import { observeRegisteredWorktrees } from './delivery/git-manifest';
 import { pilotPreparation } from './delivery/isolation-spike';
 
@@ -36,6 +37,7 @@ const help = {
     'quota-go-read': 'quota-go-read --account ACCOUNT-ID --pool POOL-ID [--cache ABS] [--confirm resume-authentication] --execute < explicit-key-stdin (one HTTPS GET, local operator only)',
     'quota-go-watch': 'quota-go-watch --account ACCOUNT-ID --pool POOL-ID --cache ABS [--confirm resume-authentication] --execute < explicit-key-stdin (foreground supervised GET, stop with Ctrl+C)',
     'quota-preview': 'quota-preview < quota-observations.json (offline Go/Codex, caller-declared)',
+    'quota-continuity-preview': 'quota-continuity-preview < continuity.json (offline hold and checkpoint review, no dispatch)',
     'worktree-inventory': 'worktree-inventory --checkout ABS (read-only local Git registration counts)',
     'validate-plan': 'validate-plan < draft.json',
     'import-plan': 'import-plan --execute < draft.json',
@@ -81,6 +83,7 @@ const commands: Record<string, { required: string[]; optional?: string[]; write?
   'ci-timing': { required: [] },
   'merge-readiness': { required: ['checkout'] },
   'quota-preview': { required: [] },
+  'quota-continuity-preview': { required: [] },
   'quota-status': { required: ['cache'] },
   'quota-codex-read': { required: ['account','pool','codex-bin','sha256'], optional: ['cache','confirm'], write: true },
   'quota-codex-watch': { required: ['account','pool','codex-bin','sha256','cache'], optional: ['confirm'], write: true },
@@ -276,6 +279,7 @@ async function main() {
     }finally{credential='';}
   }
   if (command === 'quota-preview') return preview(previewQuotaObservation(decodeDeliveryJson(stdin())));
+  if (command === 'quota-continuity-preview') return preview(previewQuotaContinuity(decodeDeliveryJson(stdin())));
   if (command === 'worktree-inventory') return preview(observeRegisteredWorktrees(get(flags,'checkout')));
   if (command === 'fixture') return preview(fixture(get(flags,'profile')));
   if (command === 'benchmark-fixture') return preview(benchmarkFixture());
