@@ -1,0 +1,35 @@
+{
+  "schemaVersion": 1,
+  "taskId": "TASK-DI-169",
+  "base": {"algorithm":"sha1","hash":"f9983d554a184535f842e641ed9149de634a3b0f"},
+  "allowedPrefixes": [
+    ".github/di-scopes/TASK-DI-169/DEL-CAPACITY-JOURNAL-CODEC.json",
+    "apps/api/src/delivery/diagnostic-capacity-journal.ts",
+    "apps/api/src/delivery-diagnostic-capacity-journal.test.ts",
+    "docs/diagnostic-capacity-policy.md"
+  ],
+  "sensitivePrefixes": [
+    ".github",
+    "apps/api/src/delivery/diagnostic-capacity-journal.ts",
+    "apps/api/src/delivery-diagnostic-capacity-journal.test.ts"
+  ],
+  "trace": {
+    "revision": 1,
+    "objective": "Prepare a bounded, versioned offline journal representation for a sustainable diagnostic capacity migration without increasing current posting authority.",
+    "requirements": [{
+      "id": "REQ-CAPACITY-CODEC",
+      "statement": "Encode and validate up to 500 live and 4000 retained reservations in fixed-size chunks without losing exact replay identities, without changing generic JSON or active relay limits.",
+      "criteria": [{
+        "id": "AC-CAPACITY-CODEC",
+        "expected": "Deterministic bounded bytes, exact canonical round trip at maximum legal sizes, reject overflow, duplicates across chunks or epochs, malformed or noncanonical bytes, and reject operational schema versions. Document remaining reader/storage/antirollback/transport migration dependencies; no files, network, grants or execution.",
+        "checks": ["scope","test","lint","build","secrets"],
+        "paths": [
+          ".github/di-scopes/TASK-DI-169/DEL-CAPACITY-JOURNAL-CODEC.json",
+          "apps/api/src/delivery/diagnostic-capacity-journal.ts",
+          "apps/api/src/delivery-diagnostic-capacity-journal.test.ts",
+          "docs/diagnostic-capacity-policy.md"
+        ]
+      }]
+    }]
+  }
+}
