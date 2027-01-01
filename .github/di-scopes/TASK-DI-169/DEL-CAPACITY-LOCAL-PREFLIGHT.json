@@ -1,0 +1,54 @@
+{
+  "schemaVersion": 1,
+  "taskId": "TASK-DI-169",
+  "base": {
+    "algorithm": "sha1",
+    "hash": "f49d2ce63f820b6f41b26160d91bae842495d5cf"
+  },
+  "allowedPrefixes": [
+    ".github/di-scopes/TASK-DI-169/DEL-CAPACITY-LOCAL-PREFLIGHT.json",
+    "apps/api/src/delivery/diagnostic-rotation-store.ts",
+    "apps/api/src/delivery/diagnostic-capacity-preflight.ts",
+    "apps/api/src/diagnostic-capacity-preflight-cli.ts",
+    "apps/api/src/delivery-diagnostic-capacity-preflight.test.ts",
+    "docs/diagnostic-capacity-policy.md"
+  ],
+  "sensitivePrefixes": [
+    ".github",
+    "apps/api/src/delivery/diagnostic-rotation-store.ts",
+    "apps/api/src/delivery/diagnostic-capacity-preflight.ts",
+    "apps/api/src/diagnostic-capacity-preflight-cli.ts",
+    "apps/api/src/delivery-diagnostic-capacity-preflight.test.ts"
+  ],
+  "trace": {
+    "revision": 1,
+    "objective": "Read exact committed legacy source under existing directory exclusion; prepare redacted capacity migration selection, no writes.",
+    "requirements": [
+      {
+        "id": "REQ-CAPACITY-LOCAL-PREFLIGHT",
+        "statement": "Read only a caller-selected config and live source and pinned history with private inode checks and existing writer exclusion; compute exact migration selection without forwarding bytes.",
+        "criteria": [
+          {
+            "id": "AC-CAPACITY-LOCAL-PREFLIGHT",
+            "expected": "Reject active writer, unsafe paths/markers, mismatched source config and bytes, stale history, and malformed input. Return redacted counts and selection from exact source; no journal, network or operational write.",
+            "checks": [
+              "scope",
+              "test",
+              "lint",
+              "build",
+              "secrets"
+            ],
+            "paths": [
+              ".github/di-scopes/TASK-DI-169/DEL-CAPACITY-LOCAL-PREFLIGHT.json",
+              "apps/api/src/delivery/diagnostic-rotation-store.ts",
+              "apps/api/src/delivery/diagnostic-capacity-preflight.ts",
+              "apps/api/src/diagnostic-capacity-preflight-cli.ts",
+              "apps/api/src/delivery-diagnostic-capacity-preflight.test.ts",
+              "docs/diagnostic-capacity-policy.md"
+            ]
+          }
+        ]
+      }
+    ]
+  }
+}
