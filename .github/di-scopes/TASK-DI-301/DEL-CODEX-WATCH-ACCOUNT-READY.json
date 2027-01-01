@@ -1,0 +1,35 @@
+{
+  "schemaVersion": 1,
+  "taskId": "TASK-DI-301",
+  "base": { "algorithm": "sha1", "hash": "4239a86d2544ac2f7e3b45664628e336396f82ff" },
+  "allowedPrefixes": [
+    ".github/di-scopes/TASK-DI-301/DEL-CODEX-WATCH-ACCOUNT-READY.json",
+    "apps/api/src/delivery/codex-quota-session.ts",
+    "apps/api/src/delivery-codex-quota-watch.test.ts",
+    "docs/delivery-cli.md"
+  ],
+  "sensitivePrefixes": [
+    ".github",
+    "apps/api/src/delivery/codex-quota-session.ts",
+    "apps/api/src/delivery-codex-quota-watch.test.ts"
+  ],
+  "trace": {
+    "revision": 1,
+    "objective": "No confundir la notificación de inicio del Codex integrado con un cambio posterior de cuenta.",
+    "requirements": [{
+      "id": "REQ-CODEX-ACCOUNT-READY",
+      "statement": "Correlacionar account/read sin refresco y confirmar tipo ChatGPT antes de la primera petición de límites con reserva; abstenerse ante cuenta ausente, tipo diferente o cualquier cambio posterior.",
+      "criteria": [{
+        "id": "AC-CODEX-ACCOUNT-READY",
+        "expected": "La notificación inicial no invalidará lecturas aún no enviadas; tras la confirmación los cambios siguen cerrando e invalidando. Sin leer IDs o correo de la respuesta en la proyección, sin gasto/inferencia/switch; regresiones de una sola sesión y cooldown.",
+        "checks": ["scope", "test", "lint", "build", "secrets"],
+        "paths": [
+          ".github/di-scopes/TASK-DI-301/DEL-CODEX-WATCH-ACCOUNT-READY.json",
+          "apps/api/src/delivery/codex-quota-session.ts",
+          "apps/api/src/delivery-codex-quota-watch.test.ts",
+          "docs/delivery-cli.md"
+        ]
+      }]
+    }]
+  }
+}

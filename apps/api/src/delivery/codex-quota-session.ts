@@ -5,7 +5,7 @@ import { codexQuotaResult,type CodexQuotaBinding,type CodexQuotaReason,type Code
 
 const MAX_FRAME=65_536,MAX_TOTAL=131_072,MAX_FRAMES=32,DEADLINE=10_000;
 const object=(o:unknown):o is Record<string,unknown>=>typeof o==='object'&&o!==null&&!Array.isArray(o);
-type Request={id:string;phase:'initialize'|'read';started:number;readSent:boolean;invalidated:boolean;replyObserved:boolean;resolve:(r:CodexQuotaResult)=>void;timer:ReturnType<typeof setTimeout>};
+type Request={id:string;phase:'initialize'|'account'|'account-ready'|'read';started:number;readSent:boolean;invalidated:boolean;replyObserved:boolean;resolve:(r:CodexQuotaResult)=>void;timer:ReturnType<typeof setTimeout>};
 type Change='quota-changed'|'account-changed'|'transport-lost';
 
 /** One dedicated stdio connection, initialized at most once. Notifications
@@ -73,11 +73,23 @@ export function createCodexQuotaSession(binding:CodexQuotaBinding,source:Readabl
       if(!object(msg.result)){terminate('protocol-error');return;}
       if(r.phase==='initialize'){
         if(typeof msg.result.userAgent!=='string'||msg.result.userAgent.length<1||msg.result.userAgent.length>1024){terminate('protocol-error');return;}
-        initialized=true;send({method:'initialized',params:{}});if(closed)return;
-        startRead(r);if(closed)return;
+        send({method:'initialized',params:{}});if(closed)return;
+        if(!permitRead()){terminate('source-unavailable');return;}
+        r.phase='account';r.id=randomUUID();
+        send({method:'account/read',id:r.id,params:{refreshToken:false}});if(closed)return;
+      }else if(r.phase==='account'){
+        if(!object(msg.result.account)||msg.result.account.type!=='chatgpt'){terminate('source-unavailable');return;}
+        r.phase='account-ready';
+      }else if(r.phase==='account-ready'){
+        terminate('protocol-error');return;
       }else{r.replyObserved=true;pending=msg.result;}
     }
     if(buffer.length>MAX_FRAME){terminate('protocol-error');return;}
+    if(active?.phase==='account-ready'&&buffer.length===0){
+      initialized=true;
+      startRead(active);
+      return;
+    }
     if(pending!==null&&active){
       if(active.invalidated||buffer.length!==0){finish('refresh-required');return;}
       try{
