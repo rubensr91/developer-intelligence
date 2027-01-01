@@ -1,8 +1,9 @@
-import { createHash, createPrivateKey, sign } from 'node:crypto';
+import { createHash, createPrivateKey, randomUUID, sign } from 'node:crypto';
 import { z } from 'zod';
 import { deliveryDigest } from './snapshots';
 import { parseRelayBinding, parseRelayEnvelope, receiveRelayFixture, startRelayFixture, replayRelayCapacityHistory, RELAY_CAPACITY_HISTORY_LIMIT } from './relay';
 import { RELAY_MAILBOX_LIMIT } from './relay-limits';
+import { parseDiagnosticReport, expectedServicesSchema } from './relay-diagnostics';
 
 // The only production origin. No arbitrary URLs, redirects, shell, or retry
 // on a possibly-sent POST. Tests inject a fake wire, not real credentials.
@@ -254,14 +255,15 @@ type RelayRefs=z.infer<typeof relayAgentObservationRefsSchema>;
 // Only internal callers select the permission. Legacy send/inbox still use
 // their original write-scoped connection; candidate observation uses read.
 function relayConnection(c:GitHubRelayConfig,pem:Uint8Array,wire:GitHubRelayWire,clock:()=>Date,
-  guard:(()=>void)|undefined,strictRefs:RelayRefs|null,permission:'read'|'write'){
+  guard:(()=>void)|undefined,strictRefs:RelayRefs|null,permission:'read'|'write',capacity=false){
   const b=c.binding;
   const paths=c.repository.split('/').map(encodeURIComponent).join('/');
   const root='/repos/'+paths,prPath=root+'/pulls/'+b.pullRequestNumber,commentsPath=root+'/issues/'+b.pullRequestNumber+'/comments';
+  const strictClock=permission==='read'||capacity;
   let readExpiry:number|null=null,lastReadTime:number|null=null;
   const assertCurrent=()=>{
     guard?.();
-    if(permission==='read'){
+    if(strictClock){
       const now=clock().getTime();
       if(!Number.isFinite(now)||(lastReadTime!==null&&now<lastReadTime)||(readExpiry!==null&&now>=readExpiry))return invalid();
       lastReadTime=now;
@@ -273,7 +275,7 @@ function relayConnection(c:GitHubRelayConfig,pem:Uint8Array,wire:GitHubRelayWire
     // can use POST. Neither caller nor provider can select a write endpoint.
     if(permission==='read'&&method==='POST'&&path!=='/app/installations/'+c.installationId+'/access_tokens')return invalid();
     const r=await wire({path,auth,method,body});
-    if(permission==='read')assertCurrent();
+    if(strictClock)assertCurrent();
     if(r.hasMore)return invalid();return r.body;
   };
   const mismatch=():never=>{if(strictRefs)throw new GitHubRelayMailboxMismatchError();return invalid();};
@@ -291,13 +293,13 @@ function relayConnection(c:GitHubRelayConfig,pem:Uint8Array,wire:GitHubRelayWire
       if(pr.draft===undefined||pr.base.ref===undefined||pr.head.ref===undefined)return invalid();
     }
     expectedRepo(pr.base.repo);expectedRepo(pr.head.repo);
-    if(commentCount!==undefined&&(permission==='read'||commentCount>commentsPageSize||pr.comments!==undefined)&&pr.comments!==commentCount)return invalid();
-    if(permission==='read'&&(pr.comments===undefined||pr.comments>RELAY_CAPACITY_HISTORY_LIMIT))return invalid();
+    if(commentCount!==undefined&&(strictClock||commentCount>commentsPageSize||pr.comments!==undefined)&&pr.comments!==commentCount)return invalid();
+    if(strictClock&&(pr.comments===undefined||pr.comments>RELAY_CAPACITY_HISTORY_LIMIT))return invalid();
     return pr.comments;
   }
   let cached:{credential:string;expiresAt:number}|null=null;
   async function connect(){
-    if(permission==='write'&&cached&&cached.expiresAt>clock().getTime()+120_000){
+    if(permission==='write'&&!capacity&&cached&&cached.expiresAt>clock().getTime()+120_000){
       try{await checkMailbox(cached.credential);return cached.credential;}catch(e){cached=null;throw e;}
     }
     cached=null;
@@ -312,7 +314,7 @@ function relayConnection(c:GitHubRelayConfig,pem:Uint8Array,wire:GitHubRelayWire
     const end=Date.parse(issued.expires_at);
     if(!Number.isFinite(end)||end<=clock().getTime()+60_000||end>clock().getTime()+65*60_000||issued.permissions.pull_requests!==permission||
       Object.entries(issued.permissions).some(([k,v])=>k!=='pull_requests'&&(k==='metadata'?v!=='read'&&v!=='none':v!=='none')))return invalid();
-    if(permission==='read')readExpiry=end;
+    if(strictClock)readExpiry=end;
     const credential=safeAuth(z.string().parse(issued['token']));
     const repositories=z.object({total_count:numericId,repositories:z.array(repoSchema).max(100)})
       .parse(await ask('/installation/repositories?per_page=100&page=1',credential));
@@ -339,11 +341,24 @@ export async function observeGitHubRelayCapacityHistory(input:unknown,pem:Uint8A
   const fixture=options.wire!==undefined;
   const connection=relayConnection(c,pem,wire,clock,options.assertCurrent,refs,'read');
   const credential=await connection.connect();
+  const {count,checkedAt,completedAt,second,pageCount}=await scanCapacityHistory(c,connection,credential,wire,clock);
+  return Object.freeze({mode:fixture?'synthetic-capacity-observation' as const:'github-capacity-observation-candidate' as const,
+    readOnly:true,executionAuthorized:false,providerIdentityVerified:!fixture,realProviderContacted:!fixture,
+    consistentObservations:true,stableSnapshotVerified:false,checkedAt,completedAt,
+    physicalCount:count,ignored:second.ignored,pageCount,scans:2,
+    // Preserve the untrusted candidate ledger, never a trusted send state.
+    state:second.state});
+}
+
+// Same bounded two-pass observation for the isolated diagnostic fixture.
+async function scanCapacityHistory(c:GitHubRelayConfig,connection:ReturnType<typeof relayConnection>,
+  credential:string,wire:GitHubRelayWire,clock:()=>Date){
   const count=await connection.checkMailbox(credential);
   if(count===undefined)return invalid();
   const checkedAt=clock().toISOString();
   const pageDigests:string[]=[];
   let calls=0;
+  const rawIds=new Set<string>(),boundReplies=new Set<string>();
   const actorSchema=commentSchema.extend({user:z.object({id:numericId,type:z.string(),login:z.string()})});
   const scan=(repeat:boolean)=>{
     const seen=new Set<string>();
@@ -366,6 +381,8 @@ export async function observeGitHubRelayCapacityHistory(input:unknown,pem:Uint8A
         // Preserve physical position and count even for irrelevant records.
         // Require the legacy observer's actor metadata on every bound row.
         const id=z.object({id:numericId}).parse(row).id;
+        // Conservatively remember parseable raw IDs, even if later ignored.
+        try{rawIds.add(parseRelayEnvelope(commentSchema.parse(row).body).messageId);}catch{/* unrelated or invalid */}
         let m:ReturnType<typeof parseRelayEnvelope>;
         try{
           const x=actorSchema.parse(row);
@@ -379,6 +396,7 @@ export async function observeGitHubRelayCapacityHistory(input:unknown,pem:Uint8A
         // Detect duplicate bound IDs across pages before TTL/edit filtering.
         if(seen.has(m.messageId))return invalid();
         seen.add(m.messageId);
+        if(m.kind==='diagnostic-result')boundReplies.add(m.replyTo);
         return row;
       });
       return {body:vetted,hasMore:response.hasMore};
@@ -393,12 +411,70 @@ export async function observeGitHubRelayCapacityHistory(input:unknown,pem:Uint8A
   const completedAt=clock().toISOString();
   connection.assertCurrent();
   if(completedAt<checkedAt)return invalid();
-  return Object.freeze({mode:fixture?'synthetic-capacity-observation' as const:'github-capacity-observation-candidate' as const,
-    readOnly:true,executionAuthorized:false,providerIdentityVerified:!fixture,realProviderContacted:!fixture,
-    consistentObservations:true,stableSnapshotVerified:false,checkedAt,completedAt,
-    physicalCount:count,ignored:second.ignored,pageCount:pageDigests.length,scans:2,
-    // Preserve the untrusted candidate ledger, never a trusted send state.
-    state:second.state});
+  return {count,checkedAt,completedAt,second,pageCount:pageDigests.length,rawIds,boundReplies};
+}
+
+type DiagnosticReservation={bindingDigest:string;physicalCount:number;at:string;request:{id:string;digest:string}|null;
+  report:ReturnType<typeof parseDiagnosticReport>;expected:z.infer<typeof expectedServicesSchema>};
+
+/** Isolated candidate protocol harness only. An explicit injected fixture
+ * wire is mandatory (no default real GitHub fetch, CLI, or runtime grant).
+ * The reservation callback must durably commit and return an exact reread
+ * verifier; the production composition is not authorized by this harness. */
+export async function sendCapacityDiagnosticFixture(input:unknown,pem:Uint8Array,options:{
+  refs:RelayRefs;assertCurrent:()=>void;wire:GitHubRelayWire;clock:()=>Date;
+  requestId:string|null;report:unknown;expectedServices:unknown;
+  reserve:(reservation:DiagnosticReservation)=>()=>void;
+}){
+  if(!options||typeof options.wire!=='function'||options.wire===fetchGitHubRelayJson||
+    typeof options.assertCurrent!=='function'||typeof options.clock!=='function'||typeof options.reserve!=='function')return invalid();
+  const c=parseGitHubRelayConfig(input),b=c.binding,refs=relayAgentObservationRefsSchema.parse(options.refs);
+  const report=parseDiagnosticReport(options.report),expected=expectedServicesSchema.parse(options.expectedServices);
+  const requestId=options.requestId;
+  if(requestId!==null&&(typeof requestId!=='string'||!/^MSG-[A-Z0-9_-]{1,59}$/.test(requestId)))return invalid();
+  const clock=options.clock,wire=options.wire;
+  const connection=relayConnection(c,pem,wire,clock,options.assertCurrent,refs,'write',true);
+  const credential=await connection.connect();
+  const observed=await scanCapacityHistory(c,connection,credential,wire,clock);
+  const record=requestId===null?null:observed.second.state.records.find(r=>r.envelope.messageId===requestId);
+  const m=record?.envelope;
+  if(requestId!==null&&(!record||m?.kind!=='diagnostic-request'||observed.boundReplies.has(requestId)))return invalid();
+  await connection.checkMailbox(credential,observed.count);
+  const at=clock(),now=at.toISOString(),request=m?.kind==='diagnostic-request'?m:null;
+  if(observed.count>=RELAY_CAPACITY_HISTORY_LIMIT||Date.parse(report.observedAt)>+at||
+    +at-Date.parse(report.observedAt)>120000||(request&&(report.observedAt<request.createdAt||Date.parse(request.expiresAt)<=+at+15000)))return invalid();
+  if(!request&&(!expected.length||observed.second.state.records.some(r=>r.envelope.kind==='diagnostic-request'&&
+    Date.parse(r.envelope.expiresAt)>+at&&!observed.boundReplies.has(r.envelope.messageId))))return invalid();
+  const expiresAt=new Date(Math.min(+at+600000,request?Date.parse(request.expiresAt):Infinity)).toISOString();
+  const messageId='MSG-DIAG-'+randomUUID().toUpperCase();
+  if(observed.rawIds.has(messageId))return invalid();
+  const body=JSON.stringify({schemaVersion:2,mailboxId:b.mailboxId,sessionId:b.sessionId,taskId:b.taskId,runId:b.runId,attempt:b.attempt,
+    sender:'agent',receiver:'dot',messageId,createdAt:now,expiresAt,
+    kind:request?'diagnostic-result':'diagnostic-status',...(request?{replyTo:request.messageId}:{}),report,expectedServices:expected});
+  parseRelayEnvelope(body);
+  connection.assertCurrent();
+  const verify=options.reserve({bindingDigest:createHash('sha256').update(JSON.stringify(b)).digest('hex'),
+    physicalCount:observed.count,at:now,request:request&&record?{id:request.messageId,digest:record.digest}:null,report,expected});
+  if(typeof verify!=='function')return invalid();
+  connection.assertCurrent();verify();
+  await connection.checkMailbox(credential,observed.count);
+  connection.assertCurrent();verify();
+  const postedAt=clock().toISOString();
+  if(Date.parse(expiresAt)<=Date.parse(postedAt)+10000||Date.parse(postedAt)-Date.parse(now)>15000)return invalid();
+  // Exactly one irreversible fixture POST after the durable verification.
+  // Never retry on any uncertain outcome, including a failed final readback.
+  try{
+    const response=await connection.ask(connection.commentsPath,credential,'POST',{body});
+    const result=commentSchema.extend({user:z.object({id:numericId,type:z.string(),login:z.string()})}).parse(response);
+    if(String(result.user.id)!==b.agentPrincipalId||result.user.type!=='Bot'||result.user.login!==c.appSlug+'[bot]'||
+      result.body!==body||date(result.created_at)!==date(result.updated_at)||Math.abs(Date.parse(result.created_at)-Date.parse(now))>120000||
+      Date.parse(result.created_at)>=Date.parse(expiresAt)||Date.parse(result.created_at)>clock().getTime())return invalid();
+    await connection.checkMailbox(credential,observed.count+1);
+    verify();
+    return {mode:'synthetic-capacity-diagnostic-send' as const,outcome:'posted-awaiting-ack' as const,
+      physicalCount:observed.count+1,request:request!==null,fixtureOnly:true as const,realProviderContacted:false as const,
+      executionAuthorized:false as const,relayPostAuthorized:false as const,automaticReplay:false as const};
+  }catch{throw new Error('Candidate fixture POST outcome unknown; do not retry');}
 }
 
 export function createGitHubRelayTransport(input:unknown, pem:Uint8Array,

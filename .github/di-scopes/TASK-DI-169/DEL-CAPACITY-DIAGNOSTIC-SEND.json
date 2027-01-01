@@ -1,0 +1,51 @@
+{
+  "schemaVersion": 1,
+  "taskId": "TASK-DI-169",
+  "base": {
+    "algorithm": "sha1",
+    "hash": "6467ba4fce83386b1d413187b481abce425d42f8"
+  },
+  "allowedPrefixes": [
+    ".github/di-scopes/TASK-DI-169/DEL-CAPACITY-DIAGNOSTIC-SEND.json",
+    "apps/api/src/delivery/relay-github.ts",
+    "apps/api/src/delivery/diagnostic-capacity-store.ts",
+    "apps/api/src/delivery-relay-capacity-transport.test.ts",
+    "docs/diagnostic-capacity-policy.md"
+  ],
+  "sensitivePrefixes": [
+    ".github",
+    "apps/api/src/delivery/relay-github.ts",
+    "apps/api/src/delivery/diagnostic-capacity-store.ts",
+    "apps/api/src/delivery-relay-capacity-transport.test.ts"
+  ],
+  "trace": {
+    "revision": 1,
+    "objective": "Compose candidate diagnostic-only durable reservation and one synthetic provider POST. No runtime activation.",
+    "requirements": [
+      {
+        "id": "REQ-CAPACITY-DIAGNOSTIC-SEND",
+        "statement": "Prove validated diagnostic-only requests and status are durably reserved against the selected current journal before one synthetic send, preserving cooldown and reserved capacity.",
+        "criteria": [
+          {
+            "id": "AC-CAPACITY-DIAGNOSTIC-SEND",
+            "expected": "Verify bound request and report, exact pin CAS before POST, last 20 reply reserve, lost-response/no replay, edited and duplicate IDs, guard and concurrent changes. No default provider or runtime activation.",
+            "checks": [
+              "scope",
+              "test",
+              "lint",
+              "build",
+              "secrets"
+            ],
+            "paths": [
+              ".github/di-scopes/TASK-DI-169/DEL-CAPACITY-DIAGNOSTIC-SEND.json",
+              "apps/api/src/delivery/relay-github.ts",
+              "apps/api/src/delivery/diagnostic-capacity-store.ts",
+              "apps/api/src/delivery-relay-capacity-transport.test.ts",
+              "docs/diagnostic-capacity-policy.md"
+            ]
+          }
+        ]
+      }
+    ]
+  }
+}

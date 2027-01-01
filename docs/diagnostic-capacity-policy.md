@@ -487,3 +487,36 @@ Dogfood offline: transporte de prueba de 1000 comentarios, ficheros privados,
 duplicados trans-página, metadatos de actor, revocación en lectura/publicación
 y dos operaciones concurrentes. No acredita proveedor real, frescura estable,
 escritura operativa, migración, autorización, inferencia ni ahorro facturado.
+
+### Reserva y envío de diagnóstico: composición de prueba aislada
+
+`runCapacityDiagnosticFixture` compone el almacén candidato (incluido un
+diario migrado) con la autenticación y doble lectura del transporte candidato.
+**Solo fixture explícita:** no instala worker, activa un buzón real, selecciona
+un proveedor por defecto ni permite V3, V4, comandos, prompts o inferencia.
+La identidad y las respuestas del proveedor son datos de prueba, no una
+autorización acreditada. El protocolo exige el informe diagnóstico cerrado,
+la solicitud V2 exacta y vigente (o un estado espontáneo sin solicitudes
+pendientes), ausencia de una respuesta vinculada incluso si fue editada, y
+vuelve a validar el recuento antes del POST. Acota el reloj y la vigencia del
+token también en la variante de escritura candidata.
+
+Bajo el bloqueo de escritura del almacén, deriva el siguiente diario del
+estado exacto previamente validado contra el pin, verifica el digest de
+binding, límite físico y de posts, reserva las 20 últimas plazas para
+respuestas y mantiene cooldown de 60 s / 300 s y deduplicación del estado
+por huella. El codec cubre el peor caso de 500 reservas y 4.000 antecesores,
+y vuelve a comprobar bytes al codificar. La reserva se publica con el CAS
+único y relectura estricta antes de un único POST de prueba. Revalida el
+guard, recuento y compromiso exacto de nuevo inmediatamente antes del envío.
+Si se pierde el CAS o el resultado del POST, no reintenta; conserva las
+reservas, y también el bloqueo/evidencia de transacción incompleta. No
+promete atomicidad del proveedor entre el último recuento y el POST, ni
+autentica un pin independiente real. El consumidor operacional y su
+exclusión de escritura compartida siguen sin integrar.
+
+Dogfood offline: una respuesta desde buzón de 981 comentarios, última
+capacidad reservada, edición, cambio de binding, concurrencia, CAS y POST
+inciertos, revocación, capacidad agotada y migración V1. Los registros
+originales se conservan; no se han usado modelos, credenciales reales,
+red, un PC, ni se ha medido ahorro facturado.

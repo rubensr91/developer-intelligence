@@ -3,10 +3,11 @@ import { closeSync, constants, fstatSync, fsyncSync, linkSync, lstatSync, openSy
   readSync, realpathSync, renameSync, unlinkSync, writeFileSync, type BigIntStats } from 'node:fs';
 import { isAbsolute, join, relative, resolve } from 'node:path';
 import { z } from 'zod';
-import { CAPACITY_JOURNAL_CANDIDATE as limit } from './diagnostic-capacity-journal';
+import { CAPACITY_JOURNAL_CANDIDATE as limit, decodeCapacityJournal, encodeCapacityJournal } from './diagnostic-capacity-journal';
 import { capacitySelectionDigest, inspectCapacitySeals, prepareCapacitySeal, type CapacityPin, type CapacityMigrationEvidence } from './diagnostic-capacity-seal';
 import { canonicalDeliveryJson, decodeDeliveryJson } from './snapshots';
-import { observeGitHubRelayCapacityHistory } from './relay-github';
+import { observeGitHubRelayCapacityHistory, sendCapacityDiagnosticFixture } from './relay-github';
+import { diagnosticStatusProjection } from './relay-diagnostics';
 import { projectCapacityConversationHistory } from './relay-conversation-history';
 import { CAPACITY_HISTORY_CODEC, encodeCapacityConversationHistory, decodeCapacityConversationHistory } from './relay-capacity-history-codec';
 import { inspectPinnedCapacityState, prepareCapacityAnchor, prepareCapacityMigrationAnchor, prepareCapacityPost, prepareCapacityRotation, type CapacityStateInput } from './diagnostic-capacity-pin';
@@ -398,19 +399,26 @@ export function inspectCapacityMigratedLive(dir: string, root: string, selection
  * Successful candidate publication is not an operational send grant. */
 function commitJointLive(dir: string, root: string, selectionInput: unknown, adapter: CapacityLivePinAdapter,
   kind: 'anchor' | 'migration-anchor' | 'post' | 'rotation', nextInput: Uint8Array | null, migrated: boolean,
-  migrationInput?: CapacityMigrationSourceBytes) {
+  migrationInput?: CapacityMigrationSourceBytes, derived?:{
+    assertCurrent:()=>void;
+    next:(current:NonNullable<ReturnType<typeof inspectLive>>, before:PinState)=>Uint8Array;
+  }) {
   return open(dir, root, store => {
     const importing = kind === 'migration-anchor', genesis = kind === 'anchor' || importing;
     if ((!genesis && kind !== 'post' && kind !== 'rotation') ||
       (importing !== (migrationInput !== undefined)) || (importing && (!migrated || nextInput !== null)) ||
-      (kind === 'anchor' && migrated) || (!importing && nextInput === null)) return invalid();
+      (kind === 'anchor' && migrated) || (!importing && nextInput === null && derived===undefined) ||
+      (derived!==undefined&&(kind!=='post'||nextInput!==null))) return invalid();
     const selection = copy(selectionInput), pin = pinAccess(adapter, true);
     const imported = importing ? captureMigration(migrationInput!) : null;
-    const next = imported === null ? bytes(nextInput!) : imported.projection.candidate;
+    const supplied = derived===undefined?(imported === null ? bytes(nextInput!) : imported.projection.candidate):null;
     return store.writer((publishing, verifyOwnLock) => {
       if (genesis) store.requireNames([LOCK]);
       const before = pin.read();
       const current = genesis ? null : inspectLive(store, selection, before, [LOCK], undefined, migrated);
+      derived?.assertCurrent();
+      const next = supplied ?? bytes(derived!.next(current!,before));
+      derived?.assertCurrent();
       const archive = imported ?? current?.archive ?? null;
       const names = current?.names ?? [LOCK], previous = current?.live ?? null;
       const rotation = kind === 'rotation' && current !== null
@@ -434,7 +442,7 @@ function commitJointLive(dir: string, root: string, selectionInput: unknown, ada
           sealSha256: sha256(stagedRotation[1].bytes) }),
         relayPostAuthorized: false, automaticReplay: false,
       });
-      verifyOwnLock(); store.requireNames(names);
+      derived?.assertCurrent(); verifyOwnLock(); store.requireNames(names);
       publishing();
       // Publish the original source copies before staging or attempting any
       // external CAS. A failure from this point preserves the lock/evidence.
@@ -466,7 +474,9 @@ function commitJointLive(dir: string, root: string, selectionInput: unknown, ada
       };
       if (!same(before, pin.read())) return invalid();
       checkPrepared();
+      derived?.assertCurrent();
       pin.cas(proposal.casRequest, proposal.nextPinProposal);
+      derived?.assertCurrent();
       if (!same(proposal.nextPinProposal, pin.read())) return invalid();
       checkPrepared();
       if (rotation !== null) {
@@ -485,6 +495,7 @@ function commitJointLive(dir: string, root: string, selectionInput: unknown, ada
       if (!same(proposal.nextPinProposal, pin.read())) return invalid();
       verifyOwnLock();
       const verified = inspectLive(store, selection, proposal.nextPinProposal, [INTENT, LOCK], next, migrated);
+      derived?.assertCurrent();
       store.removeOwned(INTENT, intent, descriptorMax);
       store.requireNames(verified.names.filter(name => name !== INTENT)); verifyOwnLock();
       return Object.freeze({ ...verified.evidence, storage: 'private-offline-live' as const, transition: kind,
@@ -572,4 +583,55 @@ export async function observeCapacityHistoryGeneration(dir:string,root:string,in
     return {selection,history,mode:observed.mode,physicalCount:observed.physicalCount,completedAt:observed.completedAt,
       readOnly:true as const,executionAuthorized:false as const,stableSnapshotVerified:false as const};
   }finally{store.close();}
+}
+
+
+// Candidate fixture composition: derive the reservation only from the actual
+// pinned live bytes under the existing exclusive writer lock. The helper is
+// not wired to a real provider, a pilot, a supervisor, or a startup command.
+type CandidateDiagnosticOptions=Omit<Parameters<typeof sendCapacityDiagnosticFixture>[2],'reserve'>;
+export async function runCapacityDiagnosticFixture(dir:string,root:string,selectionInput:unknown,adapter:CapacityLivePinAdapter,
+  migrated:boolean,config:unknown,pem:Uint8Array,options:CandidateDiagnosticOptions){
+  if(typeof migrated!=='boolean'||!options||typeof options.assertCurrent!=='function')return invalid();
+  const selection=copy(selectionInput);
+  const assertCurrent=options.assertCurrent;
+  assertCurrent();
+  // Refuse incomplete or locked state before the fixture contacts its wire.
+  inspectJointLive(dir,root,selection,adapter,migrated);
+  return sendCapacityDiagnosticFixture(config,pem,{...options,assertCurrent,reserve:reservation=>{
+    let expected:PinState|undefined, nextBytes:Buffer|undefined;
+    commitJointLive(dir,root,selection,adapter,'post',null,migrated,undefined,{
+      assertCurrent,
+      next:(current,before)=>{
+        const state=decodeCapacityJournal(current.live);
+        const remaining=Math.min(limit.mailboxComments-reservation.physicalCount,limit.maxPosts-state.posts);
+        const elapsed=state.lastPostAt===null?Infinity:Date.parse(reservation.at)-Date.parse(state.lastPostAt);
+        if(state.bindingDigest!==reservation.bindingDigest||remaining<=0||elapsed<60000||
+          (!reservation.request&&(remaining<=20||elapsed<300000)))return invalid();
+        const fingerprint=createHash('sha256').update(JSON.stringify(diagnosticStatusProjection(reservation.report,reservation.expected))).digest('hex');
+        if(!reservation.request&&state.lastFingerprint===fingerprint)return invalid();
+        const request=reservation.request;
+        if(request&&[...state.ancestors,...state.requests].some(r=>r.id===request.id))return invalid();
+        // Candidate codec is sized for every max-length reservation/ancestor.
+        // Still re-encode at commit, never trust an estimated free-byte count.
+        nextBytes=encodeCapacityJournal({...state,posts:state.posts+1,lastPostAt:reservation.at,lastFingerprint:fingerprint,
+          requests:request?[...state.requests,request]:state.requests});
+        expected=prepareCapacityPost(selection,before,current.state,nextBytes).nextPinProposal;
+        return nextBytes;
+      },
+    });
+    if(!expected||!nextBytes)return invalid();
+    const pin=pinAccess(adapter,true);
+    const verify=()=>{
+      assertCurrent();
+      open(dir,root,store=>{
+        if(!same(expected,pin.read()))return invalid();
+        inspectLive(store,selection,expected!,[],nextBytes,migrated);
+        if(!same(expected,pin.read()))return invalid();
+      });
+      assertCurrent();
+    };
+    verify();
+    return verify;
+  }});
 }
