@@ -1,9 +1,12 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { appendDiagnosticRotationRecord, checkDiagnosticRotationTransactionRequest, inspectDiagnosticRotationTransaction } from './delivery/diagnostic-rotation-transaction';
+import { appendDiagnosticRotationRecord, checkDiagnosticRotationTransactionRequest, inspectDiagnosticRotationTransaction, prepareDiagnosticCapacityMigration } from './delivery/diagnostic-rotation-transaction';
 import { parseRelayBinding } from './delivery/relay';
 import { decodeDeliveryJson } from './delivery/snapshots';
+import { CAPACITY_JOURNAL_CANDIDATE, decodeCapacityJournal } from './delivery/diagnostic-capacity-journal';
+import { capacitySelectionDigest } from './delivery/diagnostic-capacity-seal';
+import { capacityMonotonicSelectionDigest, prepareCapacityAnchor } from './delivery/diagnostic-capacity-pin';
 
 const hash=(v:string)=>createHash('sha256').update(v).digest('hex');
 const t=(n:number)=>new Date(Date.UTC(2026,0,1,10,0,n)).toISOString();
@@ -210,4 +213,163 @@ test('v2 activated destination requires exact ancestors while legacy v1 B.2 comp
  assert.equal(recovery.priorJournalVersion,1);assert.equal(recovery.nextJournalVersion,2);
  assert.equal(recovery.ancestralGuarantee,'activated-v2-exact');
  assert.equal(recovery.executionAuthorized,false);
+});
+
+const migrationSource=(chain:Chain,epoch:number,raw:Buffer,lineage:'initial-v1'|'activated-v2')=>({
+  schemaVersion:1,mode:'offline-capacity-migration-source',lineage,installationDigest:hash('fixture-installation'),
+  rootBindingDigest:bindingHash(1),currentBindingDigest:bindingHash(epoch),historyHead:chain.head,
+  recordCount:chain.records.length,liveSha256:hash(raw.toString('utf8')),
+});
+function activated(chain=empty(),epoch=1,posts=1,ancestors: Array<{id:string;digest:string}>=[]){
+  const f=fixture(epoch),prior=JSON.parse(f.intent.priorJournalRaw);
+  prior.posts=posts;
+  if(epoch>1){prior.schemaVersion=2;prior.mode='activated-diagnostic-journal';prior.ancestors=ancestors;}
+  const priorRaw=JSON.stringify(prior,null,1)+'\n';
+  const nextAncestors=[...ancestors,...prior.requests];
+  const nextRaw=JSON.stringify({...prior,schemaVersion:2,mode:'activated-diagnostic-journal',
+    bindingDigest:bindingHash(epoch+1),posts:0,requests:[],ancestors:nextAncestors});
+  const intent={...f.intent,priorJournalRaw:priorRaw,plan:{...f.intent.plan,priorJournalSha256:hash(priorRaw),priorPosts:posts}};
+  const i=add(chain,intent).recordDigest;
+  add(chain,{...f.retirement(i),priorJournalSha256:hash(priorRaw)});
+  add(chain,{...f.destination(i),priorJournalSha256:hash(priorRaw),nextJournalRaw:nextRaw});
+  add(chain,{...f.reconcile(i),priorJournalSha256:hash(priorRaw),nextJournalSha256:hash(nextRaw)});
+  return {chain,raw:Buffer.from(nextRaw),ancestors:nextAncestors,priorRaw};
+}
+
+test('migration accepts initial V1 only with exact source commitment and preserves status-only post count',()=>{
+  const chain=empty(),value={...JSON.parse(fixture().intent.priorJournalRaw),posts:3};
+  const raw=Buffer.from(JSON.stringify(value,null,2)+'\n');
+  const pin=migrationSource(chain,1,raw,'initial-v1');
+  const r=prepareDiagnosticCapacityMigration(chain.records,binding(1),raw,pin);
+  assert.equal(r.sourceRetentionRequired,true);
+  assert.equal(r.historyCompleteness,'caller-declared-only');
+  assert.equal(r.externalPinAuthenticated,false);
+  assert.equal(r.liveRollbackVerified,false);
+  assert.equal(r.relayPostAuthorized,false);
+  assert.equal(r.executionAuthorized,false);
+  assert.equal(r.automaticActivation,false);
+  assert.equal(r.manifest.liveSha256,hash(raw.toString()));
+  assert.equal(r.manifest.liveBytes,raw.length);
+  assert.equal(r.manifest.historicalPosts,0);
+  assert.equal(r.manifest.livePosts,3);
+  assert.deepEqual(decodeCapacityJournal(r.candidate),{
+    schemaVersion:3,mode:'offline-capacity-journal',profile:CAPACITY_JOURNAL_CANDIDATE.profile,
+    bindingDigest:bindingHash(1),posts:3,requests:value.requests,ancestors:[],
+    lastPostAt:value.lastPostAt,lastFingerprint:value.lastFingerprint,
+  });
+  assert.equal(r.manifest.candidateSha256,hash(r.candidate.toString()));
+  assert.match(r.manifestDigest,/^[a-f0-9]{64}$/);
+  assert.deepEqual(prepareDiagnosticCapacityMigration([],binding(1),raw,pin),r);
+});
+
+test('migration projects two fully reconciled V2 epochs, every reservation and exact live cooldown',()=>{
+  const first=activated(empty(),1,3);
+  const second=activated(first.chain,2,7,first.ancestors);
+  const current={...JSON.parse(second.raw.toString()),posts:4,lastPostAt:t(30),lastFingerprint:hash('later-state'),
+    requests:[{id:'MSG-CURRENT',digest:hash('current')}]};
+  const raw=Buffer.from(JSON.stringify(current,null,2)+'\n');
+  const pin=migrationSource(second.chain,3,raw,'activated-v2');
+  const r=prepareDiagnosticCapacityMigration(second.chain.records,binding(3),raw,pin);
+  const projected=decodeCapacityJournal(r.candidate);
+  assert.deepEqual(projected.ancestors,second.ancestors);
+  assert.deepEqual(projected.requests,current.requests);
+  assert.equal(projected.posts,4);
+  assert.equal(projected.lastPostAt,current.lastPostAt);
+  assert.equal(projected.lastFingerprint,current.lastFingerprint);
+  assert.deepEqual(r.manifest.historicalEpochs.map(e=>[e.journalSha256,e.posts,e.requests]),
+    [[hash(first.priorRaw),3,1],[hash(second.priorRaw),7,1]]);
+  assert.equal(r.manifest.historicalPosts,10);
+  assert.equal(r.manifest.historicalReservations,2);
+  assert.equal(r.manifest.livePosts,4);
+  assert.equal(r.manifest.liveReservations,1);
+  assert.equal(r.manifest.historyHead,second.chain.head);
+  assert.equal(r.manifest.recordCount,8);
+  assert.equal(r.selection.firstBindingDigest,bindingHash(3));
+  assert.equal(r.automaticReplay,false);
+  // This projection cannot masquerade as an empty V3 monotonic genesis.
+  const epochPin={selectionDigest:capacitySelectionDigest(r.selection),sequence:0,head:null};
+  assert.throws(()=>prepareCapacityAnchor(r.selection,{selectionDigest:capacityMonotonicSelectionDigest(r.selection),
+    sequence:0,head:null},{epochPin,records:[],artifacts:[],live:r.candidate}));
+});
+
+test('migration pin mismatch, truncated history, wrong binding or changed exact source bytes fail closed',()=>{
+  const f=activated(),pin=migrationSource(f.chain,2,f.raw,'activated-v2');
+  for(const p of [{...pin,rootBindingDigest:bindingHash(2)},{...pin,currentBindingDigest:bindingHash(3)},
+    {...pin,historyHead:hash('old-head')},{...pin,recordCount:0},{...pin,liveSha256:hash('wrong-live')},
+    {...pin,lineage:'initial-v1'},{...pin,executionAuthorized:true}]){
+    assert.throws(()=>prepareDiagnosticCapacityMigration(f.chain.records,binding(2),f.raw,p));
+  }
+  assert.throws(()=>prepareDiagnosticCapacityMigration(f.chain.records,binding(3),f.raw,pin));
+  assert.throws(()=>prepareDiagnosticCapacityMigration(f.chain.records, binding(2),Buffer.concat([f.raw,Buffer.from(' ')]),pin));
+  assert.throws(()=>prepareDiagnosticCapacityMigration(f.chain.records.slice(0,-1),binding(2),f.raw,pin));
+  const partial={records:f.chain.records.slice(0,-1),head:(f.chain.records.at(-2) as {recordDigest:string}).recordDigest};
+  assert.throws(()=>prepareDiagnosticCapacityMigration(partial.records,binding(2),f.raw,migrationSource(partial,2,f.raw,'activated-v2')));
+  const changed=structuredClone(f.chain.records) as Array<{event:{priorJournalRaw:string}}>;
+  changed[0].event.priorJournalRaw+=' ';
+  assert.throws(()=>prepareDiagnosticCapacityMigration(changed,binding(2),f.raw,pin));
+  // An old but valid staged snapshot cannot match the later committed live bytes.
+  const newer=Buffer.from(JSON.stringify({...JSON.parse(f.raw.toString()),posts:1,lastPostAt:t(20),lastFingerprint:hash('new')}));
+  assert.throws(()=>prepareDiagnosticCapacityMigration(f.chain.records,binding(2),f.raw,migrationSource(f.chain,2,newer,'activated-v2')));
+});
+
+test('migration never resets inherited IDs, cooldown or freshness and rejects V1 after rotation',()=>{
+  const f=activated(),v=JSON.parse(f.raw.toString());
+  for(const value of [
+    {...v,ancestors:[]},
+    {...v,ancestors:[{...v.ancestors[0],digest:hash('changed')}]},
+    {...v,lastPostAt:null,lastFingerprint:null},
+    {...v,lastFingerprint:hash('other')},
+    {...v,posts:1,lastPostAt:t(10)},
+    {...v,posts:1,lastPostAt:t(20),requests:v.ancestors},
+  ]){
+    const raw=Buffer.from(JSON.stringify(value));
+    assert.throws(()=>prepareDiagnosticCapacityMigration(f.chain.records,binding(2),raw,migrationSource(f.chain,2,raw,'activated-v2')));
+  }
+  const old=complete(),raw=Buffer.from(fixture().destination('unused').nextJournalRaw);
+  for(const lineage of ['initial-v1','activated-v2'] as const){
+    assert.throws(()=>prepareDiagnosticCapacityMigration(old.records,binding(2),raw,migrationSource(old,2,raw,lineage)));
+  }
+  const v1root=Buffer.from(JSON.stringify({...v,schemaVersion:1,mode:undefined,ancestors:undefined,bindingDigest:bindingHash(1)}));
+  assert.throws(()=>prepareDiagnosticCapacityMigration([],binding(1),v1root,migrationSource(empty(),1,v1root,'initial-v1')));
+});
+
+test('migration refuses invalid UTF-8, oversized or duplicate-key raw journals even with matching commitment',()=>{
+  const chain=empty(),old=fixture().intent.priorJournalRaw;
+  for(const raw of [Buffer.from([0xc3,0x28]),Buffer.alloc(16385,32),Buffer.from(old.replace('"posts": 1','"posts": 1, "posts": 1'))]){
+    assert.throws(()=>prepareDiagnosticCapacityMigration([],binding(1),raw,migrationSource(chain,1,raw,'initial-v1')));
+  }
+});
+
+test('migration retains a bounded full legacy chain without reconstructing synthetic V3 epochs',()=>{
+  const chain=empty();
+  let ancestors:Array<{id:string;digest:string}>=[],raw:Buffer=Buffer.alloc(0);
+  for(let n=1;n<=8;n++){
+    const f=activated(chain,n,100,ancestors);ancestors=f.ancestors;raw=f.raw;
+  }
+  const r=prepareDiagnosticCapacityMigration(chain.records,binding(9),raw,migrationSource(chain,9,raw,'activated-v2'));
+  assert.equal(r.manifest.historicalPosts,800);
+  assert.equal(r.manifest.historicalEpochs.length,8);
+  assert.equal(r.manifest.recordCount,32);
+  assert.equal(r.manifest.livePosts,0);
+  assert.deepEqual(decodeCapacityJournal(r.candidate).ancestors,ancestors);
+  assert.equal(r.executionAuthorized,false);
+});
+
+test('migration rejects ambiguous legacy version transitions even if the historical record chain hashes match',()=>{
+  const legacy=complete();
+  const next=activated(legacy,2,1,[{id:'MSG-OLD-1',digest:hash('MSG-OLD-1')}]);
+  assert.equal(inspectDiagnosticRotationTransaction(next.chain.records,next.chain.head).state,'reconciliation-declared');
+  assert.throws(()=>prepareDiagnosticCapacityMigration(next.chain.records,binding(3),next.raw,
+    migrationSource(next.chain,3,next.raw,'activated-v2')));
+  const first=activated(),second=fixture(2);
+  const i=add(first.chain,second.intent).recordDigest;
+  add(first.chain,second.retirement(i));
+  const destination=second.destination(i);
+  const raw=Buffer.from(JSON.stringify({...JSON.parse(destination.nextJournalRaw),schemaVersion:2,
+    mode:'activated-diagnostic-journal',ancestors:[...first.ancestors,{id:'MSG-OLD-2',digest:hash('MSG-OLD-2')}]}));
+  add(first.chain,{...destination,nextJournalRaw:raw.toString()});
+  add(first.chain,{...second.reconcile(i),nextJournalSha256:hash(raw.toString())});
+  assert.equal(inspectDiagnosticRotationTransaction(first.chain.records,first.chain.head).state,'reconciliation-declared');
+  assert.throws(()=>prepareDiagnosticCapacityMigration(first.chain.records,binding(3),raw,
+    migrationSource(first.chain,3,raw,'activated-v2')));
 });

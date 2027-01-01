@@ -2,6 +2,8 @@ import { createHash } from 'node:crypto';
 import { z } from 'zod';
 import { parseRelayBinding, parseRelayEnvelope, type RelayBindingV1 } from './relay';
 import { canonicalDeliveryJson, decodeDeliveryJson, deliveryDigest } from './snapshots';
+import { CAPACITY_JOURNAL_CANDIDATE as capacity, encodeCapacityJournal } from './diagnostic-capacity-journal';
+import { capacitySelectionDigest } from './diagnostic-capacity-seal';
 
 const MAX_EPOCHS=8; // Bounded planning evidence, not a new posting allowance.
 const MAX_RECORDS=MAX_EPOCHS*4;
@@ -214,5 +216,88 @@ export function checkDiagnosticRotationTransactionRequest(records:readonly unkno
     return Object.freeze({state:requestIds.has(m.messageId)?'blocked-ancestor-request':
       epoch.state==='reconciliation-declared'?'unverified-candidate':'blocked-unreconciled',
       providerVerified:false,executionAuthorized:false,automaticReplay:false});
+  }catch{return invalid();}
+}
+
+// Separate caller-supplied migration source commitment. The old rotation
+// head alone does not bind the mutable live journal. Do not generate a
+// trusted source pin locally, infer history from a counter, or treat a
+// previously restored pair of snapshots as a proof of freshness.
+const migrationSourceSchema=z.strictObject({
+  schemaVersion:z.literal(1),mode:z.literal('offline-capacity-migration-source'),
+  lineage:z.enum(['initial-v1','activated-v2']),installationDigest:hash,
+  rootBindingDigest:hash,currentBindingDigest:hash,
+  historyHead:hash.nullable(),recordCount:z.number().int().min(0).max(MAX_RECORDS),liveSha256:hash,
+});
+const migrationDigest=(domain:string,value:unknown)=>bytesDigest(domain+'\n'+canonicalDeliveryJson(value));
+
+/** Project an explicitly pinned legacy source into the V3 candidate codec.
+ * The immutable chain AND live source must match a caller-supplied external
+ * commitment. This is a read-only proposal; no authenticated pin read,
+ * migration write, new chain anchor, send permission or replay.
+ * Retain the original record inventory and raw live bytes separately, as
+ * cited by the manifest. The candidate is not a valid empty V3 genesis.
+ */
+export function prepareDiagnosticCapacityMigration(records:readonly unknown[],bindingInput:unknown,
+  liveInput:Uint8Array,sourceInput:unknown){
+  try{
+    const source=migrationSourceSchema.parse(copy(sourceInput)),currentBinding=parseRelayBinding(copy(bindingInput));
+    if(!(liveInput instanceof Uint8Array)||liveInput.byteLength===0||liveInput.byteLength>16384||
+      !Array.isArray(records)||records.length!==source.recordCount||bindingDigest(currentBinding)!==source.currentBindingDigest)return invalid();
+    const raw=Buffer.from(liveInput),text=raw.toString('utf8');
+    if(!Buffer.from(text,'utf8').equals(raw)||bytesDigest(text)!==source.liveSha256)return invalid();
+    const live=parseJournal(text,currentBinding);
+    const {list,recovery,epoch}=derive(records,source.historyHead);
+    const intents=list.flatMap(r=>r.event.kind==='intent'?[r.event]:[]);
+    const priorReservations:Array<{id:string;digest:string}>=[];
+    const destinations=list.flatMap(r=>r.event.kind==='destination-evidence'?[r.event]:[]);
+    const history=intents.map((event,index)=>{
+      const prior=parseJournal(event.priorJournalRaw,event.priorBinding);
+      // The pinned origin is explicitly V1. A previously staged V2
+      // cannot subsequently lose its declared ancestry via a V1 downgrade.
+      if(index===0&&prior.schemaVersion!==1)return invalid();
+      if(index>0){
+        const staged=parseJournal(destinations[index-1].nextJournalRaw,intents[index-1].nextBinding);
+        if(staged.schemaVersion!==prior.schemaVersion)return invalid();
+      }
+      priorReservations.push(...prior.requests.map(({id,digest})=>({id,digest})));
+      return Object.freeze({bindingDigest:prior.bindingDigest,journalSha256:event.plan.priorJournalSha256,
+        posts:prior.posts,requests:prior.requests.length,lastPostAt:prior.lastPostAt,lastFingerprint:prior.lastFingerprint});
+    });
+    if((live.lastPostAt===null)!==(live.lastFingerprint===null)||(live.posts>0&&live.lastPostAt===null))return invalid();
+    if(source.lineage==='initial-v1'){
+      // Explicit origin only. Refuse V1 after rotation: a V1 live diary
+      // does not independently account for inherited replay reservations.
+      if(live.schemaVersion!==1||list.length!==0||source.historyHead!==null||
+        source.rootBindingDigest!==source.currentBindingDigest||
+        (live.posts===0&&live.lastPostAt!==null))return invalid();
+    }else{
+      if(live.schemaVersion!==2||!epoch||recovery.state!=='reconciliation-declared'||
+        recovery.ancestralGuarantee!=='activated-v2-exact'||intents.length===0||
+        bindingDigest(intents[0].priorBinding)!==source.rootBindingDigest||
+        !same(epoch.intent.nextBinding,currentBinding)||!same(live.ancestors,priorReservations))return invalid();
+      const last=epoch.prior;
+      if(live.posts===0){
+        if(live.lastPostAt!==last.lastPostAt||live.lastFingerprint!==last.lastFingerprint)return invalid();
+      }else if(live.lastPostAt===null||last.lastPostAt===null||live.lastPostAt<=last.lastPostAt)return invalid();
+    }
+    const candidate=encodeCapacityJournal({schemaVersion:capacity.schemaVersion,mode:'offline-capacity-journal',
+      profile:capacity.profile,bindingDigest:live.bindingDigest,lastFingerprint:live.lastFingerprint,
+      lastPostAt:live.lastPostAt,posts:live.posts,ancestors:priorReservations,requests:live.requests});
+    const selection=Object.freeze({schemaVersion:1,profile:capacity.profile,
+      installationDigest:source.installationDigest,firstBindingDigest:live.bindingDigest});
+    const manifest=Object.freeze({schemaVersion:1,mode:'offline-capacity-migration-manifest' as const,
+      lineage:source.lineage,sourceCommitmentDigest:migrationDigest('di:offline-capacity-migration-source:v1',source),
+      historyHead:source.historyHead,recordCount:source.recordCount,rootBindingDigest:source.rootBindingDigest,
+      currentBindingDigest:source.currentBindingDigest,liveSha256:source.liveSha256,liveBytes:raw.length,
+      selectionDigest:capacitySelectionDigest(selection),historicalEpochs:Object.freeze(history),
+      historicalPosts:history.reduce((sum,h)=>sum+h.posts,0),historicalReservations:priorReservations.length,
+      livePosts:live.posts,liveReservations:live.requests.length,lastPostAt:live.lastPostAt,lastFingerprint:live.lastFingerprint,
+      candidateSha256:bytesDigest(candidate.toString('utf8')),candidateBytes:candidate.length});
+    return Object.freeze({schemaVersion:1,mode:'offline-capacity-migration-proposal' as const,selection,manifest,
+      manifestDigest:migrationDigest('di:offline-capacity-migration-manifest:v1',manifest),candidate,
+      sourceRetentionRequired:true,historyCompleteness:'caller-declared-only' as const,externalPinAuthenticated:false,
+      pinPersistenceVerified:false,retirementVerified:false,providerVerified:false,liveRollbackVerified:false,
+      executionAuthorized:false,relayPostAuthorized:false,automaticReplay:false,automaticActivation:false});
   }catch{return invalid();}
 }
