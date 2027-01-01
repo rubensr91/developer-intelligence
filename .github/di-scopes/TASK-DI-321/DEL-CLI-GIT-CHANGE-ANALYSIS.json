@@ -1,0 +1,52 @@
+{
+  "schemaVersion": 1,
+  "taskId": "TASK-DI-321",
+  "base": {
+    "algorithm": "sha1",
+    "hash": "b9b5d8c547e0c65ede9c998f4fcc781673d09c80"
+  },
+  "allowedPrefixes": [
+    ".github/di-scopes/TASK-DI-321/DEL-CLI-GIT-CHANGE-ANALYSIS.json",
+    "packages/di-cli/lib/change-analysis.mjs",
+    "packages/di-cli/lib/cli.mjs",
+    "packages/di-cli/test/cli.test.mjs",
+    "packages/di-cli/test/pack.mjs",
+    "packages/di-cli/README.md"
+  ],
+  "sensitivePrefixes": [
+    ".github",
+    "packages/di-cli/test",
+    "packages/di-cli/test/cli.test.mjs"
+  ],
+  "trace": {
+    "revision": 1,
+    "objective": "Bounded portable aggregate of operator-supplied Git numstat, without repository access or LLM use.",
+    "requirements": [
+      {
+        "id": "REQ-CLI-GIT-CHANGE-ANALYSIS",
+        "statement": "Summarize declared Git file and line changes from bounded NUL records; omit paths, show unknown coverage and binary changes, never invoke Git.",
+        "criteria": [
+          {
+            "id": "AC-CLI-GIT-CHANGE-ANALYSIS",
+            "expected": "Valid empty/text/binary records and delayed stdin produce exact aggregates; malformed, duplicate or oversized input fails without leaking paths. Portable installed CLI test; no inferred repository state.",
+            "checks": [
+              "scope",
+              "test",
+              "lint",
+              "build",
+              "secrets"
+            ],
+            "paths": [
+              ".github/di-scopes/TASK-DI-321/DEL-CLI-GIT-CHANGE-ANALYSIS.json",
+              "packages/di-cli/lib/change-analysis.mjs",
+              "packages/di-cli/lib/cli.mjs",
+              "packages/di-cli/test/cli.test.mjs",
+              "packages/di-cli/test/pack.mjs",
+              "packages/di-cli/README.md"
+            ]
+          }
+        ]
+      }
+    ]
+  }
+}

@@ -8,6 +8,7 @@ import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { setTimeout as delay } from 'node:timers/promises';
 import { runCli,parseArgs,stateLocation } from '../lib/cli.mjs';
+import { createHash } from 'node:crypto';
 const bin=fileURLToPath(new URL('../bin/di.mjs',import.meta.url));
 const version=JSON.parse(readFileSync(new URL('../package.json',import.meta.url),'utf8')).version;
 const cli=(...args)=>spawnSync(process.execPath,[bin,...args],{encoding:'utf8',timeout:5000});
@@ -16,7 +17,7 @@ test('portable entrypoint reports its own package version; JSON is versioned and
   const r=cli('version','--json');assert.equal(r.status,0);assert.equal(r.stderr,'');
   assert.deepEqual(JSON.parse(r.stdout),{schemaVersion:1,command:'version',ok:true,result:{name:'Developer Intelligence CLI',version},executionAuthorized:false,modelCalls:0});
   assert.equal(cli('--help').status,0);assert.match(cli().stdout,/di \[help\|version\|paths\|status\|quota\|metrics\|agents list\|project info\|project map\]/);
-  assert.equal(JSON.parse(cli('help','--json').stdout).result.commands.length,15);
+  assert.equal(JSON.parse(cli('help','--json').stdout).result.commands.length,16);
 });
 test('strict bounded arguments do not echo user input, errors are controllable',async()=>{
   for(const args of [['--json','version'],['version','--json','--json'],['unknown'],['--version','extra'],['paths','--execute'],['project'],['project','info','--execute'],['project','search','--json'],['project','map','--execute'],['secret-looking-argument','--json']]){
@@ -141,4 +142,60 @@ test('diagnose recognizes live release reasons without inferring freshness',asyn
    const attention=await project({state:'degraded',reason,sha:'a'.repeat(40)});
    assert.deepEqual(attention.attention[0],{component:'release',state:'degraded',reason,nextCheck:'verify-release-attestation'});
  }
+});
+
+test('project analyze aggregates NUL numstat, without paths or coverage claims',()=>{
+ const input=Buffer.from([
+   '3\t2\tapps/api/src/código privado.ts','0\t1\tapps/web/src/app.spec.ts',
+   '-\t-\tassets/design.png','8\t0\t.github/workflows/check.yml','2\t1\tpackage.json',
+   '1\t2\tdocs/notes.md','0\t0\tunknown-file','1\t1\tconfig/setting.json'
+ ].join('\0')+'\0');
+ const r=spawnSync(process.execPath,[bin,'project','analyze','--stdin','--json'],{encoding:'utf8',input,timeout:5000});
+ assert.equal(r.status,0,r.stderr);
+ const e=JSON.parse(r.stdout),v=e.result;
+ assert.equal(e.command,'project-analyze');
+ assert.deepEqual(v.totals,{files:8,binaryFiles:1,addedTextLines:15,deletedTextLines:7});
+ assert.deepEqual(v.categories.map(x=>[x.kind,x.files]),[['ci-policy',1],['dependencies',1],['tests',1],['documentation',1],['source',1],['configuration',1],['other',2]]);
+ assert.equal(v.inputSha256,createHash('sha256').update(input).digest('hex'));
+ assert.equal(v.inputBytes,input.length);
+ assert.equal(v.repositoryCoverage,'unknown');assert.equal(v.checkoutVerified,false);
+ assert.equal(v.untracked,'not-observed');assert.equal(v.dependencyGraph,'not-observed');
+ assert.equal(v.testCoverage,'not-observed');assert.equal(v.testsRun,false);
+ assert.equal(e.executionAuthorized,false);assert.equal(v.executionAuthorized,false);assert.equal(v.networkUsed,false);assert.equal(v.modelCalls,0);
+ assert.doesNotMatch(r.stdout,/privado|app\.spec|design\.png|workflows|package\.json|notes\.md|unknown-file|setting\.json/);
+ const plain=spawnSync(process.execPath,[bin,'project','analyze','--stdin'],{encoding:'utf8',input,timeout:5000});
+ assert.equal(plain.status,0);assert.match(plain.stdout,/8 archivos, \+15\/-7/);assert.doesNotMatch(plain.stdout,/privado/);
+});
+
+test('project analyze rejects truncated, renamed, duplicate, malformed and oversized reports',async()=>{
+ const marker='private-marker';
+ const invoke=input=>runCli(['project','analyze','--stdin','--json'],version,{changeAnalysisInput:()=>input});
+ const inputs=[
+   '1\t2\t'+marker,'1\t2\t\0old\0new\0','1\t2\t'+marker+'\0'+'1\t2\t'+marker+'\0',
+   '1\t-\t'+marker+'\0','01\t2\t'+marker+'\0','-1\t2\t'+marker+'\0','1000000000\t2\t'+marker+'\0',
+   '1\t2\t/'+marker+'\0','1\t2\t../'+marker+'\0','1\t2\tC:/'+marker+'\0',
+   '1\t2\t'+marker+'\nfile\0','1\t2\t'+marker+'\\file\0','1\t2\t'+marker+'\0\0',
+   '1\t2\t'+marker.repeat(100)+'\0','x'.repeat(65537),
+   Array.from({length:1025},(_,i)=>'1\t2\tf'+i+'\0').join('')
+ ].map(x=>Buffer.from(x));
+ inputs.push(Buffer.from([49,9,50,9,0xc0,0x80,0]));
+ for(const input of inputs){
+   const result=await invoke(input);
+   assert.equal(result.code,1);assert.equal(result.stdout,'');assert.doesNotMatch(result.stderr,/private-marker/);
+ }
+ const empty=JSON.parse((await invoke(Buffer.alloc(0))).stdout).result;
+ assert.equal(empty.status,'reported-empty');assert.equal(empty.totals.files,0);assert.equal(empty.checkoutVerified,false);
+ assert.equal(empty.repositoryCoverage,'unknown');
+ for(const args of [['project','analyze'],['project','analyze','--execute'],['project','analyze','--stdin','--json','extra']])
+   assert.equal((await runCli(args,version,{changeAnalysisInput:()=>{throw Error('must not read');}})).code,2);
+});
+test('project analyze waits for delayed multi-chunk binary stdin',async()=>{
+ const child=spawn(process.execPath,[bin,'project','analyze','--stdin','--json'],{timeout:5000});
+ const done=once(child,'close');child.stdin.on('error',()=>{});
+ let stdout='',stderr='';child.stdout.setEncoding('utf8').on('data',x=>{stdout+=x;});
+ child.stderr.setEncoding('utf8').on('data',x=>{stderr+=x;});
+ await delay(80);child.stdin.write(Buffer.from('1\t2\tfile.ts\0-\t'));
+ await delay(40);child.stdin.end(Buffer.from('-\tasset.bin\0'));
+ assert.deepEqual(await done,[0,null]);assert.equal(stderr,'');
+ assert.deepEqual(JSON.parse(stdout).result.totals,{files:2,binaryFiles:1,addedTextLines:1,deletedTextLines:2});
 });

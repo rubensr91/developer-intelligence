@@ -18,7 +18,7 @@ try{
   mkdirSync(prefix);
   const packed=JSON.parse(npmCall(['pack','--json','--pack-destination',tmp]));
   assert.equal(packed.length,1);assert.ok(/^[A-Za-z0-9._-]+\.tgz$/.test(packed[0].filename));
-  const names=packed[0].files.map(f=>f.path).sort();assert.deepEqual(names,['LICENSE','README.md','bin/di.mjs','lib/agents.mjs','lib/cli.mjs','lib/diagnose.mjs','lib/metrics.mjs','lib/project.mjs','lib/quota.mjs','lib/request.mjs','lib/status.mjs','lib/task-plan.mjs','package.json']);
+  const names=packed[0].files.map(f=>f.path).sort();assert.deepEqual(names,['LICENSE','README.md','bin/di.mjs','lib/agents.mjs','lib/change-analysis.mjs','lib/cli.mjs','lib/diagnose.mjs','lib/metrics.mjs','lib/project.mjs','lib/quota.mjs','lib/request.mjs','lib/status.mjs','lib/task-plan.mjs','package.json']);
   npmCall(['install','--prefix',prefix,'--offline','--ignore-scripts','--no-audit','--no-fund','--no-save','--package-lock=false',join(tmp,packed[0].filename)]);
   const installed=join(prefix,'node_modules','.bin','di'),checks=[];
   const samples=[];let bytes;
@@ -28,15 +28,17 @@ try{
   let execute;
   if(process.platform==='win32'){
     const cmd=process.env.ComSpec??'cmd.exe',shim=installed+'.cmd';
-    execute=(args)=>call(cmd,['/d','/s','/c',`""${shim}" ${args.join(' ')}"`],{windowsVerbatimArguments:true});
+    execute=(args,options={})=>call(cmd,['/d','/s','/c',`""${shim}" ${args.join(' ')}"`],{...options,windowsVerbatimArguments:true});
     checks.push('cmd');
     const ps=call('pwsh',['-NoProfile','-NonInteractive','-Command','& $env:DI_TEST_SHIM --version'],{env:{...env,DI_TEST_SHIM:shim}});
     assert.equal(ps.trim(),metadata.version);
     const psHelp=call('pwsh',['-NoProfile','-NonInteractive','-Command','& $env:DI_TEST_SHIM --help'],{env:{...env,DI_TEST_SHIM:shim}});
     assert.match(psHelp,/Developer Intelligence/);checks.push('powershell-cmd-shim','powershell-help');
-  }else{execute=(args)=>call(installed,args);checks.push('native-npm-shim');}
+  }else{execute=(args,options={})=>call(installed,args,options);checks.push('native-npm-shim');}
   const own=JSON.parse(execute(['project','info','--json']));assert.equal(own.command,'project-info');assert.equal(own.executionAuthorized,false);assert.equal(own.result.name,metadata.name);assert.equal(own.result.version,metadata.version);checks.push('project-info');
   const map=JSON.parse(execute(['project','map','--json']));assert.equal(map.result.status,'observed');assert.equal(map.result.contentsRead,false);assert.equal(map.executionAuthorized,false);checks.push('project-map');
+  const changes=JSON.parse(execute(['project','analyze','--stdin','--json'],{input:Buffer.from('2\t1\tfile.ts\0-\t-\tasset.bin\0')}));
+  assert.deepEqual(changes.result.totals,{files:2,binaryFiles:1,addedTextLines:2,deletedTextLines:1});assert.equal(changes.result.pathsIncluded,false);checks.push('project-analyze');
   // The actual endpoint may not run on the runner; help remains local.
   assert.match(execute(['--help']),/quota/);checks.push('quota-help');assert.match(execute(['--help']),/metrics/);checks.push('metrics-help');assert.match(execute(['--help']),/agents list/);checks.push('agents-list-help');assert.match(execute(['--help']),/tasks plan --stdin/);checks.push('tasks-plan-help');assert.match(execute(['--help']),/diagnose --stdin/);checks.push('diagnose-help');const query=JSON.parse(execute(['project','search','--request','--context','CTX-TEST','--budget','2048','--query','example']));assert.equal(query.operation,'search');assert.equal(query.budget.maxResponseBytes,2048);checks.push('gateway-request');
   assert.equal(execute(['--version']).trim(),metadata.version);assert.match(execute(['--help']),/Developer Intelligence/);

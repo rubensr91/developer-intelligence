@@ -171,3 +171,41 @@ reportado o con atención pendiente sale con código 1. No evidencia la frescura
 identidad, presupuesto ni autorización de ejecución. El estado del Gateway y
 cuotas no se observa en este informe (requiere consultas independientes).
 No realiza reparaciones, reinicios, borrados, llamadas al proveedor ni inferencia.
+
+## Análisis compacto de cambios Git
+
+`di project analyze --stdin [--json]` recibe exclusivamente metadatos
+`git diff --numstat -z --no-renames` del rango que el operador seleccione.
+Por ejemplo, desde un checkout elegido explícitamente (Bash, con
+`pipefail` para comprobar también el productor):
+
+```bash
+set -o pipefail
+git diff --no-ext-diff --no-textconv --no-renames --numstat -z HEAD -- | di project analyze --stdin
+```
+
+En Windows se puede usar un pipe nativo desde cmd.exe; el transporte debe
+preservar los bytes NUL, no convertirlos en texto. Ver
+[formato oficial de Git](https://git-scm.com/docs/git-diff#_other_diff_formats).
+La CLI nunca ejecuta Git, no busca el repositorio ni abre archivos.
+El operador debe verificar el resultado del productor: entrada vacía
+significa cero registros recibidos, **no** que el checkout esté limpio.
+La comparación no incluye archivos sin seguimiento; no prueba alcance
+completo, estado Git, dependencias, impacto arquitectónico ni cobertura.
+
+Entrada UTF-8 estricta con registros terminados en NUL, máximo 64 KiB,
+1024 archivos, ruta relativa por registro de hasta 1024 bytes y recuentos
+decimales de hasta nueve dígitos. Los renombres/copias se deben desactivar
+(una ruta por registro), los registros repetidos o truncados, entradas
+absolutas o ambiguas y formatos inválidos se rechazan sin salida parcial.
+Los dos guiones de numstat indican un binario: las líneas de texto no
+incluyen binarios. La clasificación por nombres es sólo una heurística:
+CI/política, dependencias, pruebas, documentación, fuente, configuración
+y otros. No equivale al alcance de una validación de seguridad ni a
+pruebas ejecutadas.
+
+Sólo se exponen totales, cantidades por categoría y, en JSON, tamaño y
+SHA-256 de los bytes de entrada para correlación declarada. Nunca rutas,
+código o diff bruto. No hay acceso a modelos, credenciales, red ni
+acciones. Preferir este resumen cuando el interés sea el tamaño y tipo
+de cambios, no para conocer el impacto semántico de una línea concreta.
