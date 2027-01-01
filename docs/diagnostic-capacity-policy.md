@@ -357,3 +357,32 @@ contratos de almacenamiento y arranque existentes todavía rechazan esta
 selección migrada. Pruebas offline desde V1/V2, continuidad tras posts y dos
 rotaciones, selección separada aun vacía, rechazo de fuente alterada,
 pérdida de reservas, replay, rollback, binding anterior y límite de épocas.
+
+### Persistencia diferenciada de la migración
+
+`commitCapacityMigrationAnchor` recibe copias de los registros legacy
+(literal JSON canónico con salto de línea, máximo 32, 64 KiB por registro y
+256 KiB en conjunto), bytes exactos del diario vivo (16 KiB), binding,
+compromiso de origen y selección migrada previa. No modifica ni lee por
+ruta el almacén original; conservar también su génesis y pin independiente
+es responsabilidad del operador. La fuente sigue siendo declarativa.
+
+En destino privado nuevo, la transacción valida la proyección y pin cero,
+adquiere su lock exclusivo y publica sin reemplazo los registros
+`legacy-record-NNNN.json`, `legacy-live.json` y el descriptor canónico
+`migration-source.json` con los hashes, binding y compromiso. Antes de
+intentar CAS se preservan los bytes, diario candidato e intención durable
+ligada al descriptor. Cualquier interrupción desde la primera publicación
+mantiene el lock y evidencia; no se reintenta automáticamente. Se verifica
+el pin y toda la evidencia antes y después del único CAS.
+
+`inspectCapacityMigratedLive` y `commitCapacityMigratedLive` reabren
+exclusivamente la selección migrada, vuelven a verificar la fuente retenida
+sin aceptar sustituciones del caller, y exigen inventario exacto, archivos
+privados, pin y transición válida. Los contratos ordinarios no admiten esa
+selección ni esos archivos. Los posts y rotaciones conservan la evidencia
+original y siguen el contador nuevo, no el histórico. El permiso de envío,
+autenticación externa, retirada del origen, recuperación y activación
+operativa siguen separados. Las pruebas incluyen SQLite fixture, V1/V2,
+rotación posterior, manipulación del descriptor y tres salidas abruptas
+antes/después del CAS. No se toca ninguna instalación real.

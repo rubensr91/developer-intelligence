@@ -1,9 +1,17 @@
-import { test } from 'node:test';
+import { test, type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
+import { mkdirSync, mkdtempSync, realpathSync, readFileSync, readdirSync, rmSync, writeFileSync, chmodSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { pathToFileURL } from 'node:url';
+import { spawnSync } from 'node:child_process';
+import { PinNodeStore, type PinCasRequest } from './delivery/pin-node';
+import { commitCapacityMigrationAnchor, commitCapacityMigratedLive, inspectCapacityMigratedLive,
+  commitCapacityLive, inspectCapacityLive, type CapacityLivePinAdapter } from './delivery/diagnostic-capacity-store';
 import { appendDiagnosticRotationRecord, checkDiagnosticRotationTransactionRequest, inspectDiagnosticRotationTransaction, prepareDiagnosticCapacityMigration } from './delivery/diagnostic-rotation-transaction';
 import { parseRelayBinding } from './delivery/relay';
-import { decodeDeliveryJson } from './delivery/snapshots';
+import { canonicalDeliveryJson, decodeDeliveryJson } from './delivery/snapshots';
 import { CAPACITY_JOURNAL_CANDIDATE, decodeCapacityJournal, encodeCapacityJournal, type CapacityJournal } from './delivery/diagnostic-capacity-journal';
 import { capacitySelectionDigest, capacityMigrationSelection, type CapacityMigrationEvidence } from './delivery/diagnostic-capacity-seal';
 import { capacityMonotonicSelectionDigest, prepareCapacityAnchor, prepareCapacityMigrationAnchor, prepareCapacityPost, prepareCapacityRotation, inspectPinnedCapacityState } from './delivery/diagnostic-capacity-pin';
@@ -495,4 +503,149 @@ test('legacy epochs consume retention budget without pretending legacy posts wer
   assert.equal(post.nextPinProposal.sequence,2);
   assert.throws(()=>prepareCapacityRotation(m.selection,post.nextPinProposal,{...m.state,live},
     encodeCapacityJournal(newEpoch(j,bindingHash(10)))));
+});
+
+function migrationStore(t:TestContext,m:ReturnType<typeof migrated>){
+  const parent=realpathSync(mkdtempSync(join(tmpdir(),'di-migrated-store-'))),dir=join(parent,'candidate'),
+    root=join(parent,'checkout'),remote=join(parent,'pin');
+  for(const path of [dir,root,remote])mkdirSync(path,{mode:0o700});
+  const db=new PinNodeStore(remote);
+  t.after(()=>{db.close();rmSync(parent,{recursive:true,force:true});});
+  const e=db.enroll({installationId:'migration-fixture',role:'writer',selectionDigest:m.zero.selectionDigest});
+  const adapter:CapacityLivePinAdapter={installationId:e.installationId,readPin:()=>db.readPin(e.credential,e.installationId),
+    casPin:r=>db.casPin(e.credential,e.installationId,r)};
+  const source={...m.migration,records:m.migration.records.map(record=>Buffer.from(canonicalDeliveryJson(record)+'\n'))};
+  const anchor=(a=adapter,input=source)=>commitCapacityMigrationAnchor(dir,root,m.selection,a,input);
+  const inspect=(a=adapter)=>inspectCapacityMigratedLive(dir,root,m.selection,a);
+  const commit=(kind:'post'|'rotation',next:CapacityJournal,a=adapter)=>commitCapacityMigratedLive(dir,root,m.selection,a,kind,encodeCapacityJournal(next));
+  const read=(name:string)=>readFileSync(join(dir,name)),files=()=>readdirSync(dir).sort();
+  const archiveNames=['migration-source.json','legacy-live.json',...source.records.map((_,i)=>'legacy-record-'+String(i+1).padStart(4,'0')+'.json')].sort();
+  const exactArchive=()=> {
+    assert.deepEqual(read('legacy-live.json'),source.live);
+    for(let i=0;i<source.records.length;i++) assert.deepEqual(read('legacy-record-'+String(i+1).padStart(4,'0')+'.json'),source.records[i]);
+  };
+  return {dir,root,remote,e,adapter,source,anchor,inspect,commit,read,files,archiveNames,exactArchive,pin:()=>adapter.readPin().pin};
+}
+
+test('durable migrated V1 anchor, status-only post and rotation retain literal source with one CAS each',t=>{
+  const raw=Buffer.from(JSON.stringify({...JSON.parse(fixture().intent.priorJournalRaw),posts:3},null,2)+'\n');
+  const m=migrated(empty(),1,raw,'initial-v1'),f=migrationStore(t,m);
+  let calls=0;
+  const adapter={...f.adapter,casPin:(r:PinCasRequest)=>{
+    calls++;const intent=JSON.parse(f.read('transition.json').toString());
+    assert.equal(intent.migrationSourceSha256,hash(f.read('migration-source.json').toString()));
+    assert.deepEqual(intent.casRequest,r);
+    f.exactArchive();
+    assert.throws(()=>f.inspect(),/blocked/);
+    return f.adapter.casPin(r);
+  }};
+  const a=f.anchor(adapter);
+  assert.equal(a.transition,'migration-anchor');assert.equal(a.sequence,1);assert.equal(a.importedPosts,3);
+  assert.equal(a.externalPinAuthenticated,false);assert.equal(a.executionAuthorized,false);assert.equal(a.relayPostAuthorized,false);
+  assert.deepEqual(f.files(),[...f.archiveNames,'live.json'].sort());
+  assert.deepEqual(f.read('live.json'),m.projection.candidate);
+  assert.throws(()=>inspectCapacityLive(f.dir,f.root,m.selection,f.adapter),/blocked/);
+  assert.throws(()=>commitCapacityLive(f.dir,f.root,m.selection,f.adapter,'post',encodeCapacityJournal(newPost(m.diary,11))),/blocked/);
+  assert.throws(()=>f.anchor(),/blocked/);
+  const j=newPost(m.diary,11),p=f.commit('post',j,adapter);
+  assert.equal(p.sequence,2);
+  const next=newEpoch(j,bindingHash(2));
+  assert.equal(f.commit('rotation',next,adapter).sequence,3);
+  assert.equal(f.inspect().retainedReservations,1);assert.equal(calls,3);
+  assert.equal(f.pin().sequence,3);
+  f.exactArchive();
+  assert.deepEqual(f.read('artifact-0001.json'),encodeCapacityJournal(j));
+  assert.deepEqual(f.files(),[...f.archiveNames,'artifact-0001.json','seal-0001.json','epoch.json','live.json'].sort());
+});
+
+test('durable migrated V2 archive survives new post and epoch; denies missing, malformed and stale evidence',t=>{
+  const old=activated(empty(),1,3),m=migrated(old.chain,2,old.raw,'activated-v2'),f=migrationStore(t,m);
+  let calls=0;
+  const a={...f.adapter,casPin:(r:PinCasRequest)=>{calls++;return f.adapter.casPin(r);}};
+  assert.throws(()=>f.anchor(a,{...f.source,records:[...f.source.records.slice(0,-1),Buffer.from('{}\n')]}),/blocked/);
+  const first=f.source.records[0];assert.throws(()=>f.anchor(a,{...f.source,records:[first.subarray(0,-1),...f.source.records.slice(1)]}),/blocked/);
+  assert.deepEqual(f.files(),[]);assert.equal(calls,0);
+  f.anchor(a);f.exactArchive();
+  const oldPin=f.pin(),j=newPost(m.diary,20,'MSG-NEW');
+  f.commit('post',j,a);
+  const next=newEpoch(j,bindingHash(3));f.commit('rotation',next,a);
+  assert.equal(f.inspect().retainedReservations,2);assert.equal(f.inspect().importedEpochs,1);
+  assert.throws(()=>f.inspect({...a,readPin:()=>({...a.readPin(),pin:oldPin})}),/blocked/);
+  const later=newPost(next,30,'MSG-LATER');
+  assert.throws(()=>f.commit('post',newPost(next,30,'MSG-OLD-1'),a),/Invalid offline capacity journal/);
+  const descriptor=f.read('migration-source.json');
+  for(const name of f.archiveNames){
+    const original=f.read(name),path=join(f.dir,name);
+    writeFileSync(path,Buffer.concat([original,Buffer.from(' ')]));
+    assert.throws(()=>f.inspect(),/blocked/);assert.throws(()=>f.commit('post',later,a),/blocked/);
+    writeFileSync(path,original);assert.equal(f.inspect().sequence,3);
+  }
+  // Even a new raw digest in the local descriptor cannot change the
+  // independently selected source commitment in the monotonic pin.
+  const changed=Buffer.concat([f.source.live,Buffer.from(' ')]);
+  const desc=JSON.parse(descriptor.toString());desc.liveSha256=hash(changed.toString());desc.source.liveSha256=desc.liveSha256;
+  writeFileSync(join(f.dir,'legacy-live.json'),changed);
+  writeFileSync(join(f.dir,'migration-source.json'),Buffer.from(canonicalDeliveryJson(desc)));
+  assert.throws(()=>f.inspect(),/blocked/);assert.throws(()=>f.commit('post',later,a),/blocked/);
+  writeFileSync(join(f.dir,'legacy-live.json'),f.source.live);writeFileSync(join(f.dir,'migration-source.json'),descriptor);
+  chmodSync(join(f.dir,'legacy-live.json'),0o644);assert.throws(()=>f.inspect(),/blocked/);
+  chmodSync(join(f.dir,'legacy-live.json'),0o600);
+  rmSync(join(f.dir,'legacy-record-0001.json'));assert.throws(()=>f.inspect(),/blocked/);
+  assert.throws(()=>f.commit('post',later,a),/blocked/);
+  assert.equal(calls,3);assert.equal(f.pin().sequence,3);
+});
+
+const migratedChild=`
+import fs from 'node:fs';
+import {syncBuiltinESMExports} from 'node:module';
+const i=JSON.parse(fs.readFileSync(0,'utf8'));
+if(i.fault==='archive-linked'){
+  const link=fs.linkSync;
+  fs.linkSync=(a,b)=>{link(a,b);if(b.endsWith('/legacy-live.json'))process.exit(77);};
+}
+syncBuiltinESMExports();
+const {PinNodeStore}=await import(${JSON.stringify(pathToFileURL(join(__dirname,'delivery','pin-node.ts')).href)});
+const {commitCapacityMigrationAnchor}=await import(${JSON.stringify(pathToFileURL(join(__dirname,'delivery','diagnostic-capacity-store.ts')).href)});
+const db=new PinNodeStore(i.remote);let reads=0;
+try{
+  commitCapacityMigrationAnchor(i.dir,i.root,i.selection,{
+    installationId:i.installationId,
+    readPin:()=>{if(++reads===2&&i.fault==='prepared')process.exit(77);return db.readPin(i.fixtureIdentity,i.installationId);},
+    casPin:r=>{const applied=db.casPin(i.fixtureIdentity,i.installationId,r);if(i.fault==='committed-cas')process.exit(77);return applied;}
+  },{binding:i.binding,source:i.source,records:i.records.map(r=>Buffer.from(r,'base64')),live:Buffer.from(i.live,'base64')});
+}catch{process.exitCode=2;}finally{db.close();}
+`;
+for(const fault of ['archive-linked','prepared','committed-cas']){
+  test('migrated anchor abrupt exit '+fault+' retains source evidence and cannot retry',t=>{
+    const old=activated(empty(),1,3),m=migrated(old.chain,2,old.raw,'activated-v2'),f=migrationStore(t,m);
+    const child=spawnSync(process.execPath,['--import','tsx','--input-type=module','-e',migratedChild],{
+      input:JSON.stringify({dir:f.dir,root:f.root,remote:f.remote,selection:m.selection,installationId:f.e.installationId,
+        fixtureIdentity:f.e.credential,fault,binding:f.source.binding,source:f.source.source,
+        live:Buffer.from(f.source.live).toString('base64'),records:f.source.records.map(b=>b.toString('base64'))}),
+      encoding:'utf8',timeout:15000});
+    assert.equal(child.status,77);
+    assert(f.files().includes('writer.lock'));
+    if(fault!=='archive-linked'){
+      f.exactArchive();assert(f.files().includes('transition.json'));assert(f.files().includes('next-live.json'));
+    }
+    const before=Object.fromEntries(f.files().map(name=>[name,hash(f.read(name).toString())]));
+    assert.equal(f.pin().sequence,fault==='committed-cas'?1:0);
+    assert.throws(()=>f.inspect(),/blocked/);assert.throws(()=>f.anchor(),/blocked/);
+    assert.deepEqual(Object.fromEntries(f.files().map(name=>[name,hash(f.read(name).toString())])),before);
+  });
+}
+
+test('migration source tamper after CAS preserves lock and blocks new transitions',t=>{
+  const old=activated(empty(),1,3),m=migrated(old.chain,2,old.raw,'activated-v2'),f=migrationStore(t,m);
+  f.anchor();let calls=0;
+  const adapter={...f.adapter,casPin:(r:PinCasRequest)=>{
+    calls++;const applied=f.adapter.casPin(r);
+    writeFileSync(join(f.dir,'legacy-record-0001.json'),Buffer.concat([f.source.records[0],Buffer.from(' ')]));
+    return applied;
+  }};
+  assert.throws(()=>f.commit('post',newPost(m.diary,20,'MSG-NEW'),adapter),/blocked/);
+  assert.equal(calls,1);assert.equal(f.pin().sequence,2);
+  assert.deepEqual(f.read('live.json'),m.projection.candidate);
+  assert(f.files().includes('writer.lock'));assert(f.files().includes('transition.json'));
+  assert.throws(()=>f.inspect(),/blocked/);assert.throws(()=>f.commit('post',newPost(m.diary,20,'MSG-NEW')),/blocked/);
 });
