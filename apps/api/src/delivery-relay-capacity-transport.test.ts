@@ -1,6 +1,10 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { generateKeyPairSync } from 'node:crypto';
+import { mkdtempSync, mkdirSync, chmodSync, readdirSync, readFileSync, writeFileSync, rmSync, statSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { inspectCapacityHistoryGeneration, observeCapacityHistoryGeneration } from './delivery/diagnostic-capacity-store';
 import { observeGitHubRelayCapacityHistory, fetchGitHubRelayJson, type GitHubRelayWire } from './delivery/relay-github';
 import { receiveRelayFixture } from './delivery/relay';
 
@@ -19,7 +23,7 @@ function row(i:number){
   const n=i>>1,question=i%2===0;
   const m=question?{...common,kind:'question',sender:'dot',receiver:'agent',messageId:'MSG-Q-'+n,text:'Fixture question'}:
     {...common,kind:'response',sender:'agent',receiver:'dot',messageId:'MSG-A-'+n,replyTo:'MSG-Q-'+n,text:'Fixture answer'};
-  return {id:i+1,user:{id:question?11:22},created_at:stamp,updated_at:stamp,body:JSON.stringify(m)};
+  return {id:i+1,user:{id:question?11:22,type:question?'User':'Bot',login:question?'fixture-user':'fixture-agent[bot]'},created_at:stamp,updated_at:stamp,body:JSON.stringify(m)};
 }
 type Request=Parameters<GitHubRelayWire>[0];
 type Response=Awaited<ReturnType<GitHubRelayWire>>;
@@ -103,7 +107,7 @@ test('changed count, identity and same-count content including ignored rows stop
     const h=harness({count:101,mutate:(req,r,s)=>{
       if(!req.path.startsWith(commentsPath+'?')||s.pages%2!==0)return r;
       const body=r.body as ReturnType<typeof row>[];
-      if(ignored||s.pages===4)body[0]={...body[0],...(ignored?{user:{id:333}}:{}),body:s.pages===2?'ignored fixture A':'changed fixture B'};
+      if(ignored||s.pages===4)body[0]={...body[0],...(ignored?{user:{id:333,type:'User',login:'foreign'}}:{}),body:s.pages===2?'ignored fixture A':'changed fixture B'};
       return {...r,body};
     }});
     await assert.rejects(h.read());assert.equal(h.stats.pages,4);
@@ -147,4 +151,79 @@ test('candidate composition retains the HTTP parser bounds, denies partial respo
       assert.equal(h.stats.pages,0);
     }finally{globalThis.fetch=original;}
   }
+});
+
+test('authenticated candidate ignores foreign actor metadata and rejects duplicate bound IDs across pages before TTL',async()=>{
+  const h=harness({count:2});h.rows[1].user.type='User';
+  const r=await h.read();assert.equal(r.ignored,1);assert.equal(r.state.records.length,1);
+  const unknown=harness({count:2});unknown.rows[1].user.login='other[bot]';
+  assert.equal((await unknown.read()).ignored,1);
+  const dup=harness({count:101});dup.rows[100].body=dup.rows[0].body;
+  dup.rows[100].updated_at='2026-01-01T10:01:00.000Z';
+  await assert.rejects(dup.read());assert.equal(dup.stats.pages,2);
+});
+function generation(){
+  const temp=mkdtempSync(join(tmpdir(),'di-history-generation-')),root=join(temp,'project'),dir=join(temp,'candidate');
+  mkdirSync(root,{mode:0o700});mkdirSync(dir,{mode:0o700});chmodSync(dir,0o700);
+  const legacy=join(root,'history.json');writeFileSync(legacy,'legacy fixture');
+  return {temp,dir,root,legacy,clean:()=>rmSync(temp,{recursive:true,force:true})};
+}
+test('one shot reads 1000 fixture comments and persists a bounded private redacted generation',async()=>{
+  const g=generation(),h=harness();
+  const omitted=['password','fixture-example'].join('=');
+  for(const [i,row] of h.rows.entries()){
+    const m=JSON.parse(row.body);
+    row.body=JSON.stringify({...m,text:i===0?omitted:'界'.repeat(500)});
+  }
+  try{
+    const result=await observeCapacityHistoryGeneration(g.dir,g.root,config,pem,h.options);
+    assert.equal(result.physicalCount,1000);assert.equal(result.history.entries.length,1000);
+    assert.equal(result.selection.chunkCount,16);assert.equal(result.executionAuthorized,false);
+    assert.equal(result.history.providerIdentityVerified,false);assert.equal(result.mode,'synthetic-capacity-observation');
+    assert.deepEqual(result.history.entries[0].payload,{kind:'question',text:null,textOmitted:true});
+    const names=readdirSync(g.dir);assert.equal(names.length,17);
+    for(const name of names)assert.equal(statSync(join(g.dir,name)).mode&0o777,0o600);
+    assert.deepEqual(inspectCapacityHistoryGeneration(g.dir,g.root,result.selection),result.history);
+    assert.equal(readFileSync(g.legacy,'utf8'),'legacy fixture');
+    const all=names.map(n=>readFileSync(join(g.dir,n),'utf8')).join('');
+    assert.ok(!all.includes(token)&&!all.includes(omitted)&&!all.includes('repositoryId')&&!all.includes('principalId'));
+    assert.ok(Buffer.byteLength(all)>1024*1024);console.log('candidate persisted history bytes:',Buffer.byteLength(all));
+    assert.throws(()=>inspectCapacityHistoryGeneration(g.dir,g.root,{...result.selection,manifestSha256:'0'.repeat(64)}));
+    assert.throws(()=>inspectCapacityHistoryGeneration(g.dir,g.root,{...result.selection,chunkCount:15}));
+    const before=h.calls.length;await assert.rejects(observeCapacityHistoryGeneration(g.dir,g.root,config,pem,h.options));
+    assert.equal(h.calls.length,before);
+    const chunk=join(g.dir,'history-00.json');
+    const original=readFileSync(chunk);writeFileSync(chunk,Buffer.concat([original,Buffer.from(' ')]));
+    assert.throws(()=>inspectCapacityHistoryGeneration(g.dir,g.root,result.selection));
+    writeFileSync(chunk,original);assert.equal(inspectCapacityHistoryGeneration(g.dir,g.root,result.selection).entries.length,1000);
+    writeFileSync(join(g.dir,'unexpected'),'fixture');
+    assert.throws(()=>inspectCapacityHistoryGeneration(g.dir,g.root,result.selection));
+  }finally{g.clean();}
+});
+test('revocation, partial generations and concurrency preserve prior evidence and never retry',async()=>{
+  const g=generation();
+  try{
+    const revoked=harness({count:101,at:(req,s)=>{if(req.path.startsWith(commentsPath+'?')&&s.pages===2)revoked.revoke();}});
+    await assert.rejects(observeCapacityHistoryGeneration(g.dir,g.root,config,pem,revoked.options));
+    assert.deepEqual(readdirSync(g.dir),[]);
+    const mid=harness({count:101}),guard=mid.options.assertCurrent;
+    await assert.rejects(observeCapacityHistoryGeneration(g.dir,g.root,config,pem,{...mid.options,assertCurrent:()=>{
+      guard();if(readdirSync(g.dir).includes('history-00.json'))throw Error('fixture guard revoked after first publication');
+    }}));
+    assert.deepEqual(readdirSync(g.dir).sort(),['history-00.json','writer.lock']);
+    assert.throws(()=>inspectCapacityHistoryGeneration(g.dir,g.root,{manifestSha256:'0'.repeat(64),chunkCount:1}));
+    const before=mid.calls.length;
+    await assert.rejects(observeCapacityHistoryGeneration(g.dir,g.root,config,pem,mid.options));
+    assert.equal(mid.calls.length,before);
+    assert.equal(readFileSync(g.legacy,'utf8'),'legacy fixture');
+  }finally{g.clean();}
+  const race=generation(),one=harness({count:2}),two=harness({count:2});
+  try{
+    const results=await Promise.allSettled([observeCapacityHistoryGeneration(race.dir,race.root,config,pem,one.options),
+      observeCapacityHistoryGeneration(race.dir,race.root,config,pem,two.options)]);
+    assert.equal(results.filter(r=>r.status==='fulfilled').length,1);
+    assert.equal(readdirSync(race.dir).length,2);
+    const result=results.find(r=>r.status==='fulfilled')!;
+    if(result.status==='fulfilled')assert.equal(inspectCapacityHistoryGeneration(race.dir,race.root,result.value.selection).entries.length,2);
+  }finally{race.clean();}
 });

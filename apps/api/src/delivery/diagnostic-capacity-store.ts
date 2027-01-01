@@ -6,6 +6,9 @@ import { z } from 'zod';
 import { CAPACITY_JOURNAL_CANDIDATE as limit } from './diagnostic-capacity-journal';
 import { capacitySelectionDigest, inspectCapacitySeals, prepareCapacitySeal, type CapacityPin, type CapacityMigrationEvidence } from './diagnostic-capacity-seal';
 import { canonicalDeliveryJson, decodeDeliveryJson } from './snapshots';
+import { observeGitHubRelayCapacityHistory } from './relay-github';
+import { projectCapacityConversationHistory } from './relay-conversation-history';
+import { CAPACITY_HISTORY_CODEC, encodeCapacityConversationHistory, decodeCapacityConversationHistory } from './relay-capacity-history-codec';
 import { inspectPinnedCapacityState, prepareCapacityAnchor, prepareCapacityMigrationAnchor, prepareCapacityPost, prepareCapacityRotation, type CapacityStateInput } from './diagnostic-capacity-pin';
 import { prepareDiagnosticCapacityMigration } from './diagnostic-rotation-transaction';
 import type { PinCasRequest, PinCasResult, PinRecord, PinState } from './pin-node';
@@ -511,4 +514,62 @@ export function commitCapacityMigratedLive(dir: string, root: string, selectionI
   kind: 'post' | 'rotation', nextInput: Uint8Array) {
   if (kind !== 'post' && kind !== 'rotation') return invalid();
   return commitJointLive(dir, root, selectionInput, adapter, kind, nextInput, true);
+}
+
+// A separate immutable redacted generation, never a live journal or pointer.
+// The caller selects the expected digest/count independently; stored bytes
+// are not authenticated provider data or a freshness/authorization grant.
+const historyManifest='history-manifest.json';
+const historyChunk=(i:number)=>'history-'+String(i).padStart(2,'0')+'.json';
+const historyNames=(n:number,locked:boolean)=>[historyManifest,...Array.from({length:n},(_,i)=>historyChunk(i)),...(locked?[LOCK]:[])];
+type HistorySelection={manifestSha256:string;chunkCount:number};
+const historySelection=z.strictObject({manifestSha256:hash,chunkCount:z.number().int().min(0).max(CAPACITY_HISTORY_CODEC.maxChunks)});
+function readHistoryGeneration(store:Store,input:HistorySelection,locked:boolean){
+  const selection=historySelection.parse(input),names=historyNames(selection.chunkCount,locked);
+  store.requireNames(names);
+  const manifest=store.read(historyManifest,CAPACITY_HISTORY_CODEC.maxManifestBytes);
+  if(createHash('sha256').update(manifest).digest('hex')!==selection.manifestSha256)return invalid();
+  const chunks=Array.from({length:selection.chunkCount},(_,i)=>store.read(historyChunk(i),CAPACITY_HISTORY_CODEC.maxChunkBytes));
+  const result=decodeCapacityConversationHistory(manifest,chunks,selection.manifestSha256);
+  store.requireNames(names);
+  if(!store.read(historyManifest,CAPACITY_HISTORY_CODEC.maxManifestBytes).equals(manifest)||
+     chunks.some((chunk,i)=>!store.read(historyChunk(i),CAPACITY_HISTORY_CODEC.maxChunkBytes).equals(chunk)))return invalid();
+  return result;
+}
+export function inspectCapacityHistoryGeneration(dir:string,root:string,selection:HistorySelection){
+  return open(dir,root,store=>readHistoryGeneration(store,selection,false));
+}
+
+/** Explicit one-shot candidate; no pointer, polling, mailbox POST or recovery.
+ * Directory must be new/empty and private, disjoint from the project. Operator
+ * selects a separate storage directory, never an existing operational store.
+ * A failed publication retains its evidence and lock for manual inspection. */
+export async function observeCapacityHistoryGeneration(dir:string,root:string,input:unknown,pem:Uint8Array,
+  options:Parameters<typeof observeGitHubRelayCapacityHistory>[2]){
+  if(!options||typeof options.assertCurrent!=='function')return invalid();
+  const store=new Store(dir,root);
+  try{
+    const assertCurrent=()=>{options.assertCurrent();store.check();};
+    assertCurrent();store.requireNames([]);
+    const observed=await observeGitHubRelayCapacityHistory(input,pem,{...options,assertCurrent});
+    assertCurrent();
+    const projection=projectCapacityConversationHistory(observed.state,observed.checkedAt,observed.ignored);
+    const encoded=encodeCapacityConversationHistory(projection);
+    const selection={manifestSha256:encoded.manifestSha256,chunkCount:encoded.chunks.length};
+    store.writer((publishing,verifyOwnLock)=>{
+      const verify=()=>{assertCurrent();verifyOwnLock();};
+      verify();store.requireNames([LOCK]);
+      publishing();
+      for(const [i,chunk] of encoded.chunks.entries()){
+        verify();store.publish(historyChunk(i),Buffer.from(chunk),CAPACITY_HISTORY_CODEC.maxChunkBytes);verify();
+      }
+      verify();store.publish(historyManifest,Buffer.from(encoded.manifest),CAPACITY_HISTORY_CODEC.maxManifestBytes);verify();
+      readHistoryGeneration(store,selection,true);verify();
+    });
+    assertCurrent();
+    const history=readHistoryGeneration(store,selection,false);
+    assertCurrent();
+    return {selection,history,mode:observed.mode,physicalCount:observed.physicalCount,completedAt:observed.completedAt,
+      readOnly:true as const,executionAuthorized:false as const,stableSnapshotVerified:false as const};
+  }finally{store.close();}
 }
