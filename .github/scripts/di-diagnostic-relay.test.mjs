@@ -241,7 +241,7 @@ test('existing twenty-report ledger continues without reset or replay; complete 
    await assert.rejects(tick({...inbox(request('MSG-BAD')),mailboxLimit:201}));
    await assert.rejects(tick({...inbox(request('MSG-BAD')),mailboxCount:201}));
   assert.throws(()=>journal.reserve({...journal.read(),posts:0,requests:[],lastPostAt:null,lastFingerprint:null}));
-  assert.deepEqual(diagnosticCapacity(inbox(undefined,1),{posts:100}),{remaining:0,nearCapacity:true,full:true});
+  assert.deepEqual(diagnosticCapacity(inbox(undefined,1),{...journal.read(),posts:100}),{remaining:0,nearCapacity:true,full:true});
  }finally{rmSync(root,{recursive:true,force:true});rmSync(dir,{recursive:true,force:true});}
 });
 
@@ -784,6 +784,77 @@ test('B.4 offline activation retires old source and destination runtime keeps co
   journal=openDiagnosticJournal(f.next,f.root,f.nextBinding);
   assert.equal(journal.read().posts,1);assert.deepEqual(journal.read().ancestors,state.ancestors);
   assert.equal(journal.read().requests.length,1);
+ }finally{for(const dir of [f.prior,f.state]){try{chmodSync(dir,0o700);}catch{/* fixture cleanup best effort */}}f.cleanup();}
+});
+
+test('byte-aware capacity prices the full serialized ancestor and current reservation lists',()=>{
+ const records=(prefix,n)=>Array.from({length:n},(_,i)=>({id:'MSG-'+prefix+String(i).padStart(58,'0'),digest:'b'.repeat(64)}));
+ const state={schemaVersion:2,mode:'activated-diagnostic-journal',bindingDigest:'a'.repeat(64),
+  lastFingerprint:'a'.repeat(64),lastPostAt:'2026-01-01T10:00:00.000Z',posts:0,requests:[],ancestors:records('A',100)};
+ assert.equal(Buffer.byteLength(JSON.stringify(state)),15203);
+ assert.deepEqual(diagnosticCapacity(inbox(),state),{remaining:7,nearCapacity:true,full:false});
+ assert.equal(diagnosticCapacity(inbox(undefined,196),state).remaining,4);
+ assert.deepEqual(diagnosticCapacity(inbox(),{...state,posts:7,requests:records('B',7)}),{remaining:0,nearCapacity:true,full:true});
+ assert.throws(()=>diagnosticCapacity(inbox(),{...state,requests:null}));
+ assert.throws(()=>diagnosticCapacity(inbox(),{...state,posts:1,requests:records('A',1)}));
+ assert.throws(()=>diagnosticCapacity(inbox(),{...state,posts:100,requests:records('B',100)}));
+ const legacy={schemaVersion:1,bindingDigest:state.bindingDigest,lastFingerprint:null,lastPostAt:null,posts:0,requests:[]};
+ for(let n=0;n<=100;n++){
+  const j=n===0?legacy:{...legacy,posts:n,lastFingerprint:state.lastFingerprint,lastPostAt:state.lastPostAt,requests:records('A',n)};
+  assert.equal(diagnosticCapacity(inbox(),j).remaining,100-n);
+ }
+});
+
+test('byte-aware capacity preserves all legacy slots, then reserves only provably fitting replies after dense rotation',async()=>{
+ const f=rotationFixture({reserve:false});
+ const maxId=(prefix,n)=>'MSG-'+prefix+String(n).padStart(58,'0');
+ try{
+  assert.deepEqual(diagnosticCapacity(inbox(),f.journal.read()),{remaining:100,nearCapacity:false,full:false});
+  for(let n=0;n<100;n++){
+   time=new Date(+time+60001);const previous=f.journal.read(),m=request(maxId('A',n));
+   assert.equal(diagnosticCapacity(inbox(),previous).remaining,100-n);
+   f.journal.reserve({...previous,posts:n+1,lastPostAt:time.toISOString(),lastFingerprint:'a'.repeat(64),
+    requests:[...previous.requests,{id:m.messageId,digest:relayEnvelopeConfirmation(JSON.stringify(m))}]});
+  }
+  const old=readFileSync(join(f.prior,'di-relay-diagnostic-journal.json'));
+  assert.equal(diagnosticCapacity(inbox(),f.journal.read()).remaining,0);
+  const plan=planDiagnosticRotation(f.input,f.root);
+  const activated=activateDiagnosticRotation(f.input,f.root,{planDigest:plan.planDigest,consentDigest:'d'.repeat(64)});
+  assert.equal(activated.status,'activated');
+  let journal=openDiagnosticJournal(f.next,f.root,f.nextBinding);
+  const initial=journal.read();
+  assert.equal(initial.ancestors.length,100);
+  assert.deepEqual(diagnosticCapacity(inbox(),initial),{remaining:7,nearCapacity:true,full:false});
+  assert.equal(diagnosticCapacity(inbox(undefined,196),initial).remaining,4);
+  assert.throws(()=>diagnosticCapacity(inbox(),{...initial,ancestors:[] ,requests:null}));
+  assert.throws(()=>diagnosticCapacity(inbox(),{...initial,requests:[{id:maxId('A',0),digest:'a'.repeat(64)}],posts:1}));
+  let collected=0,sent=0;
+  const tick=i=>diagnosticTick({binding:f.nextBinding,expectedServices:['api'],journal,inbox:i,clock:now,
+   collect:async()=>{collected++;return report();},send:async()=>{sent++;}});
+  time=new Date(+time+300001);
+  assert.deepEqual(await tick(inbox()),{state:'capacity-reserved',sent:false});
+  assert.equal(collected,0);
+  const replay={...request(maxId('A',0)),mailboxId:f.nextBinding.mailboxId};
+  await assert.rejects(tick(inbox(replay)));
+  assert.equal(collected,0);
+  for(let n=0;n<7;n++){
+   time=new Date(+time+60001);
+   const fresh={...request(maxId('B',n)),mailboxId:f.nextBinding.mailboxId};
+   assert.equal((await tick(inbox(fresh,n*2+1))).state,'posted');
+   journal=openDiagnosticJournal(f.next,f.root,f.nextBinding);
+   assert.deepEqual(journal.read().ancestors,initial.ancestors);
+   assert.equal(diagnosticCapacity(inbox(),journal.read()).remaining,6-n);
+  }
+  time=new Date(+time+60001);
+  const full=journal.read();
+  const next={...full,posts:full.posts+1,lastPostAt:time.toISOString(),
+   requests:[...full.requests,{id:maxId('B',7),digest:'b'.repeat(64)}]};
+  assert(Buffer.byteLength(JSON.stringify(next))>16*1024);
+  assert.throws(()=>journal.reserve(next));
+  assert.deepEqual(await tick(inbox({...request(maxId('B',7)),mailboxId:f.nextBinding.mailboxId},15)),{state:'limit-reached',sent:false});
+  assert.deepEqual(journal.read(),full);
+  assert.deepEqual(readFileSync(join(f.prior,'di-relay-diagnostic-journal.json')),old);
+  assert.equal(collected,7);assert.equal(sent,7);
  }finally{for(const dir of [f.prior,f.state]){try{chmodSync(dir,0o700);}catch{/* fixture cleanup best effort */}}f.cleanup();}
 });
 

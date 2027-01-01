@@ -17,8 +17,27 @@ escritores, no amplía límites y no implementa la renovación B.4.
 
 El límite independiente de 20 informes ya se eliminó (#170). Cada buzón
 admite hasta 200 comentarios y el diario conserva hasta 100 reservas durables
-por binding. Una renovación no debe
-borrar el diario antiguo ni reutilizar su buzón. Esta fase aporta un
+por binding, con un máximo de 16 KiB serializados de diario. La capacidad
+anunciada es el mínimo entre comentarios libres observados, posts restantes
+y nuevas reservas que caben de forma conservadora en esos bytes, incluida la
+lista ancestral de una época activada. Se dimensiona cada nueva reserva con
+el ID y digest máximos permitidos, separador JSON y longitudes máximas del
+contador, huella y timestamp. No supone que otros escritores dejen libres
+los comentarios, ni que todas las futuras solicitudes tengan IDs cortos.
+Si ese margen es cero se bloquean los envíos; los últimos 20 slots
+conservadores quedan para solicitudes autenticadas, no para avisos
+espontáneos.
+
+Ejemplo reproducible con fixture, no una medición de PC: 100 ancestros con
+IDs de 63 caracteres ocupan 15.203 bytes en el diario v2 recién activado.
+Aunque el contador nuevo sea cero y el buzón esté vacío, sólo quedan siete
+reservas de tamaño máximo (antes se anunciaban 100). Un diario v1 sin
+ancestros mantiene sus 100 slots incluso con IDs máximos. La corrección no
+amplía límites ni cambia el formato; para disponer de más capacidad real
+tras renovar habrá que migrar el presupuesto serializado y sus lectores de
+forma versionada, sin olvidar ancestros ni reducir la retención.
+
+Una renovación no debe borrar el diario antiguo ni reutilizar su buzón. Esta fase aporta un
 **planificador offline de solo lectura**, no la activación del siguiente
 worker ni la creación automática de repositorios, ramas, PR o permisos.
 No logra aún continuidad más allá de la capacidad; prepara sus condiciones
