@@ -424,8 +424,11 @@ permiso no autoriza prompts, instrucciones, ejecución ni control.
 
 ### Piloto de creación remota y tarea en cola (#250)
 
-Etapa V4 independiente y opcional: [guía de concesión local y prueba](remote-agent-pilot.md). Solo una sesión nueva de OpenCode 2.6.7 en una
-fixture privada y un mensaje fijo con `resume:false`. Usa el mismo
+Etapa V4 independiente y opcional: [guía de concesión local y prueba](remote-agent-pilot.md). Solo una sesión nueva de OpenCode 2.6.7 (por
+defecto) o 2.7.0 (con concesión versionada explícita y verificación previa)
+en una fixture privada, con mensaje fijo y `resume:false`. En 2.7.0
+se comprueba además la cola propia y el estado de sesión; no acredita
+ejecución del modelo. Usa el mismo
 worker, binding y reserva durable previa; no usa la reserva de las últimas
 20 plazas ni permite iniciar modelos. Una concesión de lectura V3 no da
 permiso V4. Falta la ejecución de desarrollo con presupuesto e aislamiento
