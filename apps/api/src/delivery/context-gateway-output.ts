@@ -1,4 +1,6 @@
 import { createHash, randomBytes } from 'node:crypto';
+import { createRequire } from 'node:module';
+import { resolve } from 'node:path';
 import { z } from 'zod';
 import { sha256 } from './contracts';
 import {
@@ -6,6 +8,19 @@ import {
   type ContextGatewayErrorCode,
 } from './context-gateway';
 import { canonicalDeliveryJson, decodeDeliveryJson, deliveryDigest } from './snapshots';
+
+// Same repository-root resolution in src/delivery and compiled dist/delivery.
+// This module is included in the standalone CLI package as well; no runtime
+// dependency installation and no weakening of the API fragment scanner.
+type TapFailure = { line: number; name: string; diagnostic: [number, string][] };
+type TapParse = { status: 'unavailable'; reason: 'unsupported-tap' | 'limit-exceeded' } |
+  { status: 'reported-fail' | 'reported-pass'; summary: { total: number; passed: number; failed: number }; failures: TapFailure[] };
+const { flatTapFailureStanza, validTapDuration, parseFlatTap } = createRequire(__filename)(
+  resolve(__dirname, '../../../../packages/di-cli/lib/flat-tap.mjs')) as {
+  flatTapFailureStanza: (lines: readonly string[], index: number) => { end: number; chosen: number[] } | null;
+  validTapDuration: (line: string, prefix: string) => boolean;
+  parseFlatTap: (raw: string, maxStreamLines: number) => TapParse;
+};
 
 export const CONTEXT_GATEWAY_OUTPUT_LIMITS = Object.freeze({
   maxCaptureStreamBytes: CONTEXT_GATEWAY_LIMITS.maxFileBytes,
@@ -647,29 +662,6 @@ function prepareStream(
   return { stream, bytes: byteLength(raw), lines: rawLines, groups, sourceTruncated };
 }
 
-/** Prioritize the diagnostic cause next to an observed flat Node TAP failure.
- * This is a bounded evidence selection, not YAML parsing or a verified runner
- * summary. Unclosed/nested stanzas and oversized field blocks fall back to
- * existing partial log selection. All lines already passed the source scanner.
- */
-function flatTapFailureStanza(lines: readonly string[], i: number): { end: number; chosen: number[] } | null {
-  const match = /^not ok [1-9]\d{0,6} - (.+)$/.exec(lines[i]);
-  if (!match || lines[i - 1] !== `# Subtest: ${match[1]}` || lines[i + 1] !== '  ---') return null;
-  const limit = Math.min(lines.length, i + 2 + 64);
-  let end = i + 2;
-  while (end < limit && lines[end] !== '  ...' && /^ {2}/.test(lines[end])) end++;
-  if (end === limit || lines[end] !== '  ...' || !lines.slice(i + 2, end).includes("  type: 'test'")) return null;
-  const chosen: number[] = [];
-  let active = false;
-  for (let j = i + 2; j < end; j++) {
-    const field = /^ {2}(error|expected|actual|code|name|operator|failureType):(?: |$)/.exec(lines[j]);
-    if (field) { active = true; chosen.push(j + 1); }
-    else if (active && /^ {4}/.test(lines[j])) chosen.push(j + 1);
-    else active = false;
-    if (chosen.length > 24) return null;
-  }
-  return { end, chosen };
-}
 function prioritizeFlatTapFailureDiagnostics(stream: PreparedStream): void {
   const lines = stream.lines;
   if (stream.stream !== 'stdout' || lines[0] !== 'TAP version 13') return;
@@ -691,12 +683,6 @@ function prioritizeFlatTapFailureDiagnostics(stream: PreparedStream): void {
   }
 }
 
-const validTapDuration = (line: string, prefix: string) => {
-  if (!line.startsWith(prefix)) return false;
-  const number = line.slice(prefix.length);
-  return /^(?:0|[1-9]\d{0,8})(?:\.\d{1,9})?$/.test(number) && Number.isFinite(Number(number));
-};
-
 /** Native, deterministic projection of one explicitly supplied flat Node TAP
  * stream. Unlike a running test capture, this cannot observe a process exit
  * code, stderr or truncation upstream. A matching plan reports counts, never
@@ -713,51 +699,10 @@ export function nativeTapSummary(input: Uint8Array) {
   try { raw = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(input); }
   catch { return unavailable('unsafe-content'); }
   if (!isContextGatewayFragmentAllowed(raw, CONTEXT_GATEWAY_OUTPUT_LIMITS.maxCaptureStreamBytes)) return unavailable('unsafe-content');
-  if (!raw.endsWith('\n') || /\r(?!\n)/.test(raw)) return unavailable('unsupported-tap');
-  const lines = splitLogLines(normalizeLineBreaks(raw));
-  if (lines[0] !== 'TAP version 13' || lines.length < 16 || lines.length > CONTEXT_GATEWAY_OUTPUT_LIMITS.maxStreamLines) return unavailable('unsupported-tap');
-  const footer = lines.slice(-9);
-  const countText = /^1\.\.([1-9]\d{0,3})$/.exec(footer[0]);
-  if (!countText) return unavailable('unsupported-tap');
-  const count = Number(countText[1]);
-  if (count > 4096) return unavailable('limit-exceeded');
-  const failures: { line: number; name: string; diagnostic: [number, string][] }[] = [];
-  let at = 1, selected = 0;
-  for (let n = 1; n <= count; n++) {
-    if (at + 5 >= lines.length - 9 || !lines[at].startsWith('# Subtest: ')) return unavailable('unsupported-tap');
-    const name = lines[at].slice(11);
-    if (!name || codePointLength(name) > 256 || /#\s*(?:skip|todo)\b/i.test(name) ||
-      lines[at + 2] !== '  ---' || !validTapDuration(lines[at + 3], '  duration_ms: ') || lines[at + 4] !== "  type: 'test'") return unavailable('unsupported-tap');
-    if (lines[at + 1] === `ok ${n} - ${name}` && lines[at + 5] === '  ...') { at += 6; continue; }
-    if (lines[at + 1] !== `not ok ${n} - ${name}`) return unavailable('unsupported-tap');
-    const stanza = flatTapFailureStanza(lines, at + 1);
-    if (!stanza || stanza.end >= lines.length - 9) return unavailable('unsupported-tap');
-    const keys = new Set<string>();
-    for (let j = at + 3; j < stanza.end; j++) {
-      const field = /^ {2}(duration_ms|type|location|failureType|error|code|name|expected|actual|operator|stack):(?: |$)/.exec(lines[j]);
-      if (field) { if (keys.has(field[1])) return unavailable('unsupported-tap'); keys.add(field[1]); }
-      else if (!keys.size || !/^ {4}/.test(lines[j])) return unavailable('unsupported-tap');
-    }
-    if (!keys.has('error') || !keys.has('failureType')) return unavailable('unsupported-tap');
-    const diagnostic: [number, string][] = stanza.chosen.map(line => [line, lines[line - 1]]);
-    const errorIndex = diagnostic.findIndex(([, text]) => /^ {2}error: .+/.test(text));
-    if (errorIndex < 0) return unavailable('unsupported-tap');
-    const [errorLine, errorText] = diagnostic[errorIndex];
-    if (/^ {2}error: [|>][-+]?$/u.test(errorText) &&
-        (!diagnostic[errorIndex + 1] || diagnostic[errorIndex + 1][0] !== errorLine + 1 ||
-          !/^ {4}\S/.test(diagnostic[errorIndex + 1][1]))) return unavailable('unsupported-tap');
-    if (diagnostic.some(([, text]) => codePointLength(text) > 256)) return unavailable('limit-exceeded');
-    selected += diagnostic.length;
-    if (selected > 128 || failures.length >= 32) return unavailable('limit-exceeded');
-    failures.push({ line: at + 2, name, diagnostic });
-    at = stanza.end + 1;
-  }
-  if (at !== lines.length - 9 || footer[1] !== `# tests ${count}` || footer[2] !== '# suites 0' ||
-      footer[3] !== `# pass ${count - failures.length}` || footer[4] !== `# fail ${failures.length}` ||
-      footer[5] !== '# cancelled 0' || footer[6] !== '# skipped 0' || footer[7] !== '# todo 0' ||
-      !validTapDuration(footer[8], '# duration_ms ')) return unavailable('unsupported-tap');
-  const result = { ...common, status: failures.length ? 'reported-fail' as const : 'reported-pass' as const,
-    summary: { total: count, passed: count - failures.length, failed: failures.length }, failures,
+  const parsed = parseFlatTap(raw, CONTEXT_GATEWAY_OUTPUT_LIMITS.maxStreamLines);
+  if (parsed.status === 'unavailable') return unavailable(parsed.reason);
+  const { summary, failures } = parsed;
+  const result = { ...common, status: parsed.status, summary, failures,
     sourceBytes: input.byteLength, sourceDigest: createHash('sha256').update(input).digest('hex'),
     outputIsSelection: true };
   if (Buffer.byteLength(JSON.stringify(result), 'utf8') > CONTEXT_GATEWAY_OUTPUT_LIMITS.maxResponseBytes) return unavailable('limit-exceeded');

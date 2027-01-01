@@ -209,3 +209,36 @@ SHA-256 de los bytes de entrada para correlación declarada. Nunca rutas,
 código o diff bruto. No hay acceso a modelos, credenciales, red ni
 acciones. Preferir este resumen cuando el interés sea el tamaño y tipo
 de cambios, no para conocer el impacto semántico de una línea concreta.
+
+### Resumen portable de pruebas TAP (sin texto original)
+
+`di tests summarize --stdin [--json]` consume sólo un informe completo
+Node TAP plano y UTF-8 suministrado expresamente por el operador. No
+ejecuta tests ni lee el proyecto. Por ejemplo, si ya existe un informe
+`tests.tap`, Bash/cmd.exe:
+
+```bash
+di tests summarize --stdin < tests.tap
+```
+
+En PowerShell, una alternativa que conserva los bytes (sin reinterpretar
+Unicode ni finales de línea) es ejecutar la redirección con cmd.exe:
+`cmd.exe /d /c "di tests summarize --stdin < tests.tap"`.
+
+Comparte la gramática estricta del resumen nativo de Context Gateway,
+pero devuelve **sólo metadatos**: total, pass/fail, número de línea de
+cada fallo y rangos exactos de sus diagnósticos; JSON incluye SHA-256
+del archivo original recibido. No muestra nombres, rutas, causas ni
+texto original, ni acredita que el contenido esté libre de secretos.
+Para consultar el texto literal se debe comprobar el digest y usar
+lectura selectiva con permisos; la ruta nativa/Gateway conserva su
+escáner de contenido. No activa observaciones o MCP.
+
+Acepta hasta 256 KiB, 50.000 líneas, 4096 pruebas, 32 fallos y 128
+líneas de diagnóstico seleccionadas. No generaliza a TAP anidado,
+suites, omitidos, truncados, contadores contradictorios u otros formatos.
+Estado desconocido y salida 1 si el informe no se puede interpretar.
+Salida 0 significa **informe interpretado**, incluso si hay fallos
+reportados. Código de salida del test, cobertura, aceptación, consumo
+real y coste siguen sin observarse. Para lecturas ya concedidas, el
+modo `--request` anterior permanece inalterado; no usa modelos.

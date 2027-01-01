@@ -958,6 +958,28 @@ test('native stdin TAP synopsis checks the complete numbered plan and keeps fail
     const cli = join(__dirname, 'context-gateway-output-cli.ts');
     const cmd = spawnSync(process.execPath, ['--import', 'tsx', cli, '--tap-stdin'], { encoding: 'utf8', input: failure, timeout: 10000 });
     assert.equal(cmd.status, 0, cmd.stderr); assert.deepEqual(JSON.parse(cmd.stdout), result);
+    const portable = join(__dirname, '../../../packages/di-cli/bin/di.mjs');
+    for (const [raw, native] of [[pass, ok], [failure, result]] as const) {
+      const projected = spawnSync(process.execPath, [portable, 'tests', 'summarize', '--stdin', '--json'], { encoding: 'utf8', input: raw, timeout: 10000 });
+      assert.equal(projected.status, 0, projected.stderr);
+      const view = JSON.parse(projected.stdout).result;
+      assert.deepEqual(view.summary, native.summary);
+      assert.equal(view.status, native.status);
+      assert.equal(view.sourceDigest, native.sourceDigest);
+      assert.equal(view.sourceTextIncluded, false);
+      assert.doesNotMatch(projected.stdout, /native regression|native exact cause|fixture 1/);
+      const flat = view.failures.flatMap((f: {line: number; diagnosticRanges: {startLine: number; endLine: number}[]}) =>
+        f.diagnosticRanges.flatMap(r => Array.from({length: r.endLine-r.startLine+1}, (_,i) => r.startLine+i)));
+      assert.deepEqual(flat, native.failures.flatMap(f => f.diagnostic.map(([n]) => n)));
+      assert.deepEqual(view.failures.map((f: {line: number}) => f.line), native.failures.map(f => f.line));
+    }
+    const unsafeRaw = failure.replace('native exact cause', ['pass', 'word', '=', 'not-for-display'].join(''));
+    const metadataOnly = spawnSync(process.execPath, [portable, 'tests', 'summarize', '--stdin', '--json'], { encoding: 'utf8', input: unsafeRaw, timeout: 10000 });
+    assert.equal(metadataOnly.status, 0, metadataOnly.stderr); // no text disclosure: not a safety certification
+    const metadata = JSON.parse(metadataOnly.stdout).result;
+    assert.equal(metadata.contentSafetyVerified, false);
+    assert.equal(metadata.sourceTextIncluded, false);
+    assert.doesNotMatch(metadataOnly.stdout + metadataOnly.stderr, /not-for-display/);
     const rejected = spawnSync(process.execPath, ['--import', 'tsx', cli, '--tap-stdin'], { encoding: 'utf8', input: 'not TAP', timeout: 10000 });
     assert.equal(rejected.status, 1); assert.equal(JSON.parse(rejected.stdout).status, 'unavailable');
   } finally { rmSync(dir, { recursive: true, force: true }); }
