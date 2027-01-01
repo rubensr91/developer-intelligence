@@ -4,9 +4,9 @@ import { createHash } from 'node:crypto';
 import { appendDiagnosticRotationRecord, checkDiagnosticRotationTransactionRequest, inspectDiagnosticRotationTransaction, prepareDiagnosticCapacityMigration } from './delivery/diagnostic-rotation-transaction';
 import { parseRelayBinding } from './delivery/relay';
 import { decodeDeliveryJson } from './delivery/snapshots';
-import { CAPACITY_JOURNAL_CANDIDATE, decodeCapacityJournal } from './delivery/diagnostic-capacity-journal';
-import { capacitySelectionDigest } from './delivery/diagnostic-capacity-seal';
-import { capacityMonotonicSelectionDigest, prepareCapacityAnchor } from './delivery/diagnostic-capacity-pin';
+import { CAPACITY_JOURNAL_CANDIDATE, decodeCapacityJournal, encodeCapacityJournal, type CapacityJournal } from './delivery/diagnostic-capacity-journal';
+import { capacitySelectionDigest, capacityMigrationSelection, type CapacityMigrationEvidence } from './delivery/diagnostic-capacity-seal';
+import { capacityMonotonicSelectionDigest, prepareCapacityAnchor, prepareCapacityMigrationAnchor, prepareCapacityPost, prepareCapacityRotation, inspectPinnedCapacityState } from './delivery/diagnostic-capacity-pin';
 
 const hash=(v:string)=>createHash('sha256').update(v).digest('hex');
 const t=(n:number)=>new Date(Date.UTC(2026,0,1,10,0,n)).toISOString();
@@ -372,4 +372,127 @@ test('migration rejects ambiguous legacy version transitions even if the histori
   assert.equal(inspectDiagnosticRotationTransaction(first.chain.records,first.chain.head).state,'reconciliation-declared');
   assert.throws(()=>prepareDiagnosticCapacityMigration(first.chain.records,binding(3),raw,
     migrationSource(first.chain,3,raw,'activated-v2')));
+});
+
+function migrated(chain:Chain, n:number, raw:Buffer, lineage:'initial-v1'|'activated-v2') {
+  const migration:CapacityMigrationEvidence={records:chain.records,binding:binding(n),live:raw,
+    source:migrationSource(chain,n,raw,lineage)};
+  const projection=prepareDiagnosticCapacityMigration(migration.records,migration.binding,migration.live,migration.source);
+  const selection=capacityMigrationSelection(migration), epochPin={selectionDigest:capacitySelectionDigest(selection,migration),sequence:0,head:null};
+  const state={epochPin,records:[] as unknown[],artifacts:[] as Uint8Array[],live:projection.candidate,migration};
+  const zero={selectionDigest:capacityMonotonicSelectionDigest(selection,migration),sequence:0,head:null};
+  return {migration,projection,selection,state,zero,diary:decodeCapacityJournal(projection.candidate)};
+}
+const newPost=(j:CapacityJournal,n:number,id?:string):CapacityJournal=>({...j,posts:j.posts+1,
+  lastPostAt:t(n),lastFingerprint:hash('new-'+n),requests:id?[...j.requests,{id,digest:hash(id)}]:j.requests});
+const newEpoch=(j:CapacityJournal,digest:string):CapacityJournal=>({...j,bindingDigest:digest,posts:0,
+  ancestors:[...j.ancestors,...j.requests],requests:[]});
+
+test('migration anchor exact initial V1 baseline advances only new posts and cannot reset',()=>{
+  const raw=Buffer.from(JSON.stringify({...JSON.parse(fixture().intent.priorJournalRaw),posts:3}));
+  const m=migrated(empty(),1,raw,'initial-v1'),g=prepareCapacityMigrationAnchor(m.selection,m.zero,m.state);
+  assert.equal(g.transition,'migration-anchor');
+  assert.equal(g.nextPinProposal.sequence,1);
+  assert.equal(g.nextEpochPin.sequence,0);
+  assert.equal(g.externalPinAuthenticated,false);
+  assert.equal(g.relayPostAuthorized,false);
+  const report=inspectPinnedCapacityState(m.selection,g.nextPinProposal,m.state);
+  assert.equal(report.importedPosts,3);
+  assert.equal(report.importedEpochs,0);
+  assert.equal(report.migrationManifestDigest,m.projection.manifestDigest);
+  assert.equal(report.currentReservedRequests,1);
+  const j=newPost(m.diary,11),state={...m.state,live:encodeCapacityJournal(j)};
+  const post=prepareCapacityPost(m.selection,g.nextPinProposal,m.state,state.live);
+  assert.equal(post.nextPinProposal.sequence,2);
+  assert.equal(inspectPinnedCapacityState(m.selection,post.nextPinProposal,state).sequence,2);
+  assert.throws(()=>inspectPinnedCapacityState(m.selection,post.nextPinProposal,m.state));
+  assert.throws(()=>prepareCapacityMigrationAnchor(m.selection,m.zero,state));
+  assert.throws(()=>prepareCapacityMigrationAnchor(m.selection,g.nextPinProposal,m.state));
+  assert.throws(()=>prepareCapacityAnchor(m.selection,m.zero,m.state));
+  assert.throws(()=>capacitySelectionDigest(m.selection));
+  assert.throws(()=>capacityMonotonicSelectionDigest(m.projection.selection,m.migration));
+});
+
+test('even pristine import uses a distinct selection and requires the original source for inspection',()=>{
+  const value={...JSON.parse(fixture().intent.priorJournalRaw),posts:0,requests:[],lastFingerprint:null,lastPostAt:null};
+  const m=migrated(empty(),1,Buffer.from(JSON.stringify(value)),'initial-v1');
+  const g=prepareCapacityMigrationAnchor(m.selection,m.zero,m.state);
+  assert.notEqual(m.zero.selectionDigest,capacityMonotonicSelectionDigest(m.projection.selection));
+  assert.throws(()=>prepareCapacityAnchor(m.selection,m.zero,m.state));
+  assert.throws(()=>inspectPinnedCapacityState(m.selection,g.nextPinProposal,{...m.state,migration:undefined}));
+  assert.throws(()=>inspectPinnedCapacityState(m.projection.selection,g.nextPinProposal,{...m.state,migration:undefined}));
+  const j=newPost(m.diary,11,'MSG-NEW');
+  const next=prepareCapacityPost(m.selection,g.nextPinProposal,m.state,encodeCapacityJournal(j));
+  assert.equal(next.nextPinProposal.sequence,2);
+});
+
+test('imported V2 anchor and two rotations retain every ID, old bindings and exact transition count',()=>{
+  const first=activated(empty(),1,3),second=activated(first.chain,2,7,first.ancestors);
+  const current={...JSON.parse(second.raw.toString()),posts:4,lastPostAt:t(30),lastFingerprint:hash('baseline'),
+    requests:[{id:'MSG-CURRENT',digest:hash('current')}]};
+  const m=migrated(second.chain,3,Buffer.from(JSON.stringify(current)),'activated-v2');
+  const g=prepareCapacityMigrationAnchor(m.selection,m.zero,m.state);
+  assert.equal(g.nextPinProposal.sequence,1);
+  const j=newPost(m.diary,31,'MSG-NEW'),live=encodeCapacityJournal(j);
+  const post=prepareCapacityPost(m.selection,g.nextPinProposal,m.state,live),state={...m.state,live};
+  assert.equal(post.nextPinProposal.sequence,2);
+  assert.throws(()=>prepareCapacityRotation(m.selection,post.nextPinProposal,state,encodeCapacityJournal(newEpoch(j,bindingHash(1)))));
+  const next=newEpoch(j,bindingHash(4)),staged=encodeCapacityJournal(next);
+  const r=prepareCapacityRotation(m.selection,post.nextPinProposal,state,staged);
+  const sealed={...state,epochPin:r.nextEpochPin,records:[r.sealProposal.record],artifacts:[live],live:staged};
+  assert.equal(r.nextPinProposal.sequence,3);
+  const report=inspectPinnedCapacityState(m.selection,r.nextPinProposal,sealed);
+  assert.equal(report.retainedReservations,4);
+  assert.equal(report.importedEpochs,2);
+  assert.equal(report.importedPosts,4);
+  assert.equal(report.sealedEpochs,1);
+  assert.deepEqual(next.ancestors,[...second.ancestors,...current.requests,...j.requests.slice(1)]);
+  assert.throws(()=>inspectPinnedCapacityState(m.selection,r.nextPinProposal,state));
+  assert.throws(()=>prepareCapacityPost(m.selection,r.nextPinProposal,sealed,encodeCapacityJournal(newPost(next,32,'MSG-CURRENT'))));
+  const later=newPost(next,32,'MSG-AFTER'),laterBytes=encodeCapacityJournal(later);
+  const p2=prepareCapacityPost(m.selection,r.nextPinProposal,sealed,laterBytes);
+  const r2=prepareCapacityRotation(m.selection,p2.nextPinProposal,{...sealed,live:laterBytes},
+    encodeCapacityJournal(newEpoch(later,bindingHash(5))));
+  assert.equal(r2.nextPinProposal.sequence,5);
+  assert.equal(inspectPinnedCapacityState(m.selection,r2.nextPinProposal,{...sealed,epochPin:r2.nextEpochPin,
+    records:[...sealed.records,r2.sealProposal.record],artifacts:[...sealed.artifacts,laterBytes],
+    live:encodeCapacityJournal(newEpoch(later,bindingHash(5)))}).retainedReservations,5);
+  assert.throws(()=>inspectPinnedCapacityState(m.selection,r.nextPinProposal,{...sealed,migration:undefined}));
+  assert.throws(()=>inspectPinnedCapacityState(m.selection,r.nextPinProposal,{...sealed,migration:{...m.migration,records:[]}}));
+});
+
+test('imported baseline refuses changed source, prefix loss, reordered ancestry and unaccounted requests',()=>{
+  const f=activated(empty(),1,3);
+  const value={...JSON.parse(f.raw.toString()),posts:3,lastPostAt:t(20),lastFingerprint:hash('baseline'),
+    requests:[{id:'MSG-CURRENT',digest:hash('current')}]};
+  const m=migrated(f.chain,2,Buffer.from(JSON.stringify(value)),'activated-v2');
+  const g=prepareCapacityMigrationAnchor(m.selection,m.zero,m.state);
+  const wrong=(diary:CapacityJournal)=>prepareCapacityMigrationAnchor(m.selection,m.zero,{...m.state,live:encodeCapacityJournal(diary)});
+  assert.throws(()=>wrong({...m.diary,posts:2}));
+  assert.throws(()=>wrong({...m.diary,requests:[]}));
+  assert.throws(()=>wrong({...m.diary,ancestors:[]}));
+  assert.throws(()=>wrong({...m.diary,lastFingerprint:hash('changed')}));
+  assert.throws(()=>wrong({...m.diary,lastPostAt:t(19)}));
+  assert.throws(()=>wrong({...m.diary,requests:[{id:'MSG-REPLACED',digest:hash('replacement')}]}));
+  const altered=Buffer.concat([m.migration.live,Buffer.from(' ')]);
+  const different={...m.migration,live:altered,source:migrationSource(f.chain,2,altered,'activated-v2')};
+  assert.notEqual(capacityMigrationSelection(different).migrationManifestDigest,m.selection.migrationManifestDigest);
+  assert.throws(()=>inspectPinnedCapacityState(m.selection,g.nextPinProposal,{...m.state,migration:different}));
+  assert.throws(()=>inspectPinnedCapacityState(m.selection,g.nextPinProposal,{...m.state,migration:{...m.migration,live:altered}}));
+  assert.throws(()=>prepareCapacityPost(m.selection,g.nextPinProposal,m.state,encodeCapacityJournal({...newPost(m.diary,21),
+    requests:[...m.diary.requests,{id:'MSG-A',digest:hash('a')},{id:'MSG-B',digest:hash('b')}]})));
+});
+
+test('legacy epochs consume retention budget without pretending legacy posts were new CAS transitions',()=>{
+  const chain=empty();let ancestors:Array<{id:string;digest:string}>=[],raw:Buffer=Buffer.alloc(0);
+  for(let n=1;n<=8;n++){const f=activated(chain,n,100,ancestors);ancestors=f.ancestors;raw=f.raw;}
+  const m=migrated(chain,9,raw,'activated-v2'),g=prepareCapacityMigrationAnchor(m.selection,m.zero,m.state);
+  assert.equal(m.projection.manifest.historicalPosts,800);
+  const report=inspectPinnedCapacityState(m.selection,g.nextPinProposal,m.state);
+  assert.equal(report.importedEpochs,8);assert.equal(report.sequence,1);
+  const j=newPost(m.diary,90,'MSG-NEW'),live=encodeCapacityJournal(j);
+  const post=prepareCapacityPost(m.selection,g.nextPinProposal,m.state,live);
+  assert.equal(post.nextPinProposal.sequence,2);
+  assert.throws(()=>prepareCapacityRotation(m.selection,post.nextPinProposal,{...m.state,live},
+    encodeCapacityJournal(newEpoch(j,bindingHash(10)))));
 });

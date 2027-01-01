@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { z } from 'zod';
 import { CAPACITY_JOURNAL_CANDIDATE as limit, decodeCapacityJournal, type CapacityJournal } from './diagnostic-capacity-journal';
-import { capacitySelectionDigest, inspectCapacitySeals, prepareCapacitySeal, type CapacityPin, type CapacitySeal } from './diagnostic-capacity-seal';
+import { capacitySelectionDigest, inspectCapacitySeals, prepareCapacitySeal, type CapacityMigrationEvidence, type CapacityPin, type CapacitySeal } from './diagnostic-capacity-seal';
 import type { PinCasRequest, PinState } from './pin-node';
 import { canonicalDeliveryJson, decodeDeliveryJson } from './snapshots';
 
@@ -22,12 +22,13 @@ export type CapacityStateInput = {
   readonly records: readonly unknown[];
   readonly artifacts: readonly Uint8Array[];
   readonly live: Uint8Array;
+  readonly migration?: CapacityMigrationEvidence;
 };
 
 /** A different domain from the rotation-only pin. Enroll this selection only
  * in an explicitly selected independent installation. No enrollment here. */
-export function capacityMonotonicSelectionDigest(selection: unknown): string {
-  return digest('di:offline-capacity-monotonic-selection:v1', { capacitySelection: capacitySelectionDigest(selection) });
+export function capacityMonotonicSelectionDigest(selection: unknown, migration?: CapacityMigrationEvidence): string {
+  return digest('di:offline-capacity-monotonic-selection:v1', { capacitySelection: capacitySelectionDigest(selection, migration) });
 }
 function readBytes(input: Uint8Array) {
   if (!(input instanceof Uint8Array) || input.length === 0 || input.length > limit.maxBytes) return invalid();
@@ -43,15 +44,17 @@ function state(selectionInput: unknown, input: CapacityStateInput) {
     return decodeDeliveryJson(Buffer.from(raw, 'utf8'));
   });
   const artifacts = input.artifacts.map(readBytes), live = readBytes(input.live), diary = decodeCapacityJournal(live);
-  const evidence = inspectCapacitySeals(selection, epoch, records, artifacts, live);
+  const evidence = inspectCapacitySeals(selection, epoch, records, artifacts, live, input.migration);
   // inspectCapacitySeals verified exact descriptor schema and digests against
   // private copies of both the artifacts and descriptors. The count includes
   // status-only posts, not just reservations; a rotation itself advances once.
   const posts = (records as unknown as CapacitySeal[]).reduce((sum, record) => sum + record.artifact.posts, 0);
-  const sequence = 1 + epoch.sequence + posts + diary.posts;
-  if (sequence > maxSequence) return invalid();
+  // The imported live posts already occurred in the legacy domain. Only
+  // the anchor and new transitions advance the new pin.
+  const sequence = 1 + epoch.sequence + posts + diary.posts - (evidence.importedPosts ?? 0);
+  if (sequence < 1 || sequence > maxSequence) return invalid();
   return { selection, epoch, records, artifacts, live, diary, evidence, sequence,
-    selectionDigest: capacityMonotonicSelectionDigest(selection) };
+    selectionDigest: capacityMonotonicSelectionDigest(selection, input.migration), migration: input.migration };
 }
 function commitment(selectionDigest: string, sequence: number, epoch: CapacityPin, live: Buffer): PinState {
   if (!Number.isSafeInteger(sequence) || sequence < 1 || sequence > maxSequence) return invalid();
@@ -64,7 +67,7 @@ function verify(selection: unknown, pinInput: unknown, input: CapacityStateInput
   if (pin.selectionDigest !== expected.selectionDigest || pin.sequence !== expected.sequence || pin.head !== expected.head) return invalid();
   return { pin, current };
 }
-function proposal(kind: 'anchor' | 'post' | 'rotation', pin: PinState, epoch: CapacityPin, live: Buffer) {
+function proposal(kind: 'anchor' | 'migration-anchor' | 'post' | 'rotation', pin: PinState, epoch: CapacityPin, live: Buffer) {
   const next = Object.freeze(commitment(pin.selectionDigest, pin.sequence + 1, epoch, live));
   const casRequest: PinCasRequest = {
     schemaVersion: 1, selectionDigest: pin.selectionDigest,
@@ -92,11 +95,21 @@ export function inspectPinnedCapacityState(selection: unknown, pin: unknown, inp
  * pin. Never rediscover or reset an existing pin. V1/V2 migration separate. */
 export function prepareCapacityAnchor(selection: unknown, pinInput: unknown, input: CapacityStateInput) {
   const pin = pinSchema.parse(copy(pinInput)), current = state(selection, input);
-  if (pin.selectionDigest !== current.selectionDigest || pin.sequence !== 0 || pin.head !== null ||
+  if (input.migration !== undefined || pin.selectionDigest !== current.selectionDigest || pin.sequence !== 0 || pin.head !== null ||
     current.epoch.sequence !== 0 || current.diary.posts !== 0 || current.diary.ancestors.length !== 0 ||
     current.diary.requests.length !== 0 || current.diary.lastPostAt !== null || current.diary.lastFingerprint !== null ||
     current.sequence !== 1) return invalid();
   return proposal('anchor', pin, current.epoch, current.live);
+}
+/** A separate anchor on the exact imported baseline, not a fresh genesis.
+ * The source commitment remains caller-declared and must be retained for all
+ * subsequent verification. No source retirement or CAS is performed here. */
+export function prepareCapacityMigrationAnchor(selection: unknown, pinInput: unknown, input: CapacityStateInput) {
+  const pin = pinSchema.parse(copy(pinInput)), current = state(selection, input);
+  if (input.migration === undefined || !current.evidence.migrationManifestDigest ||
+    pin.selectionDigest !== current.selectionDigest || pin.sequence !== 0 || pin.head !== null ||
+    current.epoch.sequence !== 0 || current.sequence !== 1) return invalid();
+  return proposal('migration-anchor', pin, current.epoch, current.live);
 }
 const sameReservations = (a: CapacityJournal['ancestors'], b: CapacityJournal['ancestors']) =>
   a.length === b.length && a.every((r, i) => r.id === b[i].id && r.digest === b[i].digest);
@@ -127,6 +140,6 @@ export function prepareCapacityPost(selection: unknown, pinInput: unknown, input
 export function prepareCapacityRotation(selection: unknown, pinInput: unknown, input: CapacityStateInput, nextInput: Uint8Array) {
   const { pin, current } = verify(selection, pinInput, input);
   const next = readBytes(nextInput);
-  const sealProposal = prepareCapacitySeal(current.selection, current.epoch, current.records, current.artifacts, current.live, next);
+  const sealProposal = prepareCapacitySeal(current.selection, current.epoch, current.records, current.artifacts, current.live, next, current.migration);
   return Object.freeze({ ...proposal('rotation', pin, sealProposal.nextPinProposal, next), sealProposal });
 }
