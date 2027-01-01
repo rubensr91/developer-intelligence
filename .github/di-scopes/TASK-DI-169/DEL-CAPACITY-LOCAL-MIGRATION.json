@@ -1,0 +1,48 @@
+{
+  "schemaVersion": 1,
+  "taskId": "TASK-DI-169",
+  "base": {
+    "algorithm": "sha1",
+    "hash": "89868ea60c2df68369904cb047e5672ba96ee0f9"
+  },
+  "allowedPrefixes": [
+    ".github/di-scopes/TASK-DI-169/DEL-CAPACITY-LOCAL-MIGRATION.json",
+    "apps/api/src/delivery/diagnostic-capacity-preflight.ts",
+    "apps/api/src/delivery-diagnostic-capacity-preflight.test.ts",
+    "docs/diagnostic-capacity-policy.md"
+  ],
+  "sensitivePrefixes": [
+    ".github",
+    "apps/api/src/delivery/diagnostic-capacity-preflight.ts",
+    "apps/api/src/delivery-diagnostic-capacity-preflight.test.ts"
+  ],
+  "trace": {
+    "revision": 1,
+    "objective": "Stage exact V1 capacity migration under shared source exclusion with durable legacy blocking and one pin CAS; never activate runtime.",
+    "requirements": [
+      {
+        "id": "REQ-CAPACITY-LOCAL-MIGRATION",
+        "statement": "Bind a local migration to the exact preflight, empty private destination and enrolled pin; preserve source and fail closed across retirement and anchor publication.",
+        "criteria": [
+          {
+            "id": "AC-CAPACITY-LOCAL-MIGRATION",
+            "expected": "Reject mismatched source, nonempty pin or destination and active writers before modifying source. Persist source blocking markers before a single migration anchor, retain on uncertainty, no operational activation or replay.",
+            "checks": [
+              "scope",
+              "test",
+              "lint",
+              "build",
+              "secrets"
+            ],
+            "paths": [
+              ".github/di-scopes/TASK-DI-169/DEL-CAPACITY-LOCAL-MIGRATION.json",
+              "apps/api/src/delivery/diagnostic-capacity-preflight.ts",
+              "apps/api/src/delivery-diagnostic-capacity-preflight.test.ts",
+              "docs/diagnostic-capacity-policy.md"
+            ]
+          }
+        ]
+      }
+    ]
+  }
+}

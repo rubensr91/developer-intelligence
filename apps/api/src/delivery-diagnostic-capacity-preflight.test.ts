@@ -4,14 +4,18 @@ import { createHash } from 'node:crypto';
 import { mkdirSync, mkdtempSync, realpathSync, readFileSync, readdirSync, rmSync, writeFileSync, chmodSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { acquireDirectoryLocks } from './delivery/directory-lock.js';
-import { prepareCapacityLocalPreflight } from './delivery/diagnostic-capacity-preflight';
+import { prepareCapacityLocalPreflight, stageCapacityLocalMigration } from './delivery/diagnostic-capacity-preflight';
 import { appendDiagnosticRotationStore, capturePinnedDiagnosticRotationRecords, initializeDiagnosticRotationStore } from './delivery/diagnostic-rotation-store';
 import { prepareDiagnosticCapacityMigration } from './delivery/diagnostic-rotation-transaction';
 import { capacityMigrationSelection } from './delivery/diagnostic-capacity-seal';
 import { capacityMonotonicSelectionDigest } from './delivery/diagnostic-capacity-pin';
 import { parseRelayBinding } from './delivery/relay';
+import { PinNodeStore, writePrivateCredentialFile } from './delivery/pin-node';
+import { tryAcquireLocalRelaySendGate } from './delivery/relay-local-config';
+import { assertDiagnosticRuntimeNotRetired } from './delivery/diagnostic-rotation-activation';
+import { once } from 'node:events';
 
 const digest=(v:Uint8Array|string)=>createHash('sha256').update(v).digest('hex');
 const binding=(n=1)=>parseRelayBinding({schemaVersion:1,mailboxId:'MAILBOX-E'+n,sessionId:'SESSION-TEST',taskId:'TASK-TEST',runId:'RUN-TEST',
@@ -113,4 +117,81 @@ test('standalone preflight CLI has no grant or secrets on stdout, refuses extra 
   for(const bad of [run(f.input,['--execute']),run({...f.input,unknown:'sensitive fixture text'})]){
     assert.equal(bad.status,1);assert.equal(JSON.parse(bad.stdout).state,'blocked');assert.equal(bad.stdout.includes('sensitive fixture text'),false);
   }
+});
+
+async function migrationFixture(t:TestContext,lose=false){
+  const f=fixture(t),destination=join(f.parent,'destination'),remote=join(f.parent,'remote'),credentials=join(f.parent,'credentials');
+  for(const p of [destination,remote,credentials])mkdirSync(p,{mode:0o700});
+  const evidence={records:[],binding:binding(),live:f.live,source:f.input.source};
+  const proposal=prepareDiagnosticCapacityMigration([],binding(),f.live,f.input.source);
+  const selection=capacityMigrationSelection(evidence),selectionDigest=capacityMonotonicSelectionDigest(selection,evidence);
+  const db=new PinNodeStore(remote),writer=db.enroll({installationId:'fixture',role:'writer',selectionDigest});
+  const credentialFile=join(credentials,'writer.json');
+  writePrivateCredentialFile(credentialFile,JSON.stringify({schemaVersion:1,installationId:writer.installationId,role:'writer',credential:writer.credential}));
+  db.close();
+  const script=`
+    const {PinNodeStore,createPinNodeHttpServer}=require('./src/delivery/pin-node');
+    const db=new PinNodeStore(process.argv[1]);
+    if(process.argv[2]==='lose'){const cas=db.casPin.bind(db);db.casPin=(...args)=>{cas(...args);process.exit(0)}}
+    const server=createPinNodeHttpServer(db);
+    server.listen(0,'127.0.0.1',()=>console.log(server.address().port));
+    process.on('SIGTERM',()=>server.close(()=>{db.close();process.exit(0)}));
+  `;
+  const child=spawn(process.execPath,['--import','tsx','--eval',script,remote,lose?'lose':'ok'],{cwd:join(__dirname,'..'),stdio:['ignore','pipe','ignore']});
+  t.after(async()=>{if(child.exitCode===null&&child.signalCode===null){child.kill();await once(child,'exit');}});
+  const port=await new Promise<number>((ok,fail)=>{
+    let output='';const timer=setTimeout(()=>fail(Error('fixture startup timeout')),10000);
+    child.once('error',()=>{clearTimeout(timer);fail(Error('fixture failed'));});
+    child.once('exit',()=>{clearTimeout(timer);fail(Error('fixture exited'));});
+    child.stdout.on('data',(b:Buffer)=>{output+=b.toString();if(output.length>100){clearTimeout(timer);fail(Error('invalid fixture startup'));return;}
+      if(output.includes('\n')){clearTimeout(timer);const n=Number(output.trim());if(Number.isInteger(n)&&n>0&&n<=65535)ok(n);else fail(Error('invalid fixture port'));}});
+  });
+  const input={schemaVersion:1,mode:'offline-capacity-migration-stage',preflight:f.input,destination,
+    expectedManifestDigest:proposal.manifestDigest,expectedSelectionDigest:selectionDigest,consentDigest:digest('explicit-fixture-consent'),
+    pin:{origin:'http://127.0.0.1:'+port,installationId:writer.installationId,credentialFile}};
+  return {...f,destination,remote,input,child,writer};
+}
+test('V1 migration stage retains source and blocks legacy send before publishing exact pin anchor',async t=>{
+  const f=await migrationFixture(t);
+  const result=stageCapacityLocalMigration(f.input);
+  assert.equal(result.state,'anchor-staged');assert.equal(result.sequence,1);
+  assert.equal(result.sourceRetiredLocally,true);assert.equal(result.operationalActivation,false);
+  assert.equal(result.supervisorStopVerified,false);assert.equal(result.oldProviderCredentialRevocationVerified,false);
+  assert.deepEqual(readFileSync(f.configPath),f.config);assert.deepEqual(readFileSync(f.journalPath),f.live);
+  assert.deepEqual(readFileSync(join(f.destination,'legacy-live.json')),f.live);
+  assert.throws(()=>assertDiagnosticRuntimeNotRetired(f.journalDir),blocked);
+  assert.throws(()=>tryAcquireLocalRelaySendGate(f.configPath),/blocked|Invalid/);
+  assert.throws(()=>stageCapacityLocalMigration(f.input),blocked);
+  const db=new PinNodeStore(f.remote);try{
+    assert.equal(db.readPin(f.writer.credential,f.writer.installationId).pin.sequence,1);
+  }finally{db.close();}
+});
+test('migration rejects changed selection, occupied destination and active writers before retirement',async t=>{
+  const f=await migrationFixture(t);
+  assert.throws(()=>stageCapacityLocalMigration({...f.input,expectedSelectionDigest:digest('different')}),blocked);
+  const x=join(f.destination,'foreign');writeFileSync(x,'keep',{mode:0o600});
+  assert.throws(()=>stageCapacityLocalMigration(f.input),blocked);assert.equal(readFileSync(x,'utf8'),'keep');rmSync(x);
+  const gate=acquireDirectoryLocks([f.journalDir]);try{assert.throws(()=>stageCapacityLocalMigration(f.input),blocked);}finally{gate.releaseAll();}
+  assert.deepEqual(readdirSync(f.relay),['relay.json']);assert.deepEqual(readdirSync(f.journalDir),['di-relay-diagnostic-journal.json']);
+  const db=new PinNodeStore(f.remote);try{assert.equal(db.readPin(f.writer.credential,f.writer.installationId).pin.sequence,0);}finally{db.close();}
+});
+test('nonzero pin blocks migration before any retirement',async t=>{
+  const f=await migrationFixture(t);
+  const db=new PinNodeStore(f.remote);try{
+    db.casPin(f.writer.credential,f.writer.installationId,{schemaVersion:1,selectionDigest:f.input.expectedSelectionDigest,
+      expected:{sequence:0,head:null},next:{sequence:1,head:digest('already-enrolled-anchor')}});
+  }finally{db.close();}
+  assert.throws(()=>stageCapacityLocalMigration(f.input),blocked);
+  assert.deepEqual(readdirSync(f.relay),['relay.json']);assert.deepEqual(readdirSync(f.journalDir),['di-relay-diagnostic-journal.json']);
+  assert.deepEqual(readdirSync(f.destination),[]);
+});
+test('lost committed CAS does not release retired source or replay the anchor',async t=>{
+  const f=await migrationFixture(t,true);
+  assert.throws(()=>stageCapacityLocalMigration(f.input),blocked);
+  assert.throws(()=>assertDiagnosticRuntimeNotRetired(f.journalDir),blocked);
+  assert.throws(()=>tryAcquireLocalRelaySendGate(f.configPath),/blocked|Invalid/);
+  assert.deepEqual(readFileSync(f.journalPath),f.live);assert.deepEqual(readFileSync(join(f.destination,'legacy-live.json')),f.live);
+  assert.ok(readdirSync(f.destination).includes('writer.lock'));assert.ok(readdirSync(f.destination).includes('transition.json'));
+  assert.throws(()=>stageCapacityLocalMigration(f.input),blocked);
+  const db=new PinNodeStore(f.remote);try{assert.equal(db.readPin(f.writer.credential,f.writer.installationId).pin.sequence,1);}finally{db.close();}
 });
