@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { RELAY_MAILBOX_LIMIT } from './relay-limits';
-import { parseRelayBinding, parseRelayEnvelope, receiveRelayFixture, startRelayFixture, type RelayEnvelope, type RelayFixtureStateV1 } from './relay';
+import { parseRelayBinding, parseRelayEnvelope, receiveRelayFixture, startRelayFixture, replayRelayCapacityHistory, RELAY_CAPACITY_HISTORY_LIMIT, type RelayEnvelope, type RelayFixtureStateV1 } from './relay';
 import { expectedServicesSchema, type DiagnosticReport } from './relay-diagnostics';
 
 // A pure, bounded projection of already checked relay records. Replaying a historical
@@ -40,18 +40,17 @@ const payload=z.discriminatedUnion('kind',[
  z.strictObject({kind:z.literal('diagnostic-result'),replyTo:msg,diagnostics:diagnosticSummary,expectedServices:expectedServicesSchema}),
  z.strictObject({kind:z.literal('diagnostic-status'),diagnostics:diagnosticSummary,expectedServices:expectedServicesSchema}),
 ]).refine(v=>!('text' in v)||v.textOmitted===(v.text===null));
-const entry=z.strictObject({messageId:msg,protocolVersion:z.union([z.literal(1),z.literal(2)]),direction:z.enum(['dot-to-agent','agent-to-dot']),
+export const relayConversationEntrySchema=z.strictObject({messageId:msg,protocolVersion:z.union([z.literal(1),z.literal(2)]),direction:z.enum(['dot-to-agent','agent-to-dot']),
   sentAt:utc,providerAt:utc,expiresAt:utc,freshness:z.enum(['within-ttl','expired']),acknowledgedBy:msg.nullable(),answeredBy:msg.nullable(),payload});
-export type RelayConversationEntry=z.infer<typeof entry>;
+export type RelayConversationEntry=z.infer<typeof relayConversationEntrySchema>;
 const replies=(v:RelayConversationEntry)=>'replyTo' in v.payload?v.payload.replyTo:null;
 const responseKind=(v:RelayConversationEntry)=>v.payload.kind==='response'||v.payload.kind==='diagnostic-result';
 const expectedVersion=(v:RelayConversationEntry)=>v.payload.kind.startsWith('diagnostic-')?2:1;
-const relationship=(v:RelayConversationEntry,original:RelayConversationEntry)=>v.direction!==original.direction&&v.sentAt>=original.sentAt&&v.sentAt<original.expiresAt&&
+const relationship=(v:RelayConversationEntry,original:RelayConversationEntry)=>v.direction!==original.direction&&v.sentAt>=original.sentAt&&v.sentAt<original.expiresAt&&v.providerAt<original.expiresAt&&
   (v.payload.kind==='ack'?original.protocolVersion===1&&original.payload.kind!=='ack':v.payload.kind==='response'?original.payload.kind==='question':v.payload.kind==='diagnostic-result'&&original.payload.kind==='diagnostic-request');
-export const relayConversationHistorySchema=z.strictObject({schemaVersion:z.literal(1),source:z.literal('validated-history-projection'),
-  checkedAt:utc,ignored:z.number().int().min(0).max(RELAY_MAILBOX_LIMIT),historyLimit:z.literal([100,RELAY_MAILBOX_LIMIT]),entries:z.array(entry).max(RELAY_MAILBOX_LIMIT),readOnly:z.literal(true),
-  providerIdentityVerified:z.literal(false),executionAuthorized:z.literal(false)}).refine(h=>{
- const rows=new Map<string,RelayConversationEntry>();let prev='';
+type HistoryLinks={entries:RelayConversationEntry[];ignored:number;historyLimit:number;checkedAt:string};
+function validHistoryLinks(h:HistoryLinks):boolean {
+ const rows=new Map<string,RelayConversationEntry>(),acks=new Map<string,string>(),answers=new Map<string,string>();let prev='';
  if(h.entries.length+h.ignored>h.historyLimit)return false;
  for(const v of h.entries){
   const ttl=Date.parse(v.expiresAt)-Date.parse(v.sentAt);
@@ -60,16 +59,27 @@ export const relayConversationHistorySchema=z.strictObject({schemaVersion:z.lite
     v.freshness!==(v.expiresAt<=h.checkedAt?'expired':'within-ttl')||expectedVersion(v)!==v.protocolVersion)return false;
   if(v.protocolVersion===2&&(v.payload.kind==='diagnostic-request'?v.direction!=='dot-to-agent':v.direction!=='agent-to-dot'))return false;
   if('diagnostics' in v.payload&&(v.payload.diagnostics.observedAt>v.sentAt||Date.parse(v.sentAt)-Date.parse(v.payload.diagnostics.observedAt)>120000))return false;
-  const ref=replies(v);if(ref){const original=rows.get(ref);if(!original||!relationship(v,original))return false;}
+  const ref=replies(v);if(ref){
+   const original=rows.get(ref);if(!original||!relationship(v,original))return false;
+   const links=v.payload.kind==='ack'?acks:answers;
+   if(links.has(ref))return false;
+   links.set(ref,v.messageId);
+  }
   rows.set(v.messageId,v);prev=v.providerAt;
  }
  for(const v of rows.values()){
-  const ack=h.entries.filter(x=>x.payload.kind==='ack'&&replies(x)===v.messageId);
-  const answers=h.entries.filter(x=>responseKind(x)&&replies(x)===v.messageId);
-  if(ack.length>1||answers.length>1||v.acknowledgedBy!==(ack[0]?.messageId??null)||v.answeredBy!==(answers[0]?.messageId??null))return false;
+  if(v.acknowledgedBy!==(acks.get(v.messageId)??null)||v.answeredBy!==(answers.get(v.messageId)??null))return false;
  }
  return true;
-});
+}
+export const relayConversationHistorySchema=z.strictObject({schemaVersion:z.literal(1),source:z.literal('validated-history-projection'),
+  checkedAt:utc,ignored:z.number().int().min(0).max(RELAY_MAILBOX_LIMIT),historyLimit:z.literal([100,RELAY_MAILBOX_LIMIT]),entries:z.array(relayConversationEntrySchema).max(RELAY_MAILBOX_LIMIT),readOnly:z.literal(true),
+  providerIdentityVerified:z.literal(false),executionAuthorized:z.literal(false)}).refine(validHistoryLinks);
+export const capacityConversationHistorySchema=z.strictObject({schemaVersion:z.literal(2),source:z.literal('candidate-history-projection'),
+  checkedAt:utc,ignored:z.number().int().min(0).max(RELAY_CAPACITY_HISTORY_LIMIT),historyLimit:z.literal(RELAY_CAPACITY_HISTORY_LIMIT),
+  entries:z.array(relayConversationEntrySchema).max(RELAY_CAPACITY_HISTORY_LIMIT),readOnly:z.literal(true),
+  providerIdentityVerified:z.literal(false),stableSnapshotVerified:z.literal(false),executionAuthorized:z.literal(false)}).refine(validHistoryLinks);
+export type CapacityConversationHistory=z.infer<typeof capacityConversationHistorySchema>;
 export type RelayConversationHistory=z.infer<typeof relayConversationHistorySchema>;
 
 function summarize(report:DiagnosticReport){
@@ -120,10 +130,37 @@ export function projectRelayConversationHistory(input:RelayFixtureStateV1,checke
   if(result.outcome!=='received'||added?.digest!==item.digest)return invalid();
   replay=result.state;originalIds.add(message.messageId);previousAt=at;previousId=id;
  }
+ const entries=projectHistoryRecords(replay.records,checkedAt);
+ return relayConversationHistorySchema.parse({schemaVersion:1,source:'validated-history-projection',checkedAt,ignored:ignored+replay.records.length-entries.length,historyLimit:RELAY_MAILBOX_LIMIT,entries,
+  readOnly:true,providerIdentityVerified:false,executionAuthorized:false});
+}
+
+/** Revalidate candidate records, including omitted V3/V4, in a single bounded
+ * historical replay. Compare each original digest and provider-order position.
+ * The projection never authenticates the source, delivers or grants execution. */
+export function projectCapacityConversationHistory(input:RelayFixtureStateV1,checkedAtInput:string,ignoredInput:number):CapacityConversationHistory{
+ const checkedAt=utc.parse(checkedAtInput),ignored=z.number().int().min(0).max(RELAY_CAPACITY_HISTORY_LIMIT).parse(ignoredInput),binding=parseRelayBinding(input.binding);
+ if(!Array.isArray(input.records)||input.records.length+ignored>RELAY_CAPACITY_HISTORY_LIMIT)return invalid();
+ const observations=input.records.map(item=>({
+  source:'synthetic-fixture',repositoryId:binding.repositoryId,visibility:'private',pullRequestNumber:binding.pullRequestNumber,pullRequestState:'open',
+  commentId:item.commentId,principalId:item.principalId,createdAt:item.providerCreatedAt,updatedAt:item.providerCreatedAt,body:JSON.stringify(item.envelope)
+ }));
+ const replay=replayRelayCapacityHistory(binding,observations,checkedAt);
+ if(replay.ignored!==0||replay.state.records.length!==input.records.length)return invalid();
+ for(const [index,record] of replay.state.records.entries()){
+  const original=input.records[index];
+  if(record.commentId!==original.commentId||record.principalId!==original.principalId||record.providerCreatedAt!==original.providerCreatedAt||record.digest!==original.digest)return invalid();
+ }
+ const entries=projectHistoryRecords(replay.state.records,checkedAt);
+ return capacityConversationHistorySchema.parse({schemaVersion:2,source:'candidate-history-projection',checkedAt,ignored:ignored+replay.state.records.length-entries.length,
+  historyLimit:RELAY_CAPACITY_HISTORY_LIMIT,entries,readOnly:true,providerIdentityVerified:false,stableSnapshotVerified:false,executionAuthorized:false});
+}
+
+function projectHistoryRecords(records:RelayFixtureStateV1['records'],checkedAt:string):RelayConversationEntry[]{
  // Versions 3 and 4 are separate private, on-demand operations; do not persist its IDs or
  // task binding into the existing local conversation history. Retain the actual
  // mailbox capacity by counting these validated records as omitted.
- const historyRecords=replay.records.filter(record=>record.envelope.schemaVersion<3);
+ const historyRecords=records.filter(record=>record.envelope.schemaVersion<3);
  const rows:RelayConversationEntry[]=historyRecords.map(({envelope:m,providerCreatedAt})=>({messageId:m.messageId,protocolVersion:m.schemaVersion===1||m.schemaVersion===2?m.schemaVersion:invalid(),
   direction:m.sender==='dot'?'dot-to-agent':'agent-to-dot',sentAt:m.createdAt,providerAt:providerCreatedAt,expiresAt:m.expiresAt,
   freshness:m.expiresAt<=checkedAt?'expired':'within-ttl',acknowledgedBy:null,answeredBy:null,payload:projectPayload(m)}));
@@ -134,6 +171,5 @@ export function projectRelayConversationHistory(input:RelayFixtureStateV1,checke
   if(v.payload.kind==='ack')original.acknowledgedBy=v.messageId;
   if(responseKind(v))original.answeredBy=v.messageId;
  }
-  return relayConversationHistorySchema.parse({schemaVersion:1,source:'validated-history-projection',checkedAt,ignored:ignored+replay.records.length-historyRecords.length,historyLimit:RELAY_MAILBOX_LIMIT,entries:rows,
-  readOnly:true,providerIdentityVerified:false,executionAuthorized:false});
+ return rows;
 }
