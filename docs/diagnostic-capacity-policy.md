@@ -286,3 +286,45 @@ durables ejecutados ni una instalación real. Sigue pendiente migrar
 V1/V2 sin pérdida, reconciliar estados interrumpidos bajo autorización y
 validar transporte/guard/capacidad operacional. Ninguna transición de
 este corte activa el buzón, autoriza mensajes ni llama a un modelo.
+
+## Corte 7: propuesta de migración de V1/V2 con origen exacto
+
+`prepareDiagnosticCapacityMigration` recibe un conjunto acotado de registros
+legacy (el mismo contrato de 32 registros y parser histórico), el binding
+activo, los bytes exactos del diario vivo V1/V2 y un compromiso seleccionado
+independientemente: instalación, binding raíz/activo, cabeza de historial,
+número de registros, SHA-256 del diario vivo y tipo de linaje. La cabeza de
+rotación por sí sola no acredita el diario vivo: deben coincidir ambos.
+Se valida el UTF-8 y el límite histórico de 16 KiB sin ampliar los parsers
+genéricos ni deducir un pin de los datos locales.
+
+V1 sólo se admite como origen inicial explícito sin historial, con el mismo
+binding raíz/activo. Un V1 tras una rotación, o con cooldown heredado pero
+sin registros que lo acrediten, queda fuera. V2 exige cadena completa
+reconciliada con origen V1 declarado, versión de destino y siguiente origen
+coherentes, binding vigente exacto y ancestros ordenados idénticos a los
+pares ID/digest de todos los diarios previos. Si no hay posts nuevos,
+tiempo y huella deben ser los de la época anterior; en otro caso el tiempo
+avanza estrictamente. Los duplicados, bytes alterados, prefijos, downgrade
+y linajes ambiguos se rechazan.
+
+La propuesta codifica el diario candidato conservando el binding vigente,
+los posts efectivos del diario (incluidos estados sin request), ancestros,
+requests, huella y tiempo. El manifiesto de migración enlaza el compromiso
+de origen, cabeza y número de registros, SHA-256/tamaño de la fuente y
+candidato, selección candidata, digests/conteos/cooldown de cada época
+previa y conteos actuales. No se fabrican nuevos sellos ni se reinicia
+ningún contador. Los registros históricos y el diario original **deben
+conservarse literalmente** como evidencia separada; el manifiesto no los
+reemplaza. El candidato no es una génesis vacía V3 y no se puede enrolar
+como tal en el pin monotónico existente.
+
+El origen externo sigue siendo declarativo: esta función no contacta,
+autentica, persiste ni avanza un pin, verifica retirada de un proceso
+o prueba ausencia de rollback conjunto. No hay migración durable, puesta
+en marcha o permiso de enviar/repetir. Los siguientes pasos requieren
+un ancla de migración explícita, persistencia de evidencia, transport
+versionado y guard operativo. Las pruebas offline ejercen V1 inicial,
+V2 con dos épocas y ocho épocas pequeñas (800 posts históricos
+declarados, no 800 envíos reales), variación de estados, y rechazos de
+fuentes manipuladas y prehistoria no acreditada.

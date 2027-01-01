@@ -1,0 +1,48 @@
+{
+  "schemaVersion": 1,
+  "taskId": "TASK-DI-169",
+  "base": {
+    "algorithm": "sha1",
+    "hash": "6ebc79adda3ac7f07dd38c4b58fcce4df8d98d69"
+  },
+  "allowedPrefixes": [
+    ".github/di-scopes/TASK-DI-169/DEL-CAPACITY-LEGACY-IMPORT.json",
+    "apps/api/src/delivery/diagnostic-rotation-transaction.ts",
+    "apps/api/src/delivery-diagnostic-rotation-transaction.test.ts",
+    "docs/diagnostic-capacity-policy.md"
+  ],
+  "sensitivePrefixes": [
+    ".github",
+    "apps/api/src/delivery/diagnostic-rotation-transaction.ts",
+    "apps/api/src/delivery-diagnostic-rotation-transaction.test.ts"
+  ],
+  "trace": {
+    "revision": 1,
+    "objective": "Prepare a checked offline legacy journal migration preserving exact source lineage and all reservation/post/cooldown evidence.",
+    "requirements": [
+      {
+        "id": "REQ-CAPACITY-LEGACY-IMPORT",
+        "statement": "Require exact source binding, live byte commitment and reconciled pinned history; project unchanged reservations and counters using candidate codec without activation.",
+        "criteria": [
+          {
+            "id": "AC-CAPACITY-LEGACY-IMPORT",
+            "expected": "Accept explicit initial V1 and reconciled V2 with exact inherited reservations, counts and cooldown. Reject lost, stale, mismatched, partial or ambiguous lineage, replay and invalid bytes. No live write or pin authentication claim.",
+            "checks": [
+              "scope",
+              "test",
+              "lint",
+              "build",
+              "secrets"
+            ],
+            "paths": [
+              ".github/di-scopes/TASK-DI-169/DEL-CAPACITY-LEGACY-IMPORT.json",
+              "apps/api/src/delivery/diagnostic-rotation-transaction.ts",
+              "apps/api/src/delivery-diagnostic-rotation-transaction.test.ts",
+              "docs/diagnostic-capacity-policy.md"
+            ]
+          }
+        ]
+      }
+    ]
+  }
+}
