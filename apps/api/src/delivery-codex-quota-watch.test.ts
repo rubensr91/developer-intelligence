@@ -14,10 +14,15 @@ type Msg={method:string;id:string;params:unknown};
 const bucket={limitId:'codex',limitName:'never-copy-private-label',primary:{usedPercent:72,windowDurationMins:300,resetsAt:(base+3600000)/1000},secondary:null,rateLimitReachedType:null,spendControlReached:false};
 const payload={rateLimits:bucket,rateLimitsByLimitId:{codex:bucket},ordinaryUsageAllowed:true,accountId:'never-copy-private-account'};
 const line=(o:unknown)=>JSON.stringify(o)+'\n';
-function fake(respond?:(m:Msg,from:PassThrough)=>void){
+const chatgptAccount={account:{type:'chatgpt',email:'never-copy@example.invalid'},userId:'never-copy-user'};
+const startupMethods=['initialize','initialized','account/read'];
+const quotaRead='account/rateLimits/read';
+function fake(respond?:(m:Msg,from:PassThrough)=>void,accountResponse:unknown=chatgptAccount,changeAfterAccount=false){
  const from=new PassThrough(),to=new PassThrough(),sent:Msg[]=[];
  to.on('data',(b:Buffer)=>{const m=JSON.parse(b.toString()) as Msg;sent.push(m);queueMicrotask(()=>{
-   if(m.method==='initialize')from.write(line({id:m.id,result:{userAgent:'test/1'}}));
+    if(m.method==='initialize')from.write(line({id:m.id,result:{userAgent:'test/1'}}));
+    if(m.method==='account/read')from.write(line({method:'account/updated'})+line({id:m.id,result:accountResponse})+
+      (changeAfterAccount?line({method:'account/updated'}):''));
    if(m.method==='account/rateLimits/read'){if(respond)respond(m,from);else from.write(line({id:m.id,result:payload}));}
  });});
  return{from,to,sent};
@@ -28,24 +33,40 @@ test('long lived connection initializes once, distinct reads and no reflected no
  assert.equal((await session.read()).reason,'observed');time+=61000;
  from.write(line({method:'account/rateLimits/updated',params:{private:'never-copy'}}));
  const r=await session.read();assert.equal(r.reason,'observed');assert.equal(r.quota.pools[0].reportedLevel,'warning');assert.doesNotMatch(JSON.stringify(r),/never-copy/);
- assert.deepEqual(sent.map(x=>x.method),['initialize','initialized','account/rateLimits/read','account/rateLimits/read']);
- assert.notEqual(sent[2].id,sent[3].id);assert.deepEqual(sent[3].params,{excludeResetCreditDetails:true,supportsLunaReserve:false});
+  assert.deepEqual(sent.map(x=>x.method),[...startupMethods,quotaRead,quotaRead]);
+  assert.deepEqual(sent[2].params,{refreshToken:false});
+  assert.notEqual(sent[3].id,sent[4].id);assert.deepEqual(sent[4].params,{excludeResetCreditDetails:true,supportsLunaReserve:false});
  assert.deepEqual(changes,['quota-changed']);
  from.write(line({method:'account/updated',params:{private:'never-copy'}}));
- assert.equal(session.closed,'refresh-required');assert.equal((await session.read()).reason,'refresh-required');assert.equal(sent.length,4);assert.deepEqual(changes,['quota-changed','account-changed']);
+  assert.equal(session.closed,'refresh-required');assert.equal((await session.read()).reason,'refresh-required');assert.equal(sent.length,5);assert.deepEqual(changes,['quota-changed','account-changed']);
  session.close();
-});
+ });
+ test('account readiness is local type-only; missing, API-key or malformed accounts do not read provider limits',async()=>{
+  for(const payload of [{account:null},{account:{type:'apiKey'}},{account:{type:'amazonBedrock'}},{account:{}}]){
+    const f=fake(undefined,payload),session=createCodexQuotaSession(binding,f.from,f.to,()=>{},()=>base);
+    const result=await session.read();assert.equal(result.reason,'source-unavailable');assert.equal(result.readRequestSent,false);
+    assert.deepEqual(f.sent.map(m=>m.method),startupMethods);
+    session.close();
+  }
+ });
+ test('an account change after readiness in the same frame batch prevents the first quota read',async()=>{
+  const f=fake(undefined,chatgptAccount,true),changes:string[]=[];
+  const session=createCodexQuotaSession(binding,f.from,f.to,reason=>changes.push(reason),()=>base);
+  const result=await session.read();
+  assert.equal(result.reason,'refresh-required');assert.equal(result.readRequestSent,false);
+  assert.deepEqual(changes,['account-changed']);assert.deepEqual(f.sent.map(m=>m.method),startupMethods);
+ });
 test('concurrent notifications invalidate response; unexpected requests and expired leases do not get an answer',async()=>{
  const f=fake((m,out)=>out.write(line({id:m.id,result:payload})+line({method:'account/rateLimits/updated'})));
  const s=createCodexQuotaSession(binding,f.from,f.to,()=>{},()=>base);
  assert.equal((await s.read()).reason,'refresh-required');assert.equal(s.closed,null);
- f.from.write(line({method:'account/chatgptAuthTokens/refresh',id:'server'}));assert.equal(s.closed,'server-request');assert.equal(f.sent.length,3);
+  f.from.write(line({method:'account/chatgptAuthTokens/refresh',id:'server'}));assert.equal(s.closed,'server-request');assert.equal(f.sent.length,4);
  const g=fake();const denied=createCodexQuotaSession(binding,g.from,g.to,()=>{},()=>base,()=>false);
  assert.equal((await denied.read()).reason,'source-unavailable');assert.deepEqual(g.sent.map(x=>x.method),['initialize','initialized']);
 });
 test('idle flood/uncorrelated response closes the connection and leaves no usable snapshot',async()=>{
  const f=fake(),s=createCodexQuotaSession(binding,f.from,f.to,()=>{},()=>base);
- await s.read();f.from.write(line({id:'changed',result:payload}));assert.equal(s.closed,'protocol-error');assert.equal(f.sent.length,3);
+  await s.read();f.from.write(line({id:'changed',result:payload}));assert.equal(s.closed,'protocol-error');assert.equal(f.sent.length,4);
  const g=fake(),v=createCodexQuotaSession(binding,g.from,g.to,()=>{},()=>base);
  await v.read();for(let i=0;i<34;i++)g.from.write(line({method:'irrelevant'}));assert.equal(v.closed,'protocol-error');
 });
@@ -69,7 +90,7 @@ test('foreground watcher uses one owned child, same-pool claim and cooldown; not
      }else ctrl.abort();
    }});
    assert.equal(r.state,'stopped');assert.equal(r.stopConfirmed,true);assert.equal(r.processStarted,true);assert.equal(launches,1);assert.equal(signals,0);assert.equal('requests' in r&&r.requests,2);
-   assert.deepEqual(f.sent.map(m=>m.method),['initialize','initialized','account/rateLimits/read','account/rateLimits/read']);
+    assert.deepEqual(f.sent.map(m=>m.method),[...startupMethods,quotaRead,quotaRead]);
    assert.equal(readQuotaCache(dir,t).pools[0].reportedLevel,'unknown');assert.doesNotMatch(JSON.stringify(events),/never-copy|ACCOUNT-SYNTHETIC|POOL-CODEX/);
  }finally{rmSync(dir,{recursive:true,force:true});}
 });

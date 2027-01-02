@@ -418,7 +418,7 @@ En macOS calcular el digest con `shasum -a 256`; en PowerShell, con
 El pin local sólo verifica los bytes seleccionados, no certifica el proveedor
 ni protege contra un proceso hostil del mismo usuario. No usar rutas bajas de
 confianza. La consulta tiene 10 s totales, marcos JSONL de hasta 64 KiB, 128 KiB
-acumulados y 32 mensajes. Los tres mensajes salientes son `initialize`,
+acumulados y 32 mensajes. Sin caché, los tres mensajes salientes son `initialize`,
 `initialized` y `account/rateLimits/read` con `excludeResetCreditDetails:true`,
 `supportsLunaReserve:false`, sin thread ni capacidades experimentales. No se
 responden solicitudes del servidor; actualizaciones de cuota/cuenta concurrentes
@@ -548,6 +548,17 @@ espera y cierra sólo su App Server. No crea conversaciones, no envía prompts,
 no consulta créditos de reinicio ni cambia el modelo, plan o facturación.
 El App Server puede consultar al proveedor usando su configuración local;
 la ejecución de este comando requiere autorización del operador.
+
+Al iniciar la sesión persistente (también en la lectura puntual con caché),
+el handshake incluye una única lectura `account/read` con
+`refreshToken:false`, antes de enviar peticiones de cuota. Sirve para esperar
+la carga inicial de la cuenta y confirmar que es de tipo ChatGPT; no copia
+correo, workspace, ID de usuario ni tokens al resultado o caché. Si la cuenta
+no es ChatGPT o la confirmación falla, se abstiene. Una notificación inicial
+antes de la confirmación no anula una cuota que aún no se ha consultado;
+después de confirmar el tipo, un cambio de cuenta sigue invalidando y
+deteniendo el observador. Confirmar el tipo no prueba que OpenCode y la app
+usen la misma identidad.
 
 La lectura correlacionada `account/rateLimits/read` comparte una reserva SQLite
 por pool con la lectura puntual que especifique `--cache`: un mínimo de 60 s
