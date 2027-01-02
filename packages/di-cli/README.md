@@ -242,3 +242,48 @@ Salida 0 significa **informe interpretado**, incluso si hay fallos
 reportados. Código de salida del test, cobertura, aceptación, consumo
 real y coste siguen sin observarse. Para lecturas ya concedidas, el
 modo `--request` anterior permanece inalterado; no usa modelos.
+
+### Impacto declarado entre paquetes
+
+`di project impact --stdin [--json]` relaciona rutas de cambios Git
+**seleccionadas por el operador** con un inventario explícito de paquetes.
+No recorre el repositorio ni abre ficheros, ejecuta Git o resuelve dependencias.
+Sirve para priorizar revisiones, no para saltarse CI, pruebas o lectura de
+código.
+
+Entrada JSON compacta UTF-8 (una línea; por ejemplo, salida de
+`JSON.stringify`), hasta 64 KiB, 32 paquetes, 1024 rutas de cambio únicas
+y 1024 nombres de dependencia en conjunto:
+
+```json
+{"schemaVersion":1,"packages":[{"root":"packages/lib","name":"@example/lib","dependencies":[]},{"root":"apps/web","name":"@example/web","dependencies":["@example/lib"]}],"changes":["packages/lib/src/index.ts","README.md"]}
+```
+
+```bash
+di project impact --stdin --json < impact.json
+```
+
+Seleccionar las raíces relativas sin solapamiento (no incluir la raíz
+global `.`), nombres de los manifiestos y unión deduplicada de nombres
+de dependencias directas, de desarrollo, opcionales y peer según la
+instantánea deseada. No incluir versiones, URLs, scripts o contenido
+de código. Las rutas pueden extraerse desde `git diff --no-renames
+--name-only -z` verificando código de salida y convirtiendo los registros
+NUL a una lista de texto sin perder bytes. El input debe corresponder al
+mismo checkout/rango; la CLI no verifica esa procedencia.
+
+La salida identifica paquetes por índice (1 = primera entrada), no
+repite nombres o rutas, y separa:
+- cambios directos por prefijo literal de raíz;
+- posibles consumidores transitivos, con distancia mínima en el grafo
+  inverso de coincidencias de nombres;
+- ausencia de ruta **declarada**, que no certifica que un paquete quede
+  sin impacto.
+Los cambios externos a las raíces y los nombres sin coincidencia quedan
+contados como incertidumbre. No demuestra qué dependencias están
+instaladas o si un nombre enlaza localmente, ni descubre imports relativos
+entre paquetes, cambios globales o archivos no observados. Cobertura
+siempre parcial; nunca devuelve una decisión de exclusión de tests.
+Salida 0 indica informe interpretado; salida 1 rechaza entrada inválida,
+ambigua, duplicada o sobre el límite sin volcar datos. JSON identifica el
+input por SHA-256. No consume tokens de LLM.

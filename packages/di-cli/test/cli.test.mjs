@@ -17,7 +17,7 @@ test('portable entrypoint reports its own package version; JSON is versioned and
   const r=cli('version','--json');assert.equal(r.status,0);assert.equal(r.stderr,'');
   assert.deepEqual(JSON.parse(r.stdout),{schemaVersion:1,command:'version',ok:true,result:{name:'Developer Intelligence CLI',version},executionAuthorized:false,modelCalls:0});
   assert.equal(cli('--help').status,0);assert.match(cli().stdout,/di \[help\|version\|paths\|status\|quota\|metrics\|agents list\|project info\|project map\]/);
-  assert.equal(JSON.parse(cli('help','--json').stdout).result.commands.length,17);
+  assert.equal(JSON.parse(cli('help','--json').stdout).result.commands.length,18);
 });
 test('strict bounded arguments do not echo user input, errors are controllable',async()=>{
   for(const args of [['--json','version'],['version','--json','--json'],['unknown'],['--version','extra'],['paths','--execute'],['project'],['project','info','--execute'],['project','search','--json'],['project','map','--execute'],['secret-looking-argument','--json']]){
@@ -243,4 +243,55 @@ test('portable TAP identifies exact failure anchors, omits all source content, a
     const green=JSON.parse(invoke(pass.stdout).stdout).result;
     assert.deepEqual(green.summary,{total:1,passed:1,failed:0});assert.equal(green.processExitCode,null);
   }finally{rmSync(dir,{recursive:true,force:true});}
+});
+
+test('declared package impact uses reverse shortest distances, exact roots and partial coverage without revealing paths',()=>{
+  const report={schemaVersion:1,packages:[
+    {root:'pkg/secret-lib',name:'@x/secret-lib',dependencies:['@x/cycle']},
+    {root:'pkg/a',name:'@x/a',dependencies:['@x/secret-lib','external-private']},
+    {root:'pkg/b',name:'@x/b',dependencies:['@x/secret-lib']},
+    {root:'pkg/cycle',name:'@x/cycle',dependencies:['@x/a','@x/b']},
+    {root:'pkg/far',name:'@x/far',dependencies:['@x/cycle']},
+    {root:'pkg/unrelated',name:'@x/unrelated',dependencies:[]},
+  ],changes:['pkg/secret-lib/src/a.ts','pkg/secret-lib/package.json','pkg/secret-lib-copy/hidden','README.md']};
+  const invoke=(input,args=['project','impact','--stdin','--json'])=>spawnSync(process.execPath,[bin,...args],{encoding:'utf8',input,timeout:5000});
+  const raw=JSON.stringify(report)+'\n',run=invoke(raw);
+  assert.equal(run.status,0,run.stderr);
+  const v=JSON.parse(run.stdout).result;
+  assert.equal(v.inputSha256,createHash('sha256').update(raw).digest('hex'));
+  assert.equal(v.directPackages,1);assert.equal(v.possibleConsumers,4);assert.equal(v.nameMatchedEdges,6);
+  assert.equal(v.changedPaths,4);assert.equal(v.outsideSelectedRoots,2);
+  assert.deepEqual(v.packages.map(p=>[p.packageIndex,p.state,p.distance,p.directChanges,p.unmatchedDependencyNames]),[
+    [1,'direct-change',0,2,0],[2,'possible-consumer',1,0,1],[3,'possible-consumer',1,0,0],
+    [4,'possible-consumer',2,0,0],[5,'possible-consumer',3,0,0],[6,'no-declared-path',null,0,0]]);
+  assert.equal(v.coverage,'partial');assert.equal(v.resolutionVerified,false);assert.equal(v.sourceImportsObserved,false);
+  assert.equal(v.unaffectedVerified,false);assert.equal(v.testsSelected,false);assert.equal(v.modelCalls,0);
+  assert.doesNotMatch(run.stdout+run.stderr,/secret-lib|external-private|README\.md|pkg\//);
+  const text=invoke(raw,['project','impact','--stdin']);
+  assert.match(text.stdout,/Paquete #5: possible-consumer, distancia 3/);
+  assert.doesNotMatch(text.stdout+text.stderr,/secret-lib|external-private|README\.md|pkg\//);
+  // Another directly touched consumer stays a direct seed, even with a cycle.
+  const multi=JSON.parse(invoke(JSON.stringify({...report,changes:['pkg/secret-lib/a.ts','pkg/cycle/a.ts']})).stdout).result;
+  assert.deepEqual(multi.packages.map(p=>p.distance),[0,1,1,0,1,null]);
+  const empty=JSON.parse(invoke(JSON.stringify({...report,changes:[]})).stdout).result;
+  assert.equal(empty.directPackages,0);assert.equal(empty.possibleConsumers,0);assert.equal(empty.unaffectedVerified,false);
+  // Invalid and ambiguous input must never disclose its contents.
+  for(const bad of [
+    {...report,changes:['pkg/secret-lib/x','pkg/secret-lib/x']},
+    {...report,changes:['../private-source']},
+    {...report,changes:['C:/private-source']},
+    {...report,packages:[report.packages[0],{...report.packages[1],root:'PKG/secret-lib/deep'}]},
+    {...report,packages:[report.packages[0],{...report.packages[1],name:report.packages[0].name}]},
+    {...report,packages:[{...report.packages[0],dependencies:['@x/secret-lib']}]},
+    {...report,packages:[{...report.packages[0],dependencies:['a','a']}]},
+    {...report,packages:[{...report.packages[0],other:'private-source'}]},
+    {...report,packages:[]},
+    {...report,changes:Array.from({length:1025},(_,i)=>'path'+i)},
+  ]){
+    const r=invoke(JSON.stringify(bad));assert.equal(r.status,1);assert.equal(r.stdout,'');assert.doesNotMatch(r.stderr,/private-source|secret-lib/);
+  }
+  for(const invalid of [raw.replace('{','{"schemaVersion":1,'),' x',Buffer.from([255]),Buffer.alloc(64*1024+1,65)]){
+    const r=invoke(invalid);assert.equal(r.status,1);assert.equal(r.stdout,'');
+  }
+  assert.equal(invoke(raw,['project','impact','--execute']).status,2);
 });

@@ -18,7 +18,7 @@ try{
   mkdirSync(prefix);
   const packed=JSON.parse(npmCall(['pack','--json','--pack-destination',tmp]));
   assert.equal(packed.length,1);assert.ok(/^[A-Za-z0-9._-]+\.tgz$/.test(packed[0].filename));
-  const names=packed[0].files.map(f=>f.path).sort();assert.deepEqual(names,['LICENSE','README.md','bin/di.mjs','lib/agents.mjs','lib/change-analysis.mjs','lib/cli.mjs','lib/diagnose.mjs','lib/flat-tap.mjs','lib/metrics.mjs','lib/project.mjs','lib/quota.mjs','lib/request.mjs','lib/status.mjs','lib/task-plan.mjs','package.json']);
+  const names=packed[0].files.map(f=>f.path).sort();assert.deepEqual(names,['LICENSE','README.md','bin/di.mjs','lib/agents.mjs','lib/change-analysis.mjs','lib/cli.mjs','lib/diagnose.mjs','lib/flat-tap.mjs','lib/metrics.mjs','lib/package-impact.mjs','lib/project.mjs','lib/quota.mjs','lib/request.mjs','lib/status.mjs','lib/task-plan.mjs','package.json']);
   npmCall(['install','--prefix',prefix,'--offline','--ignore-scripts','--no-audit','--no-fund','--no-save','--package-lock=false',join(tmp,packed[0].filename)]);
   const installed=join(prefix,'node_modules','.bin','di'),checks=[];
   const samples=[];let bytes;
@@ -39,6 +39,8 @@ try{
   const map=JSON.parse(execute(['project','map','--json']));assert.equal(map.result.status,'observed');assert.equal(map.result.contentsRead,false);assert.equal(map.executionAuthorized,false);checks.push('project-map');
   const changes=JSON.parse(execute(['project','analyze','--stdin','--json'],{input:Buffer.from('2\t1\tfile.ts\0-\t-\tasset.bin\0')}));
   assert.deepEqual(changes.result.totals,{files:2,binaryFiles:1,addedTextLines:2,deletedTextLines:1});assert.equal(changes.result.pathsIncluded,false);checks.push('project-analyze');
+  const impact=JSON.parse(execute(['project','impact','--stdin','--json'],{input:Buffer.from(JSON.stringify({schemaVersion:1,packages:[{root:'p/lib',name:'lib',dependencies:[]},{root:'p/app',name:'app',dependencies:['lib']}],changes:['p/lib/a.ts']}))}));
+  assert.equal(impact.result.directPackages,1);assert.equal(impact.result.possibleConsumers,1);assert.equal(impact.result.resolutionVerified,false);checks.push('project-impact');
   const tap=Buffer.from("TAP version 13\n# Subtest: data-omitted\nok 1 - data-omitted\n  ---\n  duration_ms: 1\n  type: 'test'\n  ...\n1..1\n# tests 1\n# suites 0\n# pass 1\n# fail 0\n# cancelled 0\n# skipped 0\n# todo 0\n# duration_ms 2\n");
   const tapView=JSON.parse(execute(['tests','summarize','--stdin','--json'],{input:tap}));
   assert.deepEqual(tapView.result.summary,{total:1,passed:1,failed:0});assert.equal(tapView.result.sourceTextIncluded,false);assert.equal(tapView.result.processExitCode,null);checks.push('tests-summarize');
