@@ -7,6 +7,7 @@ import { collectLocalAgents } from './agents.mjs';
 import { projectInfo, projectMap } from './project.mjs';
 import { analyzeChanges, readChangeAnalysisStdin, renderChangeAnalysis } from './change-analysis.mjs';
 import { requestCommands, isRequestCommand, compileGatewayRequest } from './request.mjs';
+import { projectTap, readTapStdin, renderTap } from './flat-tap.mjs';
 import { projectDiagnosis, readDiagnosisStdin, renderDiagnosis } from './diagnose.mjs';
 import { isTaskPlanCommand,readTaskPlanStdin,projectTaskPlan,renderTaskPlan } from './task-plan.mjs';
 
@@ -24,6 +25,7 @@ const commands=Object.freeze([
   {name:'project analyze --stdin',description:'Resume metadatos Git declarados, sin ejecutar Git.'},
   {name:'diagnose --stdin',description:'Resume un informe de supervisor explícito, sin repararlo.'},
   {name:'tasks plan --stdin',description:'Muestra la inspección de tareas del runtime DI, sin ejecución.'},
+  {name:'tests summarize --stdin',description:'Resume un TAP plano explícito sin mostrar texto original.'},
   ...requestCommands,
 ]);
 /** @typedef {{command:'help'|'version'|'paths'|'status'|'quota'|'metrics'|'agents-list'|'project-info'|'project-map',json:boolean}} Command */
@@ -78,13 +80,18 @@ export function stateLocation(platform=process.platform,env=process.env,home=hom
 const envelope=(command,result)=>({schemaVersion:VERSION_SCHEMA,command,ok:true,result,executionAuthorized:false,modelCalls:0});
 const helpText=()=>['Developer Intelligence CLI','Uso: di [help|version|paths|status|quota|metrics|agents list|project info|project map] [--json]','',...commands.map(c=>`  ${c.name.padEnd(10)} ${c.description}`),'','--request requiere --context CTX-ID y --budget BYTES (1024–16384); emite JSON, no consulta ni autoriza. Consulta README para opciones.','tasks plan --stdin [--json] recibe la inspección de tareas de DI.', '--help y --version funcionan también. Ningún comando usa un modelo.'].join('\n');
 /** @param {string[]} args @param {unknown} version
- * @param {{platform?:string,env?:NodeJS.ProcessEnv,home?:string,statusProbe?:typeof collectLocalStatus,quotaProbe?:typeof collectLocalQuota,metricsProbe?:typeof collectLocalMetrics,agentsProbe?:typeof collectLocalAgents,taskPlanInput?:()=>Buffer,changeAnalysisInput?:()=>Buffer|Promise<Buffer>,diagnoseInput?:()=>Buffer|Promise<Buffer>}} system
+ * @param {{platform?:string,env?:NodeJS.ProcessEnv,home?:string,statusProbe?:typeof collectLocalStatus,quotaProbe?:typeof collectLocalQuota,metricsProbe?:typeof collectLocalMetrics,agentsProbe?:typeof collectLocalAgents,taskPlanInput?:()=>Buffer,changeAnalysisInput?:()=>Buffer|Promise<Buffer>,diagnoseInput?:()=>Buffer|Promise<Buffer>,tapInput?:()=>Buffer|Promise<Buffer>}} system
  * @returns {Promise<{code:number,stdout:string,stderr:string}>} */
 export async function runCli(args,version,system={}){
   const json=Array.isArray(args)&&args.includes('--json');
   const error=(code,message)=>({code,stdout:'',stderr:json?JSON.stringify({schemaVersion:VERSION_SCHEMA,ok:false,error:{code,message},executionAuthorized:false,modelCalls:0})+'\n':message+'\n'});
   try{
     if(typeof version!=='string'||!/^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/.test(version)||version.length>80)return error(1,'Versión instalada no verificable.');
+    if(args[0]==='tests'&&args[1]==='summarize'&&args[2]!=='--request'){
+      if(args.length!==(json?4:3)||args[2]!=='--stdin'||json&&args[3]!=='--json')return error(2,'Uso: di tests summarize --stdin [--json].');
+      try{const result=projectTap(await (system.tapInput??readTapStdin)());return {code:result.status==='unavailable'?1:0,stdout:(json?JSON.stringify(envelope('tests-summarize',result)):renderTap(result))+'\n',stderr:''};}
+      catch{return error(1,'Informe TAP no disponible o inválido.');}
+    }
     // Explicit request output is a raw single JSON document, not a query result.
     if(isRequestCommand(args)){
       try{return {code:0,stdout:JSON.stringify(compileGatewayRequest(args))+'\n',stderr:''};}

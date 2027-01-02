@@ -1,0 +1,57 @@
+{
+  "schemaVersion": 1,
+  "taskId": "TASK-DI-321",
+  "base": {
+    "algorithm": "sha1",
+    "hash": "5923698b5236aa57082e47fc6633eed5254d97ef"
+  },
+  "allowedPrefixes": [
+    ".github/di-scopes/TASK-DI-321/DEL-CLI-NATIVE-TAP.json",
+    "packages/di-cli/lib/flat-tap.mjs",
+    "packages/di-cli/lib/cli.mjs",
+    "packages/di-cli/test/cli.test.mjs",
+    "packages/di-cli/test/pack.mjs",
+    "packages/di-cli/README.md",
+    "apps/api/src/delivery/context-gateway-output.ts",
+    "apps/api/src/delivery-context-gateway-output.test.ts"
+  ],
+  "sensitivePrefixes": [
+    ".github",
+    "packages/di-cli/test",
+    "packages/di-cli/test/cli.test.mjs",
+    "apps/api/src/delivery-context-gateway-output.test.ts"
+  ],
+  "trace": {
+    "revision": 1,
+    "objective": "Portable metadata-only TAP summary sharing strict flat test grammar with Context Gateway.",
+    "requirements": [
+      {
+        "id": "REQ-CLI-NATIVE-TAP",
+        "statement": "Reuse grammar; preserve API scanner and output, project only counts, digest, failure and diagnostic line ranges from bounded explicit TAP stdin. Never execute tests.",
+        "criteria": [
+          {
+            "id": "AC-CLI-NATIVE-TAP",
+            "expected": "Real flat TAP success and failure agree with API counts and line anchors; malformed, nested and oversized reports abstain. No raw names or diagnostic text output. Existing Gateway scanner remains required. Installed CLI pack.",
+            "checks": [
+              "scope",
+              "test",
+              "lint",
+              "build",
+              "secrets"
+            ],
+            "paths": [
+              ".github/di-scopes/TASK-DI-321/DEL-CLI-NATIVE-TAP.json",
+              "packages/di-cli/lib/flat-tap.mjs",
+              "packages/di-cli/lib/cli.mjs",
+              "packages/di-cli/test/cli.test.mjs",
+              "packages/di-cli/test/pack.mjs",
+              "packages/di-cli/README.md",
+              "apps/api/src/delivery/context-gateway-output.ts",
+              "apps/api/src/delivery-context-gateway-output.test.ts"
+            ]
+          }
+        ]
+      }
+    ]
+  }
+}

@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn,spawnSync } from 'node:child_process';
 import { once } from 'node:events';
-import { readFileSync,mkdtempSync,existsSync,rmSync } from 'node:fs';
+import { readFileSync,mkdtempSync,existsSync,rmSync,writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
@@ -17,7 +17,7 @@ test('portable entrypoint reports its own package version; JSON is versioned and
   const r=cli('version','--json');assert.equal(r.status,0);assert.equal(r.stderr,'');
   assert.deepEqual(JSON.parse(r.stdout),{schemaVersion:1,command:'version',ok:true,result:{name:'Developer Intelligence CLI',version},executionAuthorized:false,modelCalls:0});
   assert.equal(cli('--help').status,0);assert.match(cli().stdout,/di \[help\|version\|paths\|status\|quota\|metrics\|agents list\|project info\|project map\]/);
-  assert.equal(JSON.parse(cli('help','--json').stdout).result.commands.length,16);
+  assert.equal(JSON.parse(cli('help','--json').stdout).result.commands.length,17);
 });
 test('strict bounded arguments do not echo user input, errors are controllable',async()=>{
   for(const args of [['--json','version'],['version','--json','--json'],['unknown'],['--version','extra'],['paths','--execute'],['project'],['project','info','--execute'],['project','search','--json'],['project','map','--execute'],['secret-looking-argument','--json']]){
@@ -198,4 +198,49 @@ test('project analyze waits for delayed multi-chunk binary stdin',async()=>{
  await delay(40);child.stdin.end(Buffer.from('-\tasset.bin\0'));
  assert.deepEqual(await done,[0,null]);assert.equal(stderr,'');
  assert.deepEqual(JSON.parse(stdout).result.totals,{files:2,binaryFiles:1,addedTextLines:1,deletedTextLines:2});
+});
+
+test('portable TAP identifies exact failure anchors, omits all source content, and reports unknown for malformed input',()=>{
+  const dir=mkdtempSync(join(tmpdir(),'di-portable-tap-'));
+  try{
+    const fixture=join(dir,'fixture.test.mjs'),env={...process.env};delete env.NODE_TEST_CONTEXT;
+    writeFileSync(fixture,"import {test} from 'node:test';\nimport assert from 'node:assert/strict';\nfor(let i=0;i<30;i++)test('private-report-'+i,()=>assert.ok(true));\ntest('private-failure-a',()=>assert.equal(1,2,'private-cause-a'));\ntest('private-failure-b',()=>assert.equal(3,4,'private-cause-b'));\n");
+    const run=spawnSync(process.execPath,['--test','--test-reporter=tap',fixture],{encoding:'utf8',env,timeout:10000});
+    assert.equal(run.status,1,run.stderr);assert.ok(run.stdout.startsWith('TAP version 13'));
+    const invoke=(input,args=['tests','summarize','--stdin','--json'])=>spawnSync(process.execPath,[bin,...args],{encoding:'utf8',input,timeout:5000});
+    const result=invoke(run.stdout);assert.equal(result.status,0,result.stderr);
+    const view=JSON.parse(result.stdout).result,lines=run.stdout.replace(/\r\n/g,'\n').split('\n');
+    assert.deepEqual(view.summary,{total:32,passed:30,failed:2});assert.equal(view.status,'reported-fail');
+    assert.equal(view.sourceDigest,createHash('sha256').update(run.stdout).digest('hex'));
+    assert.equal(view.processExitCode,null);assert.equal(view.taskAcceptance,null);assert.equal(view.contentSafetyVerified,false);
+    assert.equal(view.executionAuthorized,false);assert.equal(view.modelCalls,0);assert.equal(view.sourceTextIncluded,false);
+    assert.equal(view.failures.length,2);
+    for(const [i,f] of view.failures.entries()){
+      assert.match(lines[f.line-1],new RegExp('^not ok '+(i+31)+' - private-failure-'));
+      assert.ok(f.diagnosticRanges.flatMap(x=>lines.slice(x.startLine-1,x.endLine)).some(line=>line.includes('private-cause-')));
+    }
+    const rendered=invoke(run.stdout,['tests','summarize','--stdin']);
+    assert.equal(rendered.status,0);assert.match(rendered.stdout,/2 fallidas/);
+    assert.doesNotMatch(result.stdout+rendered.stdout+result.stderr+rendered.stderr,/private-|fixture\.test/);
+    assert.ok(Buffer.byteLength(rendered.stdout)<Buffer.byteLength(run.stdout));
+    // CRLF transport preserves line anchors but changes the source identity.
+    const windows=run.stdout.replace(/\r?\n/g,'\r\n');
+    const w=JSON.parse(invoke(windows).stdout).result;assert.deepEqual(w.failures,view.failures);
+    assert.equal(w.sourceDigest,createHash('sha256').update(windows).digest('hex'));
+    for(const bad of [run.stdout.replace('# fail 2','# fail 0'),run.stdout.replace('# suites 0','# suites 1'),
+      run.stdout.replace('not ok 31','not ok 30'),run.stdout.slice(0,-1),run.stdout.replace('  failureType:','  unexpected:'),
+      'TAP version 13\n# private-input\n',Buffer.from([255,254])]){
+      const r=invoke(bad);assert.equal(r.status,1,r.stderr);const v=JSON.parse(r.stdout).result;
+      assert.equal(v.status,'unavailable');assert.equal(v.summary,null);assert.deepEqual(v.failures,[]);
+      assert.doesNotMatch(r.stdout+r.stderr,/private-/);
+    }
+    assert.equal(invoke(Buffer.alloc(256*1024+1,65)).status,1);
+    assert.equal(invoke('', ['tests','summarize','--execute']).status,2);
+    // Producer status and acceptance are not inferred even from a full pass.
+    writeFileSync(fixture,"import {test} from 'node:test';\ntest('private-pass',()=>{});\n");
+    const pass=spawnSync(process.execPath,['--test','--test-reporter=tap',fixture],{encoding:'utf8',env,timeout:10000});
+    assert.equal(pass.status,0,pass.stderr);
+    const green=JSON.parse(invoke(pass.stdout).stdout).result;
+    assert.deepEqual(green.summary,{total:1,passed:1,failed:0});assert.equal(green.processExitCode,null);
+  }finally{rmSync(dir,{recursive:true,force:true});}
 });
