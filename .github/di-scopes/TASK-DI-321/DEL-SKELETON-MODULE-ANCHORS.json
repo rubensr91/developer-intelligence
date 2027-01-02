@@ -1,0 +1,47 @@
+{
+  "schemaVersion": 1,
+  "taskId": "TASK-DI-321",
+  "base": {
+    "algorithm": "sha1",
+    "hash": "c720fdfb30a58776f965f9b7d5ae057c4f8fb67e"
+  },
+  "allowedPrefixes": [
+    ".github/di-scopes/TASK-DI-321/DEL-SKELETON-MODULE-ANCHORS.json",
+    "apps/api/src/delivery/context-gateway-ast.ts",
+    "apps/api/src/delivery-context-gateway-ast.test.ts",
+    "docs/context-gateway.md"
+  ],
+  "sensitivePrefixes": [
+    ".github",
+    "apps/api/src/delivery-context-gateway-ast.test.ts"
+  ],
+  "trace": {
+    "revision": 1,
+    "objective": "Preserve bounded syntactic evidence of literal relative module references omitted by TypeScript skeletons.",
+    "requirements": [
+      {
+        "id": "REQ-SKELETON-MODULE-ANCHORS",
+        "statement": "Project exact candidate anchors from selected source only without resolving modules, executing code or revealing unrelated arguments.",
+        "criteria": [
+          {
+            "id": "AC-SKELETON-MODULE-ANCHORS",
+            "expected": "Recover exact DI createRequire path, bounded literal import/require candidates; computed values and unrelated strings omitted. Preserve source, scanner, budget and exact offsets; no resolution or complete-graph claims.",
+            "checks": [
+              "scope",
+              "test",
+              "lint",
+              "build",
+              "secrets"
+            ],
+            "paths": [
+              ".github/di-scopes/TASK-DI-321/DEL-SKELETON-MODULE-ANCHORS.json",
+              "apps/api/src/delivery/context-gateway-ast.ts",
+              "apps/api/src/delivery-context-gateway-ast.test.ts",
+              "docs/context-gateway.md"
+            ]
+          }
+        ]
+      }
+    ]
+  }
+}

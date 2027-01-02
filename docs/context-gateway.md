@@ -388,6 +388,18 @@ y después se analiza sintácticamente con el parser oficial de TypeScript.
   `inject(Service)` declarado, sin resolver módulos ni ejecutarlo); si contienen
   funciones o exceden el límite quedan en cabecera omitida. No hay resolución de
   imports ni inferencia de tipos.
+- En inicializadores de variables de nivel superior, una referencia literal
+  relativa en `import(...)`, `require(...)` o el patrón
+  `createRequire(__filename)(resolve(__dirname, ...))` (con imports de valor
+  nombrados de `createRequire` desde `node:module` y de `resolve`, sin asumir
+  de qué módulo proviene ni cómo funciona este último) conserva una ancla
+  adicional `other` / `module-reference-candidate`. La firma y los offsets
+  contienen sólo el literal exacto; sin argumentos ajenos, rutas absolutas,
+  expresiones calculadas, escapes ni descenso a cuerpos. Es una pista
+  sintáctica (incluidos posibles homónimos de `require` o resolvers propios), no prueba de
+  resolución, binding, dependencia ejecutada ni ausencia de otras relaciones.
+  No usarla para excluir pruebas. Está sujeta al mismo scanner, presupuesto,
+  caché y scope de los demás símbolos.
 - Cada símbolo incluye `startLine`/`endLine` 1-based reales según el modelo de
   líneas compartido con `slice` (CRLF/LF/U+2028/U+2029 sin normalizar bytes),
   `startOffset`/`endOffset` en bytes UTF-8 del fichero, `signature` con un
