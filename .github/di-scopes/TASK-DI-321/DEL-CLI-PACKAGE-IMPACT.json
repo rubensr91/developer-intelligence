@@ -1,0 +1,52 @@
+{
+  "schemaVersion": 1,
+  "taskId": "TASK-DI-321",
+  "base": {
+    "algorithm": "sha1",
+    "hash": "805ecac77e9a059c35011cdd53dd7adeb16ae552"
+  },
+  "allowedPrefixes": [
+    ".github/di-scopes/TASK-DI-321/DEL-CLI-PACKAGE-IMPACT.json",
+    "packages/di-cli/lib/package-impact.mjs",
+    "packages/di-cli/lib/cli.mjs",
+    "packages/di-cli/test/cli.test.mjs",
+    "packages/di-cli/test/pack.mjs",
+    "packages/di-cli/README.md"
+  ],
+  "sensitivePrefixes": [
+    ".github",
+    "packages/di-cli/test",
+    "packages/di-cli/test/cli.test.mjs"
+  ],
+  "trace": {
+    "revision": 1,
+    "objective": "Bounded portable triage of declared package impact from explicit metadata, without model or repository reads.",
+    "requirements": [
+      {
+        "id": "REQ-CLI-PACKAGE-IMPACT",
+        "statement": "Compute direct changed packages and possible transitive consumers by declared dependency names; preserve partial coverage and omit raw names and paths.",
+        "criteria": [
+          {
+            "id": "AC-CLI-PACKAGE-IMPACT",
+            "expected": "Exact direct changes, shortest reverse distances, cycles and shared changes in bounded inventory; unknown coverage and no resolved-edge claim. Invalid input fails without leaks. Real installed portable package.",
+            "checks": [
+              "scope",
+              "test",
+              "lint",
+              "build",
+              "secrets"
+            ],
+            "paths": [
+              ".github/di-scopes/TASK-DI-321/DEL-CLI-PACKAGE-IMPACT.json",
+              "packages/di-cli/lib/package-impact.mjs",
+              "packages/di-cli/lib/cli.mjs",
+              "packages/di-cli/test/cli.test.mjs",
+              "packages/di-cli/test/pack.mjs",
+              "packages/di-cli/README.md"
+            ]
+          }
+        ]
+      }
+    ]
+  }
+}
