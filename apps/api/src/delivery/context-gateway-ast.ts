@@ -596,6 +596,49 @@ export function extractTypeScriptSkeleton(
       symbols.push(symbol);
     };
 
+    // These are syntax candidates, not a resolved dependency graph. Only
+    // project the exact relative literal; never expose other call arguments,
+    // descend into executable bodies or evaluate a path expression.
+    const hasNamedModuleImport = (moduleName: string, localName: string): boolean =>
+      sourceFile.statements.some(statement => ts.isImportDeclaration(statement) &&
+        ts.isStringLiteral(statement.moduleSpecifier) && statement.moduleSpecifier.text === moduleName &&
+        statement.importClause !== undefined && !statement.importClause.isTypeOnly &&
+        statement.importClause.namedBindings !== undefined &&
+        ts.isNamedImports(statement.importClause.namedBindings) &&
+        statement.importClause.namedBindings.elements.some(element => !element.isTypeOnly &&
+          element.name.text === localName && (element.propertyName?.text ?? element.name.text) === localName));
+    const createRequireImported = hasNamedModuleImport('node:module', 'createRequire');
+    const resolveImported = hasNamedModuleImport('node:path', 'resolve');
+    const isIdentifierNamed = (node: ts.Node, name: string): boolean => ts.isIdentifier(node) && node.text === name;
+    const ordinaryCall = (node: ts.Expression): node is ts.CallExpression =>
+      ts.isCallExpression(node) && node.questionDotToken === undefined;
+    const relativeModuleLiteral = (initializer: ts.Expression): ts.StringLiteral | null => {
+      const call = unwrapExpression(initializer);
+      if (!ordinaryCall(call) || call.arguments.length !== 1) return null;
+      let literal = call.arguments[0];
+      if (call.expression.kind !== ts.SyntaxKind.ImportKeyword && !isIdentifierNamed(call.expression, 'require')) {
+        if (!createRequireImported || !resolveImported || !ordinaryCall(call.expression) ||
+            !isIdentifierNamed(call.expression.expression, 'createRequire') ||
+            call.expression.arguments.length !== 1 || !isIdentifierNamed(call.expression.arguments[0], '__filename') ||
+            !ordinaryCall(literal) || !isIdentifierNamed(literal.expression, 'resolve') ||
+            literal.arguments.length !== 2 || !isIdentifierNamed(literal.arguments[0], '__dirname')) return null;
+        literal = literal.arguments[1];
+      }
+      if (!ts.isStringLiteral(literal)) return null;
+      const spelling = rawText(literal, sourceFile, sourceText);
+      // Do not decode escapes or accept arbitrary strings as module paths.
+      if (spelling.slice(1, -1) !== literal.text || literal.text.length > 240 ||
+          !/^(?:\.\.?\/)+(?:[A-Za-z0-9._@-]+\/)*[A-Za-z0-9._@-]+$/.test(literal.text) ||
+          literal.text.split('/').at(-1) === '.' || literal.text.split('/').at(-1) === '..') return null;
+      return literal;
+    };
+    const emitModuleCandidate = (initializer: ts.Expression): void => {
+      const literal = relativeModuleLiteral(initializer);
+      if (!literal) return;
+      const start = literal.getStart(sourceFile);
+      pushSymbol('other', 'module-reference-candidate', start, literal.end, start, literal.end, false);
+    };
+
     const pushDecorator = (decorator: ts.Decorator): void => {
       checkpoint();
       const expression = ts.isCallExpression(decorator.expression) ? decorator.expression.expression : decorator.expression;
@@ -838,6 +881,7 @@ export function extractTypeScriptSkeleton(
             pushSymbol('property', declarationName(declaration, sourceFile, sourceText), symbolStart, declaration.end,
               signatureStart, declaration.end, false);
           }
+          if (initializer) emitModuleCandidate(initializer);
           const routeArray = routeArrayOfDeclaration(declaration, sourceFile, sourceText, angularImports);
           if (routeArray) extractRouteArray(routeArray, declarationName(declaration, sourceFile, sourceText), 0);
         }

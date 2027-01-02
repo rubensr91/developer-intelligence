@@ -1125,3 +1125,58 @@ test('retrabajo 2 guards: offset slice respects caps.maxSliceLines with a large 
   assert.equal(threeLineRange.completeness.reason, 'limit-exceeded');
   assert.deepEqual(threeLineRange.data.items, []);
 });
+
+test('literal module candidates preserve only exact bounded anchors and never infer computed paths', () => {
+  const source = [
+    "import { createRequire } from 'node:module';",
+    "import { resolve } from 'node:path';",
+    "const { parser } = createRequire(__filename)(resolve(__dirname, '../../../../packages/di-cli/lib/flat-tap.mjs')) as unknown;",
+    "const lazy = import('./lazy');",
+    "const legacy = require('../legacy.cjs');",
+    "const computed = import(name);",
+    "const configured = require(process.env.MODULE);",
+    "const unrelated = other('./not-a-module');",
+    "const absolute = require('/etc/hosts');",
+    "const bare = require('external');",
+    "const escaped = require('./\\u006dod');",
+    "const extra = import('./extra', options);",
+    "const invalid = createRequire(__filename)(resolve(other, './not-relative-here'));",
+    "const fake = \"require('./inside-text')\";",
+    "// require('./comment')",
+    "function nested() { return require('./nested'); }",
+  ].join('\n') + '\n';
+  const result = extractTypeScriptSkeleton('src/example.ts', source);
+  assert.equal(result.ok, true);
+  if (!result.ok) return;
+  const candidates = result.symbols.filter(symbol => symbol.name === 'module-reference-candidate');
+  assert.deepEqual(candidates.map(symbol => [symbol.kind, symbol.startLine, symbol.signature]), [
+    ['other', 3, "'../../../../packages/di-cli/lib/flat-tap.mjs'"],
+    ['other', 4, "'./lazy'"], ['other', 5, "'../legacy.cjs'"],
+  ]);
+  for (const candidate of candidates) {
+    assert.equal(Buffer.from(source).subarray(candidate.startOffset, candidate.endOffset).toString('utf8'), candidate.signature);
+    assert.equal(candidate.omittedBody, false);
+  }
+  const unknown = extractTypeScriptSkeleton('src/unknown.ts', "const x = createRequire(__filename)(resolve(__dirname, './not-observed'));\n");
+  assert.equal(unknown.ok, true);
+  if (unknown.ok) assert.equal(unknown.symbols.some(symbol => symbol.name === 'module-reference-candidate'), false);
+});
+
+test('sealed skeleton retains literal candidate without reading its target, exact digest and slice remain bound', t => {
+  const f = fixture(t);
+  const source = "// café 🙂\r\nconst mod = require('../not-in-snapshot.mjs');\r\n";
+  f.write('src/source.ts', source);
+  const reader = createContextGatewayReader(f.config());
+  const response = reader.execute(f.skeleton('src/source.ts'));
+  assert.equal(response.status, 'ok');
+  const item = skeletonItem(response);
+  assert.equal(item.fileDigest, sha256(source));
+  const candidate = item.symbols.find(symbol => symbol.name === 'module-reference-candidate');
+  assert.ok(candidate);
+  assert.equal(candidate.signature, "'../not-in-snapshot.mjs'");
+  assertVerifiableRanges(source, [candidate]);
+  assert.equal(reader.execute(f.skeleton('not-in-snapshot.mjs')).status, 'blocked');
+  const slice = reader.execute(f.slice('src/source.ts', candidate.startLine, candidate.endLine, {sourceDigest:item.fileDigest}));
+  assert.equal(slice.status, 'ok');
+  assert.equal((slice.data.items[0] as {content:string}).content, linesOf(source)[1]);
+});
