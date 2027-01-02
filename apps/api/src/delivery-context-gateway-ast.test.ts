@@ -1160,6 +1160,21 @@ test('literal module candidates preserve only exact bounded anchors and never in
   const unknown = extractTypeScriptSkeleton('src/unknown.ts', "const x = createRequire(__filename)(resolve(__dirname, './not-observed'));\n");
   assert.equal(unknown.ok, true);
   if (unknown.ok) assert.equal(unknown.symbols.some(symbol => symbol.name === 'module-reference-candidate'), false);
+  const customResolver = extractTypeScriptSkeleton('src/custom.ts', [
+    "import { createRequire } from 'node:module';",
+    "import { resolve } from './custom-resolver';",
+    "const mod = createRequire(__filename)(resolve(__dirname, './candidate'));",
+  ].join('\n'));
+  assert.equal(customResolver.ok, true);
+  if (customResolver.ok) assert.deepEqual(customResolver.symbols.filter(symbol => symbol.name === 'module-reference-candidate')
+    .map(symbol => symbol.signature), ["'./candidate'"]);
+  const typeOnlyResolver = extractTypeScriptSkeleton('src/types.ts', [
+    "import { createRequire } from 'node:module';",
+    "import type { resolve } from './custom-resolver';",
+    "const mod = createRequire(__filename)(resolve(__dirname, './not-observed'));",
+  ].join('\n'));
+  assert.equal(typeOnlyResolver.ok, true);
+  if (typeOnlyResolver.ok) assert.equal(typeOnlyResolver.symbols.some(symbol => symbol.name === 'module-reference-candidate'), false);
 });
 
 test('sealed skeleton retains literal candidate without reading its target, exact digest and slice remain bound', t => {

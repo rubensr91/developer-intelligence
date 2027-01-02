@@ -389,12 +389,14 @@ y después se analiza sintácticamente con el parser oficial de TypeScript.
   funciones o exceden el límite quedan en cabecera omitida. No hay resolución de
   imports ni inferencia de tipos.
 - En inicializadores de variables de nivel superior, una referencia literal
-  relativa en `import(...)`, `require(...)` o el patrón con imports nominales
-  `createRequire(__filename)(resolve(__dirname, ...))` conserva una ancla
+  relativa en `import(...)`, `require(...)` o el patrón
+  `createRequire(__filename)(resolve(__dirname, ...))` (con imports de valor
+  nombrados de `createRequire` desde `node:module` y de `resolve`, sin asumir
+  de qué módulo proviene ni cómo funciona este último) conserva una ancla
   adicional `other` / `module-reference-candidate`. La firma y los offsets
   contienen sólo el literal exacto; sin argumentos ajenos, rutas absolutas,
   expresiones calculadas, escapes ni descenso a cuerpos. Es una pista
-  sintáctica (incluidos posibles homónimos de `require`), no prueba de
+  sintáctica (incluidos posibles homónimos de `require` o resolvers propios), no prueba de
   resolución, binding, dependencia ejecutada ni ausencia de otras relaciones.
   No usarla para excluir pruebas. Está sujeta al mismo scanner, presupuesto,
   caché y scope de los demás símbolos.

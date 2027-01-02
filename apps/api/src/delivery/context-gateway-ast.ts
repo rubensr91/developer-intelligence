@@ -599,16 +599,19 @@ export function extractTypeScriptSkeleton(
     // These are syntax candidates, not a resolved dependency graph. Only
     // project the exact relative literal; never expose other call arguments,
     // descend into executable bodies or evaluate a path expression.
-    const hasNamedModuleImport = (moduleName: string, localName: string): boolean =>
+    const hasNamedModuleImport = (localName: string, moduleName?: string): boolean =>
       sourceFile.statements.some(statement => ts.isImportDeclaration(statement) &&
-        ts.isStringLiteral(statement.moduleSpecifier) && statement.moduleSpecifier.text === moduleName &&
+        ts.isStringLiteral(statement.moduleSpecifier) &&
+        (moduleName === undefined || statement.moduleSpecifier.text === moduleName) &&
         statement.importClause !== undefined && !statement.importClause.isTypeOnly &&
         statement.importClause.namedBindings !== undefined &&
         ts.isNamedImports(statement.importClause.namedBindings) &&
         statement.importClause.namedBindings.elements.some(element => !element.isTypeOnly &&
           element.name.text === localName && (element.propertyName?.text ?? element.name.text) === localName));
-    const createRequireImported = hasNamedModuleImport('node:module', 'createRequire');
-    const resolveImported = hasNamedModuleImport('node:path', 'resolve');
+    const createRequireImported = hasNamedModuleImport('createRequire', 'node:module');
+    // Observe the named value import, not the implementation of the resolver.
+    // The path literal is evidence of syntax only, even for custom resolvers.
+    const resolveImported = hasNamedModuleImport('resolve');
     const isIdentifierNamed = (node: ts.Node, name: string): boolean => ts.isIdentifier(node) && node.text === name;
     const ordinaryCall = (node: ts.Expression): node is ts.CallExpression =>
       ts.isCallExpression(node) && node.questionDotToken === undefined;
